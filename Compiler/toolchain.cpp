@@ -1,4 +1,5 @@
 #include "toolchain.hpp"
+#include "direct_llvm.hpp"
 #include "loan_checker.hpp"
 #include "targets.hpp"
 #include <algorithm>
@@ -69,8 +70,14 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     CheckedIrEvaluator checked; if (!checked.validate(program,d)) return false;
     // Reuse the checked C bridge as the portable source of truth, then ask
     // clang to produce LLVM IR. This keeps interpreter, C and LLVM semantics aligned.
-    const auto c=output.string()+".etch.c";
-    if (!PortableCBackend{}.emitSource(program,c,d)) return false;
+    const auto c=output.string()+(options.directLlvm?".etch.ll":".etch.c");
+    if(options.directLlvm){
+        std::string ir,error;
+        if(!detail::DirectLlvm{}.emit(program,ir,error)){d.error("NQR-K5204",{},"direct LLVM cannot lower "+error,"use --backend=llvm for the current C11 bridge");return false;}
+        std::ofstream stream(c,std::ios::binary);
+        stream<<ir;stream.close();
+        if(!stream){d.error("NQR-K5205",{},"cannot write direct LLVM input");return false;}
+    }else if(!PortableCBackend{}.emitSource(program,c,d))return false;
     const auto optFlag=[&]() {
         switch (options.optimization) {
             case OptimizationLevel::O0:return std::string("-O0");

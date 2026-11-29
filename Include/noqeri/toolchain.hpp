@@ -25,6 +25,7 @@ struct ToolchainOptions {
     bool thinLto=false;
     bool staticLink=false;
     bool emitLlvmIr=false;
+    bool directLlvm=false;
 };
 struct ToolchainReport {
     std::vector<EtchInstance> etch;

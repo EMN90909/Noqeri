@@ -181,8 +181,20 @@ include(CTest)
    add_test(NAME noqeri-${component} COMMAND noqeri-${component}-test)
   endforeach()
   target_link_libraries(noqeri-loan_checker-test PRIVATE noqeri_abi)
+  add_executable(noqeri-direct-llvm-test tests/cpp/direct_llvm_test.cpp)
+  target_include_directories(noqeri-direct-llvm-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri)
+  target_compile_features(noqeri-direct-llvm-test PRIVATE cxx_std_17)
+  add_test(NAME noqeri-direct-llvm COMMAND noqeri-direct-llvm-test ${CMAKE_CURRENT_BINARY_DIR}/direct-llvm-fixture.ll)
  endif()
 find_program(NOQERI_CLANG_EXECUTABLE clang)
+if(BUILD_TESTING AND NOQERI_CLANG_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING)
+ add_test(NAME noqeri-direct-llvm-aot COMMAND ${CMAKE_COMMAND}
+  -DEMITTER=$<TARGET_FILE:noqeri-direct-llvm-test>
+  -DCLANG=${NOQERI_CLANG_EXECUTABLE}
+  -DWORK=${CMAKE_CURRENT_BINARY_DIR}/direct-llvm-aot
+  -DCMAKE_EXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
+  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_llvm_aot.cmake)
+endif()
 if(BUILD_TESTING)
  add_test(NAME noqeri-native-registry COMMAND $<TARGET_FILE:noqeri-pkg> --selftest)
  add_executable(noqeri-owned-collections-test tests/cpp/owned_collections_test.cpp)
