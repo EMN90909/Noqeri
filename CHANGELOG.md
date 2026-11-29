@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5.2 — development candidate
+
+- Add opt-in direct LLVM scalar NIR lowering, without the C bridge for the supported subset.
+- Check array/view extent before constructing an explicitly sized slice; reject invalid or unmanaged extents in checked interpreter mode.
+- Advance public compiler/manifest version and retain ABI v2 compatibility for earlier 0.1.5-family NDL archives.
+- Add component and AOT regression tests. Full release qualification remains outstanding; not a production/stable release.
+
 ## 0.1.5.1 — 2026-11-22 (AVX2 direct native, LLVM AOT, AI runtime, and strict .ndl archives)
 
 - Direct Native Backend (`--backend=native -O3`) optimization cycle:

@@ -549,9 +549,9 @@ bool parseNodulesToml(std::string_view toml, NdlManifest& out, std::string& erro
         error = "incompatible .ndl ABI version: expected 2, got " + std::to_string(out.abiVersion);
         return false;
     }
-    const bool langOk = (out.languageVersion == "0.1.5" || out.languageVersion == "0.1.5.1");
+    const bool langOk = (out.languageVersion == "0.1.5" || out.languageVersion == "0.1.5.1" || out.languageVersion == "0.1.5.2");
     if (!langOk) {
-        error = "incompatible .ndl language_version: expected 0.1.5 or 0.1.5.1, got '" +
+        error = "incompatible .ndl language_version: expected 0.1.5, 0.1.5.1 or 0.1.5.2, got '" +
                 out.languageVersion + "'";
         return false;
     }
@@ -577,7 +577,7 @@ std::string serializeNodulesToml(const NdlManifest& m) {
     std::ostringstream out;
     out << "name = \"" << m.name << "\"\n"
         << "version = \"" << m.version << "\"\n"
-        << "language_version = \"" << (m.languageVersion.empty() ? "0.1.5.1" : m.languageVersion) << "\"\n"
+        << "language_version = \"" << (m.languageVersion.empty() ? "0.1.5.2" : m.languageVersion) << "\"\n"
         << "abi_version = " << (m.abiVersion == 0 ? 2u : m.abiVersion) << "\n"
         << "entry = \"" << m.entry << "\"\n"
         << "exports = [";
@@ -1130,7 +1130,7 @@ bool loadGzipUstarNdl(std::string_view bytes, NdlArchive& out, std::string& erro
     }
     if (!parsePackageNoqeriManifest(pkgEntry->data, out.manifest, error)) return false;
     if (out.manifest.abiVersion != 2 ||
-        (out.manifest.languageVersion != "0.1.5" && out.manifest.languageVersion != "0.1.5.1")) {
+        (out.manifest.languageVersion != "0.1.5" && out.manifest.languageVersion != "0.1.5.1" && out.manifest.languageVersion != "0.1.5.2")) {
         error = "incompatible .ndl ABI/language version";
         return false;
     }
