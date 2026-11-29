@@ -16,7 +16,7 @@ case "$target" in
   android-x86_64)   arch=x86_64 ;;
   *) echo "unsupported Termux target: $target" >&2; exit 2 ;;
 esac
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid package version" >&2; exit 2; }
+[[ "$version" =~ ^([0-9]+\.){2,3}[0-9]+$ ]] || { echo "invalid package version" >&2; exit 2; }
 test -s "$stage/bin/noqeri"
 test -s "$stage/bin/noqeri-nqri"
 root="$(mktemp -d)"

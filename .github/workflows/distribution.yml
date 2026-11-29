@@ -263,7 +263,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version=$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
+          version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
           test -n "$version"
           bash scripts/distribution/termux-deb.sh stage artifacts "$RELEASE_TARGET" "$version"
       - uses: actions/upload-artifact@v7
@@ -315,7 +315,7 @@ jobs:
             readelf -h "$native" | grep -F "$machine"
             rm -f "$native"
           done
-          version=$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
+          version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
           grep -F "versionName '$version'" AndroidApp/app/build.gradle
           mkdir -p artifacts
           cp "$apk" "artifacts/noqeri-$version-android-universal-debug.apk"
@@ -404,7 +404,7 @@ jobs:
             test -s stage/share/noqeri/Lib/std/render2d.noqeri
             test -d stage/include/noqeri
             bash scripts/distribution/archive-sdk.sh
-            version=$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
+            version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
             test -n "$version"
             sh scripts/distribution/openbsd-package.sh stage artifacts "$RELEASE_TARGET" "$version"
             rm -rf build-openbsd stage
@@ -452,7 +452,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
+          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
           test -n "$version"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             [[ "$GITHUB_REF_NAME" == "v$version" ]] || exit 1
@@ -553,7 +553,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
+          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
           test -n "$version"
           for arch in x86_64 aarch64; do
             prefix="noqeri-sdk-v$version-openbsd-$arch"
@@ -606,7 +606,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
+          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
           test -n "$version"
           for arch in x86_64 aarch64; do
             prefix="noqeri-sdk-v$version-freebsd-$arch"
@@ -660,7 +660,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
+          version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
           test -n "$version"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
@@ -721,7 +721,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version="$(sed -nE 's/^project\(noqeri VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)"
+          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
           test -n "$version"
           # Every one of the 16 native/NDK/VM build jobs must already have
           # succeeded. The repacker refuses missing, symlinked or unsafe SDKs.
