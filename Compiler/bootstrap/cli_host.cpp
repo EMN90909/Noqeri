@@ -47,6 +47,7 @@ void usage() {
               << "  assemble <asm> <object> [target]  run assembler adapter without a shell\n"
               << "  link <output> <object...>          run explicit linker adapter\n"
               << "  targets                           list compiler target contracts\n"
+              << "  toolchain                         show Etch/Leash/Loom/LLVM capabilities\n"
               << "  format <file>                     canonical-format source in place\n"
               << "  manifest [file]                   read project.nqon\n"
               << "  lock [file]                       generate content-addressed noqeri.lock\n"
@@ -568,6 +569,17 @@ int main(int argc, char** argv) {
             std::cout << target << " pointer=" << (info.pointerWidth * 8) << " stack-align=" << info.stackAlignment
                       << (info.triple.isFreestanding() ? " freestanding" : " hosted-adapter") << "\n";
         }
+        return 0;
+    }
+    if (cmd == "toolchain") {
+        std::cout << "etch=compile-time monomorphization\n"
+                  << "isa=generic,sse4.2,avx2,avx512,neon,cuda\n"
+                  << "leash=deterministic-scope-arena\n"
+                  << "aliasing=xor-mutability,intra-scope-checks\n"
+                  << "races=send-sync-inference\n"
+                  << "ir=checked-pre-llvm-evaluator\n"
+                  << "backend=llvm-aot,thinlto\n"
+                  << "linker=loom-static-single-binary\n";
         return 0;
     }
     if (cmd == "lsp") return LanguageServer{}.run();

@@ -12,12 +12,12 @@ endif()
 # the Noqeri compiler can compile the corresponding compiler/toolchain pieces.
 set(NOQERI_FRONTEND_SOURCES
  Compiler/core.cpp Compiler/modules.cpp Compiler/workspace.cpp Compiler/type_checker.cpp
- Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp
+	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp
  Runtime/native/nodule_pack.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
 set(NOQERI_SOURCES ${NOQERI_FRONTEND_SOURCES}
- Compiler/native_backend.cpp Compiler/portable_c_backend.cpp Compiler/web_backend.cpp Compiler/nqri_backend.cpp Compiler/shader_backend.cpp Compiler/linker.cpp
+	 Compiler/native_backend.cpp Compiler/web_backend.cpp Compiler/nqri_backend.cpp Compiler/shader_backend.cpp Compiler/linker.cpp
  Compiler/bootstrap/cli_host.cpp Compiler/bootstrap/formatter_host.cpp Compiler/bootstrap/package_host.cpp Compiler/bootstrap/lsp_host.cpp
  Compiler/bootstrap/test_runner_host.cpp Compiler/bootstrap/production_doctor_host.cpp
  Compiler/bootstrap/security_audit_host.cpp)
@@ -83,6 +83,11 @@ if(NOQERI_AI_OPENCL)
 endif()
 
 if(BUILD_TESTING)
+	 add_executable(noqeri-toolchain-test tests/cpp/toolchain_test.cpp)
+	 target_link_libraries(noqeri-toolchain-test PRIVATE noqeri_abi)
+	 target_include_directories(noqeri-toolchain-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+	 target_compile_features(noqeri-toolchain-test PRIVATE cxx_std_17)
+	 add_test(NAME noqeri-toolchain COMMAND noqeri-toolchain-test)
  add_executable(noqeri-matrix-test tests/cpp/matrix_test.cpp)
   add_executable(noqeri-matrix-advanced-test tests/cpp/matrix_advanced_test.cpp)
   target_link_libraries(noqeri-matrix-advanced-test PRIVATE noqeri_ai)
@@ -201,7 +206,10 @@ noqeri_apply_warnings(noqeri_ai)
 noqeri_apply_warnings(noqeri-ai)
 noqeri_apply_warnings(noqeri_owned_collections)
 if(TARGET noqeri-owned-collections-test)
- noqeri_apply_warnings(noqeri-owned-collections-test)
+	 noqeri_apply_warnings(noqeri-owned-collections-test)
+endif()
+if(TARGET noqeri-toolchain-test)
+ noqeri_apply_warnings(noqeri-toolchain-test)
 endif()
 noqeri_apply_warnings(noqeri-web)
 noqeri_apply_warnings(noqeri_abi)

@@ -9,5 +9,6 @@
 #include "../../Include/noqeri/generics.hpp"
 #include "../../Include/noqeri/register_alloc.hpp"
 #include "../../Include/noqeri/workspace.hpp"
+#include "../../Include/noqeri/toolchain.hpp"
 #include "../../Include/noqeri/web.hpp"
 #endif
