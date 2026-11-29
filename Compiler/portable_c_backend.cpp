@@ -839,6 +839,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             out<<" "<<dst<<"=(uint64_t)(uintptr_t)&v_"<<vars.at(in.text)<<";\n";
             break;
         case NirOp::MakeSlice:
+            out<<" if(NQ_UNLIKELY((uint64_t)"<<rhs<<">INT64_MAX || (uint64_t)"<<rhs<<">SIZE_MAX/"<<std::max<std::size_t>(1,in.width)<<" || ("<<rhs<<" && !"<<lhs<<")))nq_trap();\n";
             out<<" s_"<<pc<<"[0]="<<lhs<<"; s_"<<pc<<"[1]="<<rhs<<";\n";
             out<<" "<<dst<<"=(uint64_t)(uintptr_t)s_"<<pc<<";\n";
             break;
