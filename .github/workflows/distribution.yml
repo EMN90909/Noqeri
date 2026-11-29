@@ -27,8 +27,10 @@ on:
       - 'cmake/**'
       - 'scripts/distribution/**'
       - 'scripts/distribution.py'
+      - 'scripts/release/build-sdk.sh'
       - 'AndroidApp/**'
       - 'CMakeLists.txt'
+      - 'scripts/release/build-sdk.sh'
       - 'tests/scripts/distribution_package_test.sh'
       - 'tests/scripts/repackage_archive_test.py'
 
@@ -129,6 +131,8 @@ jobs:
             ldd_output="$(ldd stage/bin/noqeri 2>&1 || true)"
             grep -F 'not a dynamic executable' <<<"$ldd_output"
           fi
+          bash scripts/verify_no_gc_symbols.sh stage/bin/noqeri stage/bin/noqeri-nqri \
+            stage/bin/noqeri-web stage/bin/noqeri-pkg
       - name: Validate installed SDK (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -141,6 +145,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (!(Test-Path stage/share/noqeri/Lib/std/render2d.noqeri)) { throw "Standard library missing" }
           if (!(Test-Path stage/include/noqeri)) { throw "Public headers missing" }
+          bash scripts/verify_no_gc_symbols.sh stage/bin/noqeri.exe stage/bin/noqeri-nqri.exe stage/bin/noqeri-web.exe stage/bin/noqeri-pkg.exe
           $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path 'stage/bin/noqeri.exe'))
           $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
           $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)

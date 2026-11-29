@@ -32,6 +32,28 @@ NQRI runtime, standard library, package manager, build tools and Leash runtime
 library when built through the distribution workflow. The cross-platform
 workflow validates installed SDKs, checksums and architecture-specific assets.
 
+## Release-gated foundations
+
+- **SDK release:** `scripts/release/build-sdk.sh` builds the compiler, NQRI VM,
+  native web compiler and package manager into one staged SDK, checks CPU-only
+  linkage and scans all shipped executables for collector symbols.
+- **Web/registry:** Noqeriweb consumes the authenticated `nodules-v1`/`.ndl-1`
+  index and only exposes release files whose names, origin and GitHub digest
+  have been verified.
+
+## Deliberate boundaries
+
+The fifteen Swarm pillars, NQON/NQNX model containers, asynchronous io_uring/
+IOCP transport and GPU loaders remain independently testable workstreams. They
+must not be represented as production-complete merely because a header or
+experimental kernel exists. Each workstream is required to add a correctness
+test and a benchmark gate before it is enabled by the default SDK profile.
+
+The default CPU path has no tracing collector, no package install hooks and no
+runtime dependency on Node.js. Optional network support in the native package
+manager is still supplied by libcurl when available; offline pack/install and
+all compiler/build commands remain usable without it.
+
 ## Qualification gates still required
 
 The following are not claimed complete until their real tests run on the target

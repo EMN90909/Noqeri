@@ -5,8 +5,9 @@ option(NOQERI_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSa
 option(NOQERI_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(NOQERI_THINLTO "Enable ThinLTO for the native SDK build" OFF)
 option(NOQERI_STATIC_RUNTIME "Prefer static host executables for the native SDK build" OFF)
+option(NOQERI_RELEASE_SECTIONS "Use function/data sections and dead-section elimination in Release builds" ON)
 if(NOQERI_THINLTO)
- set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+ set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 endif()
 if(DEFINED CMAKE_BUILD_TYPE AND CMAKE_CONFIGURATION_TYPES)
  message(STATUS "Multi-config generator detected; cmake --build --config selects the active configuration (${CMAKE_BUILD_TYPE}).")
@@ -264,6 +265,16 @@ function(noqeri_apply_warnings target)
   endif()
  endif()
 endfunction()
+
+# Release binaries are deliberately link-time dieted.  This is safe for the
+# existing hosted bootstrap because every compiler/runtime entry point remains
+# reachable through normal references; only unreferenced sections are removed.
+# Keep this opt-in at the project level so Debug and sanitizer builds remain
+# easy to inspect and so downstream embedders can turn it off when debugging.
+if(NOQERI_RELEASE_SECTIONS AND NOT MSVC)
+  add_compile_options($<$<CONFIG:Release>:-ffunction-sections> $<$<CONFIG:Release>:-fdata-sections>)
+  add_link_options($<$<CONFIG:Release>:-Wl,--gc-sections>)
+endif()
 noqeri_apply_warnings(noqeri)
 noqeri_apply_warnings(noqeri-nqri)
 noqeri_apply_warnings(noqeri-pkg)
