@@ -97,10 +97,10 @@ std::string get(const std::string& url,size_t limit=2097152){
  CURL* curl=curl_easy_init();if(!curl)fail("libcurl initialization failed");
  std::string data;curl_easy_setopt(curl,CURLOPT_URL,url.c_str());curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L);
  if(url.rfind("https://",0)==0)curl_easy_setopt(curl,CURLOPT_PROTOCOLS,CURLPROTO_HTTPS);
- curl_easy_setopt(curl,CURLOPT_SSLVERSION,CURL_SSLVERSION_TLSv1_3);
+ curl_easy_setopt(curl,CURLOPT_HTTP_VERSION,CURL_HTTP_VERSION_1_1);
  curl_easy_setopt(curl,CURLOPT_SSL_VERIFYPEER,1L);
- curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L);curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,5L);
- curl_easy_setopt(curl,CURLOPT_TIMEOUT,12L);curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,receive);
+ curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L);curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT,10L);
+ curl_easy_setopt(curl,CURLOPT_TIMEOUT,30L);curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,receive);
  curl_easy_setopt(curl,CURLOPT_WRITEDATA,&data);curl_easy_setopt(curl,CURLOPT_USERAGENT,"noqeri-native-registry/1");
  auto result=curl_easy_perform(curl);long code=0;curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&code);
  curl_easy_cleanup(curl);if(result!=CURLE_OK||code!=200||data.size()>limit)fail("registry request failed: "+url);
@@ -136,7 +136,7 @@ std::pair<std::string,std::string> splitSpec(std::string s){auto a=s.rfind('@');
  if(!valid(s,coordinateRx)||(!version.empty()&&!valid(version,versionRx)))fail("expected namespace/name[@semantic-version]");return {s,version};}
 std::string alias(const std::string& coordinate){auto a=coordinate.substr(coordinate.find('/')+1);std::replace(a.begin(),a.end(),'-','_');return a;}
 std::string versionKey(const std::string& v){std::ostringstream o;std::istringstream in(v);std::string n;for(int i=0;i<3;++i){std::getline(in,n,'.');o<<std::setw(12)<<std::setfill('0')<<std::stoull(n);}return o.str()+((v.find('-')==std::string::npos)?"z":"a"+v);}
-std::string registryApi(){return env("NOQERI_REGISTRY_API_URL","https://api.nodules");}
+std::string registryApi(){return env("NOQERI_REGISTRY_API_URL","https://api-nodules.onrender.com");}
 std::string indexUrl(){auto api=registryApi();return env("NOQERI_REGISTRY_INDEX",api+"/v1/index");}
 std::string contentBase(){return env("NOQERI_REGISTRY_CONTENTS","https://api.github.com/repos/EMN90909/noqeri-registry/contents/");}
 std::string archiveBase(){return env("NOQERI_REGISTRY_ARCHIVE_BASE",registryApi()+"/");}
