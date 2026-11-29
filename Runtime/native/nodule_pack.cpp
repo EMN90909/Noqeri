@@ -237,6 +237,8 @@ std::string base64(std::string_view input) {
     static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string output; output.reserve((input.size()+2)/3*4);
     for (std::size_t i=0;i<input.size();i+=3) { const auto a=static_cast<unsigned char>(input[i]); const auto b=i+1<input.size()?static_cast<unsigned char>(input[i+1]):0; const auto c=i+2<input.size()?static_cast<unsigned char>(input[i+2]):0; output += alphabet[a>>2]; output += alphabet[((a&3)<<4)|(b>>4)]; output += i+1<input.size()?alphabet[((b&15)<<2)|(c>>6)]:'='; output += i+2<input.size()?alphabet[c&63]:'='; }
+    return output;
+}
 std::string jsonEscape(const std::string& value) {
     std::string out = "\"";
     for (const char c : value) {

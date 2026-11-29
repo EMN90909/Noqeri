@@ -31,6 +31,18 @@ add_executable(noqeri-nqri Runtime/native/nqri_vm.cpp)
 if(NOQERI_STATIC_RUNTIME AND UNIX AND NOT APPLE)
  target_link_options(noqeri PRIVATE -static)
 endif()
+
+# Leash runtime: a small, dependency-free, zero-GC arena/lane backend. It is
+# kept as a separate static library so unused applications pay no runtime cost.
+find_package(Threads REQUIRED)
+add_library(noqeri_leash_runtime STATIC Runtime/native/leash_runtime.cpp)
+target_include_directories(noqeri_leash_runtime PUBLIC
+ $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri>
+ $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/noqeri>)
+target_compile_features(noqeri_leash_runtime PUBLIC cxx_std_17)
+if(UNIX AND NOT APPLE)
+ target_link_libraries(noqeri_leash_runtime PUBLIC Threads::Threads)
+endif()
 # Noqeri registry runs as a native SDK tool, without Node.js or JavaScript.
 # Bootstrap transport uses libcurl TLS when available; SHA-256 is bundled
 # from the compiler implementation and works without extra libraries.
@@ -91,7 +103,7 @@ if(NOQERI_AI_OPENCL)
 endif()
 
 if(BUILD_TESTING)
-	 add_executable(noqeri-toolchain-test tests/cpp/toolchain_test.cpp)
+ add_executable(noqeri-toolchain-test tests/cpp/toolchain_test.cpp)
 	 target_link_libraries(noqeri-toolchain-test PRIVATE noqeri_abi)
 	 target_include_directories(noqeri-toolchain-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
 	 target_compile_features(noqeri-toolchain-test PRIVATE cxx_std_17)
@@ -177,6 +189,13 @@ set_source_files_properties(Compiler/bootstrap/noqeridb_host.cpp PROPERTIES COMP
 set_target_properties(noqeri_abi PROPERTIES OUTPUT_NAME noqeri-abi WINDOWS_EXPORT_ALL_SYMBOLS ON)
 # Native owned collections always exercise the actual auto-growing C ABI.
 include(CTest)
+if(BUILD_TESTING)
+ add_executable(noqeri-leash-runtime-test tests/cpp/leash_runtime_test.cpp)
+ target_link_libraries(noqeri-leash-runtime-test PRIVATE noqeri_leash_runtime)
+ target_include_directories(noqeri-leash-runtime-test PRIVATE Include/noqeri)
+ target_compile_features(noqeri-leash-runtime-test PRIVATE cxx_std_17)
+ add_test(NAME noqeri-leash-runtime COMMAND noqeri-leash-runtime-test)
+endif()
  if(BUILD_TESTING)
   add_executable(noqeri-checked-regions-test tests/cpp/checked_regions_test.cpp)
   target_include_directories(noqeri-checked-regions-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri)
@@ -209,6 +228,10 @@ if(BUILD_TESTING AND NOQERI_CLANG_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING)
   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_llvm_aot.cmake)
 endif()
 if(BUILD_TESTING)
+ if(UNIX)
+  add_test(NAME noqeri-no-gc-symbols
+   COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/verify_no_gc_symbols.sh $<TARGET_FILE:noqeri>)
+ endif()
  add_test(NAME noqeri-native-registry COMMAND $<TARGET_FILE:noqeri-pkg> --selftest)
  add_executable(noqeri-owned-collections-test tests/cpp/owned_collections_test.cpp)
  target_link_libraries(noqeri-owned-collections-test PRIVATE noqeri_owned_collections Threads::Threads)
@@ -594,7 +617,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME noqeri-mailbox-tls COMMAND bash ${CMAKE_SOURCE_DIR}/tests/run-mailbox-tls.sh $<TARGET_FILE:noqeri-mailbox-tls-test>)
  endif()
 endif()
-install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 # Header installed through existing public include/noqeri rule.
 install(DIRECTORY Include/noqeri/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/noqeri FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
 install(DIRECTORY Lib/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Lib FILES_MATCHING PATTERN "*.noqeri")
