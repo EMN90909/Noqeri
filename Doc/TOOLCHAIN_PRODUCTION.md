@@ -1,0 +1,63 @@
+# Noqeri production toolchain contract
+
+The native toolchain is one checked pipeline:
+
+```text
+source -> type checker -> Leash borrow/alias checks -> typed NIR
+       -> checked NIR -> optimisation -> LLVM AOT -> Loom link
+```
+
+## Leash
+
+Leash is compile-time ownership checking at the compiler boundary, with a
+small deterministic scope ledger for host/runtime resources. Stack-backed
+pointers and slice data are tracked through NIR pointer operations. A pointer
+derived from a `StackAlloc` cannot be returned from a function, and zero-sized
+allocations are rejected before an interpreter or AOT backend runs. Nested
+scope ledgers release in reverse order and never require a tracing collector.
+
+The source checker additionally rejects local-borrow escapes, dangling inner
+scope references, and conflicting writes while a view is live. Raw pointers,
+foreign calls, atomics and thread entry points remain explicit unsafe escape
+hatches when the compiler cannot prove their contract.
+
+## Etch<T>
+
+Generic calls are monomorphised before type checking and lowering. Each
+concrete type binding receives a dedicated function and record layout; the
+selected `--isa` profile is then passed to the same LLVM AOT invocation, so a
+build has no generic runtime dispatch or type-erasure branch. Use separate
+builds for separate ISA distributions:
+
+```sh
+noqeri build-exe src/main.noqeri app --isa=generic -O3
+noqeri build-exe src/main.noqeri app-avx2 --isa=avx2 -O3
+```
+
+## LLVM AOT and Loom
+
+`--backend=llvm` is the unified executable backend. It emits checked C11
+from typed NIR as the portable frontend bridge and immediately compiles it
+with the configured LLVM/Clang executable (`NOQERI_LLVM`, or `clang`). This
+keeps the interpreter, portable C and LLVM paths on one NIR contract. `--thinlto`
+adds LLVM ThinLTO and uses `ld.lld` when it is available.
+
+`build-exe` defaults to Loom static linking. Pass `--dynamic` only when the
+target deliberately requires shared system libraries. The compatibility
+`--backend=c` path also uses argv-based process execution; it does not invoke
+a shell and accepts `NOQERI_C_COMPILER` for a selected host compiler.
+
+```sh
+noqeri build-exe src/main.noqeri app -O3 --thinlto
+noqeri build-exe src/main.noqeri app-dynamic --dynamic
+noqeri link app app-part.o runtime.o --static
+```
+
+## Build qualification
+
+Release builds should use `BUILD_TESTING=ON`, run CTest, and run the repository
+doctor. The Leash verifier, loan flow, thread-trait and checked-region tests
+are mandatory compiler safety regressions. A target is not release-qualified
+when its LLVM/Clang, linker, libc, or cross-architecture prerequisites are
+missing; the compiler must report that missing prerequisite rather than silently
+falling back to an unverified backend.

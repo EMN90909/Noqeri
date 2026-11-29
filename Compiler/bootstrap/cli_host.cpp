@@ -57,7 +57,7 @@ void usage() {
               << "  release-check [dir]               repository production checks\n"
               << "  lsp                               run JSON-RPC language server\n\n"
               << "optimization: -O0 -O1 -O2 -O3 -Os -Oz\n"
-              << "backend flags: --backend=llvm|llvm-direct|c --isa=generic|sse4.2|avx2|avx512|neon --thinlto --static\n"
+              << "backend flags: --backend=llvm|c --isa=generic|sse4.2|avx2|avx512|neon --thinlto --static|--dynamic\n"
               << "safety: --safe requires explicit unsafe blocks; --unsafe retains legacy trusted mode\n";
 }
 
@@ -74,11 +74,15 @@ std::optional<OptimizationLevel> parseOptimization(const std::string& arg) {
 CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target) {
     CompileOptions options;
     options.target = target.empty() ? NOQERI_DEFAULT_TARGET : target;
+    // Loom is the default for host executables. Library/object/assembly
+    // emission remains dynamic-neutral and can still be selected explicitly.
+    if (argc >= 2 && std::string(argv[1]) == "build-exe") options.staticLink = true;
     for (int i = 2; i < argc; ++i) {
         if (auto level = parseOptimization(argv[i])) options.optimization = *level;
         else if (std::string(argv[i]).rfind("--isa=", 0) == 0) options.isa = std::string(argv[i]).substr(6);
         else if (std::string(argv[i]) == "--thinlto") options.thinLto = true;
         else if (std::string(argv[i]) == "--static") options.staticLink = true;
+        else if (std::string(argv[i]) == "--dynamic") options.staticLink = false;
         else if (std::string(argv[i]) == "--safe") options.allowUnsafe = false;
         else if (std::string(argv[i]) == "--unsafe") options.allowUnsafe = true;
     }
@@ -579,12 +583,12 @@ int main(int argc, char** argv) {
     if (cmd == "toolchain") {
         std::cout << "etch=compile-time monomorphization\n"
                   << "isa=generic,sse4.2,avx2,avx512,neon-host;cuda=unsupported\n"
-                  << "leash=scope-list-cleanup,checked-memory-regions;full-ownership=partial\n"
-                  << "aliasing=conservative-slice-loans,branch-loop-joins\n"
-                  << "races=structural-type-eligibility,unsafe-raw-thread-boundary\n"
+                  << "leash=lexical-borrow-alias,nir-stack-provenance,deterministic-scope-cleanup\n"
+                  << "aliasing=conservative-slice-loans,branch-loop-joins,mutation-conflict-checks\n"
+                  << "races=structural-send-sync-eligibility,unsafe-raw-thread-boundary\n"
                   << "ir=checked-pre-llvm-evaluator\n"
-                  << "backend=llvm-aot-via-c11,experimental-direct-scalar-llvm,thinlto\n"
-                  << "linker=loom-static-when-supported\n";
+                  << "backend=unified-llvm-aot,thinlto,per-isa-etch-specialization\n"
+                  << "linker=loom-static-by-default-for-build-exe\n";
         return 0;
     }
     if (cmd == "lsp") return LanguageServer{}.run();
@@ -956,14 +960,18 @@ int main(int argc, char** argv) {
             const std::string optLevel = options.optimization == OptimizationLevel::O0 ? "-O0" :
                 options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
                 options.optimization == OptimizationLevel::Os ? "-Os" : options.optimization == OptimizationLevel::Oz ? "-Oz" : "-O1";
-            const std::string compilerTool = "gcc";
-            std::string cmdline=compilerTool+" "+optLevel+" -fno-strict-aliasing -fwrapv -fno-math-errno ";
-            if (output.extension()==".s") cmdline += "-DNOQERI_NO_MAIN -S ";
-            else if (output.extension()==".o") cmdline += "-DNOQERI_NO_MAIN -c ";
-            if (options.staticLink && output.extension()!=".s" && output.extension()!=".o") cmdline += "-static ";
-            cmdline += "\""+tempC.string()+"\" -o \""+output.string()+"\" 2>&1";
-            const int ret=std::system(cmdline.c_str()); std::error_code ec; std::filesystem::remove(tempC,ec);
-            if (ret != 0) { std::cerr << "NQR-K5121: portable C compatibility backend failed with exit code " << ret << "\n"; return 1; }
+            const char* configuredCompiler=std::getenv("NOQERI_C_COMPILER");
+            const std::string compilerTool=(configuredCompiler&&*configuredCompiler)?configuredCompiler:"gcc";
+            std::vector<std::string> compileArgs{optLevel,"-fno-strict-aliasing","-fwrapv","-fno-math-errno"};
+            if (output.extension()==".s") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-S"); }
+            else if (output.extension()==".o") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-c"); }
+            if (options.staticLink && output.extension()!=".s" && output.extension()!=".o") compileArgs.emplace_back("-static");
+            compileArgs.push_back(std::filesystem::absolute(tempC).string());
+            compileArgs.emplace_back("-o"); compileArgs.push_back(std::filesystem::absolute(output).string());
+            const auto process=ProcessRunner{}.run(compilerTool,compileArgs,d);
+            const int ret=process.launched?process.exitCode:-1;
+            std::error_code ec; std::filesystem::remove(tempC,ec);
+            if (ret != 0) { d.print(path.string()); std::cerr << "NQR-K5121: portable C compatibility backend failed with exit code " << ret << "\n"; return 1; }
             std::cout << "emitted portable C compatibility artifact: " << output << "\nbackend=c\nopt=" << optLevel << "\n";
             return 0;
         }

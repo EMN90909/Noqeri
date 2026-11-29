@@ -23,9 +23,9 @@ namespace {
 enum class Tok { Id, String, Number, LBrace, RBrace, Colon, Comma, Semi, Equal, Eof };
 struct Token { Tok kind=Tok::Eof; std::string text; std::size_t line=1,column=1; };
 
-class Lexer {
+class LegacyNoqeriDbLexer {
 public:
-    explicit Lexer(std::string input):input_(std::move(input)){}
+    explicit LegacyNoqeriDbLexer(std::string input):input_(std::move(input)){}
     std::vector<Token> run(Diagnostics& d){
         std::vector<Token> out;
         while(true){skip();if(pos_>=input_.size()){out.push_back({Tok::Eof,"",line_,column_});break;}
@@ -78,9 +78,9 @@ bool loadState(const std::filesystem::path&path,State&state,Diagnostics&d){
     if(current){d.error("NQR-D8038",{},"truncated NoqeriDB table");return false;}return true;
 }
 
-class Parser {
+class LegacyNoqeriDbParser {
 public:
-    Parser(std::vector<Token> t,std::filesystem::path script,std::filesystem::path overridePath,std::ostream&out,Diagnostics&d):t_(std::move(t)),script_(std::move(script)),dbPath_(std::move(overridePath)),out_(out),d_(d){}
+    LegacyNoqeriDbParser(std::vector<Token> t,std::filesystem::path script,std::filesystem::path overridePath,std::ostream&out,Diagnostics&d):t_(std::move(t)),script_(std::move(script)),dbPath_(std::move(overridePath)),out_(out),d_(d){}
     bool run(){
         if(dbPath_.empty()){dbPath_=script_;dbPath_.replace_extension(".nqdb");}
         if(!loadState(dbPath_,state_,d_))return false;
@@ -114,7 +114,7 @@ private:
 }
 
 bool NoqeriDatabase::execute(const std::filesystem::path&script,const std::filesystem::path&databaseOverride,std::ostream&output,Diagnostics&diagnostics)const{
-    std::ifstream in(script,std::ios::binary);if(!in){diagnostics.error("NQR-D8040",{},"cannot open .nqd script: "+script.string());return false;}std::ostringstream source;source<<in.rdbuf();Lexer lexer(source.str());auto tokens=lexer.run(diagnostics);if(diagnostics.hasErrors())return false;Parser parser(std::move(tokens),script,databaseOverride,output,diagnostics);return parser.run();
+    std::ifstream in(script,std::ios::binary);if(!in){diagnostics.error("NQR-D8040",{},"cannot open .nqd script: "+script.string());return false;}std::ostringstream source;source<<in.rdbuf();LegacyNoqeriDbLexer lexer(source.str());auto tokens=lexer.run(diagnostics);if(diagnostics.hasErrors())return false;LegacyNoqeriDbParser parser(std::move(tokens),script,databaseOverride,output,diagnostics);return parser.run();
 }
 
 } // namespace noe

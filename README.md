@@ -123,13 +123,14 @@ Local values can infer their types, semicolons are optional, and `if` / `while` 
 
 New distribution releases package a **complete Noqeri SDK** rather than standalone compiler downloads. Each host-specific SDK includes the native `noqeri` compiler/CLI, NQRI VM/runtime, Noqeri standard library sources, package manager, and project build tools. See [Noqeri SDK installation and usage](Doc/SDK.md).
 
-The SDK includes native `noqeri-pkg` for registry operations without Node.js. Online HTTPS requires an SDK build with libcurl; unsupported builds fail explicitly. `noqeri build-exe` compiles supported code using the portable C backend and a separately installed GCC or Clang toolchain.
+The SDK includes native `noqeri-pkg` for registry operations without Node.js. Online HTTPS requires an SDK build with libcurl; unsupported builds fail explicitly. `noqeri build-exe` uses the unified LLVM AOT/Loom pipeline by default; `--backend=c` remains a separately qualified compatibility path using a host C compiler.
 
 The distribution matrix targets 16 configurations across Linux, Windows, macOS, Android/Termux, FreeBSD and OpenBSD. Build availability is not proof of successful execution on every target. The companion Android debug editor APK is separate from the CLI SDK. Past v0.1.4 assets retain their original names and contents; the new naming applies to newly built previews.
 
 [Release packaging workflow](https://github.com/EMN90909/Noqeri/actions/workflows/distribution.yml) ·
 [GitHub releases](https://github.com/EMN90909/Noqeri/releases) ·
 [SDK and platform guide](Doc/DISTRIBUTION.md)
+ · [Native toolchain contract](Doc/TOOLCHAIN_PRODUCTION.md)
 
 ## Quick start
 
@@ -198,7 +199,7 @@ The table describes **code present in this repository**, not a guarantee of prod
 | Area | Current implementation | Important boundary |
 | :--- | :--- | :--- |
 | **Language** | Static checking, inferred locals, functions, records, generics, arrays/slices, imports and low-level systems features | Some Stage-2 parity and release conformance gates remain open |
-| **Stage-0 compiler** | C++17 frontend, typed NIR, optimizations, reference execution and freestanding x86-64 assembly generation | Native executable tooling and target support vary by platform |
+| **Stage-0 compiler** | C++17 frontend, typed NIR, Leash ownership/alias checks, Etch monomorphization, optimization levels and unified LLVM AOT/Loom linking | LLVM, linker, libc and cross-target prerequisites still require platform qualification |
 | **NQRI bootstrap** | SHA-256-pinned Stage-1 seed; Stage-2/Stage-3 bytecode rebuild and byte-equality check through a C++ NQRI VM | **Not** native self-hosting or independent seed attestation |
 | **Web development** | Experimental Noqeri views, components, reactivity and a restricted web-to-ES-module compiler | Browser runtime and host tooling still use JavaScript; no production SSR/hydration |
 | **Graphics & shaders** | Noqeri-authored CPU raster modules, portable framebuffer fastpaths, and limited vertex/fragment/compute shaders compiled to WGSL | Stage-0 C++ shader backend; GPU drivers and full 3D engine are not qualified |
