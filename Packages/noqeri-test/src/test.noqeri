@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.test
+
+export function testEqualInt(actual: i64, expected: i64): bool { return actual == expected }
+export function testEqualBool(actual: bool, expected: bool): bool { return actual == expected }
+export function testRange(value: i64, lower: i64, upper: i64): bool { return value >= lower && value <= upper }
+export function testNameValid(name: []u8): bool { return len(name) > 0 as usize && len(name) <= 256 as usize }

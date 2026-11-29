@@ -1,0 +1,9 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.registry
+
+export function registryProtocolValid(protocol: []u8): bool { return len(protocol) == 10 as usize }
+export function registryPackageNameValid(name: []u8): bool { return len(name) > 0 as usize && len(name) <= 64 as usize }
+export function registryVersionValid(major: usize, minor: usize, patch: usize): bool {
+    return major <= 4294967295 as usize && minor <= 4294967295 as usize && patch <= 4294967295 as usize
+}
+export function registryArchiveSizeValid(bytes: usize): bool { return bytes > 0 as usize && bytes <= 8388608 as usize }

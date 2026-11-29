@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.compress
+
+export function compressRle(src: []u8, dst: []u8): usize {
+    if len(src) == 0 as usize || len(dst) < 2 as usize { return 0 as usize }
+    let si: usize = 0 as usize
+    let di: usize = 0 as usize
+    while si < len(src) && di + 1 as usize < len(dst) {
+        let value: u8 = src[si]
+        let run: usize = 1 as usize
+        while si + run < len(src) && run < 255 as usize && src[si + run] == value { run = run + 1 as usize }
+        dst[di] = run as u8
+        dst[di + 1 as usize] = value
+        di = di + 2 as usize
+        si = si + run
+    }
+    return di
+}
+export function compressRleBound(inputBytes: usize): usize { return inputBytes * 2 as usize }

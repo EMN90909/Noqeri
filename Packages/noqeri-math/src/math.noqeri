@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.math
+
+record Vec2 { x: float y: float }
+record Mat2 { a: float b: float c: float d: float }
+
+export function mathAbs(value: float): float { if value < 0.0 { return -value } return value }
+export function mathDot(a: Vec2, b: Vec2): float { return a.x * b.x + a.y * b.y }
+export function mathDeterminant(m: Mat2): float { return m.a * m.d - m.b * m.c }
+export function mathClamp(value: float, low: float, high: float): float {
+    if value < low { return low }
+    if value > high { return high }
+    return value
+}

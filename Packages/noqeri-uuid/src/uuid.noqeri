@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.uuid
+
+export function uuidByteCount(): usize { return 16 as usize }
+export function uuidVersionValid(version: u8): bool { return version >= 1 as u8 && version <= 8 as u8 }
+export function uuidVariantValid(variant: u8): bool { return variant >= 8 as u8 && variant <= 11 as u8 }
+export function uuidTextLength(): usize { return 36 as usize }
+export function uuidHexValid(c: u8): bool {
+    return (c >= 48 as u8 && c <= 57 as u8) || (c >= 65 as u8 && c <= 70 as u8) || (c >= 97 as u8 && c <= 102 as u8)
+}

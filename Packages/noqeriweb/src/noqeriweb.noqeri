@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.noqeriweb
+
+export function webProtocolValid(protocol: []u8): bool { return len(protocol) == 10 as usize }
+export function webRouteValid(route: []u8): bool { return len(route) > 0 as usize && len(route) <= 2048 as usize }
+export function webHtmlTextValid(text: []u8): bool { return len(text) <= 8388608 as usize }
+export function webStatusValid(status: int): bool { return status >= 100 && status <= 599 }

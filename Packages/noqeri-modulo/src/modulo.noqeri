@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.modulo
+
+export function moduloNameValid(name: []u8): bool {
+    if len(name) == 0 as usize || len(name) > 128 as usize { return false }
+    let i: usize = 0 as usize
+    while i < len(name) {
+        let c: u8 = name[i]
+        if !((c >= 65 as u8 && c <= 90 as u8) || (c >= 97 as u8 && c <= 122 as u8) || (c >= 48 as u8 && c <= 57 as u8) || c == 95 as u8) { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+export function moduloDependencyCount(count: usize): bool { return count <= 256 as usize }

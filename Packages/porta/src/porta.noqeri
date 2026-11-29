@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.porta
+
+export function portaSourceValid(bytes: usize): bool { return bytes > 0 as usize && bytes <= 9437184 as usize }
+export function portaMigrationPhaseValid(phase: int): bool { return phase >= 0 && phase <= 4 }
+export function portaNeedsReview(unsafeCount: usize): bool { return unsafeCount > 0 as usize }

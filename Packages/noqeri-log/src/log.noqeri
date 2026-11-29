@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.log
+
+export function logLevelValid(level: int): bool { return level >= 0 && level <= 4 }
+export function logShouldEmit(configured: int, messageLevel: int): bool {
+    return logLevelValid(configured) && logLevelValid(messageLevel) && messageLevel >= configured
+}
+export function logMessageValid(message: []u8): bool { return len(message) <= 1048576 as usize }
