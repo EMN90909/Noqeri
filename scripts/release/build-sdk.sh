@@ -53,8 +53,7 @@ fi
 "${cmake_cmd[@]}" "${configure[@]}"
 "${cmake_cmd[@]}" --build "${build_dir}" --config Release --parallel "${NOQERI_BUILD_JOBS:-2}" \
   --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime \
-  noqeri_m0_shared noqeri_m0_static noqeri_owned_collections noqeri_graphics_fastpath \
-  noqeri-graphics-portability-test noqeri-m0-abi-test noqeri-etch-mini-miri-test
+          noqeri_owned_collections noqeri_graphics_fastpath noqeri-graphics-portability-test
 "${cmake_cmd[@]}" --install "${build_dir}" --config Release --prefix "${stage_dir}"
 
 exe="${stage_dir}/bin/noqeri"

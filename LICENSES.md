@@ -1,9 +1,4 @@
-# Noqeri source licensing by component — v0.1.5.2
-
-New project-owned standalone code may be used under either MIT or Apache-2.0;
-see `LICENSE-MIT` and `LICENSES/Apache-2.0.txt`. Existing compiler/toolchain
-and third-party notices below remain authoritative so this change does not
-silently relicense code whose contributors did not grant that permission.
+# Noqeri source licensing by component — v0.1.4
 
 The repository is **not uniformly licensed**. Under the project-maintained distribution policy, the **compiler and toolchain** are GPL-3.0-only, while independently redistributable **first-party libraries and reusable application-facing components** are Apache-2.0. This file is a scope declaration, **not a waiver of third-party or prior contributors' rights**. A separate file copyright/license notice has priority. The full GPL-3.0-only text is in [LICENSE](LICENSE); the full Apache-2.0 text is in [LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt).
 
@@ -30,4 +25,4 @@ The repository is **not uniformly licensed**. Under the project-maintained distr
 - The legacy `cmake/NoqeriLicense.rtf` and installer UI GPL resource describe the toolchain; they do not override independently Apache-licensed libraries.
 - This scope declaration is not a completed legal copyright audit. Verify copyright-holder consent for any GPL-to-Apache relicensing before making an unqualified public license assertion.
 
-License identifiers: [MIT](https://spdx.org/licenses/MIT.html), [GPL-3.0-only](https://spdx.org/licenses/GPL-3.0-only.html) and [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html).
+License identifiers: [GPL-3.0-only](https://spdx.org/licenses/GPL-3.0-only.html) and [Apache-2.0](https://spdx.org/licenses/Apache-2.0.html).

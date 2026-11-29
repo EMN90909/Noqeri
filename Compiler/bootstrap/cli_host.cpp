@@ -582,11 +582,8 @@ int main(int argc, char** argv) {
     }
     if (cmd == "toolchain") {
         std::cout << "etch=compile-time monomorphization\n"
-                  << "etch-cache=content-addressed-generic-type-isa-dedup\n"
                   << "isa=generic,sse4.2,avx2,avx512,neon-host;cuda=unsupported\n"
                   << "leash=lexical-borrow-alias,nir-stack-provenance,deterministic-scope-cleanup\n"
-                  << "mini-miri=allocation-provenance,bounds,use-after-free,borrow-conflicts\n"
-                  << "m0=stable-c-abi,nqon-slice,explicit-alloc-free,c11-entry\n"
                   << "aliasing=conservative-slice-loans,branch-loop-joins,mutation-conflict-checks\n"
                   << "races=structural-send-sync-eligibility,unsafe-raw-thread-boundary\n"
                   << "ir=checked-pre-llvm-evaluator\n"
