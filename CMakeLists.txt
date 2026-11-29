@@ -12,12 +12,12 @@ endif()
 # the Noqeri compiler can compile the corresponding compiler/toolchain pieces.
 set(NOQERI_FRONTEND_SOURCES
  Compiler/core.cpp Compiler/modules.cpp Compiler/workspace.cpp Compiler/type_checker.cpp
-	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp
+	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp Compiler/linker.cpp
  Runtime/native/nodule_pack.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
 set(NOQERI_SOURCES ${NOQERI_FRONTEND_SOURCES}
-	 Compiler/native_backend.cpp Compiler/web_backend.cpp Compiler/nqri_backend.cpp Compiler/shader_backend.cpp Compiler/linker.cpp
+	 Compiler/native_backend.cpp Compiler/web_backend.cpp Compiler/nqri_backend.cpp Compiler/shader_backend.cpp
  Compiler/bootstrap/cli_host.cpp Compiler/bootstrap/formatter_host.cpp Compiler/bootstrap/package_host.cpp Compiler/bootstrap/lsp_host.cpp
  Compiler/bootstrap/test_runner_host.cpp Compiler/bootstrap/production_doctor_host.cpp
  Compiler/bootstrap/security_audit_host.cpp)
@@ -169,6 +169,12 @@ set_source_files_properties(Compiler/bootstrap/noqeridb_host.cpp PROPERTIES COMP
 set_target_properties(noqeri_abi PROPERTIES OUTPUT_NAME noqeri-abi WINDOWS_EXPORT_ALL_SYMBOLS ON)
 # Native owned collections always exercise the actual auto-growing C ABI.
 include(CTest)
+ if(BUILD_TESTING)
+  add_executable(noqeri-checked-regions-test tests/cpp/checked_regions_test.cpp)
+  target_include_directories(noqeri-checked-regions-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri)
+  target_compile_features(noqeri-checked-regions-test PRIVATE cxx_std_17)
+  add_test(NAME noqeri-checked-regions COMMAND noqeri-checked-regions-test)
+ endif()
 find_program(NOQERI_CLANG_EXECUTABLE clang)
 if(BUILD_TESTING)
  add_test(NAME noqeri-native-registry COMMAND $<TARGET_FILE:noqeri-pkg> --selftest)

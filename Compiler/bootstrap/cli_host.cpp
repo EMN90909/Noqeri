@@ -52,13 +52,13 @@ void usage() {
               << "  manifest [file]                   read project.nqon\n"
               << "  lock [file]                       generate content-addressed noqeri.lock\n"
               << "  audit [dir]                       verify lock integrity and review capabilities\n"
-              << "  test [dir]                        compile and run .noqeri tests\n"
+              << "  test [dir] [--checked]            compile and run .noqeri tests\n"
               << "  doctor [dir]                      verify repository health\n"
               << "  release-check [dir]               repository production checks\n"
               << "  lsp                               run JSON-RPC language server\n\n"
               << "optimization: -O0 -O1 -O2 -O3 -Os -Oz\n"
               << "backend flags: --backend=llvm --isa=generic|sse4.2|avx2|avx512|neon --thinlto --static\n"
-              << "safety: --unsafe permits raw-memory operations for trusted systems/bootstrap builds\n";
+              << "safety: --safe requires explicit unsafe blocks; --unsafe retains legacy trusted mode\n";
 }
 
 std::optional<OptimizationLevel> parseOptimization(const std::string& arg) {
@@ -79,6 +79,7 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
         else if (std::string(argv[i]).rfind("--isa=", 0) == 0) options.isa = std::string(argv[i]).substr(6);
         else if (std::string(argv[i]) == "--thinlto") options.thinLto = true;
         else if (std::string(argv[i]) == "--static") options.staticLink = true;
+        else if (std::string(argv[i]) == "--safe") options.allowUnsafe = false;
         else if (std::string(argv[i]) == "--unsafe") options.allowUnsafe = true;
     }
     return options;
@@ -410,7 +411,7 @@ int main(int argc, char** argv) {
         for (int i = 2; i < argc; ++i) {
             const std::string flag(argv[i]);
             if (flag == "--json" || flag == "--diagnostics=json" ||
-                flag == "--unsafe" || parseOptimization(flag)) continue;
+                flag == "--unsafe" || flag == "--safe" || parseOptimization(flag)) continue;
             const bool isSource = !flag.empty() && flag[0] != '-';
             if (isSource && sourceIndex == -1) { sourceIndex = i; continue; }
             Diagnostics diagnostics;
@@ -659,7 +660,16 @@ int main(int argc, char** argv) {
             std::cout << "created Noqeri project " << dir << "\n";
             return 0;
         }
-        if (cmd == "test") return TestRunner{}.runDirectory(argc >= 3 ? argv[2] : "tests");
+        if (cmd == "test") {
+            std::filesystem::path directory="tests";
+            bool checked=false, haveDirectory=false;
+            for (int i=2;i<argc;++i) {
+                if (std::string(argv[i])=="--checked") checked=true;
+                else if (!haveDirectory && argv[i][0]!='-') { directory=argv[i]; haveDirectory=true; }
+                else { std::cerr<<"usage: noqeri test [directory] [--checked]\n"; return 2; }
+            }
+            return TestRunner{}.runDirectory(directory,checked);
+        }
         if (cmd == "manifest" || cmd == "lock") {
             std::filesystem::path path = argc >= 3 ? argv[2] : defaultProjectManifest();
             Diagnostics d;

@@ -1,4 +1,5 @@
 #include "noe.hpp"
+#include "../../Include/noqeri/checked_regions.hpp"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -17,6 +18,12 @@
 namespace noe {
 namespace {
 std::vector<std::unique_ptr<std::uint8_t[]>> allocations;
+thread_local detail::CheckedRegions checkedRegions;
+thread_local bool checkedMemory=false;
+struct CheckedRun {
+    explicit CheckedRun(bool enabled){checkedRegions.clear();checkedMemory=enabled;}
+    ~CheckedRun(){checkedRegions.clear();checkedMemory=false;}
+};
 // Explicit ownership for typed strings stored in aggregate record fields.
 // Do not dereference untrusted integer pointers as C strings.
 std::unordered_map<std::uintptr_t,std::string> aggregateStrings;
@@ -169,28 +176,62 @@ NirValue typedBinary(const std::string& op,const NirValue& a,
         return typedBits(asInt(value),result);
     return value;
 }
-std::uint64_t rawLoad(std::uintptr_t address,std::size_t width,bool vol){if(address==0)throw std::runtime_error("null pointer dereference");switch(width){case 1:return vol?*reinterpret_cast<volatile std::uint8_t*>(address):*reinterpret_cast<std::uint8_t*>(address);case 2:return vol?*reinterpret_cast<volatile std::uint16_t*>(address):*reinterpret_cast<std::uint16_t*>(address);case 4:return vol?*reinterpret_cast<volatile std::uint32_t*>(address):*reinterpret_cast<std::uint32_t*>(address);case 8:return vol?*reinterpret_cast<volatile std::uint64_t*>(address):*reinterpret_cast<std::uint64_t*>(address);default:return static_cast<std::uint64_t>(address);}}
-void rawStore(std::uintptr_t address,std::size_t width,std::uint64_t value,bool vol){if(address==0)throw std::runtime_error("null pointer store");switch(width){case 1:if(vol)*reinterpret_cast<volatile std::uint8_t*>(address)=static_cast<std::uint8_t>(value);else*reinterpret_cast<std::uint8_t*>(address)=static_cast<std::uint8_t>(value);break;case 2:if(vol)*reinterpret_cast<volatile std::uint16_t*>(address)=static_cast<std::uint16_t>(value);else*reinterpret_cast<std::uint16_t*>(address)=static_cast<std::uint16_t>(value);break;case 4:if(vol)*reinterpret_cast<volatile std::uint32_t*>(address)=static_cast<std::uint32_t>(value);else*reinterpret_cast<std::uint32_t*>(address)=static_cast<std::uint32_t>(value);break;case 8:if(vol)*reinterpret_cast<volatile std::uint64_t*>(address)=static_cast<std::uint64_t>(value);else*reinterpret_cast<std::uint64_t*>(address)=static_cast<std::uint64_t>(value);break;default:if(value==0){std::memset(reinterpret_cast<void*>(address),0,width);}else{std::memcpy(reinterpret_cast<void*>(address),reinterpret_cast<const void*>(static_cast<std::uintptr_t>(value)),width);}break;}}
-std::uintptr_t allocateBytes(std::size_t bytes){auto p=std::make_unique<std::uint8_t[]>(std::max<std::size_t>(bytes,1));std::memset(p.get(),0,std::max<std::size_t>(bytes,1));auto address=reinterpret_cast<std::uintptr_t>(p.get());allocations.push_back(std::move(p));return address;}
+std::uint64_t rawLoad(std::uintptr_t address,std::size_t width,bool vol){if(address==0)throw std::runtime_error("null pointer dereference");
+    if(checkedMemory){
+        checkedRegions.require(address,width);
+        if(vol&&(width==2||width==4||width==8)&&address%width)throw std::runtime_error("unaligned volatile load");
+        if(!vol){
+            switch(width){
+                case 1:{std::uint8_t v;std::memcpy(&v,reinterpret_cast<const void*>(address),1);return v;}
+                case 2:{std::uint16_t v;std::memcpy(&v,reinterpret_cast<const void*>(address),2);return v;}
+                case 4:{std::uint32_t v;std::memcpy(&v,reinterpret_cast<const void*>(address),4);return v;}
+                case 8:{std::uint64_t v;std::memcpy(&v,reinterpret_cast<const void*>(address),8);return v;}
+                default:return static_cast<std::uint64_t>(address);
+            }
+        }
+    }
+    switch(width){case 1:return vol?*reinterpret_cast<volatile std::uint8_t*>(address):*reinterpret_cast<std::uint8_t*>(address);case 2:return vol?*reinterpret_cast<volatile std::uint16_t*>(address):*reinterpret_cast<std::uint16_t*>(address);case 4:return vol?*reinterpret_cast<volatile std::uint32_t*>(address):*reinterpret_cast<std::uint32_t*>(address);case 8:return vol?*reinterpret_cast<volatile std::uint64_t*>(address):*reinterpret_cast<std::uint64_t*>(address);default:return static_cast<std::uint64_t>(address);}}
+void rawStore(std::uintptr_t address,std::size_t width,std::uint64_t value,bool vol){if(address==0)throw std::runtime_error("null pointer store");
+    if(checkedMemory){
+        checkedRegions.require(address,width);
+        if(vol&&(width==2||width==4||width==8)&&address%width)throw std::runtime_error("unaligned volatile store");
+        if(!vol){
+            switch(width){
+                case 1:{auto v=static_cast<std::uint8_t>(value);std::memcpy(reinterpret_cast<void*>(address),&v,1);return;}
+                case 2:{auto v=static_cast<std::uint16_t>(value);std::memcpy(reinterpret_cast<void*>(address),&v,2);return;}
+                case 4:{auto v=static_cast<std::uint32_t>(value);std::memcpy(reinterpret_cast<void*>(address),&v,4);return;}
+                case 8:{std::memcpy(reinterpret_cast<void*>(address),&value,8);return;}
+                default:
+                    if(value){checkedRegions.require(static_cast<std::uintptr_t>(value),width);std::memmove(reinterpret_cast<void*>(address),reinterpret_cast<const void*>(static_cast<std::uintptr_t>(value)),width);}
+                    else std::memset(reinterpret_cast<void*>(address),0,width);
+                    return;
+            }
+        }
+        if(width!=1&&width!=2&&width!=4&&width!=8)throw std::runtime_error("unsupported volatile memory width");
+    }
+    switch(width){case 1:if(vol)*reinterpret_cast<volatile std::uint8_t*>(address)=static_cast<std::uint8_t>(value);else*reinterpret_cast<std::uint8_t*>(address)=static_cast<std::uint8_t>(value);break;case 2:if(vol)*reinterpret_cast<volatile std::uint16_t*>(address)=static_cast<std::uint16_t>(value);else*reinterpret_cast<std::uint16_t*>(address)=static_cast<std::uint16_t>(value);break;case 4:if(vol)*reinterpret_cast<volatile std::uint32_t*>(address)=static_cast<std::uint32_t>(value);else*reinterpret_cast<std::uint32_t*>(address)=static_cast<std::uint32_t>(value);break;case 8:if(vol)*reinterpret_cast<volatile std::uint64_t*>(address)=static_cast<std::uint64_t>(value);else*reinterpret_cast<std::uint64_t*>(address)=static_cast<std::uint64_t>(value);break;default:if(value==0){std::memset(reinterpret_cast<void*>(address),0,width);}else{std::memcpy(reinterpret_cast<void*>(address),reinterpret_cast<const void*>(static_cast<std::uintptr_t>(value)),width);}break;}}
+std::uintptr_t allocateBytes(std::size_t bytes){auto p=std::make_unique<std::uint8_t[]>(std::max<std::size_t>(bytes,1));std::memset(p.get(),0,std::max<std::size_t>(bytes,1));auto address=reinterpret_cast<std::uintptr_t>(p.get());allocations.push_back(std::move(p));if(checkedMemory)checkedRegions.add(address,std::max<std::size_t>(bytes,1));return address;}
 }
 
 std::string Interpreter::valueToString(const NirValue&v)const{if(std::holds_alternative<std::monostate>(v))return"null";if(auto p=std::get_if<std::int64_t>(&v))return std::to_string(*p);if(auto p=std::get_if<double>(&v))return std::to_string(*p);if(auto p=std::get_if<bool>(&v))return*p?"true":"false";return std::get<std::string>(v);}
-int Interpreter::run(const NirProgram&p){try{
+int Interpreter::run(const NirProgram&p){CheckedRun checkedRun(checked_);try{
     if(!p.entry.partitions.empty())throw std::runtime_error("PGAS partitions require a distributed backend; local interpreter is disabled");
     for(const auto&fn:p.functions)if(!fn.partitions.empty())throw std::runtime_error("PGAS partitions require a distributed backend; local interpreter is disabled");
     allocations.clear();aggregateStrings.clear();growingIntLists.clear();runFunction(p,p.entry,{});aggregateStrings.clear();allocations.clear();growingIntLists.clear();return 0;}catch(const std::exception&e){aggregateStrings.clear();allocations.clear();growingIntLists.clear();std::cerr<<"NQR-R4000: runtime error: "<<e.what()<<"\n";return 1;}}
 NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const std::vector<NirValue>&argv){
     if(fn.isExtern)throw std::runtime_error("cannot directly interpret extern function "+fn.name);
     std::unordered_map<std::string,NirValue>vars;std::unordered_map<std::string,std::uint64_t>cells;std::unordered_set<std::string>addressTaken;std::vector<NirValue>regs(fn.nextReg);
+    detail::CheckedFrame checkedFrame(checkedRegions);
+    std::vector<bool> defined(checkedMemory?fn.nextReg:0,false);
     for(std::size_t i=0;i<fn.params.size()&&i<argv.size();++i){vars[fn.params[i]]=argv[i];if(std::holds_alternative<std::int64_t>(argv[i]))cells[fn.params[i]]=static_cast<std::uint64_t>(std::get<std::int64_t>(argv[i]));}
     std::size_t pc=0;
     while(pc<fn.code.size()){
-        const auto&i=fn.code[pc];auto get=[&](Reg r)->const NirValue&{if(r>=regs.size())throw std::runtime_error("invalid NIR register");return regs[r];};
+        const auto&i=fn.code[pc];auto get=[&](Reg r)->const NirValue&{if(r>=regs.size())throw std::runtime_error("invalid NIR register");if(checkedMemory&&!defined[r])throw std::runtime_error("read of uninitialized NIR register");return regs[r];};
         switch(i.op){
             case NirOp::Const:regs[*i.dest]=i.literal;break;
             case NirOp::Load:{if(addressTaken.count(i.text)){regs[*i.dest]=static_cast<std::int64_t>(cells[i.text]);break;}auto it=vars.find(i.text);if(it==vars.end())throw std::runtime_error("undefined variable "+i.text);regs[*i.dest]=it->second;break;}
             case NirOp::Store:{vars[i.text]=get(i.args[0]);if(auto n=std::get_if<std::int64_t>(&vars[i.text]))cells[i.text]=static_cast<std::uint64_t>(*n);else if(auto b=std::get_if<bool>(&vars[i.text]))cells[i.text]=*b?1:0;break;}
-            case NirOp::AddressOf:addressTaken.insert(i.text);cells.try_emplace(i.text,0);regs[*i.dest]=static_cast<std::int64_t>(reinterpret_cast<std::uintptr_t>(&cells[i.text]));break;
+            case NirOp::AddressOf:{const bool first=addressTaken.insert(i.text).second;cells.try_emplace(i.text,0);const auto address=reinterpret_cast<std::uintptr_t>(&cells[i.text]);if(checkedMemory&&first)checkedFrame.add(address,sizeof(std::uint64_t));regs[*i.dest]=static_cast<std::int64_t>(address);break;}
             case NirOp::LoadMemory:{
                 const auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
                 const auto bits=rawLoad(address,i.width,i.isVolatile);
@@ -368,6 +409,7 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
             case NirOp::Return:return i.args.empty()?NirValue(std::monostate{}):get(i.args[0]);
             case NirOp::Nop:break;
         }
+        if(checkedMemory&&i.dest)defined.at(*i.dest)=true;
         ++pc;
     }
     return std::monostate{};

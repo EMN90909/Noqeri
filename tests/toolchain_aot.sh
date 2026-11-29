@@ -12,3 +12,11 @@ grep -q 'target triple' "$TMP/hello.ll"
 grep -q 'define .*@noqeri_entry' "$TMP/hello.ll"
 test -x "$TMP/hello"
 "$TMP/hello" | grep -q 'Hello from noqeri'
+# Literal shell metacharacters must be passed as path data, never interpreted.
+WEIRD="$TMP/hello \$(printf unexpected).ll"
+"$NQ" build "$ROOT/examples/hello.noqeri" "$WEIRD" -O0 --isa=generic
+test -f "$WEIRD"
+if [ "$(uname -s)" = Linux ] && command -v ld.lld >/dev/null 2>&1; then
+    "$NQ" build-exe "$ROOT/examples/hello.noqeri" "$TMP/hello-thin" -O3 --isa=generic --thinlto --static
+    "$TMP/hello-thin" | grep -q 'Hello from noqeri'
+fi

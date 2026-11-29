@@ -1,0 +1,12 @@
+# Toolchain hardening: incremental implementation
+
+This revision strengthens the bootstrap C++ toolchain. It does not establish full language-level memory safety or data-race freedom.
+
+- NIR is structurally validated before optimization and again afterwards. A jump to the end-of-function sentinel is valid; an out-of-range destination register is not.
+- `noqeri test [directory] --checked` runs unoptimized NIR with checked interpreter address ranges and register initialization tracking. Foreign addresses are rejected in this mode. Address-taken call-frame cells are deregistered on return. Heap/aggregate allocations remain owned by the interpreter until execution ends; address reuse, pointer provenance, initialized-byte tracking, FFI and thread schedules are not modeled. This is not full Miri. `noqeri check source.noqeri --safe` enforces the existing explicit-unsafe annotator; legacy mode is unchanged by default.
+- Lexical slice loans propagate into nested scopes, detect direct index/member writes to a borrowed owner, and reject writes through one of several live views. Existing slices remain writable when uniquely borrowed. Rebinding, shadowed owner names, control-flow joins, interprocedural mutation, raw pointer aliases and complete move analysis are not proven by this pass.
+- LLVM AOT and Loom invoke tools with argument vectors rather than shell command strings. Linux ThinLTO executable links use LLD and parallel jobs; NEON is selected correctly on AArch64 hosts. The C bridge remains; CUDA, cross-target sysroots, archive resolution for .ndl and guaranteed static linking on every OS are not implemented here.
+- The Leash accounting ledger rejects arithmetic overflow. It is not an owning allocator; full deterministic destruction of arbitrary values remains outstanding.
+- Send/Sync still uses the existing incomplete heuristic. No claim of automatic race freedom is made.
+
+Local qualification: the standalone checked-regions C++ test passed with GCC at -O0 and -O3 with AddressSanitizer and UndefinedBehaviorSanitizer. A separate Clang 17 / LLD smoke test compiled and ran a static Linux ELF using the new ThinLTO flags; readelf reported no dynamic section. This smoke test used C, not Noqeri. Full repository checkout/build, integration tests and benchmark qualification were unavailable in the editing environment. Use CMake with BUILD_TESTING=ON, run CTest, then run the checked test mode on compatible programs. No GitHub Actions runs were requested.

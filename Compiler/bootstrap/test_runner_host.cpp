@@ -1,7 +1,7 @@
 #include "noe.hpp"
 #include <iostream>
 namespace noe {
-int TestRunner::runDirectory(const std::filesystem::path& dir) const {
+int TestRunner::runDirectory(const std::filesystem::path& dir,bool checked) const {
     if (!std::filesystem::exists(dir)) {
         std::cerr << "NQR-TEST7000: test directory not found: " << dir << "\n";
         return 1;
@@ -31,6 +31,7 @@ int TestRunner::runDirectory(const std::filesystem::path& dir) const {
             name == "owned_generic_native.noqeri";
         try {
             CompileOptions opts;
+            if (checked) opts.optimization=OptimizationLevel::O0;
             auto c = compileFile(e.path(), opts);
             if (!c.diagnostics.hasErrors() && e.path().parent_path().filename() == "web_smoke") {
                 WebBackend().emitModule(c.ast, c.diagnostics);
@@ -49,7 +50,7 @@ int TestRunner::runDirectory(const std::filesystem::path& dir) const {
             } else if (isCheckOnly) {
                 std::cout << "PASS " << e.path() << "\n";
             } else {
-                Interpreter i;
+                Interpreter i(nullptr,checked);
                 int rc = i.run(c.nir);
                 if (isRuntimeTrap) {
                     if (rc != 0) std::cout << "PASS " << e.path() << "\n";
