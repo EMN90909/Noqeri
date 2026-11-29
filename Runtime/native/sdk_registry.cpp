@@ -136,12 +136,13 @@ std::pair<std::string,std::string> splitSpec(std::string s){auto a=s.rfind('@');
  if(!valid(s,coordinateRx)||(!version.empty()&&!valid(version,versionRx)))fail("expected namespace/name[@semantic-version]");return {s,version};}
 std::string alias(const std::string& coordinate){auto a=coordinate.substr(coordinate.find('/')+1);std::replace(a.begin(),a.end(),'-','_');return a;}
 std::string versionKey(const std::string& v){std::ostringstream o;std::istringstream in(v);std::string n;for(int i=0;i<3;++i){std::getline(in,n,'.');o<<std::setw(12)<<std::setfill('0')<<std::stoull(n);}return o.str()+((v.find('-')==std::string::npos)?"z":"a"+v);}
-std::string indexUrl(){auto api=env("NOQERI_REGISTRY_API_URL");return env("NOQERI_REGISTRY_INDEX",api.empty()?"https://raw.githubusercontent.com/EMN90909/noqeri-registry/main/registry/index.json":api+"/v1/index");}
+std::string registryApi(){return env("NOQERI_REGISTRY_API_URL","https://api.nodules");}
+std::string indexUrl(){auto api=registryApi();return env("NOQERI_REGISTRY_INDEX",api+"/v1/index");}
 std::string contentBase(){return env("NOQERI_REGISTRY_CONTENTS","https://api.github.com/repos/EMN90909/noqeri-registry/contents/");}
-std::string archiveBase(){return env("NOQERI_REGISTRY_ARCHIVE_BASE","https://raw.githubusercontent.com/EMN90909/noqeri-registry/main/");}
+std::string archiveBase(){return env("NOQERI_REGISTRY_ARCHIVE_BASE",registryApi()+"/");}
 std::string archiveUrl(const std::string& path){
  if(path.rfind("https://",0)==0)return path;
- auto api=env("NOQERI_REGISTRY_API_URL");if(!api.empty()&&path.rfind("/",0)==0)return api+path;
+ auto api=registryApi();if(path.rfind("/",0)==0)return api+path;
  if(path.rfind("distribution/",0)==0)return archiveBase()+path;
  return path;
 }
@@ -363,7 +364,7 @@ int main(int argc,char** argv){
   }
   if(argc>=2&&std::string(argv[1])=="publish"){
    if(argc<3||argc>4)fail("publish expects a package directory and optional output .ndl path");
-   const auto registry=env("NOQERI_PRIVATE_REGISTRY_URL",env("NOQERI_REGISTRY_API_URL"));
+   const auto registry=env("NOQERI_PRIVATE_REGISTRY_URL",registryApi());
    const auto token=env("NOQERI_REGISTRY_TOKEN",env("NOQERI_PUBLISH_TOKEN"));
    noqeri::nodule::publish(argv[2],argc==4?argv[3]:"",registry,token); return 0;
   }
