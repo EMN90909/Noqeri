@@ -58,6 +58,22 @@ int main() {
     load.dest=2;
     validMemory.entry.code.push_back(load);
     if(noe::Interpreter(nullptr,true).run(validMemory)!=0)return 1;
+    auto safeName=noe::compileSource("function thread_helper(p: *int): int { unsafe { return p[0]; } }",safe);
+    if(safeName.diagnostics.hasErrors())return 1;
+    auto rawThread=noe::compileSource("extern function threadSpawn(entry: usize, context: usize): isize; function launch(): isize { return threadSpawn(1 as usize, 2 as usize); }",safe);
+    if(!rawThread.diagnostics.hasErrors())return 1;
+    auto scopedThread=noe::compileSource("extern function threadSpawn(entry: usize, context: usize): isize; function launch(): isize { unsafe { return threadSpawn(1 as usize, 2 as usize); } }",safe);
+    if(scopedThread.diagnostics.hasErrors())return 1;
+    auto pointerSlice=noe::compileSource("function bad(p: *int): int { let view: []int = slice(p, 1); return view[0]; }",safe);
+    if(!pointerSlice.diagnostics.hasErrors())return 1;
+    auto pointerResult=noe::compileSource("extern function pointer(): *int; function bad(): int { unsafe { let p = pointer(); } return 0; }",safe);
+    if(pointerResult.diagnostics.hasErrors())return 1;
+    auto recordTraits=noe::compileSource("record Data { value: int } record Raw { ptr: *int }");
+    if(recordTraits.diagnostics.hasErrors())return 1;
+    noe::SendSyncChecker sendSync;
+    auto dataTraits=sendSync.infer(recordTraits.ast,noe::typeFromName("Data"));
+    auto rawTraits=sendSync.infer(recordTraits.ast,noe::typeFromName("Raw"));
+    if(!dataTraits.send||!dataTraits.sync||rawTraits.send||rawTraits.sync)return 1;
     std::cout << "toolchain checks passed\n";
     return 0;
 }

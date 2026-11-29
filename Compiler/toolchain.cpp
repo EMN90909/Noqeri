@@ -1,4 +1,5 @@
 #include "toolchain.hpp"
+#include "loan_checker.hpp"
 #include "targets.hpp"
 #include <algorithm>
 #include <cstdlib>
@@ -26,91 +27,22 @@ void LeashArena::allocate(std::size_t bytes) {
 }
 void LeashArena::releaseScope() { if (liveBytes_) { liveBytes_=0; ++releases_; } }
 
-namespace {
-bool mutableBorrow(const std::optional<std::string>& a) {
-    return a && (a->find("&mut")!=std::string::npos || a->find("mut ")!=std::string::npos);
-}
-bool sharedBorrow(const std::optional<std::string>& a) {
-    return a && (a->find("&")!=std::string::npos || a->rfind("[]",0)==0);
-}
-// Existing slices are writable; allow multiple read-only uses but reject
-// writes through an owner or through one of several simultaneously live views.
-// This lexical pass is deliberately conservative; it is not a CFG borrow proof.
-struct Loan { std::string owner; bool exclusive=false; };
-using Loans=std::unordered_map<std::string,Loan>;
-std::string rootName(const ExprPtr& e) {
-    if(auto n=std::dynamic_pointer_cast<NameExpr>(e))return n->name;
-    if(auto i=std::dynamic_pointer_cast<IndexExpr>(e))return rootName(i->object);
-    if(auto m=std::dynamic_pointer_cast<MemberExpr>(e))return rootName(m->object);
-    return {};
-}
-std::string borrowSource(const std::shared_ptr<LetStmt>& let,const Loans& loans) {
-    auto source=std::string{};
-    if(auto call=std::dynamic_pointer_cast<CallExpr>(let->initializer);call&&!call->args.empty()) {
-        if(auto name=std::dynamic_pointer_cast<NameExpr>(call->callee);name&&name->name=="slice")
-            source=rootName(call->args.front());
-    } else if(sharedBorrow(let->annotation) || (std::dynamic_pointer_cast<NameExpr>(let->initializer)&&loans.count(rootName(let->initializer))))
-        source=rootName(let->initializer);
-    if(auto found=loans.find(source);found!=loans.end())source=found->second.owner;
-    return source;
-}
-void checkWrite(const ExprPtr& target,const Loans& loans,Diagnostics& d) {
-    const auto root=rootName(target);
-    if(root.empty())return;
-    const auto view=loans.find(root);
-    // Reassigning a view binding is not the same as writing through its data.
-    if(view!=loans.end()&&std::dynamic_pointer_cast<NameExpr>(target))return;
-    const auto owner=view==loans.end()?root:view->second.owner;
-    std::size_t count=0;
-    for(const auto& item:loans)if(item.second.owner==owner)++count;
-    if((view==loans.end()&&count)||(view!=loans.end()&&count>1))
-        d.error("NQR-A4201",target->span,"cannot mutate storage while a conflicting borrow/view is live ('"+owner+"')","end the borrow's scope before mutating the source or use a single writable view");
-}
-void aliasBlock(const std::shared_ptr<BlockStmt>& block, Diagnostics& d, Loans loans={}) {
-    if (!block) return;
-    for (const auto& statement : block->statements) {
-        if (auto let=std::dynamic_pointer_cast<LetStmt>(statement)) {
-            const auto source=borrowSource(let,loans);
-            loans.erase(let->name);
-            if(!source.empty()&&source!=let->name){
-                const bool exclusive=mutableBorrow(let->annotation);
-                for(const auto& item:loans)if(item.second.owner==source&&(exclusive||item.second.exclusive)){
-                    d.error("NQR-A4202",let->span,"mutable and shared borrows overlap","use one mutable reference or shared references, never both");break;
-                }
-                loans.emplace(let->name,Loan{source,exclusive});
-            }
-        } else if (auto expr=std::dynamic_pointer_cast<ExprStmt>(statement)) {
-            if(auto assignment=std::dynamic_pointer_cast<BinaryExpr>(expr->expr);assignment&&assignment->op==TokenKind::Equal)
-                checkWrite(assignment->left,loans,d);
-            if(auto call=std::dynamic_pointer_cast<CallExpr>(expr->expr);call&&call->growableListMethod)
-                if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee);method&&(method->member=="append"||method->member=="pop"||method->member=="clear"||method->member=="set"))
-                    checkWrite(method->object,loans,d);
-        } else if (auto nested=std::dynamic_pointer_cast<BlockStmt>(statement)) aliasBlock(nested,d,loans);
-        else if (auto branch=std::dynamic_pointer_cast<IfStmt>(statement)) {
-            aliasBlock(std::dynamic_pointer_cast<BlockStmt>(branch->thenBranch),d,loans);
-            aliasBlock(std::dynamic_pointer_cast<BlockStmt>(branch->elseBranch),d,loans);
-        } else if (auto loop=std::dynamic_pointer_cast<WhileStmt>(statement)) aliasBlock(std::dynamic_pointer_cast<BlockStmt>(loop->body),d,loans);
-    }
-}
-}
-
 bool AliasMutabilityChecker::check(const Program& program, Diagnostics& diagnostics) const {
     const auto before=diagnostics.items().size();
-    for (const auto& s:program.statements) if (auto fn=std::dynamic_pointer_cast<FunctionStmt>(s)) aliasBlock(fn->body,diagnostics);
+    detail::LexicalLoanChecker(diagnostics).entry(program);
+    for(const auto& s:program.statements)
+        if(auto fn=std::dynamic_pointer_cast<FunctionStmt>(s);fn&&!fn->isExtern&&!fn->isForward)
+            detail::LexicalLoanChecker(diagnostics).function(*fn);
     return diagnostics.items().size()==before;
 }
-bool SendSyncChecker::check(const Program& program, Diagnostics& diagnostics) const {
-    const auto before=diagnostics.items().size();
-    // Raw pointers are not implicitly Send/Sync. The explicit annotation is
-    // intentionally opt-in so existing pointer APIs remain source-compatible.
-    for (const auto& s:program.statements) if (auto fn=std::dynamic_pointer_cast<FunctionStmt>(s)) {
-        bool threaded=fn->name.find("thread")!=std::string::npos || fn->name.find("spawn")!=std::string::npos;
-        if (!threaded) continue;
-        for (const auto& p:fn->params) if (p.annotation && p.annotation->find("*")!=std::string::npos &&
-                                             p.annotation->find("*Thread")==std::string::npos)
-            diagnostics.error("NQR-R4301",p.span,"raw pointer parameter is not Send/Sync for concurrent use","pass an owned value or explicitly isolate the unsafe kernel");
-    }
-    return diagnostics.items().size()==before;
+ThreadTraits SendSyncChecker::infer(const Program& program,const Type& type) const {
+    ThreadTraitInference::Records records;
+    for(const auto& statement:program.statements)
+        if(auto record=std::dynamic_pointer_cast<RecordStmt>(statement);record&&record->genericParams.empty()){
+            auto& fields=records[record->name];
+            for(const auto& field:record->fields)fields.push_back(typeFromName(field.typeName));
+        }
+    return ThreadTraitInference(records).infer(type);
 }
 
 bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std::size_t* count) const {

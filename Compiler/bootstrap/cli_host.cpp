@@ -578,13 +578,13 @@ int main(int argc, char** argv) {
     }
     if (cmd == "toolchain") {
         std::cout << "etch=compile-time monomorphization\n"
-                  << "isa=generic,sse4.2,avx2,avx512,neon,cuda\n"
-                  << "leash=deterministic-scope-arena\n"
-                  << "aliasing=xor-mutability,intra-scope-checks\n"
-                  << "races=send-sync-inference\n"
+                  << "isa=generic,sse4.2,avx2,avx512,neon-host;cuda=unsupported\n"
+                  << "leash=scope-list-cleanup,checked-memory-regions;full-ownership=partial\n"
+                  << "aliasing=conservative-slice-loans,branch-loop-joins\n"
+                  << "races=structural-type-eligibility,unsafe-raw-thread-boundary\n"
                   << "ir=checked-pre-llvm-evaluator\n"
-                  << "backend=llvm-aot,thinlto\n"
-                  << "linker=loom-static-single-binary\n";
+                  << "backend=llvm-aot-via-c11,thinlto\n"
+                  << "linker=loom-static-when-supported\n";
         return 0;
     }
     if (cmd == "lsp") return LanguageServer{}.run();

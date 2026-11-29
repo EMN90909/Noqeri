@@ -1,6 +1,7 @@
 #pragma once
 #include "compiler.hpp"
 #include "runtime.hpp"
+#include "thread_traits.hpp"
 #include <cstddef>
 #include <filesystem>
 #include <string>
@@ -53,7 +54,9 @@ public:
 };
 class SendSyncChecker {
 public:
-    bool check(const Program& program, Diagnostics& diagnostics) const;
+    // Structural eligibility; raw thread ABI calls are guarded by SafetyAnnotator.
+    ThreadTraits infer(const Program& program,const Type& type) const;
+    bool check(const Program& program, Diagnostics& diagnostics, bool allowUnsafe=true) const;
 };
 class CheckedIrEvaluator {
 public:
