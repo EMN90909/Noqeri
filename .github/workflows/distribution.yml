@@ -126,7 +126,8 @@ jobs:
             macos-*) file stage/bin/noqeri | grep -F 'Mach-O 64-bit' ;;
           esac
           if [[ "$RELEASE_TARGET" == linux-* ]]; then
-            ldd stage/bin/noqeri 2>&1 | grep -F 'not a dynamic executable'
+            ldd_output="$(ldd stage/bin/noqeri 2>&1 || true)"
+            grep -F 'not a dynamic executable' <<<"$ldd_output"
           fi
       - name: Validate installed SDK (Windows)
         if: runner.os == 'Windows'

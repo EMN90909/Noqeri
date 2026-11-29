@@ -185,7 +185,11 @@ extern "C" int nq_leash_pin_current_thread(unsigned core_id) {
     CPU_ZERO(&set);
     if (core_id >= CPU_SETSIZE) return -1;
     CPU_SET(core_id, &set);
+#if defined(__ANDROID__)
+    return sched_setaffinity(0, sizeof(set), &set) == 0 ? 0 : -1;
+#else
     return pthread_setaffinity_np(pthread_self(), sizeof(set), &set) == 0 ? 0 : -1;
+#endif
 #else
     (void)core_id;
     return -2;
