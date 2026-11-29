@@ -409,7 +409,7 @@ if(canonical.extension()==".ndl"||ndlBuffers_.count(key)){
             diagnostics.error("NQR-M6010",{},"invalid .ndl archive '"+input.string()+"': "+err,"ensure the archive is a verified NDL\\x01 or gzip+ustar container matching ABI v2 and Noqeri 0.1.5");
             return false;
         }
-        if(archive.manifest.abiVersion!=2||(archive.manifest.languageVersion!="0.1.5"&&archive.manifest.languageVersion!="0.1.5.1")){
+        if(archive.manifest.abiVersion!=2||(archive.manifest.languageVersion!="0.1.5"&&archive.manifest.languageVersion!="0.1.5.1"&&archive.manifest.languageVersion!="0.1.5.2")){
             loadingNdlArchives_.erase(key);
             diagnostics.error("NQR-M6011",{},"incompatible .ndl archive ABI/language version in '"+input.string()+"'");
             return false;

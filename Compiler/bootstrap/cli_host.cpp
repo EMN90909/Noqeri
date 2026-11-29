@@ -57,7 +57,7 @@ void usage() {
               << "  release-check [dir]               repository production checks\n"
               << "  lsp                               run JSON-RPC language server\n\n"
               << "optimization: -O0 -O1 -O2 -O3 -Os -Oz\n"
-              << "backend flags: --backend=llvm --isa=generic|sse4.2|avx2|avx512|neon --thinlto --static\n"
+              << "backend flags: --backend=llvm|llvm-direct|c --isa=generic|sse4.2|avx2|avx512|neon --thinlto --static\n"
               << "safety: --safe requires explicit unsafe blocks; --unsafe retains legacy trusted mode\n";
 }
 
@@ -583,7 +583,7 @@ int main(int argc, char** argv) {
                   << "aliasing=conservative-slice-loans,branch-loop-joins\n"
                   << "races=structural-type-eligibility,unsafe-raw-thread-boundary\n"
                   << "ir=checked-pre-llvm-evaluator\n"
-                  << "backend=llvm-aot-via-c11,thinlto\n"
+                  << "backend=llvm-aot-via-c11,experimental-direct-scalar-llvm,thinlto\n"
                   << "linker=loom-static-when-supported\n";
         return 0;
     }
@@ -905,6 +905,7 @@ int main(int argc, char** argv) {
             for (int i = 2; i < argc; ++i) {
                 const std::string arg = argv[i];
                 if (arg == "--backend=llvm") backendMode = "llvm";
+                else if (arg == "--backend=llvm-direct") backendMode = "llvm-direct";
                 else if (arg == "--backend=c") backendMode = "c";
                 else if (arg == "--backend=native") backendMode = "native";
             }
@@ -924,7 +925,7 @@ int main(int argc, char** argv) {
                 std::cerr << "NQR-K5123: build-exe output must name an executable, not assembly or object code\n";
                 return 2;
             }
-            if (backendMode == "llvm") {
+            if (backendMode == "llvm" || backendMode == "llvm-direct") {
                 if (output.extension().empty() && cmd != "build-exe") output += ".s";
                 if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
                 Diagnostics d;
@@ -932,12 +933,13 @@ int main(int argc, char** argv) {
                 if (!isa) { std::cerr << "NQR-K5124: unknown ISA profile: " << options.isa << "\n"; return 2; }
                 ToolchainOptions toolchain;
                 toolchain.isa=*isa; toolchain.optimization=options.optimization;
+                toolchain.directLlvm=backendMode=="llvm-direct";
                 toolchain.thinLto=options.thinLto; toolchain.staticLink=options.staticLink;
                 if (!UnifiedAotBackend{}.emit(compilation.nir, output, toolchain, d)) {
                     d.print(path.string()); return 1;
                 }
                 std::cout << (cmd == "build-exe" ? "built LLVM AOT executable: " : "emitted LLVM AOT artifact: ")
-                          << output << "\nbackend=llvm\nisa=" << options.isa
+                          << output << "\nbackend=" << backendMode << "\nisa=" << options.isa
                           << "\nthinlto=" << (options.thinLto ? "on" : "off")
                           << "\nstatic=" << (options.staticLink ? "on" : "off") << "\nentry=noqeri_entry(noqeri_abi*)\n";
                 return 0;

@@ -18,7 +18,7 @@ struct NdlDependency {
 struct NdlManifest {
     std::string name;
     std::string version;
-    std::string languageVersion = "0.1.5.1";
+    std::string languageVersion = "0.1.5.2";
     std::uint32_t abiVersion = 2;
     std::string entry;
     std::vector<std::string> exports;

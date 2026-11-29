@@ -1,0 +1,7 @@
+function bad(length: int): int {
+    let data: [int; 3] = [11, 22, 33]
+    let view: []int = slice(data, 1)
+    let expanded: []int = slice(view, length)
+    return expanded[0]
+}
+print(bad(2))

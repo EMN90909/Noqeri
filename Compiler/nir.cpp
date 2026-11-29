@@ -499,9 +499,23 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
         }
         if(name=="slice"){
             Reg data=lowerExpr(fn,e->args[0]);
-            if(e->builtinSliceSource){NirInstruction d;d.op=NirOp::SliceData;d.dest=fn.nextReg++;d.args={data};emit(fn,d);data=*d.dest;}
-            Reg length=0;
-            if(e->args.size()==2)length=lowerExpr(fn,e->args[1]);else{NirInstruction c;c.op=NirOp::Const;c.dest=fn.nextReg++;c.literal=static_cast<std::int64_t>(e->builtinCount);emit(fn,c);length=*c.dest;}
+            std::optional<Reg> capacity;
+            auto constant=[&](std::int64_t value){NirInstruction c;c.op=NirOp::Const;c.dest=fn.nextReg++;c.literal=value;emit(fn,c);return *c.dest;};
+            if(e->builtinSliceSource){
+                NirInstruction check;check.op=NirOp::CheckNonNull;check.args={data};emit(fn,check);
+                NirInstruction n;n.op=NirOp::SliceLen;n.dest=fn.nextReg++;n.args={data};emit(fn,n);capacity=*n.dest;
+                NirInstruction d;d.op=NirOp::SliceData;d.dest=fn.nextReg++;d.args={data};emit(fn,d);data=*d.dest;
+            }else if(e->builtinCountKnown&&e->args.size()==2)capacity=constant(static_cast<std::int64_t>(e->builtinCount));
+            Reg length=e->args.size()==2?lowerExpr(fn,e->args[1]):constant(static_cast<std::int64_t>(e->builtinCount));
+            // A view cannot expand its backing storage. A zero-length view is
+            // valid; otherwise its last index must be strictly inside capacity.
+            if(capacity){
+                NirInstruction skip;skip.op=NirOp::JumpIfFalse;skip.args={length};const auto skipPc=fn.code.size();emit(fn,skip);
+                const auto one=constant(1);
+                NirInstruction last;last.op=NirOp::Binary;last.dest=fn.nextReg++;last.text="-";last.args={length,one};emit(fn,last);
+                NirInstruction bound;bound.op=NirOp::CheckBounds;bound.args={*last.dest,*capacity};emit(fn,bound);
+                fn.code[skipPc].target=fn.code.size();
+            }
             NirInstruction i;i.op=NirOp::MakeSlice;i.dest=fn.nextReg++;i.args={data,length};i.width=e->builtinWidth;emit(fn,i);return*i.dest;
         }
         auto atomic=[&](NirOp op,std::size_t firstArg=0)->Reg{NirInstruction i;i.op=op;if(op!=NirOp::AtomicStore&&op!=NirOp::AtomicFence){i.dest=fn.nextReg++;if(e->builtinResultType.kind!=TypeKind::Unknown)i.type=e->builtinResultType;else i.type.kind=(e->builtinWidth==1?TypeKind::U8:e->builtinWidth==2?TypeKind::U16:e->builtinWidth==4?TypeKind::U32:TypeKind::U64);}i.width=e->builtinWidth;for(std::size_t a=firstArg;a<e->args.size();++a)i.args.push_back(lowerExpr(fn,e->args[a]));emit(fn,i);if(i.dest)return*i.dest;NirInstruction z;z.op=NirOp::Const;z.dest=fn.nextReg++;z.literal=std::monostate{};emit(fn,z);return*z.dest;};

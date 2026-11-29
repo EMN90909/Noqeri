@@ -1,0 +1,7 @@
+function good(): int {
+    let data: [int; 3] = [11, 22, 33]
+    let view: []int = slice(data, 2)
+    let empty: []int = slice(view, 0)
+    return len(empty) as int + view[1]
+}
+print(good())

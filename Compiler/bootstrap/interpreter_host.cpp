@@ -273,7 +273,16 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
             }
             case NirOp::PtrOffset:{std::int64_t base=asInt(get(i.args[0]));std::int64_t delta=static_cast<std::int64_t>(i.target);if(i.args.size()>1)delta=mulInt(asInt(get(i.args[1])),static_cast<std::int64_t>(i.width));regs[*i.dest]=addInt(base,delta);break;}
             case NirOp::StackAlloc:regs[*i.dest]=static_cast<std::int64_t>(allocateBytes(i.width));break;
-            case NirOp::MakeSlice:{auto descriptor=allocateBytes(16);rawStore(descriptor,8,static_cast<std::uint64_t>(asInt(get(i.args[0]))),false);rawStore(descriptor+8,8,static_cast<std::uint64_t>(asInt(get(i.args[1]))),false);regs[*i.dest]=static_cast<std::int64_t>(descriptor);break;}
+            case NirOp::MakeSlice:{
+                const auto data=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
+                const auto length=asInt(get(i.args[1]));
+                if(length<0||!i.width||static_cast<std::uint64_t>(length)>std::numeric_limits<std::size_t>::max()/i.width)
+                    throw std::runtime_error("invalid slice extent");
+                const auto bytes=static_cast<std::size_t>(length)*i.width;
+                if(bytes&&!data)throw std::runtime_error("nonempty null slice");
+                if(checkedMemory&&bytes)checkedRegions.require(data,bytes);
+                auto descriptor=allocateBytes(16);rawStore(descriptor,8,data,false);rawStore(descriptor+8,8,static_cast<std::uint64_t>(length),false);regs[*i.dest]=static_cast<std::int64_t>(descriptor);break;
+            }
             case NirOp::SliceData:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));regs[*i.dest]=static_cast<std::int64_t>(rawLoad(descriptor,8,false));break;}
             case NirOp::SliceLen:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));regs[*i.dest]=static_cast<std::int64_t>(rawLoad(descriptor+8,8,false));break;}
             case NirOp::CheckNonNull:{if(i.args.empty()||asInt(get(i.args[0]))==0)throw std::runtime_error("null pointer or slice access");break;}
