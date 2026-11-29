@@ -45,7 +45,13 @@ Archive names: noqeri-sdk-vVERSION-linux-x86_64.tar.gz, noqeri-sdk-vVERSION-wind
     noqeri run src/main.noqeri
     noqeri build-exe src/main.noqeri build/hello
 
-Run the generated executable (on Windows, use build/hello.exe). The build-exe command uses the existing checked portable-C backend and a host GCC compiler by default. Add --backend=llvm to request Clang. Full-language and cross-CPU AOT support remains in development. You must have an appropriate host C compiler installed.
+Run the generated executable (on Windows, use build/hello.exe). `build` and
+`build-exe` use the unified LLVM AOT backend by default; select `-O0` through
+`-O3`, `--isa=generic|sse4.2|avx2|avx512|neon`, and `--thinlto` as needed.
+`--static` enables Loom single-binary linking. The checked portable-C backend
+remains available explicitly with `--backend=c` for constrained hosts. LLVM
+builds require Clang; unsupported configurations fail closed rather than
+silently selecting a different backend.
 
 ## Install libraries from noqeri-registry
 

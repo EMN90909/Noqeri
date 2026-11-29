@@ -45,7 +45,7 @@ void usage() {
               << "  sql <NoeSQL-command> [args...]    use canonical native NoeSQL engine (NOESQL_BIN)\n"
               << "  stress [dir] [--full]             stress-test compiler, libraries and NoqeriDB\n"
               << "  assemble <asm> <object> [target]  run assembler adapter without a shell\n"
-              << "  link <output> <object...>          run explicit linker adapter\n"
+              << "  link <output> <object...>          link objects; add --static for Loom single-binary output\n"
               << "  targets                           list compiler target contracts\n"
               << "  toolchain                         show Etch/Leash/Loom/LLVM capabilities\n"
               << "  format <file>                     canonical-format source in place\n"
@@ -57,6 +57,7 @@ void usage() {
               << "  release-check [dir]               repository production checks\n"
               << "  lsp                               run JSON-RPC language server\n\n"
               << "optimization: -O0 -O1 -O2 -O3 -Os -Oz\n"
+              << "backend flags: --backend=llvm --isa=generic|sse4.2|avx2|avx512|neon --thinlto --static\n"
               << "safety: --unsafe permits raw-memory operations for trusted systems/bootstrap builds\n";
 }
 
@@ -75,6 +76,9 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
     options.target = target.empty() ? NOQERI_DEFAULT_TARGET : target;
     for (int i = 2; i < argc; ++i) {
         if (auto level = parseOptimization(argv[i])) options.optimization = *level;
+        else if (std::string(argv[i]).rfind("--isa=", 0) == 0) options.isa = std::string(argv[i]).substr(6);
+        else if (std::string(argv[i]) == "--thinlto") options.thinLto = true;
+        else if (std::string(argv[i]) == "--static") options.staticLink = true;
         else if (std::string(argv[i]) == "--unsafe") options.allowUnsafe = true;
     }
     return options;
@@ -634,10 +638,17 @@ int main(int argc, char** argv) {
         if (cmd == "link") {
             if (argc < 4) { usage(); return 1; }
             std::vector<std::filesystem::path> objects;
-            for (int i = 3; i < argc; ++i) objects.emplace_back(argv[i]);
+            bool staticLink=false;
+            for (int i = 3; i < argc; ++i) {
+                if (std::string(argv[i]) == "--static") staticLink=true;
+                else objects.emplace_back(argv[i]);
+            }
+            if (objects.empty()) { std::cerr << "NQR-L5301: link requires at least one object file\n"; return 2; }
             Diagnostics d;
-            if (!LinkerDriver{}.linkObjects(objects, argv[2], TargetTriple::parse(NOQERI_DEFAULT_TARGET), d)) { d.print(argv[2]); return 1; }
-            std::cout << "linked artifact: " << argv[2] << "\n";
+            const bool linked=staticLink ? LoomLinker{}.link(objects, argv[2], true, d) :
+                LinkerDriver{}.linkObjects(objects, argv[2], TargetTriple::parse(NOQERI_DEFAULT_TARGET), d);
+            if (!linked) { d.print(argv[2]); return 1; }
+            std::cout << (staticLink ? "Loom linked standalone artifact: " : "linked artifact: ") << argv[2] << "\n";
             return 0;
         }
         if (cmd == "new") {
@@ -880,7 +891,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (cmd == "build" || cmd == "build-exe") {
-            std::string backendMode = cmd == "build-exe" ? "c" : "native";
+            std::string backendMode = "llvm";
             for (int i = 2; i < argc; ++i) {
                 const std::string arg = argv[i];
                 if (arg == "--backend=llvm") backendMode = "llvm";
@@ -895,54 +906,53 @@ int main(int argc, char** argv) {
                     (cmd == "build-exe" ? "" : ".s")
 #endif
                 );
-            if (cmd == "build-exe" && backendMode == "native") {
-                std::cerr << "NQR-K5122: build-exe requires --backend=c or --backend=llvm\n";
+            if (backendMode == "native") {
+                std::cerr << "NQR-K5122: the Direct Native backend was retired; use --backend=llvm or --backend=c compatibility mode\n";
                 return 2;
             }
             if (cmd == "build-exe" && (output.extension() == ".s" || output.extension() == ".o")) {
                 std::cerr << "NQR-K5123: build-exe output must name an executable, not assembly or object code\n";
                 return 2;
             }
-            if (backendMode == "llvm" || backendMode == "c") {
+            if (backendMode == "llvm") {
                 if (output.extension().empty() && cmd != "build-exe") output += ".s";
                 if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
-                const auto tempC = output.parent_path() / ("." + output.stem().string() + "." + backendMode + "-tmp.c");
                 Diagnostics d;
-                if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d)) {
+                auto isa=parseIsa(options.isa);
+                if (!isa) { std::cerr << "NQR-K5124: unknown ISA profile: " << options.isa << "\n"; return 2; }
+                ToolchainOptions toolchain;
+                toolchain.isa=*isa; toolchain.optimization=options.optimization;
+                toolchain.thinLto=options.thinLto; toolchain.staticLink=options.staticLink;
+                if (!UnifiedAotBackend{}.emit(compilation.nir, output, toolchain, d)) {
                     d.print(path.string()); return 1;
                 }
-                const std::string compilerTool = backendMode == "llvm" ? "clang" : "gcc";
-                const std::string optLevel = options.optimization == OptimizationLevel::O0 ? "-O0" : "-O3";
-                std::string cmdline;
-                if (output.extension() == ".s") {
-                    cmdline = compilerTool + " " + optLevel + " -march=native -fno-strict-aliasing -fwrapv -fno-math-errno " +
-                              (backendMode == "llvm" ? "-fno-addrsig " : "") +
-                              "-DNOQERI_NO_MAIN -S \"" + tempC.string() + "\" -o \"" + output.string() + "\" 2>&1";
-                } else if (output.extension() == ".o") {
-                    cmdline = compilerTool + " " + optLevel + " -march=native -fno-strict-aliasing -fwrapv -fno-math-errno -DNOQERI_NO_MAIN -c \"" + tempC.string() + "\" -o \"" + output.string() + "\" 2>&1";
-                } else {
-                    cmdline = compilerTool + " " + optLevel + " -march=native -fno-strict-aliasing -fwrapv -fno-math-errno \"" + tempC.string() + "\" -o \"" + output.string() + "\" 2>&1";
-                }
-                const int ret = std::system(cmdline.c_str());
-                std::error_code ec;
-                std::filesystem::remove(tempC, ec);
-                if (ret != 0) {
-                    std::cerr << "NQR-K5121: " << backendMode << " backend compilation failed with exit code " << ret << "\n";
-                    return 1;
-                }
-                std::cout << (cmd == "build-exe" ? "built native executable: " : "emitted Noqeri portable C backend artifact: ")
-                          << output << "\nbackend=" << backendMode << "\nopt=" << optLevel << "\nentry=noqeri_entry(noqeri_abi*)\n";
+                std::cout << (cmd == "build-exe" ? "built LLVM AOT executable: " : "emitted LLVM AOT artifact: ")
+                          << output << "\nbackend=llvm\nisa=" << options.isa
+                          << "\nthinlto=" << (options.thinLto ? "on" : "off")
+                          << "\nstatic=" << (options.staticLink ? "on" : "off") << "\nentry=noqeri_entry(noqeri_abi*)\n";
                 return 0;
             }
-            const auto target = TargetRegistry::resolve(options.target);
-            if (target.triple.architecture != Architecture::X86_64) {
-                std::cerr << "NQR-K5120: native backend currently implements x86_64 lowering; target contract " << options.target << " is recognized but has no backend yet\n";
-                return 1;
+            if (backendMode != "c") {
+                std::cerr << "NQR-K5125: unsupported backend: " << backendMode << "\n";
+                return 2;
             }
-            if (output.extension().empty()) output += ".s";
+            if (output.extension().empty() && cmd != "build-exe") output += ".s";
+            if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
+            const auto tempC = output.parent_path() / ("." + output.stem().string() + ".c-compat-tmp.c");
             Diagnostics d;
-            if (!NativeBackend{}.emitAssembly(compilation.nir, output, d)) { d.print(path.string()); return 1; }
-            std::cout << "emitted Noqeri x86-64 assembly: " << output << "\ntarget=" << options.target << "\nentry=noqeri_entry(noqeri_abi*)\n";
+            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d)) { d.print(path.string()); return 1; }
+            const std::string optLevel = options.optimization == OptimizationLevel::O0 ? "-O0" :
+                options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
+                options.optimization == OptimizationLevel::Os ? "-Os" : options.optimization == OptimizationLevel::Oz ? "-Oz" : "-O1";
+            const std::string compilerTool = "gcc";
+            std::string cmdline=compilerTool+" "+optLevel+" -fno-strict-aliasing -fwrapv -fno-math-errno ";
+            if (output.extension()==".s") cmdline += "-DNOQERI_NO_MAIN -S ";
+            else if (output.extension()==".o") cmdline += "-DNOQERI_NO_MAIN -c ";
+            if (options.staticLink && output.extension()!=".s" && output.extension()!=".o") cmdline += "-static ";
+            cmdline += "\""+tempC.string()+"\" -o \""+output.string()+"\" 2>&1";
+            const int ret=std::system(cmdline.c_str()); std::error_code ec; std::filesystem::remove(tempC,ec);
+            if (ret != 0) { std::cerr << "NQR-K5121: portable C compatibility backend failed with exit code " << ret << "\n"; return 1; }
+            std::cout << "emitted portable C compatibility artifact: " << output << "\nbackend=c\nopt=" << optLevel << "\n";
             return 0;
         }
         usage();

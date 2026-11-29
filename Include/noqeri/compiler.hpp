@@ -45,7 +45,14 @@ enum class OptimizationLevel { O0, O1, O2, O3, Os, Oz };
 class OptimizationPass { public: virtual ~OptimizationPass()=default; virtual const char* name() const=0; virtual bool run(NirFunction& function) const=0; };
 class PassManager { public: explicit PassManager(OptimizationLevel level=OptimizationLevel::O1):level_(level){} void optimize(NirProgram& program) const; OptimizationLevel level() const { return level_; } private: OptimizationLevel level_; };
 class Optimizer { public: void optimize(NirProgram& program) const; void optimize(NirProgram& program,OptimizationLevel level) const; void optimize(NirFunction& fn,OptimizationLevel level=OptimizationLevel::O1) const; private: void optimizeFunction(NirFunction& fn) const; };
-struct CompileOptions { OptimizationLevel optimization=OptimizationLevel::O1; std::string target=NOQERI_DEFAULT_TARGET; bool allowUnsafe=true; };
+struct CompileOptions {
+    OptimizationLevel optimization=OptimizationLevel::O1;
+    std::string target=NOQERI_DEFAULT_TARGET;
+    std::string isa="generic";
+    bool thinLto=false;
+    bool staticLink=false;
+    bool allowUnsafe=true;
+};
 struct CompileResult { Program ast; NirProgram nir; Diagnostics diagnostics; std::shared_ptr<ModuleGraph> modules; };
 CompileResult compileProgram(Program program,Diagnostics diagnostics,const CompileOptions& options,std::shared_ptr<ModuleGraph> graph={});
 CompileResult compileSource(const std::string& source);

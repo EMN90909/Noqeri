@@ -109,9 +109,27 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     // clang to produce LLVM IR. This keeps interpreter, C and LLVM semantics aligned.
     const auto c=output.string()+".etch.c";
     if (!PortableCBackend{}.emitSource(program,c,d)) return false;
-    std::string command="clang -O3 -S -emit-llvm ";
-    if (options.isa!=Isa::Generic) command += "-m"+std::string(isaName(options.isa))+" ";
+    const auto optFlag=[&]() {
+        switch (options.optimization) {
+            case OptimizationLevel::O0:return std::string("-O0");
+            case OptimizationLevel::O2:return std::string("-O2");
+            case OptimizationLevel::O3:return std::string("-O3");
+            case OptimizationLevel::Os:return std::string("-Os");
+            case OptimizationLevel::Oz:return std::string("-Oz");
+            default:return std::string("-O1");
+        }
+    };
+    std::string command="clang "+optFlag()+" ";
+    if (options.isa==Isa::SSE42) command += "-msse4.2 ";
+    else if (options.isa==Isa::AVX2) command += "-mavx2 ";
+    else if (options.isa==Isa::AVX512) command += "-mavx512f ";
+    else if (options.isa==Isa::NEON) command += "-mfpu=neon ";
     if (options.thinLto) command += "-flto=thin ";
+    const auto extension=output.extension().string();
+    if (extension==".ll") command += "-S -emit-llvm ";
+    else if (extension==".s") command += "-S ";
+    else if (extension==".o") command += "-c ";
+    else if (options.staticLink) command += "-static ";
     command += "\""+c+"\" -o \""+output.string()+"\"";
     const int rc=std::system(command.c_str()); std::error_code ec; std::filesystem::remove(c,ec);
     if (rc!=0) { d.error("NQR-K5202",{},"LLVM AOT backend failed; clang is required for --backend=llvm","install clang/LLVM or use --backend=c"); return false; }

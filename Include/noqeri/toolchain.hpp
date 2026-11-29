@@ -20,6 +20,7 @@ struct EtchInstance {
 };
 struct ToolchainOptions {
     Isa isa=Isa::Generic;
+    OptimizationLevel optimization=OptimizationLevel::O1;
     bool thinLto=false;
     bool staticLink=false;
     bool emitLlvmIr=false;
