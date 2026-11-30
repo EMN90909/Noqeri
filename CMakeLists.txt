@@ -59,16 +59,22 @@ endif()
 # M0 is the stable, dependency-free C boundary for generated C11 output and
 # embedders. Keep shared and static artifacts separate so applications can
 # choose .so/.dll or .a/.lib without pulling in the compiler frontend.
-add_library(noqeri_m0_shared SHARED Runtime/native/m0_runtime.cpp)
-add_library(noqeri_m0_static STATIC Runtime/native/m0_runtime.cpp)
-foreach(m0_target IN ITEMS noqeri_m0_shared noqeri_m0_static)
- target_include_directories(${m0_target} PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>
-  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
- target_compile_features(${m0_target} PUBLIC c_std_11)
- target_compile_features(${m0_target} PRIVATE cxx_std_17)
- set_target_properties(${m0_target} PROPERTIES OUTPUT_NAME noqeri-m0)
-endforeach()
+set(NOQERI_M0_TARGETS)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/native/m0_runtime.cpp")
+ add_library(noqeri_m0_shared SHARED Runtime/native/m0_runtime.cpp)
+ add_library(noqeri_m0_static STATIC Runtime/native/m0_runtime.cpp)
+ set(NOQERI_M0_TARGETS noqeri_m0_shared noqeri_m0_static)
+ foreach(m0_target IN ITEMS noqeri_m0_shared noqeri_m0_static)
+  target_include_directories(${m0_target} PUBLIC
+   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>
+   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+  target_compile_features(${m0_target} PUBLIC c_std_11)
+  target_compile_features(${m0_target} PRIVATE cxx_std_17)
+  set_target_properties(${m0_target} PROPERTIES OUTPUT_NAME noqeri-m0)
+ endforeach()
+else()
+ message(STATUS "Noqeri M0 runtime source is absent; omitting optional M0 targets")
+endif()
 # Noqeri registry runs as a native SDK tool, without Node.js or JavaScript.
 # Bootstrap transport uses libcurl TLS when available; SHA-256 is bundled
 # from the compiler implementation and works without extra libraries.
@@ -221,11 +227,13 @@ if(BUILD_TESTING)
  target_include_directories(noqeri-leash-runtime-test PRIVATE Include/noqeri)
  target_compile_features(noqeri-leash-runtime-test PRIVATE cxx_std_17)
  add_test(NAME noqeri-leash-runtime COMMAND noqeri-leash-runtime-test)
- add_executable(noqeri-m0-abi-test tests/cpp/m0_abi_test.c)
- target_link_libraries(noqeri-m0-abi-test PRIVATE noqeri_m0_static)
- target_include_directories(noqeri-m0-abi-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
- set_target_properties(noqeri-m0-abi-test PROPERTIES LINKER_LANGUAGE CXX)
- add_test(NAME noqeri-m0-abi COMMAND noqeri-m0-abi-test)
+ if(TARGET noqeri_m0_static AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/m0_abi_test.c")
+  add_executable(noqeri-m0-abi-test tests/cpp/m0_abi_test.c)
+  target_link_libraries(noqeri-m0-abi-test PRIVATE noqeri_m0_static)
+  target_include_directories(noqeri-m0-abi-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+  set_target_properties(noqeri-m0-abi-test PROPERTIES LINKER_LANGUAGE CXX)
+  add_test(NAME noqeri-m0-abi COMMAND noqeri-m0-abi-test)
+ endif()
  add_executable(noqeri-etch-toolchain-test tests/cpp/etch_toolchain_test.cpp)
  target_include_directories(noqeri-etch-toolchain-test PRIVATE Include/noqeri Compiler/bootstrap)
  target_compile_features(noqeri-etch-toolchain-test PRIVATE cxx_std_17)
@@ -483,9 +491,12 @@ if(NOQERI_GRAPHICS_PORTABLE_BUILD)
  install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
  install(TARGETS noqeri_abi RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
- install(TARGETS noqeri_m0_shared noqeri_m0_static
-  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+ if(NOQERI_M0_TARGETS)
+  install(TARGETS ${NOQERI_M0_TARGETS}
+   RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+   ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+ endif()
  install(TARGETS noqeri_owned_collections ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
  install(DIRECTORY Include/noqeri/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/noqeri
   FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
@@ -682,10 +693,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME noqeri-mailbox-tls COMMAND bash ${CMAKE_SOURCE_DIR}/tests/run-mailbox-tls.sh $<TARGET_FILE:noqeri-mailbox-tls-test>)
  endif()
 endif()
-install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_m0_shared noqeri_m0_static
+install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime
  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+if(NOQERI_M0_TARGETS)
+ install(TARGETS ${NOQERI_M0_TARGETS}
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
 # Header installed through existing public include/noqeri rule.
 install(DIRECTORY Include/noqeri/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/noqeri FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
 install(DIRECTORY Lib/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Lib FILES_MATCHING PATTERN "*.noqeri")
