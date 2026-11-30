@@ -1,0 +1,18 @@
+// Portable C11 AOT integration fixture for the native WebSocket extern ABI.
+// The program is intentionally top-level: build-exe uses top-level source as
+// the executable entry point.
+extern function httpServerListen(address: string, port: u32): isize
+extern function httpServerAccept(server: usize): isize
+extern function httpServerClose(handle: usize): void
+extern function websocketUpgrade(client: usize, path: string, protocol: string): isize
+extern function websocketSendText(socket: usize, text: string): isize
+extern function websocketReceiveText(socket: usize): string
+extern function websocketClose(socket: usize, code: int, reason: string): isize
+
+let server: isize = httpServerListen("127.0.0.1", 18081 as u32)
+let client: isize = httpServerAccept(server as usize)
+let socket: isize = websocketUpgrade(client as usize, "/ws", "")
+let message: string = websocketReceiveText(socket as usize)
+websocketSendText(socket as usize, "noqeri-websocket-abi-ok")
+websocketClose(socket as usize, 1000, "done")
+httpServerClose(server as usize)

@@ -9,8 +9,8 @@ This is a framework-integration increment, **not a declaration of production rea
 | Noqeri Native Actions | Verified CSP/connect-src, form charset, private HTML cache controls, strict resource headers, Chromium progressive hydration, no-reload client navigation and concurrency regression budgets | TLS/proxy interoperability, production HTTP parser and multi-user authentication/authorization, distributed session persistence, WebKit/Firefox |
 | Noqeri UI | PageHeader, SectionHeading, Panel, EmptyState, FieldHint, FieldError, SecondaryLink, FooterNote, SubmitButton, TextAreaField | ARIA audit, keyboard/navigation tests, contrast and mobile visual regression |
 | Noqeri Native Database | `noqeri-web drivers` enumerates compiled providers; mixed database and nontransactional state writes fail closed | Native NoeSQL E2E, transaction coordinator, typed result rows |
-| Noqeri HTTP | Fixed HTTP no-body status helper and hardened native app HTTP request parsing | Client/server extern host portability, HTTP interoperability tests |
-| Noqeri WebSocket | RFC 6455 bounded **native frame layer** with masking, length formats, control-frame and UTF-8 validation; close-code helpers fixed | Upgrade handshake, fragmentation reassembly, socket/TLS bridge, backpressure, live E2E tests |
+| Noqeri HTTP | Fixed HTTP no-body status helper, hardened native app HTTP request parsing, and a bounded portable-C HTTP socket ABI | HTTP/2, TLS, proxy interoperability, concurrent load and production ingress qualification |
+| Noqeri WebSocket | RFC 6455 bounded frame layer plus a portable-C upgrade/socket ABI with masked-frame receive, text send, close and live E2E coverage | TLS, backpressure, native preview-server integration, cross-platform live qualification |
 
 ## Quick verification
 
@@ -32,7 +32,15 @@ Browser view build and compiler checks (Node.js is only the **tool for this sepa
 node --test tests/web-framework.test.mjs tests/web-views.test.mjs
 ```
 
-The new WebSocket codec is located at `Include/noqeri/websocket_frame.hpp` and has no socket, TLS, JavaScript or Node.js dependency. It deliberately rejects fragmented frames until complete, bounded message reassembly is designed; it does not implement upgrade negotiation. The Noqeri-authored `Lib/std/websocket.noqeri` remains an **extern host interface**; the tested C++ frame codec is not yet wired to that extern ABI and should not be advertised as an operational WebSocket server.
+The WebSocket codec is located at `Include/noqeri/websocket_frame.hpp` and has
+no socket, TLS, JavaScript or Node.js dependency. The portable C backend now
+also emits the separate native socket bridge used by Tern's
+`Lib/std/websocket.noqeri` externs. `tests/portable_web_abi.py` compiles and
+executes a standalone binary, performs a real RFC 6455 upgrade, sends a
+browser-style masked text frame and verifies the native response. This is
+transport qualification for the portable C ABI, not a claim that the
+development-only `noqeri-web serve-app` server has become a public production
+WebSocket service.
 
 ## Runtime safety
 

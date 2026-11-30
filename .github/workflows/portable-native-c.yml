@@ -9,6 +9,9 @@ on:
       - 'Include/noqeri/targets.hpp'
       - 'CMakeLists.txt'
       - 'tests/portable_native_*.noqeri'
+      - 'tests/portable_web_abi.py'
+      - 'tests/portable_http_abi.noqeri'
+      - 'tests/portable_websocket_abi.noqeri'
       - '.github/workflows/portable-native-c.yml'
       - 'tests/portable-c11-consumer/CMakeLists.txt'
   pull_request:
@@ -18,6 +21,9 @@ on:
       - 'Include/noqeri/targets.hpp'
       - 'CMakeLists.txt'
       - 'tests/portable_native_*.noqeri'
+      - 'tests/portable_web_abi.py'
+      - 'tests/portable_http_abi.noqeri'
+      - 'tests/portable_websocket_abi.noqeri'
       - '.github/workflows/portable-native-c.yml'
       - 'tests/portable-c11-consumer/CMakeLists.txt'
   workflow_dispatch:
@@ -72,6 +78,10 @@ jobs:
           if (ulimit -c 0; build-portable/invalid-cast >/dev/null 2>&1); then
             echo "native C11 failed to trap invalid float cast"; exit 1
           fi
+      - name: Link and exercise native HTTP and WebSocket ABI
+        run: |
+          set -euo pipefail
+          python3 tests/portable_web_abi.py ./build-portable/noqeri
 
   portable-c11-cross-platform:
     name: Compiled native scalar C11 on alternative host

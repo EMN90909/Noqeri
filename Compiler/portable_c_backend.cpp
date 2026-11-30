@@ -44,8 +44,21 @@ const char* runtime=R"C(
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <limits.h>
 #include <stdalign.h>
 #include <time.h>
+
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 #if defined(__GNUC__) || defined(__clang__)
 #define NQ_COLD_NORETURN __attribute__((cold, noreturn))
@@ -57,6 +70,259 @@ const char* runtime=R"C(
 
 static void* nq_abi_ctx = NULL;
 static int32_t (*nq_abi_write)(void*, const char*, size_t) = NULL;
+
+#if defined(_WIN32)
+typedef SOCKET nq_socket_t;
+typedef int nq_socklen_t;
+#define NQ_INVALID_SOCKET INVALID_SOCKET
+#define nq_socket_close closesocket
+static int nq_socket_error(void){ return WSAGetLastError(); }
+#else
+typedef int nq_socket_t;
+typedef socklen_t nq_socklen_t;
+#define NQ_INVALID_SOCKET (-1)
+#define nq_socket_close close
+static int nq_socket_error(void){ return errno; }
+#endif
+
+#define NQ_HTTP_MAX_CLIENTS 128
+#define NQ_HTTP_MAX_REQUEST (8u * 1024u * 1024u)
+#define NQ_HTTP_MAX_HEADER (64u * 1024u)
+#define NQ_WS_MAX_FRAME (1u * 1024u * 1024u)
+#define NQ_WS_MAX_MESSAGE (8u * 1024u * 1024u)
+
+typedef struct nq_http_client {
+    nq_socket_t socket;
+    char* request;
+    size_t request_length;
+    size_t header_length;
+    size_t body_length;
+    int websocket;
+    char method[16];
+    char path[2048];
+    char header_value[4096];
+    char websocket_text[NQ_WS_MAX_MESSAGE + 1u];
+} nq_http_client;
+
+static nq_http_client* nq_clients[NQ_HTTP_MAX_CLIENTS];
+
+static nq_http_client* nq_find_client(uint64_t handle){
+    nq_socket_t socket=(nq_socket_t)(uintptr_t)handle;
+    for(size_t i=0;i<NQ_HTTP_MAX_CLIENTS;++i)
+        if(nq_clients[i] && nq_clients[i]->socket==socket)return nq_clients[i];
+    return NULL;
+}
+
+static int nq_send_all(nq_socket_t socket,const void* data,size_t length){
+    const char* bytes=(const char*)data;
+    size_t sent=0;
+    while(sent<length){
+        int n=send(socket,bytes+sent,(int)((length-sent)>INT_MAX?INT_MAX:length-sent),0);
+        if(n<=0)return -1;
+        sent+=(size_t)n;
+    }
+    return 0;
+}
+
+static int nq_recv_all(nq_socket_t socket,void* data,size_t length){
+    char* bytes=(char*)data;
+    size_t received=0;
+    while(received<length){
+        int n=recv(socket,bytes+received,(int)((length-received)>INT_MAX?INT_MAX:length-received),0);
+        if(n<=0)return -1;
+        received+=(size_t)n;
+    }
+    return 0;
+}
+
+static int nq_ascii_lower(int c){ return c>='A'&&c<='Z'?c+('a'-'A'):c; }
+static int nq_ascii_equal(const char* a,size_t an,const char* b,size_t bn){
+    if(an!=bn)return 0;
+    for(size_t i=0;i<an;++i)if(nq_ascii_lower((unsigned char)a[i])!=nq_ascii_lower((unsigned char)b[i]))return 0;
+    return 1;
+}
+
+static int nq_header_value(const char* request,size_t header_length,const char* name,char* output,size_t capacity){
+    if(!request||!name||!output||capacity==0)return 0;
+    output[0]='\0';
+    const char* end=request+header_length;
+    const char* line=strstr(request,"\r\n");
+    if(!line)return 0;
+    line+=2;
+    while(line<end){
+        const char* line_end=(const char*)memchr(line,'\r',(size_t)(end-line));
+        if(!line_end||line_end+1>=end||line_end[1]!='\n')break;
+        if(line_end==line)break;
+        const char* colon=(const char*)memchr(line,':',(size_t)(line_end-line));
+        if(colon && nq_ascii_equal(line,(size_t)(colon-line),name,strlen(name))){
+            const char* value=colon+1;
+            while(value<line_end && (*value==' '||*value=='\t'))++value;
+            const char* value_end=line_end;
+            while(value_end>value && (value_end[-1]==' '||value_end[-1]=='\t'))--value_end;
+            size_t n=(size_t)(value_end-value);
+            if(n>=capacity)n=capacity-1u;
+            memcpy(output,value,n);output[n]='\0';return 1;
+        }
+        line=line_end+2;
+    }
+    return 0;
+}
+
+static int nq_contains_token(const char* value,const char* token){
+    if(!value||!token)return 0;
+    size_t token_length=strlen(token);
+    const char* p=value;
+    while(*p){
+        while(*p==' '||*p=='\t'||*p==',')++p;
+        const char* start=p;
+        while(*p && *p!=',' && *p!=' ' && *p!='\t')++p;
+        if(nq_ascii_equal(start,(size_t)(p-start),token,token_length))return 1;
+    }
+    return 0;
+}
+
+static void nq_client_release(nq_http_client* client){
+    if(!client)return;
+    for(size_t i=0;i<NQ_HTTP_MAX_CLIENTS;++i)if(nq_clients[i]==client){nq_clients[i]=NULL;break;}
+    if(client->socket!=NQ_INVALID_SOCKET)nq_socket_close(client->socket);
+    free(client->request);free(client);
+}
+
+static nq_http_client* nq_client_create(nq_socket_t socket){
+    size_t slot=NQ_HTTP_MAX_CLIENTS;
+    for(size_t i=0;i<NQ_HTTP_MAX_CLIENTS;++i)if(!nq_clients[i]){slot=i;break;}
+    if(slot==NQ_HTTP_MAX_CLIENTS)return NULL;
+    nq_http_client* client=(nq_http_client*)calloc(1,sizeof(*client));
+    if(!client)return NULL;
+    client->socket=socket;
+    client->request=(char*)malloc(NQ_HTTP_MAX_REQUEST+1u);
+    if(!client->request){free(client);return NULL;}
+    nq_clients[slot]=client;return client;
+}
+
+static int nq_http_read_request(nq_http_client* client){
+    size_t length=0,header_length=0,content_length=0;
+    while(length<NQ_HTTP_MAX_REQUEST){
+        int n=recv(client->socket,client->request+length,(int)((NQ_HTTP_MAX_REQUEST-length)>INT_MAX?INT_MAX:NQ_HTTP_MAX_REQUEST-length),0);
+        if(n<=0)return -1;
+        length+=(size_t)n;client->request[length]='\0';
+        char* marker=strstr(client->request,"\r\n\r\n");
+        if(!marker)continue;
+        header_length=(size_t)(marker-client->request)+4u;
+        char length_text[64];
+        if(nq_header_value(client->request,header_length,"Content-Length",length_text,sizeof(length_text)))
+            content_length=strtoull(length_text,NULL,10);
+        if(content_length>NQ_HTTP_MAX_REQUEST-header_length)return -1;
+        if(length<header_length+content_length)continue;
+        break;
+    }
+    if(header_length==0||length<header_length+content_length)return -1;
+    client->request_length=length;client->header_length=header_length;client->body_length=content_length;
+    if(sscanf(client->request,"%15s %2047s",client->method,client->path)!=2)return -1;
+    client->request[header_length+content_length]='\0';
+    return 0;
+}
+
+static uint64_t httpServerListen(uint64_t address_bits,uint64_t port_bits){
+#if defined(_WIN32)
+    static int started=0;
+    if(!started){WSADATA data;if(WSAStartup(MAKEWORD(2,2),&data)!=0)return UINT64_MAX;started=1;}
+#endif
+    if(port_bits==0||port_bits>65535u)return UINT64_MAX;
+    nq_socket_t socket_fd=socket(AF_INET,SOCK_STREAM,0);
+    if(socket_fd==NQ_INVALID_SOCKET)return UINT64_MAX;
+    int yes=1;setsockopt(socket_fd,SOL_SOCKET,SO_REUSEADDR,(const char*)&yes,(nq_socklen_t)sizeof(yes));
+    struct sockaddr_in address;memset(&address,0,sizeof(address));address.sin_family=AF_INET;address.sin_port=htons((uint16_t)port_bits);
+    const char* address_text=(const char*)(uintptr_t)address_bits;
+    if(!address_text||!address_text[0]||strcmp(address_text,"*")==0)address.sin_addr.s_addr=htonl(INADDR_ANY);
+    else if(inet_pton(AF_INET,address_text,&address.sin_addr)!=1){nq_socket_close(socket_fd);return UINT64_MAX;}
+    if(bind(socket_fd,(struct sockaddr*)&address,(nq_socklen_t)sizeof(address))!=0||listen(socket_fd,128)!=0){nq_socket_close(socket_fd);return UINT64_MAX;}
+    return (uint64_t)(uintptr_t)socket_fd;
+}
+
+static uint64_t httpServerAccept(uint64_t server_bits){
+    nq_socket_t server=(nq_socket_t)(uintptr_t)server_bits;
+    struct sockaddr_storage peer;nq_socklen_t peer_length=(nq_socklen_t)sizeof(peer);
+    nq_socket_t client_socket=accept(server,(struct sockaddr*)&peer,&peer_length);
+    if(client_socket==NQ_INVALID_SOCKET)return UINT64_MAX;
+    nq_http_client* client=nq_client_create(client_socket);
+    if(!client||nq_http_read_request(client)!=0){nq_client_release(client);return UINT64_MAX;}
+    return (uint64_t)(uintptr_t)client_socket;
+}
+
+static uint64_t httpServerRequestMethod(uint64_t client_bits){
+    nq_http_client* client=nq_find_client(client_bits);return client?(uint64_t)(uintptr_t)client->method:0;
+}
+static uint64_t httpServerRequestPath(uint64_t client_bits){
+    nq_http_client* client=nq_find_client(client_bits);return client?(uint64_t)(uintptr_t)client->path:0;
+}
+static uint64_t httpServerRequestBody(uint64_t client_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    return client?(uint64_t)(uintptr_t)(client->request+client->header_length):0;
+}
+static uint64_t httpServerRequestHeader(uint64_t client_bits,uint64_t name_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    if(!client)return 0;
+    if(!nq_header_value(client->request,client->header_length,(const char*)(uintptr_t)name_bits,client->header_value,sizeof(client->header_value)))return 0;
+    return (uint64_t)(uintptr_t)client->header_value;
+}
+
+static const char* nq_status_reason(int status){
+    switch(status){case 200:return "OK";case 201:return "Created";case 202:return "Accepted";case 204:return "No Content";case 301:return "Moved Permanently";case 303:return "See Other";case 400:return "Bad Request";case 401:return "Unauthorized";case 403:return "Forbidden";case 404:return "Not Found";case 405:return "Method Not Allowed";case 500:return "Internal Server Error";case 101:return "Switching Protocols";default:return "Noqeri Response";}
+}
+
+static uint64_t httpServerRespondTyped(uint64_t client_bits,uint64_t status_bits,uint64_t content_type_bits,uint64_t body_bits){
+    nq_http_client* client=nq_find_client(client_bits);if(!client||client->websocket)return UINT64_MAX;
+    int status=(int)status_bits;const char* type=(const char*)(uintptr_t)content_type_bits;const char* body=(const char*)(uintptr_t)body_bits;
+    if(status<100||status>599||!type)status=500;if(!body)body="";
+    size_t body_length=strlen(body);char header[4096];
+    int n=snprintf(header,sizeof(header),"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\r\n",status,nq_status_reason(status),type,body_length);
+    if(n<=0||(size_t)n>=sizeof(header)||nq_send_all(client->socket,header,(size_t)n)!=0||nq_send_all(client->socket,body,body_length)!=0){nq_client_release(client);return UINT64_MAX;}
+    nq_client_release(client);return 0;
+}
+
+static uint64_t httpServerClose(uint64_t handle_bits){
+    nq_socket_t server=(nq_socket_t)(uintptr_t)handle_bits;
+    for(size_t i=0;i<NQ_HTTP_MAX_CLIENTS;++i)if(nq_clients[i])nq_client_release(nq_clients[i]);
+    if(server!=NQ_INVALID_SOCKET)nq_socket_close(server);
+    return 0;
+}
+
+static uint32_t nq_rotl32(uint32_t value,unsigned shift){return (value<<shift)|(value>>(32u-shift));}
+static void nq_sha1(const unsigned char* input,size_t length,unsigned char output[20]){
+    uint32_t h0=0x67452301u,h1=0xefcdab89u,h2=0x98badcfeu,h3=0x10325476u,h4=0xc3d2e1f0u;
+    unsigned char block[128];size_t total=length+1u+8u;size_t padded=(total+63u)&~63u;memset(block,0,sizeof(block));
+    if(padded>sizeof(block))return;memcpy(block,input,length);block[length]=0x80u;uint64_t bits=(uint64_t)length*8u;
+    for(unsigned i=0;i<8;++i)block[padded-1u-i]=(unsigned char)(bits>>(8u*i));
+    for(size_t offset=0;offset<padded;offset+=64){uint32_t w[80];for(unsigned i=0;i<16;++i)w[i]=((uint32_t)block[offset+i*4]<<24)|((uint32_t)block[offset+i*4+1]<<16)|((uint32_t)block[offset+i*4+2]<<8)|block[offset+i*4+3];for(unsigned i=16;i<80;++i)w[i]=nq_rotl32(w[i-3]^w[i-8]^w[i-14]^w[i-16],1);uint32_t a=h0,b=h1,c=h2,d=h3,e=h4;for(unsigned i=0;i<80;++i){uint32_t f,k;if(i<20){f=(b&c)|((~b)&d);k=0x5a827999u;}else if(i<40){f=b^c^d;k=0x6ed9eba1u;}else if(i<60){f=(b&c)|(b&d)|(c&d);k=0x8f1bbcdcu;}else{f=b^c^d;k=0xca62c1d6u;}uint32_t t=nq_rotl32(a,5)+f+e+k+w[i];e=d;d=c;c=nq_rotl32(b,30);b=a;a=t;}h0+=a;h1+=b;h2+=c;h3+=d;h4+=e;}
+    uint32_t h[5]={h0,h1,h2,h3,h4};for(unsigned i=0;i<5;++i)for(unsigned j=0;j<4;++j)output[i*4+j]=(unsigned char)(h[i]>>(24u-8u*j));
+}
+static size_t nq_base64(const unsigned char* input,size_t length,char* output,size_t capacity){
+    static const char alphabet[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";size_t out=0;
+    for(size_t i=0;i<length;i+=3){uint32_t value=(uint32_t)input[i]<<16;if(i+1<length)value|=(uint32_t)input[i+1]<<8;if(i+2<length)value|=input[i+2];if(out+4>=capacity)return 0;output[out++]=alphabet[(value>>18)&63];output[out++]=alphabet[(value>>12)&63];output[out++]=(i+1<length)?alphabet[(value>>6)&63]:'=';output[out++]=(i+2<length)?alphabet[value&63]:'=';}output[out]='\0';return out;
+}
+
+static uint64_t websocketUpgrade(uint64_t client_bits,uint64_t path_bits,uint64_t protocol_bits){
+    nq_http_client* client=nq_find_client(client_bits);const char* path=(const char*)(uintptr_t)path_bits;const char* protocol=(const char*)(uintptr_t)protocol_bits;
+    if(!client||!path||strcmp(client->path,path)!=0)return UINT64_MAX;
+    char upgrade[64],connection[128],key[256],offered_protocol[256];if(!nq_header_value(client->request,client->header_length,"Upgrade",upgrade,sizeof(upgrade))||!nq_contains_token(upgrade,"websocket"))return UINT64_MAX;if(!nq_header_value(client->request,client->header_length,"Connection",connection,sizeof(connection))||!nq_contains_token(connection,"Upgrade"))return UINT64_MAX;if(!nq_header_value(client->request,client->header_length,"Sec-WebSocket-Key",key,sizeof(key))||strlen(key)!=24u)return UINT64_MAX;if(protocol&&protocol[0]&&(!nq_header_value(client->request,client->header_length,"Sec-WebSocket-Protocol",offered_protocol,sizeof(offered_protocol))||!nq_contains_token(offered_protocol,protocol)))return UINT64_MAX;
+    char source[512],accept[64];int source_length=snprintf(source,sizeof(source),"%s258EAFA5-E914-47DA-95CA-C5AB0DC85B11",key);unsigned char digest[20];if(source_length<=0||(size_t)source_length>=sizeof(source))return UINT64_MAX;nq_sha1((const unsigned char*)source,(size_t)source_length,digest);if(!nq_base64(digest,sizeof(digest),accept,sizeof(accept)))return UINT64_MAX;
+    char response[1024];int n=snprintf(response,sizeof(response),"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n%s%s\r\n",accept,(protocol&&protocol[0])?"Sec-WebSocket-Protocol: ":"",(protocol&&protocol[0])?protocol:"");if(n<=0||(size_t)n>=sizeof(response)||nq_send_all(client->socket,response,(size_t)n)!=0)return UINT64_MAX;
+    client->websocket=1;return client_bits;
+}
+
+static uint64_t websocketSendText(uint64_t socket_bits,uint64_t text_bits){
+    nq_http_client* client=nq_find_client(socket_bits);const char* text=(const char*)(uintptr_t)text_bits;if(!client||!client->websocket||!text)return UINT64_MAX;size_t length=strlen(text);if(length>NQ_HTTP_MAX_REQUEST)return UINT64_MAX;unsigned char header[10];size_t header_length=0;header[header_length++]=0x81u;if(length<126u)header[header_length++]=(unsigned char)length;else if(length<=65535u){header[header_length++]=126u;header[header_length++]=(unsigned char)(length>>8);header[header_length++]=(unsigned char)length;}else{header[header_length++]=127u;for(int i=7;i>=0;--i)header[header_length++]=(unsigned char)(length>>(8*i));}if(nq_send_all(client->socket,header,header_length)!=0||nq_send_all(client->socket,text,length)!=0)return UINT64_MAX;return 0;
+}
+
+static uint64_t websocketReceiveText(uint64_t socket_bits){
+    nq_http_client* client=nq_find_client(socket_bits);if(!client||!client->websocket)return 0;size_t message_length=0;int started=0;
+    for(;;){unsigned char header[2];if(nq_recv_all(client->socket,header,2)!=0)return 0;int final=(header[0]&0x80u)!=0;unsigned opcode=header[0]&0x0fu;int masked=(header[1]&0x80u)!=0;uint64_t length=header[1]&0x7fu;if(length==126u){unsigned char ext[2];if(nq_recv_all(client->socket,ext,2)!=0)return 0;length=((uint64_t)ext[0]<<8)|ext[1];}else if(length==127u){unsigned char ext[8];if(nq_recv_all(client->socket,ext,8)!=0)return 0;length=0;for(unsigned i=0;i<8;++i)length=(length<<8)|ext[i];}if(!masked||length>NQ_WS_MAX_MESSAGE)return 0;int control=opcode>=8u;if(control&&(!final||length>125u))return 0;unsigned char mask[4];if(nq_recv_all(client->socket,mask,4)!=0)return 0;unsigned char* payload=(unsigned char*)malloc((size_t)length+1u);if(!payload)return 0;if(nq_recv_all(client->socket,payload,(size_t)length)!=0){free(payload);return 0;}for(size_t i=0;i<(size_t)length;++i)payload[i]^=mask[i%4u];if(opcode==9u){unsigned char pong[2]={0x8au,(unsigned char)length};if(nq_send_all(client->socket,pong,2)!=0||nq_send_all(client->socket,payload,(size_t)length)!=0){free(payload);return 0;}free(payload);continue;}if(opcode==8u){free(payload);return 0;}if(length>NQ_WS_MAX_FRAME){free(payload);return 0;}if(opcode==1u){if(started){free(payload);return 0;}started=1;}else if(opcode!=0u){free(payload);return 0;}if(message_length+(size_t)length>NQ_WS_MAX_MESSAGE){free(payload);return 0;}memcpy(client->websocket_text+message_length,payload,(size_t)length);message_length+=(size_t)length;free(payload);if(final){if(!started){return 0;}client->websocket_text[message_length]='\0';return (uint64_t)(uintptr_t)client->websocket_text;}}
+}
+
+static uint64_t websocketClose(uint64_t socket_bits,uint64_t code_bits,uint64_t reason_bits){
+    nq_http_client* client=nq_find_client(socket_bits);if(!client||!client->websocket)return UINT64_MAX;int code=(int)code_bits;const char* reason=(const char*)(uintptr_t)reason_bits;if(code<1000||code>4999)code=1000;size_t reason_length=reason?strlen(reason):0;if(reason_length>123u)reason_length=123u;unsigned char header[2]={0x88u,(unsigned char)(2u+reason_length)};unsigned char* payload=(unsigned char*)malloc(2u+reason_length);if(!payload){nq_client_release(client);return UINT64_MAX;}payload[0]=(unsigned char)(code>>8);payload[1]=(unsigned char)code;if(reason_length)memcpy(payload+2,reason,reason_length);nq_send_all(client->socket,header,2);nq_send_all(client->socket,payload,2u+reason_length);free(payload);nq_client_release(client);return 0;
+}
 
 static inline uint64_t nq_clock_millis(void){
     struct timespec ts;
@@ -120,12 +386,25 @@ static void nq_print(uint64_t bits,int kind){
 }
 )C";
 
+bool nativeExternalSupported(const std::string& name){
+    static const std::unordered_set<std::string> names={
+        "httpServerListen","httpServerAccept","httpServerRespondTyped",
+        "httpServerRequestMethod","httpServerRequestPath","httpServerRequestBody",
+        "httpServerRequestHeader","httpServerClose","websocketUpgrade",
+        "websocketSendText","websocketReceiveText","websocketClose"
+    };
+    return names.count(name)!=0;
+}
+
 bool emitFunction(std::ostream& out,const NirFunction& fn,
                   const std::unordered_map<std::string,std::string>& symbols,
                   Diagnostics& diagnostics,const std::string& symbol) {
     if(fn.isExtern){
-        diagnostics.error("NQR-C8201",{},"portable C backend cannot link external Noqeri function '"+fn.name+"'");
-        return false;
+        if(!nativeExternalSupported(fn.name)){
+            diagnostics.error("NQR-C8201",{},"portable C backend has no native ABI provider for external Noqeri function '"+fn.name+"'");
+            return false;
+        }
+        return true;
     }
     if(fn.nextReg>1000000||fn.code.size()>1000000||fn.params.size()>64){
         diagnostics.error("NQR-C8202",{},"portable native function exceeds bounded register/instruction/argument limits");
@@ -885,13 +1164,20 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     const std::filesystem::path& output,Diagnostics& diagnostics) const{
     std::unordered_map<std::string,std::string> symbols;
     for(std::size_t i=0;i<program.functions.size();++i){
-        if(!symbols.emplace(program.functions[i].name,"nq_fn_"+std::to_string(i)).second){
+        const auto& fn=program.functions[i];
+        if(fn.isExtern&&!nativeExternalSupported(fn.name)){
+            diagnostics.error("NQR-C8201",{},"portable C backend has no native ABI provider for external Noqeri function '"+fn.name+"'");
+            return false;
+        }
+        const std::string symbol=fn.isExtern?fn.name:("nq_fn_"+std::to_string(i));
+        if(!symbols.emplace(fn.name,symbol).second){
             diagnostics.error("NQR-C8207",{},"duplicate function symbol in portable native output");return false;
         }
     }
     std::ostringstream out;
     out<<runtime<<"\n";
     for(const auto& fn:program.functions){
+        if(fn.isExtern)continue;
         out<<"static uint64_t "<<symbols.at(fn.name)<<"(";
         if(fn.params.empty())out<<"void";
         for(std::size_t i=0;i<fn.params.size();++i){
@@ -902,7 +1188,7 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     }
     out<<"static uint64_t nq_entry(void);\n";
     for(const auto& fn:program.functions)
-        if(!emitFunction(out,fn,symbols,diagnostics,symbols.at(fn.name)))return false;
+        if(!fn.isExtern&&!emitFunction(out,fn,symbols,diagnostics,symbols.at(fn.name)))return false;
     if(!emitFunction(out,program.entry,symbols,diagnostics,"nq_entry"))return false;
     out<<"typedef struct nq_abi_view { uint32_t v; uint32_t s; void* ctx; int32_t (*w)(void*,const char*,size_t); } nq_abi_view;\n"
        <<"int64_t noqeri_entry(void* abi_ptr){\n"

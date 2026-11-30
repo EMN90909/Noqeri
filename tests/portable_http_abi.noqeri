@@ -1,0 +1,12 @@
+// Portable C11 AOT integration fixture for the native HTTP extern ABI.
+// The program is intentionally top-level: build-exe uses top-level source as
+// the executable entry point.
+extern function httpServerListen(address: string, port: u32): isize
+extern function httpServerAccept(server: usize): isize
+extern function httpServerRespondTyped(client: usize, status: int, contentType: string, body: string): isize
+extern function httpServerClose(handle: usize): void
+
+let server: isize = httpServerListen("127.0.0.1", 18080 as u32)
+let client: isize = httpServerAccept(server as usize)
+let result: isize = httpServerRespondTyped(client as usize, 200, "text/plain; charset=utf-8", "noqeri-http-abi-ok")
+httpServerClose(server as usize)

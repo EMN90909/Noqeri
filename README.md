@@ -190,7 +190,9 @@ origin validation, typed SQL results, fragmented WebSocket message reassembly,
 native tensor update safety, and real-browser security regression tests.
 These are **developer-preview enhancements**, not evidence that production
 TLS/authz, full typed-NIR web compilation, canonical NoeSQL ACID conformance
-or complete WebSocket socket transport have been delivered.
+or complete WebSocket transport in the native preview server have been
+delivered. The portable C ABI now has a separately tested HTTP/WebSocket
+socket bridge for standalone native applications.
 
 ## What works today
 
