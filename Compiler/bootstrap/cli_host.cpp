@@ -139,6 +139,10 @@ bool isOrdinaryNoqeriSource(const std::filesystem::path& path) {
     const auto file = path.filename().string();
     if (path.extension() != ".noqeri") return false;
     if (file == "project.noqeri") return false;
+    // Nodules manifests use the .noqeri suffix for historical compatibility,
+    // but contain TOML rather than Noqeri source. They are validated by the
+    // package/manifest commands, not by the language source sweep.
+    if (file == "package.noqeri") return false;
     if (file == "fuzz.noqeri") return false;
     if (path.parent_path().filename() == "Database" &&
         file.rfind("noesql_", 0) == 0 && file != "noesql_ast.noqeri") return false;
@@ -939,6 +943,10 @@ int main(int argc, char** argv) {
                 toolchain.isa=*isa; toolchain.optimization=options.optimization;
                 toolchain.directLlvm=backendMode=="llvm-direct";
                 toolchain.thinLto=options.thinLto; toolchain.staticLink=options.staticLink;
+                std::vector<EtchInstance> etch;
+                if (!EtchSpecializer{}.specialize(compilation.nir,*isa,&etch,d)) {
+                    d.print(path.string()); return 1;
+                }
                 if (!UnifiedAotBackend{}.emit(compilation.nir, output, toolchain, d)) {
                     d.print(path.string()); return 1;
                 }

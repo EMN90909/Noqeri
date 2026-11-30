@@ -64,7 +64,10 @@ const compiler = option('compiler', process.env.NOQERI_COMPILER || 'build/noqeri
 const compilerPath = compiler.includes('/') || compiler.includes('\\') ? resolve(root, compiler) : compiler
 const cxx = option('cxx', process.env.CXX || 'c++')
 const optimization = option('opt', '-O3')
-const backend = option('backend', 'native')
+// The direct native backend was retired. Keep this helper aligned with the
+// compiler's unified LLVM AOT entry point; C remains an explicit compatibility
+// choice for hosts without clang.
+const backend = option('backend', 'llvm')
 const keepAsm = process.argv.includes('--keep-asm')
 const linkAiFramework = process.argv.includes('--ai-framework')
 const linkOwnedCollections = process.argv.includes('--owned-collections')

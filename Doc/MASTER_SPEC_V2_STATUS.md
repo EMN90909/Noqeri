@@ -43,6 +43,12 @@ workflow validates installed SDKs, checksums and architecture-specific assets.
 
 ## Deliberate boundaries
 
+Etch, Leash, aliasing and Send/Sync are compiler gates rather than runtime
+services: a selected ISA is encoded in NIR symbols, stack-derived storage is
+tracked through local bindings and call/return edges, and thread boundaries
+must carry structurally eligible Send/Sync types in `--safe` mode. CUDA still
+fails closed until an nvcc/PTX backend is installed and qualified.
+
 The fifteen Swarm pillars, NQON/NQNX model containers, asynchronous io_uring/
 IOCP transport and GPU loaders remain independently testable workstreams. They
 must not be represented as production-complete merely because a header or

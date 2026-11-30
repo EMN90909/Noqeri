@@ -2,12 +2,14 @@
 set -eu
 
 NQ="${NQ:-./build/noqeri}"
+NQ_SAFETY_FLAGS="${NQ_SAFETY_FLAGS:---safe}"
+nq() { "$NQ" "$@" $NQ_SAFETY_FLAGS; }
 mkdir -p build
 
 reject_check() {
   file="$1"
   label="$2"
-  if "$NQ" check "$file" >/dev/null 2>&1; then
+  if nq check "$file" >/dev/null 2>&1; then
     echo "safety checker accepted invalid program: $label" >&2
     exit 1
   fi
@@ -16,7 +18,7 @@ reject_check() {
 reject_run() {
   file="$1"
   label="$2"
-  if "$NQ" run "$file" >/dev/null 2>&1; then
+  if nq run "$file" >/dev/null 2>&1; then
     echo "runtime accepted invalid program: $label" >&2
     exit 1
   fi
@@ -36,19 +38,19 @@ function write_raw(ptr: *u32): void {
     }
 }
 EOF
-"$NQ" check build/unsafe_allowed.noqeri >/dev/null
+nq check build/unsafe_allowed.noqeri >/dev/null
 
 cat > build/dynamic_bounds_ok.noqeri <<'EOF'
 let values: [int; 3] = [10, 20, 30]
 let index: usize = 1 as usize
 print(values[index])
 EOF
-bounds_output="$("$NQ" run build/dynamic_bounds_ok.noqeri)"
+bounds_output="$(nq run build/dynamic_bounds_ok.noqeri)"
 if [ "$bounds_output" != '20' ]; then
   echo "checked dynamic index changed valid semantics" >&2
   exit 1
 fi
-"$NQ" nir build/dynamic_bounds_ok.noqeri > build/dynamic_bounds_ok.nir
+nq nir build/dynamic_bounds_ok.noqeri > build/dynamic_bounds_ok.nir
 grep -q 'check_bounds' build/dynamic_bounds_ok.nir
 
 cat > build/dynamic_bounds_bad.noqeri <<'EOF'
@@ -71,7 +73,7 @@ let max: i64 = 9223372036854775807
 let one: i64 = 1
 print(max + one)
 EOF
-if NOQERI_CHECKED_OVERFLOW=1 "$NQ" run build/overflow_checked_bad.noqeri >/dev/null 2>&1; then
+if NOQERI_CHECKED_OVERFLOW=1 nq run build/overflow_checked_bad.noqeri >/dev/null 2>&1; then
   echo "checked-overflow mode accepted i64 overflow" >&2
   exit 1
 fi
@@ -120,13 +122,15 @@ export function pick(index: usize): int {
     return values[index]
 }
 EOF
-"$NQ" web build/web_checked_index.noqeri build/web_checked_index.mjs >/dev/null
+nq web build/web_checked_index.noqeri build/web_checked_index.mjs >/dev/null
 grep -q '__nqIndex' build/web_checked_index.mjs
 if command -v node >/dev/null 2>&1; then
   node --input-type=module -e 'import("./build/web_checked_index.mjs").then(m => { if(m.pick(1)!==8) process.exit(1); let trapped=false; try { m.pick(9) } catch(e) { trapped=e instanceof RangeError } if(!trapped) process.exit(2) })'
 fi
 
-# Native codegen must preserve explicit NIR null and bounds traps.
+# Native codegen must preserve explicit NIR null and bounds traps. The C11
+# bridge is also the portable compatibility path used when a host has no
+# clang; LLVM builds are exercised separately when that toolchain is present.
 cat > build/native_runtime_checks.noqeri <<'EOF'
 function native_checked_access(index: usize, ptr: *u32): u32 {
     let values: [u32; 3] = [1 as u32, 2 as u32, 3 as u32]
@@ -136,9 +140,10 @@ function native_checked_access(index: usize, ptr: *u32): u32 {
     }
 }
 EOF
-"$NQ" build build/native_runtime_checks.noqeri build/native_runtime_checks.s >/dev/null
-native_traps="$(grep -c 'ud2' build/native_runtime_checks.s || true)"
-if [ "${native_traps:-0}" -lt 2 ]; then
+nq emit-c build/native_runtime_checks.noqeri build/native_runtime_checks.c >/dev/null
+native_bounds_traps="$(grep -c 'nq_bounds_trap((uint64_t)' build/native_runtime_checks.c || true)"
+native_null_traps="$(grep -c 'nq_trap();' build/native_runtime_checks.c || true)"
+if [ "${native_bounds_traps:-0}" -lt 1 ] || [ "${native_null_traps:-0}" -lt 1 ]; then
   echo "native codegen dropped a null or bounds trap" >&2
   exit 1
 fi

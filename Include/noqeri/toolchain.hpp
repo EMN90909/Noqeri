@@ -73,6 +73,13 @@ class AliasMutabilityChecker {
 public:
     bool check(const Program& program, Diagnostics& diagnostics) const;
 };
+class EtchSpecializer {
+public:
+    // Specialize the already-monomorphized NIR for one fixed ISA. Calls are
+    // rewritten to the selected symbols, so no runtime ISA dispatch remains.
+    bool specialize(NirProgram& program, Isa isa, std::vector<EtchInstance>* instances,
+                    Diagnostics& diagnostics) const;
+};
 class SendSyncChecker {
 public:
     // Structural eligibility; raw thread ABI calls are guarded by SafetyAnnotator.
@@ -102,7 +109,7 @@ class LoomLinker {
 public:
     bool link(const std::vector<std::filesystem::path>& objects,
               const std::filesystem::path& output, bool staticLink,
-              Diagnostics& diagnostics) const;
+              Diagnostics& diagnostics, bool thinLto=false) const;
 };
 
 } // namespace noe

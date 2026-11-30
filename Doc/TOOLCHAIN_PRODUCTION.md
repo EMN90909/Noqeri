@@ -24,10 +24,11 @@ hatches when the compiler cannot prove their contract.
 ## Etch<T>
 
 Generic calls are monomorphised before type checking and lowering. Each
-concrete type binding receives a dedicated function and record layout; the
-selected `--isa` profile is then passed to the same LLVM AOT invocation, so a
-build has no generic runtime dispatch or type-erasure branch. Use separate
-builds for separate ISA distributions:
+concrete type binding receives a dedicated function and record layout. The
+Etch pass then gives every non-external NIR function a fixed ISA symbol and
+rewrites all internal calls to that symbol before LLVM sees the program. A
+build therefore has no generic runtime dispatch or type-erasure branch. Use
+separate builds for separate ISA distributions:
 
 ```sh
 noqeri build-exe src/main.noqeri app --isa=generic -O3
@@ -42,10 +43,13 @@ with the configured LLVM/Clang executable (`NOQERI_LLVM`, or `clang`). This
 keeps the interpreter, portable C and LLVM paths on one NIR contract. `--thinlto`
 adds LLVM ThinLTO and uses `ld.lld` when it is available.
 
-`build-exe` defaults to Loom static linking. Pass `--dynamic` only when the
-target deliberately requires shared system libraries. The compatibility
-`--backend=c` path also uses argv-based process execution; it does not invoke
-a shell and accepts `NOQERI_C_COMPILER` for a selected host compiler.
+`build-exe` emits an object through LLVM and hands the final link to Loom.
+Loom owns section garbage collection, optional ThinLTO linker jobs and the
+static-link decision. It defaults to a standalone binary; pass `--dynamic`
+only when the target deliberately requires shared system libraries. The
+compatibility `--backend=c` path also uses argv-based process execution; it
+does not invoke a shell and accepts `NOQERI_C_COMPILER` for a selected host
+compiler.
 
 ```sh
 noqeri build-exe src/main.noqeri app -O3 --thinlto

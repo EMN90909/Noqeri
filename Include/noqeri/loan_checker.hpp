@@ -24,19 +24,30 @@ private:
         return type&&type->rfind("[]",0)==0;
     }
     BindingId identity(const void* node) {
-        auto result=identities_.emplace(node,identities_.size()+1);
+        auto result=identities_.emplace(node,nextIdentity_++);
         return result.first->second;
     }
     BindingId lookup(const std::string& name)const {
         auto it=names_.find(name);return it==names_.end()?0:it->second;
     }
-    BindingId root(const ExprPtr& expr)const {
+    std::string path(const ExprPtr& expr)const {
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(expr))return name->name;
+        if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr))return path(member->object)+"."+member->member;
+        if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr))return path(index->object)+"[]";
+        return {};
+    }
+    BindingId root(const ExprPtr& expr) {
         if(auto name=std::dynamic_pointer_cast<NameExpr>(expr))return lookup(name->name);
         if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr))return root(index->object);
-        if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr))return root(member->object);
+        if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr)) {
+            const auto key=path(expr);
+            if(key.empty())return root(member->object);
+            auto result=fieldIdentities_.emplace(key,nextIdentity_++);
+            return result.first->second;
+        }
         return 0;
     }
-    LoanRoots source(const ExprPtr& expr)const {
+    LoanRoots source(const ExprPtr& expr) {
         if(auto name=std::dynamic_pointer_cast<NameExpr>(expr)) {
             auto id=lookup(name->name);
             if(slices_.count(id)||flow_.isView(id))return flow_.roots(id);
@@ -138,10 +149,12 @@ private:
     }
     Diagnostics& diagnostics_;LoanFlow flow_;bool report_=true;
     std::unordered_map<const void*,BindingId> identities_;
+    std::unordered_map<std::string,BindingId> fieldIdentities_;
     std::unordered_map<std::string,BindingId> names_;
     std::unordered_set<BindingId> slices_;
     std::vector<std::vector<BindingId>> locals_;
     struct LoopState { std::size_t boundary;LoanFlow abrupt; };
     std::vector<LoopState> loops_;
+    BindingId nextIdentity_=1;
 };
 } // namespace noe::detail

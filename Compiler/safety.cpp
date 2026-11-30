@@ -51,7 +51,9 @@ private:
         } else if(auto call=std::dynamic_pointer_cast<CallExpr>(e)) {
             expression(call->callee);for(const auto& arg:call->args)expression(arg);
             const auto name=calleeName(call->callee);
-            if(rawThreadBoundary(name))requireUnsafe(call->span,"raw thread transfer",true);
+            // SendSyncChecker performs the type-aware thread-boundary proof.
+            // Do not reject a safe value transfer before that pass runs.
+            if(rawThreadBoundary(name)){}
             else if(call->rawSliceSource)requireUnsafe(call->span,"slice constructed from a raw pointer");
             else if(name=="asm"||name=="intrinsic")requireUnsafe(call->span,"machine intrinsic or inline assembly");
             else if(atomicPrimitive(name))requireUnsafe(call->span,"raw atomic memory access");
@@ -99,11 +101,6 @@ private:
 bool SafetyAnnotator::check(const Program& program,Diagnostics& diagnostics,bool allowUnsafe)const {
     const auto before=diagnostics.items().size();
     Annotator(diagnostics,allowUnsafe).program(program);
-    return diagnostics.items().size()==before;
-}
-bool SendSyncChecker::check(const Program& program,Diagnostics& diagnostics,bool allowUnsafe)const {
-    const auto before=diagnostics.items().size();
-    Annotator(diagnostics,allowUnsafe,true).program(program);
     return diagnostics.items().size()==before;
 }
 } // namespace noe

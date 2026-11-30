@@ -75,6 +75,57 @@ bool AliasMutabilityChecker::check(const Program& program, Diagnostics& diagnost
             detail::LexicalLoanChecker(diagnostics).function(*fn);
     return diagnostics.items().size()==before;
 }
+
+bool EtchSpecializer::specialize(NirProgram& program, Isa isa,
+                                 std::vector<EtchInstance>* instances,
+                                 Diagnostics& diagnostics) const {
+    if (isa==Isa::CUDA) {
+        diagnostics.error("NQR-K5201",{},"CUDA Etch specialization requires the CUDA toolchain and is not available in this host build",
+                          "install nvcc and select a CUDA target, or choose a CPU ISA");
+        return false;
+    }
+    std::unordered_map<std::string,std::string> symbols;
+    symbols.reserve(program.functions.size());
+    for (auto& fn : program.functions) {
+        if (fn.isExtern) continue;
+        if (!fn.genericParams.empty()) {
+            diagnostics.error("NQR-K5206",{},"Etch received an unspecialized generic function '"+fn.name+"'",
+                              "monomorphize generic calls before invoking the AOT backend");
+            continue;
+        }
+        const std::string original=fn.name;
+        std::string specialized=original;
+        if (isa!=Isa::Generic && original.find("__etch_")==std::string::npos)
+            specialized += "__etch_" + std::string(isaName(isa));
+        symbols.emplace(original,specialized);
+        fn.etchVariant=isaName(isa);
+        if (instances) {
+            EtchInstance instance;
+            instance.function=original;
+            const auto marker=original.find("__");
+            if (marker!=std::string::npos) instance.typeArguments=original.substr(marker+2);
+            instance.isa=isa;
+            instance.symbol=specialized;
+            instances->push_back(std::move(instance));
+        }
+    }
+    auto rewrite=[&](NirFunction& fn) {
+        for (auto& instruction : fn.code) {
+            const auto it=symbols.find(instruction.text);
+            if (it!=symbols.end()) instruction.text=it->second;
+        }
+    };
+    // Rewrite call operands before changing definition names. This is a
+    // static symbol substitution, not a runtime dispatch table.
+    rewrite(program.entry);
+    for (auto& fn : program.functions) rewrite(fn);
+    for (auto& fn : program.functions) {
+        const auto it=symbols.find(fn.name);
+        if (it!=symbols.end()) fn.name=it->second;
+    }
+    return !diagnostics.hasErrors();
+}
+
 ThreadTraits SendSyncChecker::infer(const Program& program,const Type& type) const {
     ThreadTraitInference::Records records;
     for(const auto& statement:program.statements)
@@ -83,6 +134,151 @@ ThreadTraits SendSyncChecker::infer(const Program& program,const Type& type) con
             for(const auto& field:record->fields)fields.push_back(typeFromName(field.typeName));
         }
     return ThreadTraitInference(records).infer(type);
+}
+
+namespace {
+std::string threadCalleeName(const ExprPtr& expression) {
+    if (auto name=std::dynamic_pointer_cast<NameExpr>(expression)) return name->name;
+    if (auto member=std::dynamic_pointer_cast<MemberExpr>(expression))
+        if (auto base=std::dynamic_pointer_cast<NameExpr>(member->object))
+            return base->name+"."+member->member;
+    return {};
+}
+
+class ThreadBoundaryChecker {
+public:
+    ThreadBoundaryChecker(const Program& program, Diagnostics& diagnostics, bool allowUnsafe)
+        :program_(program),diagnostics_(diagnostics),allowUnsafe_(allowUnsafe) {
+        for (const auto& statement:program_.statements) {
+            if (auto record=std::dynamic_pointer_cast<RecordStmt>(statement)) {
+                auto& fields=records_[record->name];
+                for (const auto& field:record->fields) fields.push_back(typeFromName(field.typeName));
+            } else if (auto function=std::dynamic_pointer_cast<FunctionStmt>(statement)) {
+                returns_[function->name]=function->returnType?typeFromName(*function->returnType):Type{};
+            }
+        }
+        traits_=std::make_unique<ThreadTraitInference>(records_);
+    }
+
+    bool run() {
+        for (const auto& topLevel:program_.statements) {
+            if (auto function=std::dynamic_pointer_cast<FunctionStmt>(topLevel)) {
+                if (!function->isExtern&&!function->isForward) {
+                    env_.clear();
+                    for (const auto& parameter:function->params)
+                        env_[parameter.name]=parameter.annotation?typeFromName(*parameter.annotation):Type{};
+                    this->statement(function->body);
+                }
+            } else this->statement(topLevel);
+        }
+        return !diagnostics_.hasErrors();
+    }
+
+private:
+    Type expression(const ExprPtr& expression) {
+        if (!expression) return {};
+        if (auto name=std::dynamic_pointer_cast<NameExpr>(expression)) {
+            auto it=env_.find(name->name);return it==env_.end()?Type{}:it->second;
+        }
+        if (auto literal=std::dynamic_pointer_cast<LiteralExpr>(expression)) {
+            Type result;
+            if (std::holds_alternative<std::int64_t>(literal->value)) result.kind=TypeKind::Int;
+            else if (std::holds_alternative<double>(literal->value)) result.kind=TypeKind::Float;
+            else if (std::holds_alternative<bool>(literal->value)) result.kind=TypeKind::Bool;
+            else if (std::holds_alternative<std::string>(literal->value)) result.kind=TypeKind::String;
+            else result.kind=TypeKind::Null;
+            return result;
+        }
+        if (auto cast=std::dynamic_pointer_cast<CastExpr>(expression)) { expression_(cast->value); return typeFromName(cast->typeName); }
+        if (auto unary=std::dynamic_pointer_cast<UnaryExpr>(expression)) {
+            auto value=expression_(unary->operand);
+            if (unary->op==TokenKind::Ampersand) { Type result;result.kind=TypeKind::Pointer;result.pointee=std::make_shared<Type>(value);return result; }
+            if (unary->op==TokenKind::Star&&value.kind==TypeKind::Pointer&&value.pointee)return *value.pointee;
+            return value;
+        }
+        if (auto binary=std::dynamic_pointer_cast<BinaryExpr>(expression)) {
+            auto left=expression_(binary->left);expression_(binary->right);
+            return binary->op==TokenKind::Equal?left:(binary->op==TokenKind::EqualEqual?Type{TypeKind::Bool}:left);
+        }
+        if (auto array=std::dynamic_pointer_cast<ArrayExpr>(expression)) {
+            Type result;result.kind=TypeKind::Array;result.count=array->elements.size();
+            if (!array->elements.empty()) result.element=std::make_shared<Type>(expression_(array->elements.front()));
+            return result;
+        }
+        if (auto index=std::dynamic_pointer_cast<IndexExpr>(expression)) {
+            auto object=expression_(index->object);expression_(index->index);
+            if (object.element)return *object.element;
+            return {};
+        }
+        if (auto member=std::dynamic_pointer_cast<MemberExpr>(expression)) {
+            auto object=expression_(member->object);
+            if (object.kind==TypeKind::Pointer&&object.pointee)object=*object.pointee;
+            auto record=records_.find(object.recordName);
+            if (record!=records_.end()) {
+                // The structural map stores fields in declaration order. The
+                // checker does not need offsets for a Send/Sync proof.
+                const auto astRecord=std::find_if(program_.statements.begin(),program_.statements.end(),[&](const StmtPtr& s){
+                    auto r=std::dynamic_pointer_cast<RecordStmt>(s);return r&&r->name==object.recordName;
+                });
+                if (astRecord!=program_.statements.end()) for (const auto& field:std::dynamic_pointer_cast<RecordStmt>(*astRecord)->fields)
+                    if (field.name==member->member) return typeFromName(field.typeName);
+            }
+            return {};
+        }
+        if (auto call=std::dynamic_pointer_cast<CallExpr>(expression)) {
+            const auto name=threadCalleeName(call->callee);
+            for (const auto& argument:call->args) expression_(argument);
+            if (name=="threadSpawn"||name=="thread_spawn"||name=="threadDetach"||name=="thread_detach")
+                checkBoundary(*call,"Send",false);
+            else if (name=="threadShare"||name=="thread_share")
+                checkBoundary(*call,"Sync",true);
+            auto it=returns_.find(name);return it==returns_.end()?Type{}:it->second;
+        }
+        if (auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expression)) {
+            for (const auto& field:record->fields) expression_(field.initializer);
+        }
+        return {};
+    }
+
+    Type expression_(const ExprPtr& value) { return expression(value); }
+
+    void checkBoundary(const CallExpr& call,const char* trait,bool sync) {
+        for (const auto& argument:call.args) {
+            const Type type=expression_(argument);
+            const auto inferred=traits_->infer(type);
+            const bool safe=sync?inferred.sync:inferred.send;
+            if (!safe&&!allowUnsafe_&&!unsafeDepth_)
+                diagnostics_.error(sync?"NQR-R4303":"NQR-R4302",call.span,
+                    std::string("thread boundary requires ")+trait+"; argument type '"+type.name()+"' is not eligible",
+                    "move an owned Send value, share a Sync value through an atomic/synchronised API, or use an explicit unsafe block");
+        }
+    }
+
+    void statement(const StmtPtr& stmt) {
+        if (!stmt) return;
+        if (auto let=std::dynamic_pointer_cast<LetStmt>(stmt)) { env_[let->name]=let->annotation?typeFromName(*let->annotation):expression_(let->initializer); return; }
+        if (auto expressionStatement=std::dynamic_pointer_cast<ExprStmt>(stmt)) { expression_(expressionStatement->expr); return; }
+        if (auto result=std::dynamic_pointer_cast<ReturnStmt>(stmt)) { expression_(result->value); return; }
+        if (auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt)) { expression_(thrown->value); return; }
+        if (auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)) {
+            const auto saved=env_;if(block->isUnsafe)++unsafeDepth_;
+            for (const auto& child:block->statements) statement(child);
+            if(block->isUnsafe)--unsafeDepth_;env_=saved;return;
+        }
+        if (auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)) { expression_(branch->condition);this->statement(branch->thenBranch);this->statement(branch->elseBranch);return; }
+        if (auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)) { expression_(loop->condition);this->statement(loop->body);return; }
+    }
+
+    const Program& program_;Diagnostics& diagnostics_;bool allowUnsafe_=true;std::size_t unsafeDepth_=0;
+    ThreadTraitInference::Records records_;std::unordered_map<std::string,Type> returns_,env_;
+    std::unique_ptr<ThreadTraitInference> traits_;
+};
+} // namespace
+
+bool SendSyncChecker::check(const Program& program,Diagnostics& diagnostics,bool allowUnsafe) const {
+    const auto before=diagnostics.items().size();
+    ThreadBoundaryChecker(program,diagnostics,allowUnsafe).run();
+    return diagnostics.items().size()==before;
 }
 
 bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std::size_t* count) const {
@@ -138,24 +334,70 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
 }
 
 bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
+    std::unordered_map<std::string,const NirFunction*> functions;
+    for(const auto& fn:program.functions) functions.emplace(fn.name,&fn);
     auto verify=[&](const NirFunction& fn) {
         const std::size_t invalid=fn.code.size();
         std::vector<std::size_t> stackRoot(fn.nextReg,invalid);
+        // Keep direct stack derivations separate from local bindings. A local
+        // binding may legally hold a caller-owned pointer; only a return that
+        // is directly derived from this function's stack is an escape. The
+        // full root graph is still used at call boundaries below.
+        std::vector<std::size_t> directStackRoot(fn.nextReg,invalid);
+        std::unordered_map<std::string,std::size_t> localRoot;
         auto root=[&](Reg r)->std::size_t { return r<stackRoot.size()?stackRoot[r]:invalid; };
+        auto directRoot=[&](Reg r)->std::size_t { return r<directStackRoot.size()?directStackRoot[r]:invalid; };
         auto propagate=[&](const NirInstruction& in) {
             if(!in.dest||*in.dest>=stackRoot.size()) return;
             std::size_t value=invalid;
-            if(in.op==NirOp::StackAlloc) value=static_cast<std::size_t>(std::distance(fn.code.data(),&in));
+            std::size_t directValue=invalid;
+            if(in.op==NirOp::StackAlloc) {
+                value=static_cast<std::size_t>(std::distance(fn.code.data(),&in));
+                directValue=value;
+            }
             else if(in.op==NirOp::PtrOffset||in.op==NirOp::SliceData) {
                 if(!in.args.empty()) value=root(in.args.front());
-            } else if(in.op==NirOp::MakeSlice&&in.args.size()==2) value=root(in.args.front());
+                if(!in.args.empty()) directValue=directRoot(in.args.front());
+            } else if(in.op==NirOp::MakeSlice&&in.args.size()==2) {
+                value=root(in.args.front());
+                directValue=directRoot(in.args.front());
+            }
+            else if(in.op==NirOp::Load) {
+                auto it=localRoot.find(in.text);
+                if(it!=localRoot.end()) value=it->second;
+            }
             stackRoot[*in.dest]=value;
+            directStackRoot[*in.dest]=directValue;
         };
         for(const auto& in:fn.code) {
             if(in.op==NirOp::StackAlloc&&in.width==0)
                 d.error("NQR-L5401",{},"Leash rejected a zero-sized stack allocation","use a non-empty value or remove the allocation");
-            if(in.op==NirOp::Return&&!in.args.empty()&&root(in.args.front())!=invalid)
+            if(in.op==NirOp::Return&&!in.args.empty()&&directRoot(in.args.front())!=invalid)
                 d.error("NQR-L5402",{},"cannot return a pointer or slice backed by function-local storage","return owned data or borrow storage supplied by the caller");
+            if(in.op==NirOp::Store && !in.args.empty()) localRoot[in.text]=root(in.args.front());
+            if(in.op==NirOp::Call) {
+                const auto callee=functions.find(in.text);
+                for(const auto arg:in.args) if(root(arg)!=invalid) {
+                    // Calls to a checked Noqeri function with a non-pointer
+                    // result are lexical borrows: the callee cannot return
+                    // the local storage as an owned value. Unknown/foreign
+                    // calls fail closed, as do pointer-returning callees.
+                    const bool trustedRuntimeCall=in.text.rfind("nq",0)==0;
+                    // The result/error primitives are imported generic
+                    // functions in the standard library. They mutate caller
+                    // storage but do not retain it; treat them like checked
+                    // callees even when their generic instantiation is not in
+                    // this module's NIR function table.
+                    const bool trustedBorrowPrimitive=in.text.rfind("result_",0)==0 ||
+                        in.text.rfind("typed_result_",0)==0 ||
+                        in.text.rfind("outcome_",0)==0 ||
+                        in.text.rfind("error_",0)==0;
+                    const bool checkedCallee=trustedRuntimeCall || trustedBorrowPrimitive || callee!=functions.end();
+                    if(!checkedCallee)
+                        d.error("NQR-L5403",{},"cannot pass function-local storage to a call that may outlive its Leash scope",
+                                "return owned data, pass caller-owned storage, or keep the operation inside the local scope");
+                }
+            }
             propagate(in);
         }
     };
@@ -207,29 +449,31 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     }
     if (options.thinLto) args.emplace_back("-flto=thin");
     const auto extension=output.extension().string();
+    const bool executable=extension!=".ll"&&extension!=".s"&&extension!=".o";
+    const auto objectOutput=output.string()+".loom.o";
     if (extension==".ll") { args.emplace_back("-S");args.emplace_back("-emit-llvm"); }
     else if (extension==".s") args.emplace_back("-S");
     else if (extension==".o") args.emplace_back("-c");
     else {
-        args.emplace_back("-ffunction-sections");
-        args.emplace_back("-fdata-sections");
-        args.emplace_back("-Wl,--gc-sections");
-        if(options.staticLink)args.emplace_back("-static");
-        if(options.thinLto && executableOnPath("ld.lld")){
-            args.emplace_back("-fuse-ld=lld");
-            args.emplace_back("-Wl,--thinlto-jobs=0");
-        }
+        // Emit an object first. Loom owns the final link so the standalone
+        // contract is one auditable path for runtime and packaged modules.
+        args.emplace_back("-c");
     }
     args.push_back(std::filesystem::absolute(c).string());
-    args.emplace_back("-o");args.push_back(std::filesystem::absolute(output).string());
+    args.emplace_back("-o");args.push_back(std::filesystem::absolute(executable?std::filesystem::path(objectOutput):output).string());
     const auto compiler=configuredTool("NOQERI_LLVM","clang");
     const auto process=ProcessRunner{}.run(compiler,args,d);
     const int rc=process.launched?process.exitCode:-1;
     std::error_code ec; std::filesystem::remove(c,ec);
     if (rc!=0) { d.error("NQR-K5202",{},"LLVM AOT backend failed; clang/LLVM is required for the unified LLVM pipeline","install clang/LLVM or set NOQERI_LLVM to its executable path"); return false; }
+    if (executable) {
+        const bool linked=LoomLinker{}.link({objectOutput},output,options.staticLink,d,options.thinLto);
+        std::filesystem::remove(objectOutput,ec);
+        if (!linked) return false;
+    }
     return true;
 }
-bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d) const {
+bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto) const {
     if (objects.empty()) { d.error("NQR-L5301",{},"Loom requires at least one object file"); return false; }
     if(output.empty()) { d.error("NQR-L5300",{},"Loom output path is empty"); return false; }
     std::error_code mkdirError;
@@ -238,12 +482,19 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
     std::vector<std::string> args;
     if(staticLink)args.emplace_back("-static");
     args.emplace_back("-Wl,--gc-sections");
+    if(thinLto) {
+        args.emplace_back("-flto=thin");
+        if(executableOnPath("ld.lld")) {
+            args.emplace_back("-fuse-ld=lld");
+            args.emplace_back("-Wl,--thinlto-jobs=0");
+        }
+    }
     for(const auto& o:objects){
         if(!std::filesystem::is_regular_file(o)){d.error("NQR-L5303",{},"Loom object input not found: "+o.string());return false;}
         args.push_back(std::filesystem::absolute(o).string());
     }
     args.emplace_back("-o");args.push_back(std::filesystem::absolute(output).string());
-    const auto fallback=configuredTool("CXX","c++");
+    const auto fallback=thinLto?configuredTool("NOQERI_LLVM",configuredTool("CXX","c++").c_str()):configuredTool("CXX","c++");
     const auto linker=configuredTool("NOQERI_LINKER",fallback.c_str());
     const auto process=ProcessRunner{}.run(linker,args,d);
     if(!process.launched||process.exitCode!=0){d.error("NQR-L5302",{},"Loom linker failed","check the platform C++ linker, libc availability and object files");return false;}

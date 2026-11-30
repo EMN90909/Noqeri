@@ -32,6 +32,10 @@ struct NirPartitionDescriptor { std::string name; std::string strategy; std::uin
 struct NirBasicBlock { BlockId id=0; std::size_t begin=0; std::size_t end=0; std::vector<BlockId> successors; };
 struct NirFunction {
     std::string name;
+    // Etch records the concrete code variant selected for this compilation.
+    // The variant is part of the symbol identity after specialization; it is
+    // never inspected by generated code at runtime.
+    std::string etchVariant;
     std::vector<std::string> genericParams;
     std::vector<std::string> params;
     std::vector<Type> paramTypes;
