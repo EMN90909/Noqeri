@@ -19,6 +19,12 @@ public:
         }
         metadataRegs_=program.entry.nextReg;
         for(const auto& fn:program.functions)metadataRegs_=std::max(metadataRegs_,static_cast<std::size_t>(fn.nextReg));
+        metadataEligible_.assign(metadataRegs_,false);
+        for(Reg r=0;r<program.entry.nextReg;++r)
+            if(r<program.entry.registerTypes.size()&&scalar(program.entry.registerTypes[r].kind))metadataEligible_[r]=true;
+        for(const auto& fn:program.functions)
+            for(Reg r=0;r<fn.nextReg;++r)
+                if(r<fn.registerTypes.size()&&scalar(fn.registerTypes[r].kind))metadataEligible_[r]=true;
         if(!program.entry.params.empty())return fail(error,"entry must not take scalar arguments");
         for(const auto& fn:program.functions)
             if(!function(fn,symbols_.at(fn.name).name,error,false))return false;
@@ -44,10 +50,14 @@ private:
     static std::string slot(Reg r){return "%r"+std::to_string(r);}
     static std::string label(std::size_t pc){return "%p"+std::to_string(pc);}
     std::string metadata(Reg r) const {
-        if(r>=metadataRegs_)return {};
+        // Alias scopes are deliberately limited to independent scalar
+        // register slots allocated by this closed emitter. Pointer/slice
+        // views, overlapping offsets, loop-carried storage and foreign calls
+        // never receive this metadata; those paths must remain MayAlias.
+        if(r>=metadataRegs_||r>=metadataEligible_.size()||!metadataEligible_[r])return {};
         std::ostringstream noalias;
         bool first=true;
-        for(std::size_t other=0;other<metadataRegs_;++other)if(other!=r){
+        for(std::size_t other=0;other<metadataRegs_;++other)if(other!=r&&metadataEligible_[other]){
             if(!first)noalias<<", ";
             noalias<<"!"<<(100+other*2);first=false;
         }
@@ -156,6 +166,6 @@ private:
         }
         out_<<"p"<<fn.code.size()<<":\n  ret i64 0\n}\n";return true;
     }
-    std::map<std::string,Symbol> symbols_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;
+    std::map<std::string,Symbol> symbols_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;std::vector<bool> metadataEligible_;
 };
 } // namespace noe::detail

@@ -6,9 +6,13 @@ static void expect(bool value){if(!value)std::abort();}
 static ExprPtr name(const std::string& n){auto e=std::make_shared<NameExpr>();e->name=n;return e;}
 static ExprPtr lit(){auto e=std::make_shared<LiteralExpr>();e->value=std::int64_t{1};return e;}
 static ExprPtr slice(const std::string& n){auto e=std::make_shared<CallExpr>();e->callee=name("slice");e->args={name(n)};return e;}
+static ExprPtr sliceOf(ExprPtr source){auto e=std::make_shared<CallExpr>();e->callee=name("slice");e->args={std::move(source)};return e;}
 static StmtPtr let(const std::string& n,ExprPtr value){auto s=std::make_shared<LetStmt>();s->name=n;s->initializer=std::move(value);return s;}
+static StmtPtr expr(ExprPtr value){auto s=std::make_shared<ExprStmt>();s->expr=std::move(value);return s;}
 static StmtPtr assign(ExprPtr a,ExprPtr b){auto e=std::make_shared<BinaryExpr>();e->op=TokenKind::Equal;e->left=std::move(a);e->right=std::move(b);auto s=std::make_shared<ExprStmt>();s->expr=e;return s;}
 static StmtPtr write(const std::string& n){auto e=std::make_shared<IndexExpr>();e->object=name(n);e->index=lit();return assign(e,lit());}
+static ExprPtr methodCall(const std::string& object,const std::string& method){auto callee=std::make_shared<MemberExpr>();callee->object=name(object);callee->member=method;auto call=std::make_shared<CallExpr>();call->callee=callee;return call;}
+static ExprPtr lambdaReset(const std::string& object){auto lambda=std::make_shared<LambdaExpr>();lambda->parameter="item";lambda->body=methodCall(object,"reset");return lambda;}
 static std::shared_ptr<BlockStmt> block(std::initializer_list<StmtPtr> statements){auto s=std::make_shared<BlockStmt>();s->statements=statements;return s;}
 static StmtPtr branch(StmtPtr a,StmtPtr b={}){auto s=std::make_shared<IfStmt>();s->condition=lit();s->thenBranch=std::move(a);s->elseBranch=std::move(b);return s;}
 static StmtPtr loop(StmtPtr body){auto s=std::make_shared<WhileStmt>();s->condition=lit();s->body=std::move(body);return s;}
@@ -23,5 +27,15 @@ int main(){
     expect(rejected({let("a",lit()),let("b",lit()),let("v",slice("a")),loop(block({write("b"),assign(name("v"),slice("b"))}))}));
     expect(rejected({let("a",lit()),let("v",slice("a")),let("w",name("v")),write("v")}));
     expect(!rejected({let("a",lit()),let("v",slice("a")),write("v")}));
+    // Different offsets are still views of the same backing storage.
+    auto offsetA=std::make_shared<IndexExpr>();offsetA->object=name("a");offsetA->index=lit();
+    auto offsetB=std::make_shared<IndexExpr>();offsetB->object=name("a");offsetB->index=lit();
+    expect(rejected({let("a",lit()),let("left",sliceOf(offsetA)),let("right",sliceOf(offsetB)),write("a")}));
+    // Reset invalidates every view rooted in the arena. The same rule must
+    // hold when reset appears in a branch, loop body, or captured closure.
+    expect(rejected({let("arena",lit()),let("view",methodCall("arena","alloc")),expr(methodCall("arena","reset"))}));
+    expect(rejected({let("arena",lit()),let("view",methodCall("arena","alloc")),branch(block({expr(methodCall("arena","reset"))}))}));
+    expect(rejected({let("arena",lit()),let("view",methodCall("arena","alloc")),loop(block({expr(methodCall("arena","reset"))}))}));
+    expect(rejected({let("arena",lit()),let("view",methodCall("arena","alloc")),expr(lambdaReset("arena"))}));
     std::cout<<"loan checker AST tests passed\n";
 }

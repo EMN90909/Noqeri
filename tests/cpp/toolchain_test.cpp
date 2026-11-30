@@ -79,6 +79,8 @@ int main() {
     if(pointerResult.diagnostics.hasErrors())return 1;
     auto recordTraits=noe::compileSource("record Data { value: int } record Raw { ptr: *int }");
     if(recordTraits.diagnostics.hasErrors())return 1;
+    auto aggregateClone=noe::compileSource("record Raw { ptr: *int } function bad(): int { let value: Raw; let copy = value.clone(); return 0; }");
+    if(aggregateClone.diagnostics.items().empty()||aggregateClone.diagnostics.items().front().code!="NQR-T3093")return 1;
     noe::SendSyncChecker sendSync;
     auto dataTraits=sendSync.infer(recordTraits.ast,noe::typeFromName("Data"));
     auto rawTraits=sendSync.infer(recordTraits.ast,noe::typeFromName("Raw"));

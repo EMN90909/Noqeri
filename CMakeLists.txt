@@ -273,10 +273,12 @@ endif()
   add_test(NAME noqeri-direct-llvm COMMAND noqeri-direct-llvm-test ${CMAKE_CURRENT_BINARY_DIR}/direct-llvm-fixture.ll)
  endif()
 find_program(NOQERI_CLANG_EXECUTABLE clang)
+find_program(NOQERI_LLD_EXECUTABLE NAMES ld.lld lld)
 if(BUILD_TESTING AND NOQERI_CLANG_EXECUTABLE AND NOT CMAKE_CROSSCOMPILING)
  add_test(NAME noqeri-direct-llvm-aot COMMAND ${CMAKE_COMMAND}
   -DEMITTER=$<TARGET_FILE:noqeri-direct-llvm-test>
   -DCLANG=${NOQERI_CLANG_EXECUTABLE}
+  -DLLD=${NOQERI_LLD_EXECUTABLE}
   -DWORK=${CMAKE_CURRENT_BINARY_DIR}/direct-llvm-aot
   -DCMAKE_EXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}
   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/direct_llvm_aot.cmake)

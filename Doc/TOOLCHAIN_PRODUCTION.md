@@ -63,6 +63,13 @@ Release compilation enables function/data sections before Loom's
 alias scopes to its independent validated register slots; it does not emit
 noalias metadata for unknown or pointer-rich code.
 
+Alias scopes are intentionally not inferred from slice offsets or arena
+descriptors. Two views of one backing allocation remain MayAlias, including
+inside loop-carried code and re-entrant calls. Etch duplicate instances are
+collapsed when their NIR bodies match and rejected when same-named bodies
+conflict. CPU-specific builds are host-feature gated, and ThinLTO cache paths
+include the compiler/toolchain fingerprint and optimization/ISA settings.
+
 ```sh
 noqeri build-exe src/main.noqeri app -O3 --thinlto
 noqeri build-exe src/main.noqeri app-dynamic --dynamic

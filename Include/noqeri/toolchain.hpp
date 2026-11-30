@@ -12,6 +12,10 @@ namespace noe {
 enum class Isa { Generic, SSE42, AVX2, AVX512, NEON, CUDA };
 const char* isaName(Isa isa);
 std::optional<Isa> parseIsa(const std::string& name);
+// Returns true only when the current host can execute the selected CPU
+// profile. Cross-target callers may explicitly opt into an unverified
+// profile with NOQERI_ASSUME_ISA=1; ordinary AOT builds fail closed.
+bool hostSupportsIsa(Isa isa);
 
 struct EtchInstance {
     std::string function;
@@ -109,7 +113,9 @@ class LoomLinker {
 public:
     bool link(const std::vector<std::filesystem::path>& objects,
               const std::filesystem::path& output, bool staticLink,
-              Diagnostics& diagnostics, bool thinLto=false) const;
+              Diagnostics& diagnostics, bool thinLto=false,
+              const std::filesystem::path& thinLtoCacheDir={},
+              bool preserveEntrypoint=false) const;
 };
 
 } // namespace noe

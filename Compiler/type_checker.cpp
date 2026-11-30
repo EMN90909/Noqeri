@@ -732,6 +732,17 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                     e->builtinText="copy_identity";
                     return receiver;
                 }
+                if((member->member=="copy"||member->member=="clone") && e->args.empty()) {
+                    // Never turn an aggregate or pointer clone into a hidden
+                    // descriptor copy. Slices, records, arrays, lists and
+                    // pointers can own or reference storage whose lifetime is
+                    // checked by Leash; pretending this is a deep clone would
+                    // create a second value pointing at freed storage.
+                    diagnostics_.error("NQR-T3093",e->span,
+                        "deep ."+member->member+"() is not implemented for "+receiver.name()+"",
+                        "use an explicit owned copy routine, keep the borrow in its arena, or pass the value by reference; scalar values already copy at zero cost");
+                    return simple(TypeKind::Unknown);
+                }
                 if(receiver.kind==TypeKind::List){
                     if(member->member=="append"){
                         if(e->args.size()!=1){
