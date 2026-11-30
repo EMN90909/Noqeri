@@ -79,3 +79,17 @@ The §11 local benchmark gate is `benchmarks/suite/median_gate.py`. It performs
 two warmups and five timed runs, blocks regressions above 2%, and records the
 historical modulo/matrix medians plus the matrix D1 target. This host records
 LLVM AOT and CUDA as untested because `clang` and `nvcc` are unavailable.
+
+## §8 kernel dependency tracker
+
+The CPU numerical kernel workstream is tracked in dependency order:
+
+| Workstream | Status | Boundary |
+|---|---|---|
+| SIMD Swarming dense kernels | Implemented; local correctness passed | AVX2/FMA, SSE2 and AArch64 NEON paths are covered by target availability; cross-ISA speed remains unmeasured |
+| Cache-Aware Tiling | Implemented; local correctness passed | 64×64×64 blocking with edge-safe 4×4 `f64` and 4×8 `f32` microkernels; D1 still requires §11 benchmark evidence |
+| Sparse CSR | Implemented; local correctness passed | Sparse traversal is available in the native C++ framework; dense inputs deliberately fall back to the dense kernels |
+| Tide / Anchor / Weave / Dynamic Precision | Reserved NQNX sections only | No streaming, identity, relationship or precision runtime logic is implied |
+
+NQNX's FNV-1a-64 field is a corruption-detection checksum only. It is not a
+cryptographic signature and must not be reused for Nodules authentication.

@@ -13,6 +13,10 @@
 #include <immintrin.h>
 #define NQAI_X86_RUNTIME_AVX2 1
 #endif
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define NQAI_NEON 1
+#endif
 
 namespace noqeri_ai::framework {
 namespace {
@@ -32,7 +36,7 @@ void same(const Matrix& a,const Matrix& b) {
 } // namespace
 
 bool simd_available() noexcept {
-#ifdef NQAI_SSE2
+#if defined(NQAI_SSE2) || defined(NQAI_NEON)
     return true;
 #else
     return false;
@@ -350,6 +354,134 @@ void matmul_backward_f64_avx2(const double* ap, const double* bp, const double* 
 }
 #endif
 
+#ifdef NQAI_NEON
+// AArch64 NEON swarming kernels use two/four independent accumulators so the
+// multiply-add pipeline stays full while the 64x64 cache tiles stay bounded.
+void gemm_f64_neon(const double* a, const double* b, double* c,
+                   std::size_t M, std::size_t K, std::size_t N) {
+    constexpr std::size_t block = 64;
+    for (std::size_t ii=0; ii<M; ii+=block)
+        for (std::size_t kk=0; kk<K; kk+=block)
+            for (std::size_t jj=0; jj<N; jj+=block) {
+                const std::size_t ie=std::min(ii+block,M), ke=std::min(kk+block,K),
+                                   je=std::min(jj+block,N);
+                for (std::size_t i=ii;i<ie;++i)
+                    for (std::size_t k=kk;k<ke;++k) {
+                        const float64x2_t va=vdupq_n_f64(a[i*K+k]);
+                        std::size_t j=jj;
+                        for (;j+1<je;j+=2) {
+                            const float64x2_t vc=vld1q_f64(&c[i*N+j]);
+                            const float64x2_t vb=vld1q_f64(&b[k*N+j]);
+                            vst1q_f64(&c[i*N+j],vaddq_f64(vc,vmulq_f64(va,vb)));
+                        }
+                        for (;j<je;++j)c[i*N+j]+=a[i*K+k]*b[k*N+j];
+                    }
+            }
+}
+void gemm_f32_neon(const float* a, const float* b, float* c,
+                   std::size_t M, std::size_t K, std::size_t N) {
+    constexpr std::size_t block = 64;
+    for (std::size_t ii=0; ii<M; ii+=block)
+        for (std::size_t kk=0; kk<K; kk+=block)
+            for (std::size_t jj=0; jj<N; jj+=block) {
+                const std::size_t ie=std::min(ii+block,M), ke=std::min(kk+block,K),
+                                   je=std::min(jj+block,N);
+                for (std::size_t i=ii;i<ie;++i)
+                    for (std::size_t k=kk;k<ke;++k) {
+                        const float32x4_t va=vdupq_n_f32(a[i*K+k]);
+                        std::size_t j=jj;
+                        for (;j+3<je;j+=4) {
+                            const float32x4_t vc=vld1q_f32(&c[i*N+j]);
+                            const float32x4_t vb=vld1q_f32(&b[k*N+j]);
+                            vst1q_f32(&c[i*N+j],vaddq_f32(vc,vmulq_f32(va,vb)));
+                        }
+                        for (;j<je;++j)c[i*N+j]+=a[i*K+k]*b[k*N+j];
+                    }
+            }
+}
+#endif
+
+// Cache-aware fallback used by both the explicit tiled backend and sparse
+// matrices that are too dense for CSR traversal. The 4x4 microkernel keeps
+// partial sums in registers while the surrounding 64x64 tiles preserve A/B
+// reuse in the LLC/L2-sized working set.
+void gemm_f64_tiled(const double* a, const double* b, double* c,
+                    std::size_t M, std::size_t K, std::size_t N) {
+    constexpr std::size_t BM=64, BK=64, BN=64, MR=4, NR=4;
+    for (std::size_t ii=0;ii<M;ii+=BM)
+        for (std::size_t kk=0;kk<K;kk+=BK)
+            for (std::size_t jj=0;jj<N;jj+=BN) {
+                const std::size_t ie=std::min(ii+BM,M), ke=std::min(kk+BK,K),
+                                   je=std::min(jj+BN,N);
+                for (std::size_t i=ii;i<ie;i+=MR)
+                    for (std::size_t j=jj;j<je;j+=NR) {
+                        double acc[MR][NR]{};
+                        const std::size_t im=std::min(i+MR,ie), jm=std::min(j+NR,je);
+                        for (std::size_t r=i;r<im;++r)
+                            for (std::size_t col=j;col<jm;++col)
+                                acc[r-i][col-j]=c[r*N+col];
+                        for (std::size_t k=kk;k<ke;++k)
+                            for (std::size_t r=i;r<im;++r) {
+                                const double av=a[r*K+k];
+                                for (std::size_t col=j;col<jm;++col)
+                                    acc[r-i][col-j]+=av*b[k*N+col];
+                            }
+                        for (std::size_t r=i;r<im;++r)
+                            for (std::size_t col=j;col<jm;++col)
+                                c[r*N+col]=acc[r-i][col-j];
+                    }
+            }
+}
+
+#ifdef NQAI_SSE2
+void gemm_f64_sse2(const double* a, const double* b, double* c,
+                   std::size_t M, std::size_t K, std::size_t N) {
+    constexpr std::size_t block=64;
+    for (std::size_t ii=0;ii<M;ii+=block)
+        for (std::size_t kk=0;kk<K;kk+=block)
+            for (std::size_t jj=0;jj<N;jj+=block)
+                for (std::size_t i=ii;i<std::min(ii+block,M);++i)
+                    for (std::size_t k=kk;k<std::min(kk+block,K);++k) {
+                        const __m128d va=_mm_set1_pd(a[i*K+k]);
+                        std::size_t j=jj;
+                        for (;j+1<std::min(jj+block,N);j+=2) {
+                            const __m128d vb=_mm_loadu_pd(&b[k*N+j]);
+                            const __m128d vc=_mm_loadu_pd(&c[i*N+j]);
+                            _mm_storeu_pd(&c[i*N+j],_mm_add_pd(vc,_mm_mul_pd(va,vb)));
+                        }
+                        for (;j<std::min(jj+block,N);++j)c[i*N+j]+=a[i*K+k]*b[k*N+j];
+                    }
+}
+#endif
+
+void gemm_f32_tiled(const float* a, const float* b, float* c,
+                    std::size_t M, std::size_t K, std::size_t N) {
+    constexpr std::size_t BM=64, BK=64, BN=64, MR=4, NR=8;
+    for (std::size_t ii=0;ii<M;ii+=BM)
+        for (std::size_t kk=0;kk<K;kk+=BK)
+            for (std::size_t jj=0;jj<N;jj+=BN) {
+                const std::size_t ie=std::min(ii+BM,M), ke=std::min(kk+BK,K),
+                                   je=std::min(jj+BN,N);
+                for (std::size_t i=ii;i<ie;i+=MR)
+                    for (std::size_t j=jj;j<je;j+=NR) {
+                        float acc[MR][NR]{};
+                        const std::size_t im=std::min(i+MR,ie), jm=std::min(j+NR,je);
+                        for (std::size_t r=i;r<im;++r)
+                            for (std::size_t col=j;col<jm;++col)
+                                acc[r-i][col-j]=c[r*N+col];
+                        for (std::size_t k=kk;k<ke;++k)
+                            for (std::size_t r=i;r<im;++r) {
+                                const float av=a[r*K+k];
+                                for (std::size_t col=j;col<jm;++col)
+                                    acc[r-i][col-j]+=av*b[k*N+col];
+                            }
+                        for (std::size_t r=i;r<im;++r)
+                            for (std::size_t col=j;col<jm;++col)
+                                c[r*N+col]=acc[r-i][col-j];
+                    }
+            }
+}
+
 Matrix compute_gemm(const Matrix& a,const Matrix& b,Precision precision) {
     valid(a);valid(b);
     require(a.cols==b.rows && a.rows<=1048576/b.cols &&
@@ -372,26 +504,14 @@ Matrix compute_gemm(const Matrix& a,const Matrix& b,Precision precision) {
 #ifdef NQAI_X86_RUNTIME_AVX2
     if (cpu_has_avx2_fma()) {
         gemm_f32_avx2(aq.data(), bq.data(), acc.data(), M, K, N);
-    } else
-#endif
-    {
-        constexpr std::size_t block = 64;
-        for (std::size_t ii = 0; ii < M; ii += block)
-            for (std::size_t kk = 0; kk < K; kk += block)
-                for (std::size_t jj = 0; jj < N; jj += block) {
-                    const std::size_t ie = std::min(ii + block, M);
-                    const std::size_t ke = std::min(kk + block, K);
-                    const std::size_t je = std::min(jj + block, N);
-                    for (std::size_t i = ii; i < ie; ++i)
-                        for (std::size_t k = kk; k < ke; ++k) {
-                            const float av = aq[i * K + k];
-                            float* crow = &acc[i * N];
-                            const float* brow = &bq[k * N];
-                            for (std::size_t j = jj; j < je; ++j)
-                                crow[j] += av * brow[j];
-                        }
-                }
+    } else {
+        gemm_f32_tiled(aq.data(), bq.data(), acc.data(), M, K, N);
     }
+#elif defined(NQAI_NEON)
+    gemm_f32_neon(aq.data(), bq.data(), acc.data(), M, K, N);
+#else
+    gemm_f32_tiled(aq.data(), bq.data(), acc.data(), M, K, N);
+#endif
     Matrix out(M, N);
     for (std::size_t i = 0; i < out.values.size(); ++i)
         out.values[i] = static_cast<double>(acc[i]);
@@ -423,34 +543,101 @@ Matrix gemm(const Matrix& a,const Matrix& b,Backend backend) {
     } else if (backend == Backend::Simd && cpu_has_avx2_fma()) {
         gemm_f64_avx2(a.values.data(), b.values.data(), c.values.data(),
                       a.rows, a.cols, b.cols);
+#elif defined(NQAI_NEON)
+    } else if (backend == Backend::Simd) {
+        gemm_f64_neon(a.values.data(), b.values.data(), c.values.data(),
+                      a.rows, a.cols, b.cols);
 #endif
     }else{
-        constexpr std::size_t block=64;
-        for(std::size_t ii=0;ii<a.rows;ii+=block)
-            for(std::size_t kk=0;kk<a.cols;kk+=block)
-                for(std::size_t jj=0;jj<b.cols;jj+=block)
-                    for(std::size_t i=ii;i<std::min(ii+block,a.rows);++i)
-                        for(std::size_t k=kk;k<std::min(kk+block,a.cols);++k) {
-                            const double x=a.values[i*a.cols+k];
-                            std::size_t j=jj;
 #ifdef NQAI_SSE2
-                            if(backend==Backend::Simd) {
-                                const __m128d broadcast=_mm_set1_pd(x);
-                                for(;j+1<std::min(jj+block,b.cols);j+=2) {
-                                    const __m128d y=_mm_loadu_pd(&b.values[k*b.cols+j]);
-                                    const __m128d sum=_mm_loadu_pd(&c.values[i*b.cols+j]);
-                                    _mm_storeu_pd(&c.values[i*b.cols+j],
-                                                  _mm_add_pd(sum,_mm_mul_pd(broadcast,y)));
-                                }
-                            }
+        if (backend == Backend::Simd)
+            gemm_f64_sse2(a.values.data(), b.values.data(), c.values.data(),
+                          a.rows, a.cols, b.cols);
+        else
 #endif
-                            for(;j<std::min(jj+block,b.cols);++j)
-                                c.values[i*b.cols+j]+=x*b.values[k*b.cols+j];
-                        }
+        gemm_f64_tiled(a.values.data(), b.values.data(), c.values.data(),
+                       a.rows, a.cols, b.cols);
     }
     valid(c);
     return c;
 }
+
+SparseMatrix sparse_from_triplets(std::size_t rows, std::size_t cols,
+                                  const std::vector<SparseEntry>& entries) {
+    require(rows>0 && cols>0 && rows<=2048 && cols<=2048 &&
+            rows<=1048576/cols,"invalid sparse shape");
+    require(entries.size()<=1048576,"sparse matrix exceeds element budget");
+    std::vector<SparseEntry> sorted=entries;
+    std::sort(sorted.begin(),sorted.end(),[](const SparseEntry& a,const SparseEntry& b) {
+        return std::tie(a.row,a.column)<std::tie(b.row,b.column);
+    });
+    SparseMatrix out;out.rows=rows;out.cols=cols;out.row_offsets.assign(rows+1,0);
+    std::size_t index=0;
+    for(std::size_t row=0;row<rows;++row) {
+        while(index<sorted.size() && sorted[index].row==row) {
+            const auto column=sorted[index].column;
+            double value=0.0;
+            while(index<sorted.size() && sorted[index].row==row &&
+                  sorted[index].column==column) {
+                require(std::isfinite(sorted[index].value) &&
+                        std::abs(sorted[index].value)<=1e8,
+                        "invalid sparse value");
+                value+=sorted[index++].value;
+            }
+            require(column<cols,"sparse index out of bounds");
+            if(value!=0.0) {
+                require(std::isfinite(value) && std::abs(value)<=1e8,
+                        "sparse duplicate overflow");
+                out.column_indices.push_back(column);out.values.push_back(value);
+            }
+        }
+        out.row_offsets[row+1]=out.values.size();
+    }
+    require(index==sorted.size(),"sparse index out of bounds");
+    return out;
+}
+
+Matrix sparse_gemm(const SparseMatrix& a, const Matrix& b, Backend dense_fallback) {
+    valid(b);
+    require(a.rows>0 && a.cols>0 && a.rows<=2048 && a.cols<=2048 &&
+            a.rows<=1048576/a.cols && b.rows==a.cols,
+            "invalid sparse GEMM shape");
+    require(a.row_offsets.size()==a.rows+1 &&
+            a.column_indices.size()==a.values.size() &&
+            a.row_offsets.back()==a.values.size(),"invalid CSR storage");
+    for(std::size_t row=0;row<a.rows;++row) {
+        require(a.row_offsets[row]<=a.row_offsets[row+1] &&
+                a.row_offsets[row+1]<=a.values.size(),"invalid CSR row offsets");
+        std::size_t previous=0;bool first=true;
+        for(std::size_t p=a.row_offsets[row];p<a.row_offsets[row+1];++p) {
+            require(a.column_indices[p]<a.cols &&
+                    (first || previous<a.column_indices[p]),"invalid CSR columns");
+            require(std::isfinite(a.values[p]) && std::abs(a.values[p])<=1e8,
+                    "invalid sparse value");
+            previous=a.column_indices[p];first=false;
+        }
+    }
+    // Sparse traversal is only profitable below 25% density. Dense fallback
+    // intentionally routes through the already-qualified SIMD/tiled kernels.
+    const std::size_t total=a.rows*a.cols;
+    if(a.values.size()>total/4) {
+        Matrix dense(a.rows,a.cols);
+        for(std::size_t row=0;row<a.rows;++row)
+            for(std::size_t p=a.row_offsets[row];p<a.row_offsets[row+1];++p)
+                dense.values[row*a.cols+a.column_indices[p]]=a.values[p];
+        return gemm(dense,b,dense_fallback);
+    }
+    Matrix out(a.rows,b.cols);
+    for(std::size_t row=0;row<a.rows;++row)
+        for(std::size_t p=a.row_offsets[row];p<a.row_offsets[row+1];++p) {
+            const double av=a.values[p];
+            const double* brow=&b.values[a.column_indices[p]*b.cols];
+            double* crow=&out.values[row*b.cols];
+            for(std::size_t col=0;col<b.cols;++col) crow[col]+=av*brow[col];
+        }
+    valid(out);return out;
+}
+
 std::size_t Tape::append(Node node) {
     require(nodes_.size()<128,"autodiff graph budget exceeded");
     valid(node.value);

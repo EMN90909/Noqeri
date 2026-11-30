@@ -27,7 +27,7 @@ column normalization, valid 2D convolution, dot and L2 norm are preserved.
 
 | Category | New calls | Important behavior |
 | --- | --- | --- |
-| Matrix algebra | `matmul`, `diagonal`, `trace` | GEMM delegates to the existing scalar/tiled/SSE2 backend. Trace requires square input. |
+| Matrix algebra | `matmul`, `diagonal`, `trace` | GEMM delegates to the dense SIMD/tiled backend. Trace requires square input. |
 | Probabilities | `softmax`, `log_softmax`, `logsumexp` | Supports `axis=0` (across rows) or `axis=1` (across columns, default); subtracts the maximum before exponentiation. |
 | Reductions | `maximum`, `minimum`, `argmax`, `l1_norm` | `argmax` returns zero-based indices, first index wins ties. |
 | Neural layers | `layer_norm_rows`, `gelu`, `softplus` | Layer normalization uses Welford's centered variance and positive epsilon. GELU is the tanh approximation. |
@@ -41,8 +41,10 @@ result must be finite with absolute element values at most `1e8`. Matrix
 factorizations are limited to 128×128. GEMM inherits the existing
 50-million-multiply-add budget. Covariance is limited to 50 million
 feature-products. All operations return owned results or throw on invalid
-inputs, no silently clipped outputs. CPU SIMD is only used where the existing
-GEMM backend supports it. There are no GPU, sparse, FP16, distributed, or
+inputs, no silently clipped outputs. CPU SIMD is only used where the dense
+GEMM backend supports it. Sparse CSR GEMM is available through the native C++
+framework API and falls back to dense kernels at high density; it is not yet a
+portable `.noqeri` matrix operator. There are no GPU, distributed, or
 arbitrary-size tensor claims.
 
 ### Linear-solver limitations

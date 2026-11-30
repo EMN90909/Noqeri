@@ -24,7 +24,7 @@ All integers are little-endian.
 | 32 | 8 | section directory bytes |
 | 40 | 8 | payload offset |
 | 48 | 8 | payload bytes |
-| 56 | 8 | FNV-1a-64 payload hash |
+| 56 | 8 | FNV-1a-64 payload hash (corruption detection only) |
 
 The directory begins at byte 64. Each directory entry is exactly 32 bytes:
 
@@ -43,17 +43,22 @@ point into the header/directory. Readers reject malformed bounds, unsupported
 versions, bad alignment, duplicate/overlapping ranges and payload hash
 mismatches before exposing a section.
 
+FNV-1a-64 is intentionally a crc-class integrity check, not authentication.
+It must not be reused for Nodules signatures, package provenance or any other
+tamper-resistance claim. Signed Nodules require a separate cryptographic
+signature and verification path.
+
 ## Reserved keystone sections
 
 The first stable section kinds are:
 
-| Kind | Meaning | Consumer pillar |
-|---:|---|---|
-| 1 | Tide stream/state data | Tide |
-| 2 | Anchor identity/index data | Anchor |
-| 3 | Weave relationship/edge data | Weave |
-| 4 | Dynamic Precision descriptors | Dynamic Precision |
-| 256+ | User/application sections | Application-defined |
+| Kind | Meaning | Consumer pillar | Current status |
+|---:|---|---|---|
+| 1 | Tide stream/state data | Tide | Reserved format space only |
+| 2 | Anchor identity/index data | Anchor | Reserved format space only |
+| 3 | Weave relationship/edge data | Weave | Reserved format space only |
+| 4 | Dynamic Precision descriptors | Dynamic Precision | Reserved format space only |
+| 256+ | User/application sections | Application-defined | Caller-defined |
 
 The corresponding header flags advertise the presence of the first four
 sections. Their payload schemas evolve through `schemaId` and `abiVersion`,

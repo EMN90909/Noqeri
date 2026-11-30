@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,31 @@ std::string gpu_device_description();
 Matrix gpu_gemm(const Matrix& a,const Matrix& b);
 bool simd_available() noexcept;
 Matrix gemm(const Matrix& a, const Matrix& b, Backend backend = Backend::Auto);
+
+// Bounded CSR storage for sparse matrix multiplication. The dense GEMM
+// kernels remain the fallback for matrices whose sparsity is not profitable.
+struct SparseEntry {
+    std::size_t row = 0;
+    std::size_t column = 0;
+    double value = 0.0;
+};
+struct SparseMatrix {
+    std::size_t rows = 0;
+    std::size_t cols = 0;
+    std::vector<std::size_t> row_offsets;
+    std::vector<std::size_t> column_indices;
+    std::vector<double> values;
+    std::size_t nonzeros() const noexcept { return values.size(); }
+    double density() const noexcept {
+        return rows == 0 || cols == 0 ? 0.0 :
+            static_cast<double>(values.size()) /
+            static_cast<double>(rows) / static_cast<double>(cols);
+    }
+};
+SparseMatrix sparse_from_triplets(std::size_t rows, std::size_t cols,
+                                  const std::vector<SparseEntry>& entries);
+Matrix sparse_gemm(const SparseMatrix& a, const Matrix& b,
+                   Backend dense_fallback = Backend::Auto);
 
 // Reverse-mode automatic differentiation for small, bounded dense tensors.
 // Nodes are referenced by integer handles; no user-provided callbacks run in backward().

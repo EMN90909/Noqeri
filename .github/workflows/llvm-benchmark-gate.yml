@@ -1,0 +1,98 @@
+name: LLVM AOT benchmark and ThinLTO gate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Runtime/native/ai_framework_tensor.cpp'
+      - 'Include/noqeri/ai_framework.hpp'
+      - 'tests/cpp/ai_swarm_kernels_test.cpp'
+      - 'benchmarks/suite/**'
+      - 'Compiler/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/llvm-benchmark-gate.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Runtime/native/ai_framework_tensor.cpp'
+      - 'Include/noqeri/ai_framework.hpp'
+      - 'tests/cpp/ai_swarm_kernels_test.cpp'
+      - 'benchmarks/suite/**'
+      - 'Compiler/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/llvm-benchmark-gate.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  llvm-benchmark:
+    name: Clang LLVM-AOT, ThinLTO and five-run median gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM linker and benchmark tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld gcc python3
+          clang --version
+          ld.lld --version
+      - name: Configure Release ThinLTO build
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake -S . -B build-llvm -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+            -DBUILD_TESTING=ON \
+            -DNOQERI_THINLTO=ON \
+            -DNOQERI_ENABLE_SDL2=OFF \
+            -DNOQERI_WEB_SQL_DRIVERS=OFF \
+            -DNOQERI_WEB_CLOUD_DRIVERS=OFF \
+            -DNOQERI_AI_OPENCL=OFF \
+            -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON
+      - name: Build compiler and ordered kernel qualification test
+        run: |
+          cmake --build build-llvm --target noqeri noqeri-ai-swarm-kernels-test --parallel 2
+          grep -R -- '-flto=thin' build-llvm/compile_commands.json
+      - name: Run dense, tiled and sparse kernel correctness tests
+        run: ctest --test-dir build-llvm --output-on-failure -R '^noqeri-ai-swarm-kernels$'
+      - name: Verify ThinLTO and parallel LLD link flags
+        run: |
+          cmake --build build-llvm --target noqeri --clean-first --verbose 2>&1 | tee build-llvm/thinlto-build.log
+          grep -F -- '-flto=thin' build-llvm/thinlto-build.log
+          grep -F -- '-fuse-ld=lld' build-llvm/thinlto-build.log
+          grep -F -- '--thinlto-jobs=all' build-llvm/thinlto-build.log
+      - name: Run §11 five-run median benchmark gate
+        run: |
+          mkdir -p build-llvm/benchmark-binaries
+          NOQERI_BIN="$PWD/build-llvm/noqeri" \
+          NOQERI_LLVM=clang \
+            python3 benchmarks/suite/median_gate.py \
+              --require-llvm \
+              --binary-dir build-llvm/benchmark-binaries \
+              --report build-llvm/median-gate-report.json
+      - name: Print benchmark table and enforce matrix D1 target
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          report=json.loads(Path('build-llvm/median-gate-report.json').read_text())
+          assert report['llvm'] == 'qualified', report
+          print('| Workload | Median (s) | Baseline (s) | Regression | D1 target |')
+          print('|---|---:|---:|---:|---|')
+          for name, row in report['workloads'].items():
+              print(f"| {name} | {row['median_seconds']:.6f} | {row['baseline_seconds'] if row['baseline_seconds'] else '—'} | {'FAIL' if row['regression_over_2_percent'] else 'PASS'} | {'PASS' if row['matrix_d1_target'] else '—'} |")
+          assert report['workloads']['matrix']['matrix_d1_target'], report['workloads']['matrix']
+          assert all(row['checksum_ok'] for row in report['workloads'].values()), report
+          PY
+      - name: Upload benchmark evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: llvm-thinlto-median-gate
+          path: |
+            build-llvm/median-gate-report.json
+            build-llvm/thinlto-build.log
