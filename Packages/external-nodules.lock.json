@@ -1,0 +1,238 @@
+{
+  "schema": 1,
+  "registryCommit": "c1e3386ddaa0314052a09565191e555be2afc670",
+  "archiveBase": "https://raw.githubusercontent.com/EMN90909/noqeri-registry/c1e3386ddaa0314052a09565191e555be2afc670/",
+  "suite": [
+    "compress",
+    "log",
+    "math",
+    "modulo",
+    "registry",
+    "sql",
+    "std-env",
+    "std-path",
+    "std-time",
+    "test",
+    "uuid",
+    "noqeriweb",
+    "porta"
+  ],
+  "packages": [
+    {
+      "name": "cli",
+      "repository": "https://github.com/EMN90909/noqeri-cli",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-cli-1.0.0.ndl",
+      "integrity": "sha256:0ef7099fd14d6241841aca22d983cd7553e2a4a8e36bae81e8673abd02ebc79b",
+      "entry": "src/cli.noqeri"
+    },
+    {
+      "name": "components",
+      "repository": "https://github.com/EMN90909/Noqeri-UI",
+      "version": "0.3.0",
+      "archive": "distribution/noqeri-components-0.3.0.ndl",
+      "integrity": "sha256:4762e22209c20aea2baf5094386485bf56af9736b15998f941bbd639a160cd88",
+      "entry": "src/components.noqeri"
+    },
+    {
+      "name": "crypto",
+      "repository": "https://github.com/EMN90909/noqeri-crypto",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-crypto-1.0.0.ndl",
+      "integrity": "sha256:7d8edb83f4b4d8c89422ea25f4a321665de5eb3f0257556f5add73f277857698",
+      "entry": "src/crypto.noqeri"
+    },
+    {
+      "name": "fs",
+      "repository": "https://github.com/EMN90909/noqeri-fs",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-fs-1.0.0.ndl",
+      "integrity": "sha256:c274a8b8011b4866fc515f15336ca1b713d740bd7e4e91b48d1d20dbe6e388ca",
+      "entry": "src/fs.noqeri"
+    },
+    {
+      "name": "http",
+      "repository": "https://github.com/EMN90909/noqeri-http",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-http-1.0.0.ndl",
+      "integrity": "sha256:461273cd51973b633d428d8d972919c4464c015f5dabd6cfc2f3c9710066241c",
+      "entry": "src/http.noqeri"
+    },
+    {
+      "name": "json",
+      "repository": "https://github.com/EMN90909/noqeri-json",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-json-1.0.0.ndl",
+      "integrity": "sha256:f74a26696c0fd59cc41b149c2ba08bf51d76388d7669309ce9fa09e87592a06c",
+      "entry": "src/json.noqeri"
+    },
+    {
+      "name": "net",
+      "repository": "https://github.com/EMN90909/noqeri-net",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-net-1.0.0.ndl",
+      "integrity": "sha256:a1c6c8b78315efb590157b77d60ad777f86ede10772a2cbfd846d3421d37c934",
+      "entry": "src/net.noqeri"
+    },
+    {
+      "name": "noesql",
+      "repository": "https://github.com/EMN90909/NoeSQL",
+      "version": "0.9.5",
+      "archive": "distribution/noqeri-noesql-0.9.5.ndl",
+      "integrity": "sha256:5c7c7aded72b154359d90ed42b43184f0ba8d10e2311f5634189bd6e46d14c85",
+      "entry": "Database/noesql_api.noqeri"
+    },
+    {
+      "name": "regex",
+      "repository": "https://github.com/EMN90909/noqeri-regex",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-regex-1.0.0.ndl",
+      "integrity": "sha256:e65a6f37f8e63a55f77479dcea547e7663394f0aba7804aa32af9eed0d9e5754",
+      "entry": "src/regex.noqeri"
+    },
+    {
+      "name": "sqlite",
+      "repository": "https://github.com/EMN90909/noqeri-sqlite",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-sqlite-1.0.0.ndl",
+      "integrity": "sha256:52307ee364e1b78f7efc50f5fc434dd4b4835aeac815efb9768cbe777b4442ba",
+      "entry": "src/sqlite.noqeri"
+    },
+    {
+      "name": "std-io",
+      "repository": "https://github.com/EMN90909/noqeri-std-io",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-std-io-1.0.0.ndl",
+      "integrity": "sha256:a0eaa10d0d9976aba6b38662dd73bc409cde2a673a8a70b0bf64d101e3a94909",
+      "entry": "src/std_io.noqeri"
+    },
+    {
+      "name": "sync",
+      "repository": "https://github.com/EMN90909/noqeri-sync",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-sync-1.0.0.ndl",
+      "integrity": "sha256:40c419e6556f15dc908b893d1a2fefd36bca00cab7da17eed67563d50f508aa8",
+      "entry": "src/sync.noqeri"
+    },
+    {
+      "name": "web",
+      "repository": "https://github.com/EMN90909/noqeri-web",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-web-1.0.0.ndl",
+      "integrity": "sha256:ac028963dfdbb2404ab8ec9a02e9adb95a41bdf39414be936af1943de0f80e2e",
+      "entry": "src/web.noqeri"
+    },
+    {
+      "name": "compress",
+      "repository": "https://github.com/EMN90909/noqeri-compress",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-compress-1.0.0.ndl",
+      "integrity": "sha256:9bd26de1515ea2b8c2e35521bad1253e408442803642301a196cfddc75dd8d3a",
+      "entry": "src/compress.noqeri"
+    },
+    {
+      "name": "log",
+      "repository": "https://github.com/EMN90909/noqeri-log",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-log-1.0.0.ndl",
+      "integrity": "sha256:780f55b3bf1196b9a31951df9cd91142393d73c672db62135f70d59b20b0978c",
+      "entry": "src/log.noqeri"
+    },
+    {
+      "name": "math",
+      "repository": "https://github.com/EMN90909/noqeri-math",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-math-1.0.0.ndl",
+      "integrity": "sha256:c7bc079023d6effbfe7c615c5a5739f17b591bf53f9491b5221afadd37124ad4",
+      "entry": "src/math.noqeri"
+    },
+    {
+      "name": "modulo",
+      "repository": "https://github.com/EMN90909/Noqerithing",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-modulo-1.0.0.ndl",
+      "integrity": "sha256:d4e200915edd3a1e16bc51ba32b12f065f13ad2c3d30cc35fb177359a7d20124",
+      "entry": "src/modulo.noqeri"
+    },
+    {
+      "name": "sql",
+      "repository": "https://github.com/EMN90909/noqeri-sql",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-sql-1.0.0.ndl",
+      "integrity": "sha256:6fbf3afe6790f4e43c593cfcd4839d2bbb720b578da3a8760d15b84525e43261",
+      "entry": "src/sql.noqeri"
+    },
+    {
+      "name": "std-env",
+      "repository": "https://github.com/EMN90909/noqeri-std-env",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-std-env-1.0.0.ndl",
+      "integrity": "sha256:1c238e7d8633fef2290b0901f2b7ec5fcbbe42902c952c962fb524157c0ac192",
+      "entry": "src/env.noqeri"
+    },
+    {
+      "name": "std-path",
+      "repository": "https://github.com/EMN90909/noqeri-path",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-std-path-1.0.0.ndl",
+      "integrity": "sha256:6f82b86318cea3c9f4b053977c71a9364e53da5bbc746ecc69522edc1e3c38c8",
+      "entry": "src/path.noqeri"
+    },
+    {
+      "name": "std-time",
+      "repository": "https://github.com/EMN90909/noqeri-time",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-std-time-1.0.0.ndl",
+      "integrity": "sha256:a45532d687bdcbb8f367079f61361750dcba841bf3d4aa7f16bcb240e583bef1",
+      "entry": "src/time.noqeri"
+    },
+    {
+      "name": "test",
+      "repository": "https://github.com/EMN90909/noqeri-test",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-test-1.0.0.ndl",
+      "integrity": "sha256:d252431da0d62e2e011d81e6c5dc3f858dad15bf292ab66b89864fed8c885d47",
+      "entry": "src/test.noqeri"
+    },
+    {
+      "name": "uuid",
+      "repository": "https://github.com/EMN90909/noqeri-uuid",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-uuid-1.0.0.ndl",
+      "integrity": "sha256:7dcf82d3e5a4207aa7e634b65017acdf26b96e6fb1bc72ce63ab42ca46bf25ab",
+      "entry": "src/uuid.noqeri"
+    },
+    {
+      "name": "porta",
+      "repository": "https://github.com/EMN90909/Noqerithing",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-porta-1.0.0.ndl",
+      "integrity": "sha256:9075c4f2cebd55ecc5f27ea854bdfa4006609759c6b449d38b79b04f793c0124",
+      "entry": "src/porta.noqeri"
+    },
+    {
+      "name": "tern",
+      "repository": "https://github.com/EMN90909/tern",
+      "version": "0.0.2",
+      "archive": "distribution/noqeri-tern-0.0.2.ndl",
+      "integrity": "sha256:48fbe86ce590e35fb5b3647676e0f00d603e0280f8dfe6324c8a17a918284688",
+      "entry": "src/tern.noqeri"
+    },
+    {
+      "name": "registry",
+      "repository": "https://github.com/EMN90909/noqeri-registry",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-registry-1.0.0.ndl",
+      "integrity": "sha256:640816f549004dcb370017269c5698ed17c9c80c3e2c2668262cf149de2d3cd6",
+      "entry": "src/registry.noqeri"
+    },
+    {
+      "name": "noqeriweb",
+      "repository": "https://github.com/EMN90909/Noqeriweb",
+      "version": "1.0.0",
+      "archive": "distribution/noqeri-noqeriweb-1.0.0.ndl",
+      "integrity": "sha256:df193121c0e9e30fe34206c28e98d769175f80bd64deb2ba163a3ca89045526d",
+      "entry": "src/noqeriweb.noqeri"
+    }
+  ]
+}
