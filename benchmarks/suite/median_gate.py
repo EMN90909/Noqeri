@@ -33,17 +33,17 @@ def parse_result(output: str) -> tuple[int | None, float | None]:
         return None, None
 
 
-def compiler_available() -> tuple[str | None, str | None]:
+def compiler_available() -> tuple[str | None, str | None, str | None]:
     noqeri = os.environ.get("NOQERI_BIN") or str(ROOT / "build/noqeri")
     llvm = os.environ.get("NOQERI_LLVM") or shutil.which("clang")
     if not Path(noqeri).exists():
-        return None, "Noqeri compiler not found; set NOQERI_BIN"
+        return None, None, "Noqeri compiler not found; set NOQERI_BIN"
     if not llvm:
-        return None, "clang/LLVM not found; set NOQERI_LLVM"
-    return noqeri, None
+        return None, None, "clang/LLVM not found; set NOQERI_LLVM"
+    return noqeri, llvm, None
 
 
-def qualify(binary_dir: Path, noqeri: str) -> dict[str, object]:
+def qualify(binary_dir: Path, noqeri: str, llvm: str) -> dict[str, object]:
     results: dict[str, object] = {}
     with tempfile.TemporaryDirectory(prefix="noqeri-median-gate-") as temporary:
         output_dir = Path(temporary)
@@ -55,7 +55,10 @@ def qualify(binary_dir: Path, noqeri: str) -> dict[str, object]:
             build = run([noqeri, "build", str(source), str(assembly), "-O3", "--backend=llvm"])
             if build.returncode != 0:
                 raise RuntimeError(f"LLVM build failed for {workload}: {build.stderr.strip()}")
-            link = run(["gcc", "-O3", f"-I{ROOT / 'Include/noqeri'}", str(assembly), str(SUITE / "harness_timed.c"), "-o", str(binary)])
+            # LLVM's integrated assembler emits .addrsig in its assembly;
+            # use the same detected clang driver for linking instead of GCC's
+            # assembler, which rejects that LLVM-specific directive.
+            link = run([llvm, "-O3", f"-I{ROOT / 'Include/noqeri'}", str(assembly), str(SUITE / "harness_timed.c"), "-o", str(binary)])
             if link.returncode != 0:
                 raise RuntimeError(f"benchmark link failed for {workload}: {link.stderr.strip()}")
             for _ in range(2):
@@ -88,7 +91,7 @@ def main() -> int:
     parser.add_argument("--binary-dir", default="benchmarks/suite")
     parser.add_argument("--require-llvm", action="store_true")
     args = parser.parse_args()
-    noqeri, reason = compiler_available()
+    noqeri, llvm, reason = compiler_available()
     report: dict[str, object] = {"schema": 1, "runs": 5, "warmups": 2, "regression_limit": 0.02, "llvm": "untested", "cuda": "untested", "workloads": {}}
     if reason:
         report["reason"] = reason
@@ -97,7 +100,7 @@ def main() -> int:
         return 2 if args.require_llvm else 0
     try:
         report["llvm"] = "qualified"
-        report["workloads"] = qualify(Path(args.binary_dir), noqeri)
+        report["workloads"] = qualify(Path(args.binary_dir), noqeri, llvm)
     except RuntimeError as error:
         report["llvm"] = "failed"
         report["error"] = str(error)

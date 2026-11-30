@@ -22,6 +22,10 @@ If `clang` or the Noqeri LLVM binary is unavailable, the default gate records
 qualification machine; missing LLVM then fails the command. A fail-closed
 compiler invocation is not execution evidence.
 
+The repository workflow `.github/workflows/llvm-benchmark-gate.yml` installs
+clang/LLD, verifies ThinLTO flags, links the generated assembly with the same
+clang driver, and prints the JSON report as a workload table. It fails unless
+checksums, the 2% regression gate and the matrix D1 target all pass.
+
 CUDA is tracked separately as `untested` until `nvcc` compiles and executes a
-qualifying workload. No GitHub Actions workflow is required; this is a local
-gate whose report can be attached to a release or review.
+qualifying workload. CUDA does not block this CPU-only qualification workflow.
