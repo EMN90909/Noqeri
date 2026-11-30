@@ -1,0 +1,136 @@
+🚨🚨 NOQERI — WHAT TO ADD / WHAT TO FIX
+Engineering roadmap | baseline v0.1.5.2 | 2026-12-01
+Status: PROPOSED WORK / NOT IMPLEMENTED BY THIS DOCUMENT
+Scope: Noqeri core and coordinated companion repositories.
+Previous audit snapshot: 2c449fc9aa4f140e807d92ea1208bae28dd6108b.
+Tern audit snapshot: 64e34fd20ca1c196332834a0ed2a910a457b52a3.
+Main has advanced since the audit. Reproduce each historical failure before changing code; close only on evidence.
+
+🚨🚨 P0 — COMPILER AND RELEASE REGRESSIONS
+[ ] Recheck strict C++ build: Compiler/toolchain.cpp:321 Type aggregate initialization missing recordName, genericName, pointee, element. Fix without suppressing warnings.
+[ ] LLVM benchmark duplicate main: distinguish library/benchmark entry ABI from standalone executable; link with harness exactly once. Preserve ThinLTO and verify O0/O3 with Clang/LLD.
+[ ] Native AI assembly .addrsig rejection: use consistent compiler/assembler driver or explicit supported target flags; test on actual platforms.
+[ ] Growable-list native AOT: resolve NQR-C8203 unsupported NIR in verify, correct storage ABI and automatic linking; execute positive/negative fixtures across backends.
+[ ] Replace stale hard-coded 0.1.5.1 web test version with canonical expected version; scope legacy 0.1.4 release jobs to appropriate tags. Keep version/license checks substantive.
+[ ] Re-run native web, HTTP/WebSocket ABI, typed arithmetic, PGAS, AI/agents and Stage-2 rebuild gates; isolate independent failures after common build fixes.
+[ ] Enforce required checks before main merges; pin actions/dependencies appropriately, audit permissions and supply-chain risks.
+[ ] Release: full platform matrix; signed reproducible artifacts, SBOM, checksums, SPDX/provenance and GPL compiler vs independently licensed runtime linkage audit.
+Evidence:
+https://github.com/EMN90909/Noqeri/actions/runs/46510353452
+https://github.com/EMN90909/Noqeri/actions/runs/46510353666
+https://github.com/EMN90909/Noqeri/actions/runs/46510353492
+https://github.com/EMN90909/Noqeri/actions/runs/46510353604
+https://github.com/EMN90909/Noqeri/actions/runs/46510353816
+
+🚨🚨 P1 — CORE CORRECTNESS, SAFETY AND PERFORMANCE
+[ ] General direct typed NIR-to-LLVM: floats, aggregates, pointers, calls, division, ABI and complete CFG/SSA lowering. Keep unsupported operations fail-closed.
+[ ] Verify actual LLVM alias metadata grammar, scope lifetime and soundness using clang/opt/LLVM verifier; test overlapping views, loop backedges, reentrant calls, branch joins, and closures. No speculative noalias on unknown pointers.
+[ ] Leash: CFG fixed-point loan liveness, move and partial-move tracking, reborrows, interprocedural effects, arena reset/rewind while views survive, deterministic destruction and all-exit cleanup, panic/error and FFI boundaries.
+[ ] Send/Sync: structural traits plus real ownership transfer, safe sharing, synchronization semantics and scoped task captures; negative tests and independent race detection.
+[ ] Audit task completion/cancellation publication: only one producer may write result payload; atomic state transitions alone are insufficient. Verify memory order, cancellation, join and happens-before.
+[ ] Etch: deduplication, conflicting specializations, CPU feature detection, ISA-specific codegen and safe fallback; CUDA actual hardware execution; ThinLTO cache invalidation.
+[ ] Dense SIMD microkernels -> cache-aware tiling -> sparse CSR with dense fallback; cross-ISA numerical correctness and measured performance.
+[ ] Benchmark 2 warmups/5 timed runs, checksums, regression threshold 2%, matrix target <=6.612 ms against historical 8.265 ms; record sorting/image, memory, compile time, binary size; same workloads/hardware, no unsupported speed claims.
+[ ] Differential corpus/fuzz/sanitizers (ASan/UBSan/TSan where supported) across interpreter, NQRI, C11, LLVM and native AOT; checked arithmetic and pointer provenance.
+[ ] Prove native Stage-1 -> Stage-2 -> Stage-3 compiler rebuild without VM/archival compiler in normal execution; independent seed provenance, reproducible artifact/semantic parity, cross-target ELF/COFF/Mach-O validation.
+[ ] Loom: automatic native/NDL static link, platform CRT/libc handling and clear dynamic escape hatch. Prove real executables, do not count bytecode self-hosting as native self-hosting.
+[ ] Nodules: signed archives and index, lockfile provenance, offline/tamper/traversal/dependency conflict tests; FNV-1a is NOT a signature.
+
+🚨🚨 P2 — LANGUAGE ERGONOMICS / AI CODING AGENTS
+[ ] Complete generic owned List/Map/Set including string/record values, allocation, move/drop, resize, bounds and cleanup across backends.
+[ ] Finish private inference, typed Result<T,E> propagation, optional navigation, first-class typed function values/closures, interpolation, anonymous records, unified iteration incl Unicode/custom iterators, Stage-2 parity.
+[ ] One canonical import style, predictable standard-library naming and typed error conventions; avoid exposing ABI output pointers in beginner APIs.
+[ ] Stable spec, formatter, LSP/debugger, machine-readable diagnostic codes/spans/fixes, JSON diagnostic mode, deterministic build/test commands and package discovery.
+[ ] Official concise AGENTS.md, skills.md, llms.txt, task-specific docs, minimal templates and retrieval-friendly API references. Keep rules versioned and small.
+[ ] Measure AI coding economics using identical website/CLI tasks in Noqeri+CSS vs TypeScript/Go/Rust/Python; fixed models/settings and matched functionality/security/tests; count input/output/cached/retry tokens, total billed cost, tool calls, success, elapsed time, corrections and generated bundle/binary size. Publish fixtures and results. No guaranteed token reduction until measured.
+[ ] Developer outreach: public examples, editor integrations, tutorials and external contributors; aim for preferred AI-agent language rather than claim adoption by frontier companies.
+
+🚨🚨 P3 — CONCURRENCY: COMPILER + RUNTIME + TERN
+Compiler: typed async functions/await, function values, capture/ownership checks, suspension lifetime rules, Send/Sync transfer; deterministic destruction/cancellation semantics and diagnostics.
+Runtime/std: task scheduler/executor, bounded worker pool, channels, timers, cancellation/deadlines, structured concurrency, async networking; platform pollers epoll/kqueue/IOCP and optional io_uring, backpressure, fairness, safe blocking-work isolation. No thread-per-request default.
+Tern: consume standard runtime; asynchronous request handlers, shared state, per-request cancellation, limits, keepalive, WebSocket concurrency, graceful shutdown; no independent language-level scheduler.
+[ ] Verify multi-core contention, cancellation races, leaked tasks, slow clients, overload/backpressure, memory ceilings, long-lived WebSockets and sustained HTTP load; measure p50/p95/p99 latency, throughput and RSS.
+[ ] Support readable synchronous handlers as well as async ones; do not force async annotations on simple endpoints.
+
+🚨🚨 P4 — TERN / AXUM-CLASS WEB FRAMEWORK
+Current audit: source-check CI passes, but CI only calls noqeri check, not smoke execution or socket tests. Tern v0.0.2 uses exact linear routes, caller-owned records, native ABI wrappers and policy declarations. No GitHub release observed at audit. Noqeri portable HTTP/1.1 and WebSocket transport source exists; qualify linkage and execution before claims.
+Comparison:
+Axum: mature routing (parameters/nesting), typed handler/extractors, IntoResponse, async Tokio/Hyper, Tower middleware, State, WebSocket, SSE, multipart, HTTP/2 and graceful shutdown.
+Tern: basic exact router and responses, ABI-dependent WS, manual state/lifecycle, policy flags, SEO/motion helpers; missing or unqualified equivalent advanced runtime features.
+[ ] Replace linear routing with efficient route matching, method dispatch, parameters (/users/{id}), wildcards, nesting, typed path/query/header/body extractors, proper 404/405/HEAD/OPTIONS.
+[ ] Typed handler registration, return-by-value responses, async handler support, composable executed middleware (auth, authorization, CORS, CSRF, rate limits, request IDs, logging, timeouts).
+[ ] Fix response_write to propagate headers, redirects, cache policy; validate header injection; distinguish valid WebSocket empty messages, close/error; enforce valid close codes, size and UTF-8 checks, fragmentation/ping/pong and origin policy.
+[ ] Enforce body limits and policy at ingress; TLS via vetted provider/proxy, HTTP/2, multipart streaming, SSE, WebSocket transport, slow-client defenses and resource budgets; browser integration across Chromium/Firefox/WebKit.
+[ ] JSON and HTML escaping (including seo_article_json_ld), structured metadata, safe SSR, layouts, static assets, progressive enhancement, optional generated JS/Wasm when required; never promise SEO/AEO/GEO ranking.
+[ ] Optional NoeSQL and external DB adapters, typed parameters, pooling, transaction rollback; optional UI and motion, keep HTTP core minimal.
+[ ] Run smoke executable, compile example via Loom, make real HTTP/WS requests, test errors/security/concurrency, publish reproducible performance evidence and .ndl package with version pin/digest.
+Reference https://docs.rs/axum/latest/axum/ and https://github.com/EMN90909/tern
+
+PROPOSED FUTURE TERN API — NOT CURRENTLY COMPILABLE
+Prefer named functions and explicit Request/Response types where useful; infer simple return types only when supported. No mandatory raw pointers, casts or caller-owned route arrays for ordinary applications. API proposal; preserve low-level escape hatch.
+ 
+import package "noqeri/tern"
+
+function home(request: Request): Response {
+    return html("<h1>Hello from Tern</h1>")
+}
+
+function health(request: Request): Response {
+    return json({status: "ok"})
+}
+
+function user(request: Request): Response {
+    return json({id: request.params.id})
+}
+
+let app = Router()
+app.get("/", home)
+app.get("/health", health)
+app.get("/users/{id}", user)
+app.listen(8080)
+
+Future async example (proposed syntax):
+async function profile(request: Request): Response {
+    let person = await users.find(request.params.id)
+    return json(person)
+}
+app.get("/profile/{id}", profile)
+
+Accept: compile checked source -> single native executable -> actual HTTP status/body/header tests; async load/backpressure/cancellation tests. Do not label API shipped until compiler, runtime and Tern gates pass.
+
+🚨🚨 P5 — AI FRAMEWORK / FRONTIER ADOPTION
+[ ] Split AI-specific tensor/autodiff/optimizer/tokenizer/training code into independent noqeri-ai repository/package after stable ABI and integration tests. Keep general allocators, codegen, SIMD, native ABI and runtime primitives in core. Preserve licenses, history, compatibility and migration wrappers; no blind deletion.
+[ ] Gravec independent inference library: NQNX graph execution, memory mapping, quantization, KV cache, continuous batching, accelerator backends, profiling and model parity; optional static weights and external mmap for large models.
+[ ] Frontier training roadmap: device abstraction, GPU kernels and physical tests, distributed collectives, parallelism (data/tensor/pipeline), mixed precision, custom operators, memory-efficient attention, checkpoint/resume and reproducibility, numerical/gradient validation at realistic scale; interoperability with existing model tooling first.
+[ ] Benchmark independent inference/training metrics (tokens/sec, TTFT, memory, quality, energy where possible, training throughput) against comparable workloads and hardware. Seek pilot users; no claims of frontier-company adoption without evidence.
+[ ] Native SDK can opt into AI package, ordinary Noqeri SDK stays lean. Registry publishes signed versioned .ndl packages and ABI compatibility.
+
+🚨🚨 P6 — NQON / NQNX MODEL EXCHANGE
+NQON existing canonical syntax: implicit top-level object, = assignments, key { ... }, bare strings when unambiguous, whitespace-separated arrays, quoted exact versions, duplicate key rejection. See project.nqon and Doc/NQON.md; do not invent JSON syntax.
+Example existing project style:
+name = demo
+version = "0.1.0"
+entry = src/main.noqeri
+packages {
+    tern = "noqeri/tern@0.0.2"
+}
+
+NQNX is intended as an ONNX alternative, not merely a binary container. Keep existing G1 header/directory compatibility; format spec independent of compiler.
+[ ] Define model graph, named tensor references, edges, inputs/outputs, dtypes, shape inference, versioned opsets, attributes, quantization metadata and operator conformance.
+[ ] NQON model graph metadata plus aligned binary tensor weights; canonical text/binary conversion and zero-copy validated reads; never serialize huge weights as text.
+[ ] ONNX import/export, test against reference execution, converters from popular AI frameworks, supported operator matrix and explicit rejection of unknown operators.
+[ ] External large-model storage, optional embedded weights via Loom; Etch hardware specialization, Leash deterministic workspace, Gravec inference. Keep compiled machine code separate from portable graph semantics.
+[ ] Tide/Anchor/Weave/Dynamic Precision remain reserved until implemented and tested. Use cryptographic signature separately from FNV checksum; reject oversized/overlapping malformed model data. No automatic execution of untrusted custom code.
+[ ] Establish language-independent specification, independent readers, version migrations, fuzz and reproducible size/load/runtime benchmark comparisons.
+
+🚨🚨 P7 — NOESQL PURE NOQERI DATABASE
+Separate repo EMN90909/NoeSQL documents pure Noqeri engine v0.9.5-pure-noqeri, COW and WAL, B+ tree, recovery/transaction tests and current 512-row snapshot capacity ceiling. This corrects earlier outdated core documentation; source reviewed, no independent execution in this audit. User reports standalone Loom single-binary integration is not yet working.
+[ ] Preserve pure Noqeri database implementation; package as signed .ndl; expose clean typed embedded API and standalone daemon.
+[ ] Fix Loom linkage: generic records/owned storage, filesystem and sync ABI, platform locks/fsync, auto linking, executable end-to-end tests; no silent interpreter or alternate database fallback.
+[ ] Replace fixed table/row capacity with paged storage, dynamic bounded cache, B+ tree persistence, scalable WAL/checkpointing and query planning; qualify 512, 10k, 100k, 1M+ rows and growing tables under explicit resource limits.
+[ ] Preserve crash recovery, transaction atomicity/isolation, integrity, constraints, parameterized queries, concurrency, backup/restore and migrations; test fault injection, cold reopen, corruption and cross-process workloads.
+[ ] Benchmark matched durability, workload, hardware and process startup; do not conflate in-process vs CLI startup timings.
+Reference https://github.com/EMN90909/NoeSQL
+
+🚨🚨 RELEASE DEFINITION OF DONE
+Every item requires tracked implementation, positive/negative tests, execution evidence tied to commit and environment, documentation, and compatibility review. No source-only test or reserved feature counts as production completion. Focus P0 first, then dependency-order compiler/runtime/Tern/NoeSQL and independent AI packages. Do not change version merely to imply maturity. 
