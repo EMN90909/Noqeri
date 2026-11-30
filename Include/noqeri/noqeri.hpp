@@ -12,6 +12,7 @@
 #include "runtime.hpp"
 #include "compiler.hpp"
 #include "nqri.hpp"
+#include "nqnx.hpp"
 #include "tools.hpp"
 
 namespace noqeri = noe;

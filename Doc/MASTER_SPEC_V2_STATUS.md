@@ -50,8 +50,11 @@ must carry structurally eligible Send/Sync types in `--safe` mode. CUDA dispatch
 uses `nvcc` when installed and fails closed with a diagnostic when it is
 unavailable; this host does not ship a CUDA compiler.
 
-The fifteen Swarm pillars, NQON/NQNX model containers, asynchronous io_uring/
-IOCP transport and GPU loaders remain independently testable workstreams. They
+The fifteen Swarm pillars, asynchronous io_uring/IOCP transport and GPU loaders
+remain independently testable workstreams. F1 NQON parsing, F2 bit-packed reads
+and G1 NQNX framing are now implemented in `Include/noqeri/nqnx.hpp` and
+`Runtime/nqnx.mjs`; Tide, Anchor, Weave and Dynamic Precision have reserved
+section kinds and flags on that stable layout. They
 must not be represented as production-complete merely because a header or
 experimental kernel exists. Each workstream is required to add a correctness
 test and a benchmark gate before it is enabled by the default SDK profile.
@@ -64,10 +67,15 @@ all compiler/build commands remain usable without it.
 ## Qualification gates still required
 
 The following are not claimed complete until their real tests run on the target
-hardware or platform: full io_uring/IOCP asynchronous I/O, complete NQON/NQNX
-binary zero-copy containers, all 15 Swarm kernels and numerical accuracy gates,
+hardware or platform: full io_uring/IOCP asynchronous I/O, all 15 Swarm kernels
+and numerical accuracy gates,
 GPU driver qualification, multi-node Weave/Anchor recovery, cross-platform
 static libc/CRT guarantees, and a stable non-prerelease GitHub release.
 
 These gates remain explicit because a lightweight compiler should fail closed
 when a backend, accelerator, model format or platform guarantee is unavailable.
+
+The §11 local benchmark gate is `benchmarks/suite/median_gate.py`. It performs
+two warmups and five timed runs, blocks regressions above 2%, and records the
+historical modulo/matrix medians plus the matrix D1 target. This host records
+LLVM AOT and CUDA as untested because `clang` and `nvcc` are unavailable.
