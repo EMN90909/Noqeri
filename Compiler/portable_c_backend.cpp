@@ -209,6 +209,7 @@ static int nq_http_read_request(nq_http_client* client){
         char* marker=strstr(client->request,"\r\n\r\n");
         if(!marker)continue;
         header_length=(size_t)(marker-client->request)+4u;
+        if(header_length>NQ_HTTP_MAX_HEADER)return -1;
         char length_text[64];
         if(nq_header_value(client->request,header_length,"Content-Length",length_text,sizeof(length_text)))
             content_length=strtoull(length_text,NULL,10);
