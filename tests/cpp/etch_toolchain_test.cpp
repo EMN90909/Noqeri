@@ -30,6 +30,29 @@ int main() {
     assert(instances.size()==1);
     assert(instances.front().symbol=="dot__i64__etch_avx2");
 
+    // Package/module composition may discover the same monomorphized kernel
+    // twice. Identical bodies collapse to one private specialization.
+    NirProgram duplicate;
+    NirFunction first;first.name="kernel__i64";first.nextReg=1;first.registerTypes.resize(1);
+    NirFunction second=first;
+    duplicate.functions={first,second};
+    Diagnostics duplicateDiagnostics;
+    assert(EtchSpecializer{}.specialize(duplicate,Isa::Generic,nullptr,duplicateDiagnostics));
+    assert(!duplicateDiagnostics.hasErrors()&&duplicate.functions.size()==1);
+
+    // A same-named but different body is a package collision, not a safe
+    // deduplication opportunity.
+    NirProgram conflict;
+    NirFunction left=first,right=first;
+    NirInstruction marker;marker.op=NirOp::Const;marker.dest=0;marker.literal=std::int64_t{1};
+    left.code.push_back(marker);marker.literal=std::int64_t{2};right.code.push_back(marker);
+    conflict.functions={left,right};
+    Diagnostics conflictDiagnostics;
+    assert(!EtchSpecializer{}.specialize(conflict,Isa::Generic,nullptr,conflictDiagnostics));
+    assert(conflictDiagnostics.hasErrors());
+
+    assert(hostSupportsIsa(Isa::Generic));
+
     NirProgram cuda;
     Diagnostics cudaDiagnostics;
     assert(!EtchSpecializer{}.specialize(cuda,Isa::CUDA,nullptr,cudaDiagnostics));

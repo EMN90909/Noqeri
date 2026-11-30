@@ -54,6 +54,101 @@ std::optional<Isa> parseIsa(const std::string& n) {
     if (n=="cuda") return Isa::CUDA;
     return std::nullopt;
 }
+bool hostSupportsIsa(Isa isa) {
+    if (isa==Isa::Generic) return true;
+    if (const char* overrideValue=std::getenv("NOQERI_ASSUME_ISA");
+        overrideValue&&std::string(overrideValue)=="1") return true;
+    switch (isa) {
+        case Isa::SSE42:
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#if defined(__GNUC__) || defined(__clang__)
+            return __builtin_cpu_supports("sse4.2") != 0;
+#else
+            return false;
+#endif
+#else
+            return false;
+#endif
+        case Isa::AVX2:
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#if defined(__GNUC__) || defined(__clang__)
+            return __builtin_cpu_supports("avx2") != 0;
+#else
+            return false;
+#endif
+#else
+            return false;
+#endif
+        case Isa::AVX512:
+#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
+#if defined(__GNUC__) || defined(__clang__)
+            return __builtin_cpu_supports("avx512f") != 0;
+#else
+            return false;
+#endif
+#else
+            return false;
+#endif
+        case Isa::NEON:
+#if defined(__aarch64__) || defined(__ARM_NEON) || defined(__ARM_NEON__ ) || defined(_M_ARM64)
+            return true;
+#else
+            return false;
+#endif
+        case Isa::CUDA:
+            return executableOnPath(configuredTool("NOQERI_CUDA","nvcc").c_str());
+        case Isa::Generic:
+            return true;
+    }
+    return false;
+}
+
+namespace {
+bool sameInstruction(const NirInstruction& a,const NirInstruction& b) {
+    return a.op==b.op&&a.dest==b.dest&&a.type==b.type&&a.text==b.text&&
+           a.literal==b.literal&&a.args==b.args&&a.target==b.target&&
+           a.width==b.width&&a.isVolatile==b.isVolatile;
+}
+bool sameFunctionBody(const NirFunction& a,const NirFunction& b) {
+    if(a.params!=b.params||a.paramTypes!=b.paramTypes||a.resultType!=b.resultType||
+       a.code.size()!=b.code.size()||a.registerTypes!=b.registerTypes||a.nextReg!=b.nextReg||
+       a.isExtern!=b.isExtern||a.isExport!=b.isExport) return false;
+    for(std::size_t i=0;i<a.code.size();++i) if(!sameInstruction(a.code[i],b.code[i])) return false;
+    return true;
+}
+std::uint64_t fnv1a(const std::string& value) {
+    std::uint64_t hash=1469598103934665603ULL;
+    for(unsigned char byte:value){hash^=byte;hash*=1099511628211ULL;}
+    return hash;
+}
+std::string hex64(std::uint64_t value) {
+    static constexpr char digits[]="0123456789abcdef";
+    std::string result(16,'0');
+    for(int i=15;i>=0;--i){result[static_cast<std::size_t>(i)]=digits[value&15u];value>>=4;}
+    return result;
+}
+std::filesystem::path thinLtoCachePath(const std::filesystem::path& output,
+                                       const ToolchainOptions& options,
+                                       const std::string& compiler) {
+    const char* overrideRoot=std::getenv("NOQERI_THINLTO_CACHE_DIR");
+    const auto root=(overrideRoot&&*overrideRoot)?std::filesystem::path(overrideRoot):
+        (output.parent_path().empty()?std::filesystem::path("."):output.parent_path())/".noqeri-thinlto-cache";
+    std::string fingerprint=std::string("noqeri-")+NOQERI_COMPILER_VERSION+
+        ":leash-alias-v2:llvm="+compiler+":isa="+isaName(options.isa)+
+        ":opt="+std::to_string(static_cast<int>(options.optimization))+
+        ":direct="+(options.directLlvm?"1":"0")+":static="+(options.staticLink?"1":"0");
+    std::error_code ec;
+    if(!compiler.empty()) {
+        const auto status=std::filesystem::status(compiler,ec);
+        if(!ec&&std::filesystem::is_regular_file(status)) {
+            fingerprint += ":size="+std::to_string(std::filesystem::file_size(compiler,ec));
+            const auto mtime=std::filesystem::last_write_time(compiler,ec).time_since_epoch().count();
+            fingerprint += ":mtime="+std::to_string(mtime);
+        }
+    }
+    return root/hex64(fnv1a(fingerprint));
+}
+}
 void LeashArena::allocate(std::size_t bytes) {
     if (bytes > std::numeric_limits<std::size_t>::max()-liveBytes_ || (capacity_ && bytes > capacity_ - liveBytes_)) throw std::overflow_error("Leash arena capacity exceeded");
     liveBytes_ += bytes; ++allocations_;
@@ -89,8 +184,14 @@ bool EtchSpecializer::specialize(NirProgram& program, Isa isa,
     }
     std::unordered_map<std::string,std::string> symbols;
     symbols.reserve(program.functions.size());
+    std::vector<NirFunction> uniqueFunctions;
+    uniqueFunctions.reserve(program.functions.size());
+    std::unordered_map<std::string,std::size_t> seen;
     for (auto& fn : program.functions) {
-        if (fn.isExtern) continue;
+        if (fn.isExtern) {
+            uniqueFunctions.push_back(std::move(fn));
+            continue;
+        }
         if (!fn.genericParams.empty()) {
             diagnostics.error("NQR-K5206",{},"Etch received an unspecialized generic function '"+fn.name+"'",
                               "monomorphize generic calls before invoking the AOT backend");
@@ -100,6 +201,18 @@ bool EtchSpecializer::specialize(NirProgram& program, Isa isa,
         std::string specialized=original;
         if (isa!=Isa::Generic && original.find("__etch_")==std::string::npos)
             specialized += "__etch_" + std::string(isaName(isa));
+        const auto duplicate=seen.find(original);
+        if(duplicate!=seen.end()) {
+            // A package graph can carry the same monomorphized Etch instance
+            // from two Nodules. Identical bodies are one specialization, not
+            // two strong definitions. Conflicting bodies are rejected rather
+            // than silently selecting whichever module was visited first.
+            if(!sameFunctionBody(uniqueFunctions[duplicate->second],fn))
+                diagnostics.error("NQR-K5207",{},"conflicting Etch instantiations for '"+original+"'",
+                                  "keep one canonical generic definition or change the specialization name");
+            continue;
+        }
+        seen.emplace(original,uniqueFunctions.size());
         symbols.emplace(original,specialized);
         fn.etchVariant=isaName(isa);
         if (instances) {
@@ -111,7 +224,10 @@ bool EtchSpecializer::specialize(NirProgram& program, Isa isa,
             instance.symbol=specialized;
             instances->push_back(std::move(instance));
         }
+        uniqueFunctions.push_back(std::move(fn));
     }
+    if(diagnostics.hasErrors()) return false;
+    program.functions=std::move(uniqueFunctions);
     auto rewrite=[&](NirFunction& fn) {
         for (auto& instruction : fn.code) {
             const auto it=symbols.find(instruction.text);
@@ -508,6 +624,11 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
             return false;
         }
     }
+    if(options.isa!=Isa::Generic&&options.isa!=Isa::CUDA&&!hostSupportsIsa(options.isa)) {
+        d.error("NQR-K5208",{},"selected Etch ISA '"+std::string(isaName(options.isa))+"' is not supported by this host",
+                "select --isa=generic or a host-supported profile; use NOQERI_ASSUME_ISA=1 only in a target-matched deployment");
+        return false;
+    }
     CheckedIrEvaluator checked; if (!checked.validate(program,d)) return false;
     if(output.empty()) { d.error("NQR-K5200",{},"LLVM AOT output path is empty","provide an executable, object, assembly or LLVM IR output path"); return false; }
     std::error_code mkdirError;
@@ -574,13 +695,14 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     std::error_code ec; std::filesystem::remove(c,ec);
     if (rc!=0) { d.error("NQR-K5202",{},"LLVM AOT backend failed; clang/LLVM is required for the unified LLVM pipeline","install clang/LLVM or set NOQERI_LLVM to its executable path"); return false; }
     if (executable) {
-        const bool linked=LoomLinker{}.link({objectOutput},output,options.staticLink,d,options.thinLto);
+        const auto cache=options.thinLto&&!cuda?thinLtoCachePath(output,options,compiler):std::filesystem::path{};
+        const bool linked=LoomLinker{}.link({objectOutput},output,options.staticLink,d,options.thinLto,cache,true);
         std::filesystem::remove(objectOutput,ec);
         if (!linked) return false;
     }
     return true;
 }
-bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto) const {
+bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint) const {
     if (objects.empty()) { d.error("NQR-L5301",{},"Loom requires at least one object file"); return false; }
     if(output.empty()) { d.error("NQR-L5300",{},"Loom output path is empty"); return false; }
     std::error_code mkdirError;
@@ -595,6 +717,20 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
             args.emplace_back("-fuse-ld=lld");
             args.emplace_back("-Wl,--thinlto-jobs=0");
         }
+        if(!thinLtoCacheDir.empty()) {
+            std::error_code cacheError;
+            std::filesystem::create_directories(thinLtoCacheDir,cacheError);
+            if(cacheError){d.error("NQR-L5304",{},"cannot create ThinLTO cache directory: "+cacheError.message(),"set NOQERI_THINLTO_CACHE_DIR to a writable directory");return false;}
+            args.emplace_back("-Wl,--thinlto-cache-dir="+std::filesystem::absolute(thinLtoCacheDir).string());
+        }
+    }
+    // Keep the generated entry ABI alive even when all useful work is hidden
+    // behind package/helper sections. Runtime hooks remain reachable through
+    // this entry, while ordinary unreferenced .ndl helpers stay collectible.
+    if(preserveEntrypoint) {
+#if !defined(_WIN32) && !defined(__APPLE__)
+        args.emplace_back("-Wl,--undefined=noqeri_entry");
+#endif
     }
     for(const auto& o:objects){
         if(!std::filesystem::is_regular_file(o)){d.error("NQR-L5303",{},"Loom object input not found: "+o.string());return false;}

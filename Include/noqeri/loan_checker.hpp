@@ -133,9 +133,14 @@ private:
         if(auto call=std::dynamic_pointer_cast<CallExpr>(expr);call) {
             if(auto name=std::dynamic_pointer_cast<NameExpr>(call->callee);name&&name->name=="slice")
                 if(!call->args.empty())return flow_.roots(root(call->args.front()));
-            if(auto member=std::dynamic_pointer_cast<MemberExpr>(call->callee);
-               member&&(call->builtinText=="borrow"||call->builtinText=="mut_borrow"))
-                return flow_.roots(root(member->object));
+            if(auto member=std::dynamic_pointer_cast<MemberExpr>(call->callee)) {
+                // Views allocated from an arena inherit the arena root. This
+                // lets reset/rewind participate in the same alias proof as a
+                // slice mutation, including at branch and loop joins.
+                if(call->builtinText=="borrow"||call->builtinText=="mut_borrow"||
+                   member->member=="alloc"||member->member=="allocate")
+                    return flow_.roots(root(member->object));
+            }
             for(std::size_t index=0;index<call->implicitSharedBorrowArgs.size()&&index<call->args.size();++index)
                 if(call->implicitSharedBorrowArgs[index])return flow_.roots(root(call->args[index]));
         }
@@ -186,6 +191,14 @@ private:
                 if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee);method&&(method->member=="append"||method->member=="pop"||method->member=="clear"||method->member=="set"))write(method->object);
             if(call->builtinText=="mut_borrow")
                 if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee))write(method->object);
+            // Arena reset/rewind invalidates every view rooted in that arena.
+            // Treat it as a write so the normal last-use, branch-merge and
+            // loop-carried loan rules reject reset while a view can still be
+            // read. Lambda bodies execute against the captured flow, so a
+            // captured reset is checked by the same rule as a direct reset.
+            if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee);
+               method&&(method->member=="reset"||method->member=="rewind"))
+                write(method->object);
             if(call->inlineLambdaCollection&&call->args.size()>1)write(call->args[1]);
         } else if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr)) {expression(index->object);expression(index->index);}
         else if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr))expression(member->object);
