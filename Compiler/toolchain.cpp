@@ -80,9 +80,12 @@ bool EtchSpecializer::specialize(NirProgram& program, Isa isa,
                                  std::vector<EtchInstance>* instances,
                                  Diagnostics& diagnostics) const {
     if (isa==Isa::CUDA) {
-        diagnostics.error("NQR-K5201",{},"CUDA Etch specialization requires the CUDA toolchain and is not available in this host build",
-                          "install nvcc and select a CUDA target, or choose a CPU ISA");
-        return false;
+        const auto compiler=configuredTool("NOQERI_CUDA","nvcc");
+        if (!executableOnPath(compiler.c_str())) {
+            diagnostics.error("NQR-K5201",{},"CUDA Etch specialization requires nvcc, which is not available in this host build",
+                              "install nvcc or select a CPU ISA");
+            return false;
+        }
     }
     std::unordered_map<std::string,std::string> symbols;
     symbols.reserve(program.functions.size());
@@ -407,7 +410,14 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
 
 bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::path& output,
                              const ToolchainOptions& options, Diagnostics& d) const {
-    if (options.isa==Isa::CUDA) { d.error("NQR-K5201",{},"CUDA AOT requires the CUDA toolchain and is not available in this host build","install nvcc or select a CPU ISA"); return false; }
+    const bool cuda=options.isa==Isa::CUDA;
+    if (cuda) {
+        const auto compiler=configuredTool("NOQERI_CUDA","nvcc");
+        if (!executableOnPath(compiler.c_str())) {
+            d.error("NQR-K5201",{},"CUDA AOT requires nvcc, which is not available in this host build","install nvcc or select a CPU ISA");
+            return false;
+        }
+    }
     CheckedIrEvaluator checked; if (!checked.validate(program,d)) return false;
     if(output.empty()) { d.error("NQR-K5200",{},"LLVM AOT output path is empty","provide an executable, object, assembly or LLVM IR output path"); return false; }
     std::error_code mkdirError;
@@ -415,7 +425,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     if(mkdirError) { d.error("NQR-K5200",{},"cannot create LLVM AOT output directory: "+mkdirError.message()); return false; }
     // Reuse the checked C bridge as the portable source of truth, then ask
     // clang to produce LLVM IR. This keeps interpreter, C and LLVM semantics aligned.
-    const auto c=output.string()+(options.directLlvm?".etch.ll":".etch.c");
+    const auto c=output.string()+(options.directLlvm?".etch.ll":(cuda?".etch.cu":".etch.c"));
     if(options.directLlvm){
         std::string ir,error;
         if(!detail::DirectLlvm{}.emit(program,ir,error)){d.error("NQR-K5204",{},"direct LLVM cannot lower "+error,"use --backend=llvm for the current C11 bridge");return false;}
@@ -461,7 +471,11 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     }
     args.push_back(std::filesystem::absolute(c).string());
     args.emplace_back("-o");args.push_back(std::filesystem::absolute(executable?std::filesystem::path(objectOutput):output).string());
-    const auto compiler=configuredTool("NOQERI_LLVM","clang");
+    const auto compiler=cuda?configuredTool("NOQERI_CUDA","nvcc"):configuredTool("NOQERI_LLVM","clang");
+    if (cuda) {
+        args.insert(args.begin(),"-x");
+        args.insert(args.begin()+1,"cu");
+    }
     const auto process=ProcessRunner{}.run(compiler,args,d);
     const int rc=process.launched?process.exitCode:-1;
     std::error_code ec; std::filesystem::remove(c,ec);

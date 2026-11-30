@@ -586,7 +586,7 @@ int main(int argc, char** argv) {
     }
     if (cmd == "toolchain") {
         std::cout << "etch=compile-time monomorphization\n"
-                  << "isa=generic,sse4.2,avx2,avx512,neon-host;cuda=unsupported\n"
+                  << "isa=generic,sse4.2,avx2,avx512,neon-host;cuda=nvcc-if-installed\n"
                   << "leash=lexical-borrow-alias,nir-stack-provenance,deterministic-scope-cleanup\n"
                   << "aliasing=conservative-slice-loans,branch-loop-joins,mutation-conflict-checks\n"
                   << "races=structural-send-sync-eligibility,unsafe-raw-thread-boundary\n"
