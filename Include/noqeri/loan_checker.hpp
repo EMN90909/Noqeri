@@ -3,12 +3,24 @@
 #include "loan_flow.hpp"
 #include <unordered_map>
 #include <unordered_set>
+#include <algorithm>
 
 namespace noe::detail {
 class LexicalLoanChecker {
 public:
     explicit LexicalLoanChecker(Diagnostics& diagnostics):diagnostics_(diagnostics){}
     void function(const FunctionStmt& fn) {
+        // Build a source-order last-use table before running the flow pass.
+        // Loans are non-lexical: a view remains active until its final read,
+        // not until the closing brace of the surrounding block.
+        collectNames_.clear();
+        collectLocals_.clear();
+        lastUse_.clear();
+        lastUseSpan_.clear();
+        for(const auto& param:fn.params) collectNames_[param.name]=identity(&param);
+        if(fn.body) collectStatement(fn.body);
+        names_.clear();
+        locals_.clear();
         for(const auto& param:fn.params) {
             auto id=identity(&param);names_[param.name]=id;
             if(sliceType(param.annotation))slices_.insert(id);
@@ -16,6 +28,14 @@ public:
         statement(fn.body);
     }
     void entry(const Program& program) {
+        collectNames_.clear();
+        collectLocals_.clear();
+        lastUse_.clear();
+        lastUseSpan_.clear();
+        for(const auto& s:program.statements)
+            if(!std::dynamic_pointer_cast<FunctionStmt>(s)) collectStatement(s);
+        names_.clear();
+        locals_.clear();
         for(const auto& s:program.statements)
             if(!std::dynamic_pointer_cast<FunctionStmt>(s))statement(s);
     }
@@ -47,20 +67,102 @@ private:
         }
         return 0;
     }
+    std::size_t usePosition(const Span& span) const {
+        // Parser-produced spans are source ordered. Synthetic ASTs may have
+        // no offsets; those retain the conservative lexical behaviour.
+        return span.end?span.end:span.start;
+    }
+    BindingId collectLookup(const std::string& name) const {
+        auto it=collectNames_.find(name);
+        return it==collectNames_.end()?0:it->second;
+    }
+    void collectExpression(const ExprPtr& expr) {
+        if(!expr)return;
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(expr)) {
+            const auto id=collectLookup(name->name);
+            if(id){
+                const auto position=usePosition(name->span);
+                if(position>=lastUse_[id]){lastUse_[id]=position;lastUseSpan_[id]=name->span;}
+            }
+        }
+        if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(expr)) {
+            collectExpression(binary->left);collectExpression(binary->right);
+        } else if(auto call=std::dynamic_pointer_cast<CallExpr>(expr)) {
+            collectExpression(call->callee);for(const auto& arg:call->args)collectExpression(arg);
+        } else if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr)) {
+            collectExpression(index->object);collectExpression(index->index);
+        } else if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr)) collectExpression(member->object);
+        else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expr)) collectExpression(unary->operand);
+        else if(auto cast=std::dynamic_pointer_cast<CastExpr>(expr)) collectExpression(cast->value);
+        else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(expr))for(const auto& value:array->elements)collectExpression(value);
+        else if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expr))for(const auto& field:record->fields)collectExpression(field.initializer);
+        else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(expr))for(const auto& part:interpolation->parts)collectExpression(part);
+        else if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(expr))collectExpression(lambda->body);
+    }
+    void collectStatement(const StmtPtr& stmt) {
+        if(!stmt)return;
+        if(auto let=std::dynamic_pointer_cast<LetStmt>(stmt)) {
+            collectExpression(let->initializer);
+            const auto id=identity(let.get());collectNames_[let->name]=id;
+            if(!collectLocals_.empty())collectLocals_.back().push_back(id);
+        } else if(auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)) {
+            const auto saved=collectNames_;collectLocals_.emplace_back();
+            for(const auto& child:block->statements)collectStatement(child);
+            collectLocals_.pop_back();collectNames_=saved;
+        } else if(auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)) {
+            collectExpression(branch->condition);collectStatement(branch->thenBranch);collectStatement(branch->elseBranch);
+        } else if(auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)) {
+            collectExpression(loop->condition);collectStatement(loop->body);
+        } else if(auto expr=std::dynamic_pointer_cast<ExprStmt>(stmt)) collectExpression(expr->expr);
+        else if(auto ret=std::dynamic_pointer_cast<ReturnStmt>(stmt)) collectExpression(ret->value);
+        else if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt)) collectExpression(thrown->value);
+    }
+    void expireNonLexicalLoans(const ExprPtr& target) {
+        const auto at=usePosition(target?target->span:Span{});
+        if(!at)return;
+        for(const auto id:flow_.borrowers()) {
+            const auto it=lastUse_.find(id);
+            if(it==lastUse_.end()||it->second<=at)flow_.leave(id);
+        }
+    }
     LoanRoots source(const ExprPtr& expr) {
         if(auto name=std::dynamic_pointer_cast<NameExpr>(expr)) {
             auto id=lookup(name->name);
             if(slices_.count(id)||flow_.isView(id))return flow_.roots(id);
         }
-        if(auto call=std::dynamic_pointer_cast<CallExpr>(expr);call&&!call->args.empty()) {
+        if(auto call=std::dynamic_pointer_cast<CallExpr>(expr);call) {
             if(auto name=std::dynamic_pointer_cast<NameExpr>(call->callee);name&&name->name=="slice")
-                return flow_.roots(root(call->args.front()));
+                if(!call->args.empty())return flow_.roots(root(call->args.front()));
+            if(auto member=std::dynamic_pointer_cast<MemberExpr>(call->callee);
+               member&&(call->builtinText=="borrow"||call->builtinText=="mut_borrow"))
+                return flow_.roots(root(member->object));
+            for(std::size_t index=0;index<call->implicitSharedBorrowArgs.size()&&index<call->args.size();++index)
+                if(call->implicitSharedBorrowArgs[index])return flow_.roots(root(call->args[index]));
         }
         return {};
     }
     void write(const ExprPtr& target,bool rebind=false) {
-        if(report_&&flow_.conflicts(root(target),rebind))
-            diagnostics_.error("NQR-A4201",target->span,"cannot mutate storage while a conflicting borrow/view is live","end the view's scope before mutating the owner, or use a single writable view");
+        std::optional<Span> conflictSpan;
+        if(!rebind&&root(target)){
+            const auto roots=flow_.roots(root(target));
+            for(const auto borrower:flow_.borrowers()){
+                if(borrower==root(target))continue;
+                const auto borrowedRoots=flow_.roots(borrower);
+                bool overlaps=false;
+                for(const auto rootId:roots)if(borrowedRoots.count(rootId)){overlaps=true;break;}
+                if(overlaps){auto it=lastUseSpan_.find(borrower);if(it!=lastUseSpan_.end())conflictSpan=it->second;break;}
+            }
+        }
+        expireNonLexicalLoans(target);
+        if(report_&&flow_.conflicts(root(target),rebind)){
+            std::string message="cannot mutate storage while a conflicting shared borrow/view is live";
+            std::string help="finish the last read before mutating; otherwise use .clone()/.copy(), move the data into a Leash arena, or pass owned data by value";
+            if(conflictSpan&&conflictSpan->line>0){
+                message+="; the borrow was last read at line "+std::to_string(conflictSpan->line)+":"+std::to_string(conflictSpan->column);
+                help+=" (the last-use location is highlighted by the diagnostic)";
+            }
+            diagnostics_.error("NQR-A4201",target->span,std::move(message),std::move(help));
+        }
     }
     void expression(const ExprPtr& expr) {
         if(!expr)return;
@@ -82,6 +184,8 @@ private:
             expression(call->callee);for(const auto& arg:call->args)expression(arg);
             if(call->growableListMethod)
                 if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee);method&&(method->member=="append"||method->member=="pop"||method->member=="clear"||method->member=="set"))write(method->object);
+            if(call->builtinText=="mut_borrow")
+                if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee))write(method->object);
             if(call->inlineLambdaCollection&&call->args.size()>1)write(call->args[1]);
         } else if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr)) {expression(index->object);expression(index->index);}
         else if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr))expression(member->object);
@@ -151,8 +255,12 @@ private:
     std::unordered_map<const void*,BindingId> identities_;
     std::unordered_map<std::string,BindingId> fieldIdentities_;
     std::unordered_map<std::string,BindingId> names_;
+    std::unordered_map<std::string,BindingId> collectNames_;
     std::unordered_set<BindingId> slices_;
     std::vector<std::vector<BindingId>> locals_;
+    std::vector<std::vector<BindingId>> collectLocals_;
+    std::unordered_map<BindingId,std::size_t> lastUse_;
+    std::unordered_map<BindingId,Span> lastUseSpan_;
     struct LoopState { std::size_t boundary;LoanFlow abrupt; };
     std::vector<LoopState> loops_;
     BindingId nextIdentity_=1;

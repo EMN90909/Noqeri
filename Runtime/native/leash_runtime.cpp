@@ -27,6 +27,7 @@
 namespace {
 constexpr std::size_t kDefaultRegion = 64u * 1024u * 1024u;
 constexpr std::size_t kMinimumAlignment = 64u;
+constexpr std::size_t kInlineBytes = 256u;
 constexpr std::size_t kPage = 4096u;
 
 struct Chunk {
@@ -73,6 +74,15 @@ struct nq_leash_arena {
     Chunk *head = nullptr;
     std::size_t used = 0;
     std::size_t regions = 0;
+    // Most short-lived metadata and small records fit here. It avoids a page
+    // mapping for the common small-arena case while preserving bump/reset
+    // semantics and 64-byte alignment.
+    alignas(64) unsigned char inlineStorage[kInlineBytes]{};
+    Chunk inlineChunk{};
+    nq_leash_arena() noexcept {
+        inlineChunk.data=inlineStorage;
+        inlineChunk.capacity=sizeof(inlineStorage);
+    }
 };
 
 struct nq_leash_lane {
@@ -92,6 +102,17 @@ extern "C" void *nq_leash_arena_alloc(nq_leash_arena *arena, std::size_t bytes, 
     if (!arena || !bytes) return nullptr;
     alignment = std::max(alignment, kMinimumAlignment);
     if (!powerOfTwo(alignment) || alignment > 4096u) return nullptr;
+    if(!arena->head){
+        const auto address=alignUp(reinterpret_cast<std::uintptr_t>(arena->inlineStorage),alignment);
+        const auto padding=static_cast<std::size_t>(address-reinterpret_cast<std::uintptr_t>(arena->inlineStorage));
+        if(padding<=sizeof(arena->inlineStorage)&&bytes<=sizeof(arena->inlineStorage)-padding){
+            arena->head=&arena->inlineChunk;
+            arena->inlineChunk.used=padding+bytes;
+            arena->used=padding+bytes;
+            arena->regions=1;
+            return reinterpret_cast<void *>(address);
+        }
+    }
     auto *chunk = arena->head;
     auto fits = [&](Chunk *candidate) {
         if (!candidate) return false;
@@ -132,6 +153,7 @@ extern "C" int nq_leash_arena_rewind(nq_leash_arena *arena, nq_leash_mark mark) 
     if (!found || mark.used > target->capacity) return -1;
     while (arena->head != target) {
         auto *old = arena->head;
+        if(old==&arena->inlineChunk)return -1;
         arena->head = old->previous;
         arena->used -= old->used;
         release(old->data, old->capacity);
@@ -148,6 +170,10 @@ extern "C" void nq_leash_arena_reset(nq_leash_arena *arena) {
     while (arena->head) {
         auto *old = arena->head;
         arena->head = old->previous;
+        if(old==&arena->inlineChunk){
+            old->used=0;
+            continue;
+        }
         release(old->data, old->capacity);
         delete old;
     }

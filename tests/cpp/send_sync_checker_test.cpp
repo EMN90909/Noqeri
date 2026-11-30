@@ -36,5 +36,21 @@ int main() {
     Diagnostics acceptedDiagnostics;
     assert(SendSyncChecker{}.check(accepted,acceptedDiagnostics,false));
     assert(!acceptedDiagnostics.hasErrors());
+
+    // A task closure cannot silently retain a local binding. This is checked
+    // independently of the structural Send/Sync test because capture escape
+    // is an ownership proof, not a field-trait proof.
+    auto captureFunction=std::make_shared<FunctionStmt>();
+    captureFunction->name="capture";
+    captureFunction->body=std::make_shared<BlockStmt>();
+    auto captured=std::make_shared<LetStmt>();captured->name="local";captured->annotation="u64";
+    auto capturedLiteral=std::make_shared<LiteralExpr>();capturedLiteral->value=std::int64_t{1};captured->initializer=capturedLiteral;
+    captureFunction->body->statements.push_back(captured);
+    auto lambda=std::make_shared<LambdaExpr>();lambda->parameter="item";lambda->body=name("local");
+    captureFunction->body->statements.push_back(expression(call("thread_spawn",{lambda})));
+    Program capturedProgram;capturedProgram.statements={captureFunction};
+    Diagnostics captureDiagnostics;
+    assert(!SendSyncChecker{}.check(capturedProgram,captureDiagnostics,false));
+    assert(captureDiagnostics.hasErrors());
     std::cout << "Send/Sync thread-boundary checks passed\n";
 }

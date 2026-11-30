@@ -178,7 +178,8 @@ NirValue typedBinary(const std::string& op,const NirValue& a,
 }
 std::uint64_t rawLoad(std::uintptr_t address,std::size_t width,bool vol){if(address==0)throw std::runtime_error("null pointer dereference");
     if(checkedMemory){
-        checkedRegions.require(address,width);
+        try { checkedRegions.require(address,width); }
+        catch(const std::exception&) { throw std::runtime_error("checked load outside a live allocation: address="+std::to_string(address)+", width="+std::to_string(width)); }
         if(vol&&(width==2||width==4||width==8)&&address%width)throw std::runtime_error("unaligned volatile load");
         if(!vol){
             switch(width){
@@ -193,7 +194,8 @@ std::uint64_t rawLoad(std::uintptr_t address,std::size_t width,bool vol){if(addr
     switch(width){case 1:return vol?*reinterpret_cast<volatile std::uint8_t*>(address):*reinterpret_cast<std::uint8_t*>(address);case 2:return vol?*reinterpret_cast<volatile std::uint16_t*>(address):*reinterpret_cast<std::uint16_t*>(address);case 4:return vol?*reinterpret_cast<volatile std::uint32_t*>(address):*reinterpret_cast<std::uint32_t*>(address);case 8:return vol?*reinterpret_cast<volatile std::uint64_t*>(address):*reinterpret_cast<std::uint64_t*>(address);default:return static_cast<std::uint64_t>(address);}}
 void rawStore(std::uintptr_t address,std::size_t width,std::uint64_t value,bool vol){if(address==0)throw std::runtime_error("null pointer store");
     if(checkedMemory){
-        checkedRegions.require(address,width);
+        try { checkedRegions.require(address,width); }
+        catch(const std::exception&) { throw std::runtime_error("checked store outside a live allocation: address="+std::to_string(address)+", width="+std::to_string(width)); }
         if(vol&&(width==2||width==4||width==8)&&address%width)throw std::runtime_error("unaligned volatile store");
         if(!vol){
             switch(width){
@@ -222,18 +224,30 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
     if(fn.isExtern)throw std::runtime_error("cannot directly interpret extern function "+fn.name);
     std::unordered_map<std::string,NirValue>vars;std::unordered_map<std::string,std::uint64_t>cells;std::unordered_set<std::string>addressTaken;std::vector<NirValue>regs(fn.nextReg);
     detail::CheckedFrame checkedFrame(checkedRegions);
+    // Allocation identity is a checked-interpreter fact, not release-runtime
+    // state. Keep the provenance table completely empty for normal execution.
+    std::vector<std::optional<detail::CheckedRegions::AllocationId>> pointerAllocations;
+    if(checkedMemory)pointerAllocations.resize(fn.nextReg);
+    auto checkPointerProvenance=[&](Reg reg,std::uintptr_t address,std::size_t width){
+        if(!checkedMemory)return;
+        const auto actual=checkedRegions.allocationId(address,width);
+        if(reg<pointerAllocations.size()&&pointerAllocations[reg]&&*pointerAllocations[reg]!=actual)
+            throw std::runtime_error("checked pointer allocation identity changed");
+    };
     std::vector<bool> defined(checkedMemory?fn.nextReg:0,false);
     for(std::size_t i=0;i<fn.params.size()&&i<argv.size();++i){vars[fn.params[i]]=argv[i];if(std::holds_alternative<std::int64_t>(argv[i]))cells[fn.params[i]]=static_cast<std::uint64_t>(std::get<std::int64_t>(argv[i]));}
     std::size_t pc=0;
     while(pc<fn.code.size()){
         const auto&i=fn.code[pc];auto get=[&](Reg r)->const NirValue&{if(r>=regs.size())throw std::runtime_error("invalid NIR register");if(checkedMemory&&!defined[r])throw std::runtime_error("read of uninitialized NIR register");return regs[r];};
+        if(checkedMemory&&i.dest)pointerAllocations[*i.dest].reset();
         switch(i.op){
             case NirOp::Const:regs[*i.dest]=i.literal;break;
             case NirOp::Load:{if(addressTaken.count(i.text)){regs[*i.dest]=static_cast<std::int64_t>(cells[i.text]);break;}auto it=vars.find(i.text);if(it==vars.end())throw std::runtime_error("undefined variable "+i.text);regs[*i.dest]=it->second;break;}
             case NirOp::Store:{vars[i.text]=get(i.args[0]);if(auto n=std::get_if<std::int64_t>(&vars[i.text]))cells[i.text]=static_cast<std::uint64_t>(*n);else if(auto b=std::get_if<bool>(&vars[i.text]))cells[i.text]=*b?1:0;break;}
-            case NirOp::AddressOf:{const bool first=addressTaken.insert(i.text).second;cells.try_emplace(i.text,0);const auto address=reinterpret_cast<std::uintptr_t>(&cells[i.text]);if(checkedMemory&&first)checkedFrame.add(address,sizeof(std::uint64_t));regs[*i.dest]=static_cast<std::int64_t>(address);break;}
+            case NirOp::AddressOf:{const bool first=addressTaken.insert(i.text).second;cells.try_emplace(i.text,0);const auto address=reinterpret_cast<std::uintptr_t>(&cells[i.text]);if(checkedMemory&&first)checkedFrame.add(address,sizeof(std::uint64_t));regs[*i.dest]=static_cast<std::int64_t>(address);if(checkedMemory)pointerAllocations[*i.dest]=checkedRegions.allocationId(address,sizeof(std::uint64_t));break;}
             case NirOp::LoadMemory:{
                 const auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
+                checkPointerProvenance(i.args[0],address,i.width);
                 const auto bits=rawLoad(address,i.width,i.isVolatile);
                 if(i.type.kind==TypeKind::String){
                     if(i.width!=sizeof(std::uintptr_t))throw std::runtime_error("unsupported string memory width");
@@ -250,11 +264,15 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                     regs[*i.dest]=value;
                 }else if(i.type.kind==TypeKind::Bool){
                     regs[*i.dest]=(bits!=0);
-                }else regs[*i.dest]=typedBits(wrapped(bits),i.type.kind);
+                }else {
+                    regs[*i.dest]=typedBits(wrapped(bits),i.type.kind);
+                    if(i.type.kind==TypeKind::Pointer&&bits)pointerAllocations[*i.dest]=checkedRegions.allocationId(static_cast<std::uintptr_t>(bits),1);
+                }
                 break;
             }
             case NirOp::StoreMemory:{
                 const auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
+                checkPointerProvenance(i.args[0],address,i.width);
                 const NirValue& source=get(i.args[1]);
                 std::uint64_t bits=0;
                 if(auto text=std::get_if<std::string>(&source)){
@@ -271,8 +289,8 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                 rawStore(address,i.width,bits,i.isVolatile);
                 break;
             }
-            case NirOp::PtrOffset:{std::int64_t base=asInt(get(i.args[0]));std::int64_t delta=static_cast<std::int64_t>(i.target);if(i.args.size()>1)delta=mulInt(asInt(get(i.args[1])),static_cast<std::int64_t>(i.width));regs[*i.dest]=addInt(base,delta);break;}
-            case NirOp::StackAlloc:regs[*i.dest]=static_cast<std::int64_t>(allocateBytes(i.width));break;
+            case NirOp::PtrOffset:{std::int64_t base=asInt(get(i.args[0]));std::int64_t delta=static_cast<std::int64_t>(i.target);if(i.args.size()>1)delta=mulInt(asInt(get(i.args[1])),static_cast<std::int64_t>(i.width));regs[*i.dest]=addInt(base,delta);if(checkedMemory&&i.args[0]<pointerAllocations.size())pointerAllocations[*i.dest]=pointerAllocations[i.args[0]];break;}
+            case NirOp::StackAlloc:{const auto address=allocateBytes(i.width);regs[*i.dest]=static_cast<std::int64_t>(address);if(checkedMemory)pointerAllocations[*i.dest]=checkedRegions.allocationId(address,i.width);break;}
             case NirOp::MakeSlice:{
                 const auto data=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
                 const auto length=asInt(get(i.args[1]));
@@ -281,9 +299,9 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                 const auto bytes=static_cast<std::size_t>(length)*i.width;
                 if(bytes&&!data)throw std::runtime_error("nonempty null slice");
                 if(checkedMemory&&bytes)checkedRegions.require(data,bytes);
-                auto descriptor=allocateBytes(16);rawStore(descriptor,8,data,false);rawStore(descriptor+8,8,static_cast<std::uint64_t>(length),false);regs[*i.dest]=static_cast<std::int64_t>(descriptor);break;
+                auto descriptor=allocateBytes(16);rawStore(descriptor,8,data,false);rawStore(descriptor+8,8,static_cast<std::uint64_t>(length),false);regs[*i.dest]=static_cast<std::int64_t>(descriptor);if(checkedMemory)pointerAllocations[*i.dest]=checkedRegions.allocationId(descriptor,16);break;
             }
-            case NirOp::SliceData:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));regs[*i.dest]=static_cast<std::int64_t>(rawLoad(descriptor,8,false));break;}
+            case NirOp::SliceData:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));const auto data=static_cast<std::uintptr_t>(rawLoad(descriptor,8,false));regs[*i.dest]=static_cast<std::int64_t>(data);if(checkedMemory&&data)pointerAllocations[*i.dest]=checkedRegions.allocationId(data,1);break;}
             case NirOp::SliceLen:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));regs[*i.dest]=static_cast<std::int64_t>(rawLoad(descriptor+8,8,false));break;}
             case NirOp::CheckNonNull:{if(i.args.empty()||asInt(get(i.args[0]))==0)throw std::runtime_error("null pointer or slice access");break;}
             case NirOp::CheckBounds:{if(i.args.size()<2)throw std::runtime_error("malformed bounds check");const auto index=asInt(get(i.args[0]));const auto length=asInt(get(i.args[1]));if(index<0||length<0||index>=length)throw std::runtime_error("index out of bounds: index="+std::to_string(index)+", length="+std::to_string(length));break;}

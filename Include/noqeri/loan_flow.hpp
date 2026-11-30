@@ -3,6 +3,7 @@
 #include <map>
 #include <set>
 #include <utility>
+#include <vector>
 
 namespace noe::detail {
 // Binding identities are assigned by the AST walker, not by variable names.
@@ -44,6 +45,14 @@ public:
             for(auto root:origins)if(entry.second.count(root))return true;
         }
         return false;
+    }
+    // Return bindings which currently carry a borrow. The lexical checker
+    // uses this to expire non-lexical loans at their last use.
+    std::vector<BindingId> borrowers() const {
+        std::vector<BindingId> result;
+        result.reserve(loans_.size());
+        for (const auto& entry:loans_) result.push_back(entry.first);
+        return result;
     }
     bool operator==(const LoanFlow& other)const {return loans_==other.loans_;}
 private:

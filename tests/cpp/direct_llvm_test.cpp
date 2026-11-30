@@ -14,7 +14,7 @@ int main(int argc,char** argv){
     auto& e=p.entry;e.name="entry";e.nextReg=5;e.registerTypes.assign(5,type(TypeKind::Int));e.registerTypes[3]=type(TypeKind::Bool);
     auto branch=ins(NirOp::JumpIfFalse,{},{3});branch.target=6;
     e.code={constant(0,21),ins(NirOp::Call,1,{0},"twice",TypeKind::Int),constant(2,42),ins(NirOp::Binary,3,{1,2},"==",TypeKind::Bool),branch,ins(NirOp::Return,{},{1}),constant(4,99),ins(NirOp::Return,{},{4})};
-    detail::DirectLlvm emitter;std::string ir,error;expect(emitter.emit(p,ir,error));expect(ir.find("define i64 @noqeri_entry")!=std::string::npos);std::ofstream(argv[1])<<ir;
+    detail::DirectLlvm emitter;std::string ir,error;expect(emitter.emit(p,ir,error));expect(ir.find("define i64 @noqeri_entry")!=std::string::npos);expect(ir.find("!alias.scope")!=std::string::npos);std::ofstream(argv[1])<<ir;
     p.entry.code[0].op=NirOp::StackAlloc;expect(!emitter.emit(p,ir,error)&&ir.empty()&&!error.empty());
     p.entry.code[0]=constant(0,21);p.entry.code[4].target=100;expect(!emitter.emit(p,ir,error));
     p.entry.code[4].target=6;p.entry.code[1].text="missing";expect(!emitter.emit(p,ir,error));

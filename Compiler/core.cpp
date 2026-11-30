@@ -75,6 +75,9 @@ void Diagnostics::error(std::string code,Span span,std::string message,std::stri
         else if(code=="NQR-T3058")help="Move continue inside a repeat, while or for loop.";
         else if(code=="NQR-M6000"||code=="NQR-M6002")help="Use import \"./helper.noqeri\" for local files or import \"std/list\" for the standard library.";
         else if(code=="NQR-T3060"||code=="NQR-T3061")help="Add a return annotation, for example function answer(): int { return 42 }.";
+        else if(code=="NQR-A4201")help="Finish the last read before mutating; otherwise use .clone()/.copy(), move data into a Leash arena, or pass owned data by value.";
+        else if(code=="NQR-L4101"||code=="NQR-L4106"||code=="NQR-L4108")help="Use caller-owned storage, make an explicit .clone()/.copy(), or place the allocation in a Leash arena whose lifetime covers the result.";
+        else if(code=="NQR-L4102"||code=="NQR-L4107")help="Keep the owner alive, use an explicit .clone()/.copy(), or rebind the value to caller-owned storage.";
         else help="Review the highlighted expression and the expected syntax/type; compare it with the matching example in Doc/LANGUAGE_REFERENCE.md.";
     }
     items_.push_back({std::move(code),std::move(message),span,std::move(help)});

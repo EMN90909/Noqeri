@@ -1,0 +1,7 @@
+// A shared view ends at its last read. Mutation after that point is safe and
+// should not be rejected merely because the surrounding block is still open.
+let values: [u32; 2] = [1 as u32, 2 as u32]
+let view: []u32 = slice(values)
+print(view[0 as usize])
+values[0 as usize] = 7 as u32
+print(values[0 as usize])

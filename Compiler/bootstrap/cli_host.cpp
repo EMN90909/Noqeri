@@ -587,12 +587,13 @@ int main(int argc, char** argv) {
     if (cmd == "toolchain") {
         std::cout << "etch=compile-time monomorphization\n"
                   << "isa=generic,sse4.2,avx2,avx512,neon-host;cuda=nvcc-if-installed\n"
-                  << "leash=lexical-borrow-alias,nir-stack-provenance,deterministic-scope-cleanup\n"
-                  << "aliasing=conservative-slice-loans,branch-loop-joins,mutation-conflict-checks\n"
-                  << "races=structural-send-sync-eligibility,unsafe-raw-thread-boundary\n"
-                  << "ir=checked-pre-llvm-evaluator\n"
-                  << "backend=unified-llvm-aot,thinlto,per-isa-etch-specialization\n"
-                  << "linker=loom-static-by-default-for-build-exe\n";
+                  << "leash=non-lexical-borrow-alias,nir-stack-provenance,deterministic-scope-cleanup\n"
+                  << "syntax=implicit-shared-array-borrows,last-use-expiration,explicit-borrow-disambiguators\n"
+                  << "aliasing=conservative-slice-loans,last-use-tracking,branch-loop-joins,mutation-conflict-checks\n"
+                  << "races=structural-send-sync-eligibility,closure-capture-escape-guard,unsafe-raw-thread-boundary\n"
+                  << "ir=checked-pre-llvm-evaluator,checked-only-allocation-ledger,llvm-leash-alias-scopes\n"
+                  << "backend=unified-llvm-aot,thinlto,per-isa-etch-specialization,zero-borrow-runtime-state\n"
+                  << "linker=loom-static-by-default,gc-sections,dead-symbol-stripping\n";
         return 0;
     }
     if (cmd == "lsp") return LanguageServer{}.run();

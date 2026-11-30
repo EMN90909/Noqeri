@@ -197,6 +197,19 @@ print(len(view))
 print(view[2])
 ```
 
+Read-only slice parameters infer the shared-borrow conversion at a call site:
+
+```nqr
+function sum(values: []int): int { return values[0] + values[1] }
+let values: [int; 2] = [20, 22]
+print(sum(values))
+```
+
+The compiler lowers this to a checked pointer-and-length view. Non-lexical
+last-use analysis ends the borrow after its final read. `.borrow()` and
+`.mut_borrow()` are explicit disambiguators for a slice receiver; they do not
+add lifetime syntax or release-build bookkeeping.
+
 ## Modules and generics
 
 `module name` gives a source file an organizational identity. Local `import "path.noqeri"` resolves recursively relative to the importing file. `import package "namespace/name"` resolves the package entry point from the exact artifact pinned in `noqeri.lock`. The package manager may download and verify an artifact, but the compiler itself never executes arbitrary package install scripts. Imported declarations currently enter one compilation graph; the package form changes resolution, not the language's symbol model.

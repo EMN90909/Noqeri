@@ -467,6 +467,21 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             }
             emit(fn,call);return *call.dest;
         }
+        if(e->builtinText=="copy_identity"){
+            auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee);
+            return lowerExpr(fn,member?member->object:e->args.front());
+        }
+        if(e->builtinText=="borrow"||e->builtinText=="mut_borrow"){
+            auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee);
+            if(!member)return lowerExpr(fn,e->args.front());
+            Reg data=lowerExpr(fn,member->object);
+            if(!e->borrowReceiverAsSlice)return data;
+            NirInstruction length;length.op=NirOp::Const;length.dest=fn.nextReg++;
+            length.literal=static_cast<std::int64_t>(e->builtinCount);emit(fn,length);
+            NirInstruction slice;slice.op=NirOp::MakeSlice;slice.dest=fn.nextReg++;
+            slice.args={data,*length.dest};slice.width=e->builtinWidth;emit(fn,slice);
+            return *slice.dest;
+        }
         std::string name=calleeName(e->callee);
         if(name=="sizeOf"||name=="alignOf"){
             NirInstruction i;i.op=NirOp::Const;i.dest=fn.nextReg++;
@@ -526,7 +541,18 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
         if(name=="atomic.fence"||name=="atomicFence")return atomic(NirOp::AtomicFence);
         if(name=="asm"){NirInstruction i;i.op=NirOp::InlineAsm;i.dest=fn.nextReg++;i.text=e->builtinText;emit(fn,i);return*i.dest;}
         if(name=="intrinsic"){NirInstruction i;i.op=NirOp::Intrinsic;i.dest=fn.nextReg++;i.text=e->builtinText;for(std::size_t a=1;a<e->args.size();++a)i.args.push_back(lowerExpr(fn,e->args[a]));emit(fn,i);return*i.dest;}
-        NirInstruction i;i.op=NirOp::Call;i.dest=fn.nextReg++;i.text=name.empty()?"<call>":name;for(auto&a:e->args)i.args.push_back(lowerExpr(fn,a));emit(fn,i);return*i.dest;
+        NirInstruction i;i.op=NirOp::Call;i.dest=fn.nextReg++;i.text=name.empty()?"<call>":name;
+        for(std::size_t index=0;index<e->args.size();++index){
+            if(index<e->implicitSharedBorrowArgs.size()&&e->implicitSharedBorrowArgs[index]){
+                Reg data=lowerExpr(fn,e->args[index]);
+                NirInstruction length;length.op=NirOp::Const;length.dest=fn.nextReg++;
+                length.literal=static_cast<std::int64_t>(e->implicitBorrowCounts[index]);emit(fn,length);
+                NirInstruction slice;slice.op=NirOp::MakeSlice;slice.dest=fn.nextReg++;
+                slice.args={data,*length.dest};slice.width=e->implicitBorrowWidths[index];emit(fn,slice);
+                i.args.push_back(*slice.dest);
+            }else i.args.push_back(lowerExpr(fn,e->args[index]));
+        }
+        emit(fn,i);return*i.dest;
     }
     NirInstruction i;i.op=NirOp::Const;i.dest=fn.nextReg++;i.literal=std::monostate{};emit(fn,i);return*i.dest;
 }

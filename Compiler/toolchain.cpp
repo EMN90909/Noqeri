@@ -158,6 +158,7 @@ public:
                 for (const auto& field:record->fields) fields.push_back(typeFromName(field.typeName));
             } else if (auto function=std::dynamic_pointer_cast<FunctionStmt>(statement)) {
                 returns_[function->name]=function->returnType?typeFromName(*function->returnType):Type{};
+                if(function->isExtern)externs_.insert(function->name);
             }
         }
         traits_=std::make_unique<ThreadTraitInference>(records_);
@@ -231,9 +232,13 @@ private:
         if (auto call=std::dynamic_pointer_cast<CallExpr>(expression)) {
             const auto name=threadCalleeName(call->callee);
             for (const auto& argument:call->args) expression_(argument);
-            if (name=="threadSpawn"||name=="thread_spawn"||name=="threadDetach"||name=="thread_detach")
+            if (name=="threadSpawn"||name=="thread_spawn"||name=="threadDetach"||name=="thread_detach") {
+                if(externs_.count(name)&&!allowUnsafe_&&!unsafeDepth_)
+                    diagnostics_.error("NQR-R4301",call->span,
+                        "raw thread entry/context transfer requires an explicit unsafe block",
+                        "use a checked task API with Send/Sync values, or isolate the raw thread ABI call in unsafe { ... }");
                 checkBoundary(*call,"Send",false);
-            else if (name=="threadShare"||name=="thread_share")
+            } else if (name=="threadShare"||name=="thread_share")
                 checkBoundary(*call,"Sync",true);
             auto it=returns_.find(name);return it==returns_.end()?Type{}:it->second;
         }
@@ -247,6 +252,18 @@ private:
 
     void checkBoundary(const CallExpr& call,const char* trait,bool sync) {
         for (const auto& argument:call.args) {
+            if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(argument)) {
+                std::unordered_set<std::string> captures;
+                collectCaptures(lambda->body,lambda->parameter,captures);
+                if(!captures.empty()&&!allowUnsafe_&&!unsafeDepth_)
+                    diagnostics_.error("NQR-R4304",lambda->span,
+                        "thread task captures local state and cannot establish an ownership transfer",
+                        "move an owned Send value into the task, pass a synchronised handle, or isolate the capture in unsafe { ... }");
+                // A closure with captures has no implicit Send/Sync ABI. Do
+                // not let the structural empty type below produce a less
+                // actionable duplicate diagnostic.
+                continue;
+            }
             const Type type=expression_(argument);
             const auto inferred=traits_->infer(type);
             const bool safe=sync?inferred.sync:inferred.send;
@@ -255,6 +272,25 @@ private:
                     std::string("thread boundary requires ")+trait+"; argument type '"+type.name()+"' is not eligible",
                     "move an owned Send value, share a Sync value through an atomic/synchronised API, or use an explicit unsafe block");
         }
+    }
+
+    void collectCaptures(const ExprPtr& value,const std::string& parameter,
+                         std::unordered_set<std::string>& captures) const {
+        if(!value)return;
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(value)) {
+            if(name->name!=parameter)captures.insert(name->name);
+            return;
+        }
+        if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(value)) { collectCaptures(unary->operand,parameter,captures);return; }
+        if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(value)) { collectCaptures(binary->left,parameter,captures);collectCaptures(binary->right,parameter,captures);return; }
+        if(auto call=std::dynamic_pointer_cast<CallExpr>(value)) { collectCaptures(call->callee,parameter,captures);for(const auto& arg:call->args)collectCaptures(arg,parameter,captures);return; }
+        if(auto cast=std::dynamic_pointer_cast<CastExpr>(value)) { collectCaptures(cast->value,parameter,captures);return; }
+        if(auto index=std::dynamic_pointer_cast<IndexExpr>(value)) { collectCaptures(index->object,parameter,captures);collectCaptures(index->index,parameter,captures);return; }
+        if(auto member=std::dynamic_pointer_cast<MemberExpr>(value)) { collectCaptures(member->object,parameter,captures);return; }
+        if(auto array=std::dynamic_pointer_cast<ArrayExpr>(value)) { for(const auto& item:array->elements)collectCaptures(item,parameter,captures);return; }
+        if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(value)) { for(const auto& field:record->fields)collectCaptures(field.initializer,parameter,captures);return; }
+        if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(value)) { for(const auto& part:interpolation->parts)collectCaptures(part,parameter,captures);return; }
+        if(auto nested=std::dynamic_pointer_cast<LambdaExpr>(value)) { collectCaptures(nested->body,nested->parameter,captures); }
     }
 
     void statement(const StmtPtr& stmt) {
@@ -274,6 +310,7 @@ private:
 
     const Program& program_;Diagnostics& diagnostics_;bool allowUnsafe_=true;std::size_t unsafeDepth_=0;
     ThreadTraitInference::Records records_;std::unordered_map<std::string,Type> returns_,env_;
+    std::unordered_set<std::string> externs_;
     std::unique_ptr<ThreadTraitInference> traits_;
 };
 } // namespace
@@ -329,6 +366,59 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
                 case NirOp::Intrinsic: case NirOp::InlineAsm: case NirOp::Nop: break;
             }
             if(!valid) d.error("NQR-I4405",{},"checked IR instruction has an invalid operand shape","repair the lowering contract before invoking an AOT backend");
+        }
+        // Definite-register analysis is deliberately performed before any
+        // optimizer runs.  A register defined on only one branch must not be
+        // allowed to reach an unchecked memory operation or an LLVM backend.
+        // This is the IR equivalent of the reference interpreter's checked
+        // register reads, but it is path-aware rather than merely linear.
+        const auto n=fn.code.size();
+        if(!n)return;
+        std::vector<std::vector<std::size_t>> predecessors(n);
+        auto edge=[&](std::size_t from,std::size_t to){if(to<n)predecessors[to].push_back(from);};
+        for(std::size_t pc=0;pc<n;++pc){
+            const auto& in=fn.code[pc];
+            if(in.op==NirOp::Jump)edge(pc,in.target);
+            else if(in.op==NirOp::JumpIfFalse){edge(pc,in.target);if(pc+1<n)edge(pc,pc+1);}
+            else if(in.op!=NirOp::Return&&in.op!=NirOp::Throw&&pc+1<n)edge(pc,pc+1);
+        }
+        using RegisterSet=std::unordered_set<Reg>;
+        std::vector<RegisterSet> incoming(n),outgoing(n);
+        RegisterSet universe;
+        for(Reg reg=0;reg<fn.nextReg;++reg)universe.insert(reg);
+        // Definite assignment is a must analysis: start non-entry blocks at
+        // the top element (all registers), then intersect predecessor facts
+        // until the CFG reaches a fixed point. Starting at the empty set
+        // would incorrectly make every loop-carried value look undefined.
+        for(std::size_t pc=1;pc<n;++pc)outgoing[pc]=universe;
+        std::vector<bool> reachable(n,false);reachable[0]=true;
+        bool changed=true;
+        for(std::size_t iteration=0;changed&&iteration<=n+1;++iteration){
+            changed=false;
+            for(std::size_t pc=0;pc<n;++pc){
+                if(pc!=0&&predecessors[pc].empty())continue;
+                RegisterSet next;
+                if(pc!=0){
+                    next=outgoing[predecessors[pc].front()];
+                    for(std::size_t p=1;p<predecessors[pc].size();++p){
+                        for(auto it=next.begin();it!=next.end();){
+                            if(!outgoing[predecessors[pc][p]].count(*it))it=next.erase(it);else ++it;
+                        }
+                    }
+                }
+                if(incoming[pc]!=next){incoming[pc]=next;changed=true;}
+                reachable[pc]=true;
+                auto nextOut=next;
+                if(fn.code[pc].dest)nextOut.insert(*fn.code[pc].dest);
+                if(outgoing[pc]!=nextOut){outgoing[pc]=std::move(nextOut);changed=true;}
+            }
+        }
+        for(std::size_t pc=0;pc<n;++pc){
+            if(!reachable[pc])continue;
+            for(const auto reg:fn.code[pc].args)
+                if(!incoming[pc].count(reg))
+                    d.error("NQR-I4406",{},"checked IR reads a register before it is definitely defined",
+                            "define the value on every control-flow path before using it");
         }
     };
     validateFn(program.entry); for (const auto& fn:program.functions) validateFn(fn);
@@ -458,6 +548,9 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
 #endif
     }
     if (options.thinLto) args.emplace_back("-flto=thin");
+    // Loom's linker removes unreachable sections; give clang one section per
+    // function/data object so unused .ndl helpers disappear as well.
+    if(!cuda){args.emplace_back("-ffunction-sections");args.emplace_back("-fdata-sections");}
     const auto extension=output.extension().string();
     const bool executable=extension!=".ll"&&extension!=".s"&&extension!=".o";
     const auto objectOutput=output.string()+".loom.o";

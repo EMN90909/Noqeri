@@ -1,0 +1,4 @@
+let values: [u32; 2] = [1 as u32, 2 as u32]
+let view: []u32 = slice(values)
+values[0 as usize] = 7 as u32
+print(view[0 as usize])

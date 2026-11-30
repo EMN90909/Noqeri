@@ -13,6 +13,9 @@ int main() {
     noe::detail::CheckedRegions regions;
     regions.add(100,16);
     regions.add(116,8);
+    const auto firstId=regions.allocationId(100,1);
+    const auto secondId=regions.allocationId(116,1);
+    expect(firstId!=0 && secondId!=0 && firstId!=secondId);
     expect(regions.contains(100,16));
     expect(regions.contains(115,1));
     expect(regions.contains(116,8));

@@ -1,5 +1,6 @@
 #pragma once
 #include "nir.hpp"
+#include <algorithm>
 #include <map>
 #include <sstream>
 #include <string>
@@ -16,6 +17,8 @@ public:
             if(!symbols_.emplace(fn.name,Symbol{"@nq_fn_"+std::to_string(n),&fn}).second)
                 return fail(error,"duplicate function: "+fn.name);
         }
+        metadataRegs_=program.entry.nextReg;
+        for(const auto& fn:program.functions)metadataRegs_=std::max(metadataRegs_,static_cast<std::size_t>(fn.nextReg));
         if(!program.entry.params.empty())return fail(error,"entry must not take scalar arguments");
         for(const auto& fn:program.functions)
             if(!function(fn,symbols_.at(fn.name).name,error,false))return false;
@@ -23,6 +26,11 @@ public:
         out_<<"declare void @llvm.trap()\n"
             <<"define i64 @noqeri_entry(ptr %abi) {\nentry:\n  %r = call i64 @nq_entry()\n  ret i64 %r\n}\n"
             <<"define i32 @main() {\nentry:\n  %r = call i64 @noqeri_entry(ptr null)\n  %x = trunc i64 %r to i32\n  ret i32 %x\n}\n";
+        if(metadataRegs_){
+            out_<<"!91 = distinct !{!\"noqeri.leash.register-domain\"}\n";
+            for(std::size_t r=0;r<metadataRegs_;++r)
+                out_<<"!"<<(100+r*2)<<" = distinct !{!91, !\"register-"<<r<<"\"}\n";
+        }
         ir=out_.str();return true;
     }
 private:
@@ -35,17 +43,27 @@ private:
     std::string temp(){return "%t"+std::to_string(next_++);}
     static std::string slot(Reg r){return "%r"+std::to_string(r);}
     static std::string label(std::size_t pc){return "%p"+std::to_string(pc);}
+    std::string metadata(Reg r) const {
+        if(r>=metadataRegs_)return {};
+        std::ostringstream noalias;
+        bool first=true;
+        for(std::size_t other=0;other<metadataRegs_;++other)if(other!=r){
+            if(!first)noalias<<", ";
+            noalias<<"!"<<(100+other*2);first=false;
+        }
+        return " !alias.scope !{"+std::string("!")+std::to_string(100+r*2)+"} !noalias !{"+noalias.str()+"}";
+    }
     std::string read(Reg r) {
         auto valid=temp();out_<<"  "<<valid<<" = load i1, ptr "<<slot(r)<<"_ok\n";
         guard(valid);
-        auto t=temp();out_<<"  "<<t<<" = load i64, ptr "<<slot(r)<<"\n";return t;
+        auto t=temp();out_<<"  "<<t<<" = load i64, ptr "<<slot(r)<<metadata(r)<<"\n";return t;
     }
     void guard(const std::string& cond){
         const auto n=next_++;out_<<"  br i1 "<<cond<<", label %ok"<<n<<", label %trap\nok"<<n<<":\n";
     }
     std::string truth(const std::string& a){auto t=temp();out_<<"  "<<t<<" = icmp ne i64 "<<a<<", 0\n";return t;}
     std::string boolean(const std::string& a){auto t=temp();out_<<"  "<<t<<" = zext i1 "<<a<<" to i64\n";return t;}
-    void store(Reg r,const std::string& value){out_<<"  store i64 "<<value<<", ptr "<<slot(r)<<"\n  store i1 true, ptr "<<slot(r)<<"_ok\n";}
+    void store(Reg r,const std::string& value){out_<<"  store i64 "<<value<<", ptr "<<slot(r)<<metadata(r)<<"\n  store i1 true, ptr "<<slot(r)<<"_ok\n";}
     bool function(const NirFunction& fn,const std::string& symbol,std::string& error,bool entry) {
         auto bad=[&](const std::string& what){return fail(error,fn.name+": "+what);};
         if(fn.isExtern||!fn.genericParams.empty()||!fn.partitions.empty()||fn.nextReg>1000000||fn.code.size()>1000000)
@@ -138,6 +156,6 @@ private:
         }
         out_<<"p"<<fn.code.size()<<":\n  ret i64 0\n}\n";return true;
     }
-    std::map<std::string,Symbol> symbols_;std::ostringstream out_;std::size_t next_=0;
+    std::map<std::string,Symbol> symbols_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;
 };
 } // namespace noe::detail

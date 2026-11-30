@@ -113,4 +113,30 @@ Track completion rate, median/p90 time, help events and failure reasons. Compare
 
 This rule is intentionally stricter than "fewest characters wins." Noqeri is trying to remove ceremony, not information.
 
+## Ownership without ceremony
+
+Read-only slice parameters are shared borrows by default. A fixed array may be
+passed directly to a `[]T` parameter; the compiler creates the checked slice
+view and the call site does not need a lifetime marker or an extra borrow
+sigil:
+
+```noqeri
+function first(values: []int): int { return values[0] }
+let values: [int; 1] = [42]
+print(first(values))
+```
+
+Borrow liveness follows non-lexical last use. A view ends after its final read,
+so a later mutation does not require an artificial nested block. When a borrow
+or move is rejected, diagnostics identify the last-use location and recommend
+the smallest repair: finish the read, use `.clone()`/`.copy()`, use a Leash
+arena, or pass owned data by value. `.borrow()` and `.mut_borrow()` are
+available as explicit disambiguators for APIs where intent needs to be visible;
+they do not add runtime borrow tables.
+
+The checked interpreter carries allocation identity only while `noqeri test
+--checked` is running. Release AOT code contains no borrow table or reference
+counting; Leash arenas reset in bulk, and safe views lower to ordinary pointer
+and slice operations after validation.
+
 See [the verified feature-completion matrix](SYNTAX_IMPLEMENTATION_STATUS.md); a green Stage-2 build does not imply the unimplemented proposals are available.

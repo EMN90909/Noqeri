@@ -708,6 +708,30 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         if(name.rfind("atomic.",0)!=0){
             if(auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee)){
                 Type receiver=checkExpr(member->object);
+                if((receiver.kind==TypeKind::Slice||receiver.kind==TypeKind::Array||
+                    receiver.kind==TypeKind::Pointer) &&
+                   (member->member=="borrow"||member->member=="mut_borrow") &&
+                   e->args.empty()) {
+                    e->builtinText=member->member;
+                    if(receiver.kind==TypeKind::Array&&receiver.element) {
+                        e->borrowReceiverAsSlice=true;
+                        e->builtinCount=receiver.count;
+                        e->builtinCountKnown=true;
+                        e->builtinWidth=std::max<std::size_t>(1,receiver.element->size());
+                        Type result;result.kind=TypeKind::Slice;result.element=receiver.element;
+                        return result;
+                    }
+                    return receiver;
+                }
+                // Scalar copies are already register values. Keeping copy()
+                // as an explicit identity makes ownership boundaries readable
+                // without introducing a hidden runtime allocation.
+                if((member->member=="copy"||member->member=="clone") &&
+                   e->args.empty() && (receiver.isNumeric()||receiver.kind==TypeKind::Bool||
+                                       receiver.kind==TypeKind::Null)) {
+                    e->builtinText="copy_identity";
+                    return receiver;
+                }
                 if(receiver.kind==TypeKind::List){
                     if(member->member=="append"){
                         if(e->args.size()!=1){
@@ -836,7 +860,26 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         }
         auto it=functions_.find(name);if(it==functions_.end()){diagnostics_.error("NOE-T3011",e->span,"unknown function '"+name+"'");return simple(TypeKind::Unknown);}const auto&sig=it->second;if(name!="print"&&e->args.size()!=sig.params.size())diagnostics_.error("NOE-T3012",e->span,"wrong argument count for '"+name+"'");
         std::unordered_map<std::string,Type> bindings;
-        for(std::size_t i=0;i<e->args.size();++i){Type a=checkExpr(e->args[i]);if(i<sig.params.size()){if(!sig.genericParams.empty()){if(!bindGeneric(sig.params[i],a,bindings))diagnostics_.error("NOE-T3054",e->args[i]->span,"generic argument does not match parameter "+sig.params[i].name());}else if(!canAssignValue(sig.params[i],a,e->args[i]))diagnostics_.error("NOE-T3013",e->args[i]->span,"argument type mismatch: expected "+sig.params[i].name()+", found "+a.name());}}
+        e->implicitSharedBorrowArgs.assign(e->args.size(),false);
+        e->implicitBorrowCounts.assign(e->args.size(),0);
+        e->implicitBorrowWidths.assign(e->args.size(),0);
+        for(std::size_t i=0;i<e->args.size();++i){
+            Type a=checkExpr(e->args[i]);
+            if(i<sig.params.size()){
+                if(!sig.genericParams.empty()){
+                    if(!bindGeneric(sig.params[i],a,bindings))
+                        diagnostics_.error("NOE-T3054",e->args[i]->span,"generic argument does not match parameter "+sig.params[i].name());
+                }else if(sig.params[i].kind==TypeKind::Slice && a.kind==TypeKind::Array &&
+                         sig.params[i].element && a.element && *sig.params[i].element==*a.element){
+                    // A []T parameter is a shared-borrow boundary by default.
+                    // The proof is recorded so every backend lowers it alike.
+                    e->implicitSharedBorrowArgs[i]=true;
+                    e->implicitBorrowCounts[i]=a.count;
+                    e->implicitBorrowWidths[i]=std::max<std::size_t>(1,a.element->size());
+                }else if(!canAssignValue(sig.params[i],a,e->args[i]))
+                    diagnostics_.error("NOE-T3013",e->args[i]->span,"argument type mismatch: expected "+sig.params[i].name()+", found "+a.name());
+            }
+        }
         return substituteGeneric(sig.result,bindings);
     }
     return simple(TypeKind::Unknown);

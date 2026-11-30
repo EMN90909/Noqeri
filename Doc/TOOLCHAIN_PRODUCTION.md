@@ -21,6 +21,13 @@ scope references, and conflicting writes while a view is live. Raw pointers,
 foreign calls, atomics and thread entry points remain explicit unsafe escape
 hatches when the compiler cannot prove their contract.
 
+Read-only `[]T` parameters accept a fixed array as an inferred shared borrow;
+the lowering records the pointer-and-length view in NIR without adding source
+lifetime syntax. Last-use liveness expires ordinary views naturally. `.borrow()`
+and `.mut_borrow()` are available when an API needs the intent spelled out.
+Borrow checking and allocation identity are compile-time/checked-interpreter
+concerns only; release AOT output does not carry borrow tables or refcounts.
+
 ## Etch<T>
 
 Generic calls are monomorphised before type checking and lowering. Each
@@ -50,6 +57,11 @@ only when the target deliberately requires shared system libraries. The
 compatibility `--backend=c` path also uses argv-based process execution; it
 does not invoke a shell and accepts `NOQERI_C_COMPILER` for a selected host
 compiler.
+
+Release compilation enables function/data sections before Loom's
+`--gc-sections` pass. The direct scalar LLVM emitter also attaches conservative
+alias scopes to its independent validated register slots; it does not emit
+noalias metadata for unknown or pointer-rich code.
 
 ```sh
 noqeri build-exe src/main.noqeri app -O3 --thinlto

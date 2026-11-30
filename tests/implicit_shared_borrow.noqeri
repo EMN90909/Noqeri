@@ -1,0 +1,11 @@
+// Read-only slice parameters borrow fixed arrays implicitly. No lifetime or
+// borrow sigil is needed at the call site; the checked NIR creates the view.
+function sum(values: []int): int {
+    return values[0] + values[1]
+}
+
+let data: [int; 2] = [20, 22]
+let view: []int = slice(data)
+let borrowed: []int = view.borrow()
+print(sum(data))
+print(borrowed[0])

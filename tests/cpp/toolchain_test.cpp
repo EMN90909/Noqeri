@@ -28,6 +28,15 @@ int main() {
     program.entry.code[0].dest=1;
     noe::Diagnostics malformed;
     if(noe::CheckedIrEvaluator{}.validate(program,malformed))return 1;
+    noe::NirProgram undefined;
+    undefined.entry.nextReg=2;
+    constant.dest=0;constant.literal=std::int64_t(1);
+    undefined.entry.code.push_back(constant);
+    noe::NirInstruction missing;
+    missing.op=noe::NirOp::Binary;missing.dest=1;missing.args={0,1};missing.text="+";
+    undefined.entry.code.push_back(missing);
+    noe::Diagnostics undefinedDiagnostics;
+    if(noe::CheckedIrEvaluator{}.validate(undefined,undefinedDiagnostics))return 1;
     auto alias=noe::compileSource("function bad(): int { let data: [int; 2] = [1, 2]; let view: []int = slice(data); if true { data[0] = 4; } return view[0]; }");
     if(!alias.diagnostics.hasErrors())return 1;
     auto allowed=noe::compileSource("function good(): int { let data: [int; 2] = [1, 2]; { let view: []int = slice(data); print(view[0]); } data[0] = 4; return data[0]; }");
