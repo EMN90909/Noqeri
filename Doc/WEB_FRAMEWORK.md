@@ -61,6 +61,11 @@ The generated runtime uses DOM text nodes, not `innerHTML`. Route input is const
 
 The existing Noqeri native HTTP server library can provide backend endpoints, but the framework does **not** yet automatically compile an integrated server application from this view DSL.
 
+For an explicit typed HTTP application surface on the existing native ABI, use
+the companion `noqeri/tern` package. Tern supplies caller-owned routers,
+request/response records, native server bridges, policy validation and
+SEO/AEO/GEO metadata without introducing Node.js or a browser runtime.
+
 ## Native progressive enhancement (Node-free)
 
 ```sh
