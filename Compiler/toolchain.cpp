@@ -318,7 +318,7 @@ private:
         }
         if (auto binary=std::dynamic_pointer_cast<BinaryExpr>(expression)) {
             auto left=expression_(binary->left);expression_(binary->right);
-            return binary->op==TokenKind::Equal?left:(binary->op==TokenKind::EqualEqual?Type{TypeKind::Bool}:left);
+            return binary->op==TokenKind::Equal?left:(binary->op==TokenKind::EqualEqual?typeFromName("bool"):left);
         }
         if (auto array=std::dynamic_pointer_cast<ArrayExpr>(expression)) {
             Type result;result.kind=TypeKind::Array;result.count=array->elements.size();
@@ -418,7 +418,9 @@ private:
         if (auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)) {
             const auto saved=env_;if(block->isUnsafe)++unsafeDepth_;
             for (const auto& child:block->statements) statement(child);
-            if(block->isUnsafe)--unsafeDepth_;env_=saved;return;
+            if(block->isUnsafe)--unsafeDepth_;
+            env_=saved;
+            return;
         }
         if (auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)) { expression_(branch->condition);this->statement(branch->thenBranch);this->statement(branch->elseBranch);return; }
         if (auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)) { expression_(loop->condition);this->statement(loop->body);return; }
