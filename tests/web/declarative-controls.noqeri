@@ -1,0 +1,14 @@
+route "/" {
+    main {
+        button type: "button" commandfor: "test-dialog" command: "show-modal" { "Open" }
+        dialog id: "test-dialog" aria_label: "Test dialog" { button type: "button" commandfor: "test-dialog" command: "close" { "Close" } }
+        button type: "button" popovertarget: "test-popover" { "Details" }
+        div id: "test-popover" popover: "auto" { "Info" }
+        label for: "fruit" { "Fruit" }
+        input id: "fruit" list: "fruits" {}
+        datalist id: "fruits" { option value: "Apple" {} }
+        meter min: 0 max: 100 value: 35 { "35" }
+        progress max: 100 value: 40 { "40" }
+        details open: false { summary { "Closed" } p { "Body" } }
+    }
+}

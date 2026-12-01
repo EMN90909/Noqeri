@@ -500,6 +500,12 @@ void savePersisted(const AppStore& store,const std::map<std::string,std::string>
 void validateActions(const std::vector<Node>& nodes,const Project& p,
                      std::map<std::string,const Node*>& actions,bool nestedForm=false) {
     for (const auto& n:nodes) {
+        if(n.kind=="rows") {
+            std::map<std::string,const Node*> repeated;
+            validateActions(n.children,p,repeated,nestedForm);
+            if(!repeated.empty())throw std::runtime_error("repeated native dataset rows cannot declare actions");
+            continue;
+        }
         const bool form=n.tag=="form";
         if (form && nestedForm) throw std::runtime_error("nested forms are unsupported");
         if (!n.actionId.empty()) {
@@ -571,6 +577,12 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
             if(!slotNodes)throw std::runtime_error("slot outside layout");
             result+=renderApp(*slotNodes,p,ctx,locals,depth+1,inForm,nullptr);continue;
         }
+        if(n.kind=="rows") {
+            const auto window=selectNativeRows(n,p,locals);
+            for(auto index=window.start;index<window.end;++index)
+                result+=renderApp(n.children,p,ctx,nativeRowLocals(n,window,index,locals),depth+1,inForm,slotNodes);
+            continue;
+        }
         if (n.kind=="text") {
             result+=escaped(evaluate(n.text,locals,p.globals)); continue;
         }
@@ -606,6 +618,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
         for(const auto& [name,expr]:n.attrs) {
             const auto attr=safeAttr(name);
             const auto value=evaluate(expr,locals,p.globals);
+            validateDeclarativeAttr(n.tag,attr,value);
             if ((attr=="href"||attr=="src"||attr=="action")&&!safeUrl(value))
                 throw std::runtime_error("unsafe native URL attribute");
             if (attr=="method"&&value!="get") throw std::runtime_error("native forms only permit framework-owned POST");
@@ -616,7 +629,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
             if(attr=="rel")hasRel=true;
             if(attr=="name"&&value.rfind("_nq_",0)==0)
                 throw std::runtime_error("reserved native form field");
-            if(attr=="disabled"||attr=="checked"||attr=="required") {
+            if(booleanHtmlAttr(attr)) {
                 if(value!="false"&&value!="0"&&!value.empty())result+=" "+attr;
             }else result+=" "+attr+"=\""+escaped(value)+"\"";
         }
