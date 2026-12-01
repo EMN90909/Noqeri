@@ -1,6 +1,6 @@
 package {
-    name: "noqeri/log"
-    version: "1.0.0"
+    name: "noqeri/trace"
+    version: "1.1.0"
     edition: "2026"
     entry: "src/log.noqeri"
     profile: "library"

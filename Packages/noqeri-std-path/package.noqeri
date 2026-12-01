@@ -1,6 +1,6 @@
 package {
-    name: "noqeri/std-path"
-    version: "1.0.0"
+    name: "noqeri/path"
+    version: "1.1.0"
     edition: "2026"
     entry: "src/path.noqeri"
     profile: "library"

@@ -1,6 +1,6 @@
 package {
-    name: "noqeri/std-time"
-    version: "1.0.0"
+    name: "noqeri/epoch"
+    version: "1.1.0"
     edition: "2026"
     entry: "src/time.noqeri"
     profile: "library"

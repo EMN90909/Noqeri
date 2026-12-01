@@ -1,6 +1,6 @@
 package {
-    name: "noqeri/test"
-    version: "1.0.0"
+    name: "noqeri/assert"
+    version: "1.1.0"
     edition: "2026"
     entry: "src/test.noqeri"
     profile: "library"
