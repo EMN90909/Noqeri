@@ -105,7 +105,11 @@ struct ApiRoute {
     std::vector<Node> nodes;
 };
 struct Component { std::vector<std::string> params; std::vector<Node> children; };
+using NativeRow=std::map<std::string,JsonValue>;
+using NativeDataset=std::vector<NativeRow>;
 struct Project {
+    // Immutable literals shared across request snapshots.
+    std::map<std::string,std::shared_ptr<const NativeDataset>> datasets;
     std::map<std::string,std::string> globals;
     std::set<std::string> mutableState, persistentState;
     std::size_t nextActionId = 0;
@@ -475,6 +479,12 @@ class Parser {
                 if (take(".")) name+="."+identifier();
                 if (name=="slot"&&peek().value=="{") {
                     n.kind="slot";expect("{");expect("}");
+                } else if(name=="rows"&&peek().value=="(") {
+                    n.kind="rows";
+                    expect("(");n.tag=identifier();expect(",");
+                    for(int i=0;i<5;++i){n.args.push_back(expression());expect(",");}
+                    n.text.atoms.push_back({identifier(),false});expect(")");
+                    n.children=children(depth+1);
                 } else if (name=="json"&&peek().value=="{") {
                     n.kind="json"; n.tag="json";
                     n.jsonVal = parseJsonValue();
@@ -691,6 +701,31 @@ public:
                     fail("duplicate global/load name");
                 if (declaration=="let") p.mutableState.insert(name);
                 if (declaration=="persist") p.persistentState.insert(name);
+            } else if(!library && take("dataset")) {
+                const auto name=identifier();expect("=");
+                if(p.datasets.count(name)||p.datasets.size()>=32)fail("duplicate or excessive native dataset");
+                const auto value=parseJsonValue();
+                if(value.type!=JsonType::Array||value.arrayItems.empty()||value.arrayItems.size()>4096)
+                    fail("dataset requires 1..4096 literal rows");
+                auto rows=std::make_shared<NativeDataset>();
+                std::set<std::string> columns;
+                for(const auto& item:value.arrayItems) {
+                    if(item.type!=JsonType::Object||item.objectItems.empty()||item.objectItems.size()>32)
+                        fail("dataset row requires 1..32 scalar fields");
+                    NativeRow row;
+                    for(const auto& [key,cell]:item.objectItems) {
+                        if(!validName(key)||key.size()>64||key=="_index"||key=="_total"||
+                           (cell.type!=JsonType::String&&cell.type!=JsonType::Number&&cell.type!=JsonType::Boolean)||
+                           cell.text.size()>256||!row.emplace(key,cell).second)
+                            fail("invalid dataset field");
+                    }
+                    std::set<std::string> keys;
+                    for(const auto& [key,_]:row)keys.insert(key);
+                    if(columns.empty())columns=keys;
+                    else if(columns!=keys)fail("dataset rows require identical field names");
+                    rows->push_back(std::move(row));
+                }
+                p.datasets.emplace(name,std::move(rows));
             } else if (!library && take("database")) {
                 if(p.databaseConfigured) fail("database may be declared only once");
                 p.databaseConfigured=true;
@@ -863,6 +898,73 @@ bool safeUrl(const std::string& value) {
         value.find('\\')==std::string::npos &&
         value.find('\r')==std::string::npos && value.find('\n')==std::string::npos;
 }
+std::string foldRowText(std::string text) {
+    for(auto& ch:text)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch-'A'+'a');
+    return text;
+}
+std::size_t rowBound(const std::string& text,std::size_t maximum,std::size_t fallback) {
+    if(text.empty()||text.size()>16||!std::all_of(text.begin(),text.end(),[](char ch){return ch>='0'&&ch<='9';}))
+        return fallback;
+    std::size_t value=0;
+    for(char ch:text) {
+        const auto digit=static_cast<std::size_t>(ch-'0');
+        if(value>maximum/10||(value==maximum/10&&digit>maximum%10))return maximum;
+        value=value*10+digit;
+    }
+    return value;
+}
+struct RowWindow {
+    std::vector<const NativeRow*> rows;
+    std::size_t start=0,end=0;
+};
+RowWindow selectNativeRows(const Node& node,const Project& p,const std::map<std::string,std::string>& locals) {
+    const auto source=p.datasets.find(node.tag);
+    if(source==p.datasets.end()||node.args.size()!=5)throw std::runtime_error("unknown native dataset: "+node.tag);
+    const auto query=foldRowText(evaluate(node.args[0],locals,p.globals));
+    const auto column=evaluate(node.args[1],locals,p.globals);
+    const bool descending=evaluate(node.args[2],locals,p.globals)=="desc";
+    const auto page=rowBound(evaluate(node.args[3],locals,p.globals),4096,0);
+    const auto size=std::max<std::size_t>(1,rowBound(evaluate(node.args[4],locals,p.globals),100,20));
+    if(query.size()>256)throw std::runtime_error("dataset filter exceeds 256 bytes");
+    RowWindow result;
+    for(const auto& row:*source->second) {
+        bool match=query.empty();
+        for(const auto& [_,cell]:row)if(!match&&foldRowText(cell.text).find(query)!=std::string::npos)match=true;
+        if(match)result.rows.push_back(&row);
+    }
+    if(!result.rows.empty()&&result.rows.front()->count(column)) {
+        bool numeric=true;
+        std::map<const NativeRow*,long double> numbers;
+        for(const auto* row:result.rows) {
+            const auto& cell=row->at(column);
+            if(cell.type!=JsonType::Number){numeric=false;break;}
+            try {
+                std::size_t parsed=0;
+                const auto number=std::stold(cell.text,&parsed);
+                if(parsed!=cell.text.size()||!std::isfinite(number)){numeric=false;break;}
+                numbers.emplace(row,number);
+            }catch(const std::exception&){numeric=false;break;}
+        }
+        std::stable_sort(result.rows.begin(),result.rows.end(),[&](const NativeRow* lhs,const NativeRow* rhs){
+            if(numeric)return descending?numbers.at(lhs)>numbers.at(rhs):numbers.at(lhs)<numbers.at(rhs);
+            const auto left=foldRowText(lhs->at(column).text),right=foldRowText(rhs->at(column).text);
+            return descending?left>right:left<right;
+        });
+    }
+    const auto last=result.rows.empty()?0:(result.rows.size()-1)/size;
+    result.start=std::min(page,last)*size;
+    result.end=std::min(result.rows.size(),result.start+size);
+    return result;
+}
+std::map<std::string,std::string> nativeRowLocals(const Node& node,const RowWindow& window,std::size_t index,
+                                                 const std::map<std::string,std::string>& parent) {
+    auto locals=parent;
+    const auto prefix=node.text.atoms.front().value+".";
+    for(const auto& [key,cell]:*window.rows.at(index))locals[prefix+key]=cell.text;
+    locals[prefix+"_index"]=std::to_string(index+1);
+    locals[prefix+"_total"]=std::to_string(window.rows.size());
+    return locals;
+}
 std::string render(const std::vector<Node>& nodes,const Project& p,
                    const std::map<std::string,std::string>& locals={},int depth=0,
                    const std::vector<Node>* slotNodes=nullptr) {
@@ -872,6 +974,12 @@ std::string render(const std::vector<Node>& nodes,const Project& p,
         if(n.kind=="slot") {
             if(!slotNodes)throw std::runtime_error("layout slot used outside a layout");
             result+=render(*slotNodes,p,locals,depth+1,nullptr);continue;
+        }
+        if(n.kind=="rows") {
+            const auto window=selectNativeRows(n,p,locals);
+            for(auto index=window.start;index<window.end;++index)
+                result+=render(n.children,p,nativeRowLocals(n,window,index,locals),depth+1,slotNodes);
+            continue;
         }
         if (n.kind=="text") {
             result+=escaped(evaluate(n.text,locals,p.globals));

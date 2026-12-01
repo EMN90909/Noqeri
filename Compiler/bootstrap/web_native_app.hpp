@@ -500,6 +500,12 @@ void savePersisted(const AppStore& store,const std::map<std::string,std::string>
 void validateActions(const std::vector<Node>& nodes,const Project& p,
                      std::map<std::string,const Node*>& actions,bool nestedForm=false) {
     for (const auto& n:nodes) {
+        if(n.kind=="rows") {
+            std::map<std::string,const Node*> repeated;
+            validateActions(n.children,p,repeated,nestedForm);
+            if(!repeated.empty())throw std::runtime_error("repeated native dataset rows cannot declare actions");
+            continue;
+        }
         const bool form=n.tag=="form";
         if (form && nestedForm) throw std::runtime_error("nested forms are unsupported");
         if (!n.actionId.empty()) {
@@ -570,6 +576,12 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
         if(n.kind=="slot") {
             if(!slotNodes)throw std::runtime_error("slot outside layout");
             result+=renderApp(*slotNodes,p,ctx,locals,depth+1,inForm,nullptr);continue;
+        }
+        if(n.kind=="rows") {
+            const auto window=selectNativeRows(n,p,locals);
+            for(auto index=window.start;index<window.end;++index)
+                result+=renderApp(n.children,p,ctx,nativeRowLocals(n,window,index,locals),depth+1,inForm,slotNodes);
+            continue;
         }
         if (n.kind=="text") {
             result+=escaped(evaluate(n.text,locals,p.globals)); continue;

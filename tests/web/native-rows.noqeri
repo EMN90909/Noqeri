@@ -1,0 +1,20 @@
+dataset inventory = [
+    {name: "Zebra", stock: 2},
+    {name: "Apple", stock: 10},
+    {name: "Banana", stock: 3},
+    {name: "Other", stock: 4}
+]
+route "/" {
+    table { tbody {
+        rows(inventory,"a","stock","asc",0,2,item) {
+            tr { td { item.name } td { item.stock } }
+        }
+    } }
+}
+route "/page2" {
+    table { tbody {
+        rows(inventory,"a","stock","asc",1,2,item) {
+            tr { td { item.name } td { item.stock } }
+        }
+    } }
+}

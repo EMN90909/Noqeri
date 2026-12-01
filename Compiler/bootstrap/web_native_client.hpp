@@ -133,6 +133,7 @@ std::string clientNodes(const std::vector<Node>& nodes,const Project& project,
             out+="\"[json api]\"";
             continue;
         }
+        if(node.kind=="rows")throw std::runtime_error("native dataset rows require static build or serve-app");
         if(node.kind=="component") {
             std::string name=node.tag;
             if(!project.uiAlias.empty() &&
