@@ -1,0 +1,17 @@
+// Noqeri ecosystem runtime smoke: this source is compiled into one native
+// executable with `noqeri build-exe ... --static`. No Node.js or JVM is needed.
+import "../Lib/std/int.noqeri"
+import "../Lib/std/sort.noqeri"
+import "../Lib/std/bytes.noqeri"
+
+function require(ok: bool): void {
+    if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) }
+}
+
+let values: [i64; 4] = [4 as i64, 1 as i64, 3 as i64, 2 as i64]
+nqInsertionSortI64(slice(values))
+require(values[0] == 1 as i64 && values[3] == 4 as i64)
+
+let message: [u8; 6] = [78 as u8, 79 as u8, 81 as u8, 69 as u8, 82 as u8, 73 as u8]
+require(nqBytesAreAscii(slice(message)))
+print("Noqeri ecosystem single-binary runtime: OK")

@@ -21,6 +21,49 @@ development builds (scripts/release/build-nodules-suite.sh --local).
 They are not the default distribution source. Local development archives
 must not be published under an existing immutable release identity.
 
+## Canonical ecosystem names
+
+The external package repositories are being migrated to short, stable names:
+
+| Legacy repository | Canonical repository | Package coordinate |
+| --- | --- | --- |
+| `noqeri-http` | `Dhow` | `noqeri/dhow` |
+| `noqeri-net` | `Sock` | `noqeri/sock` |
+| `noqeri-url` | `Loc` | `noqeri/loc` |
+| `noqeri-json` | `Jot` | `noqeri/jot` |
+| `noqeri-regex` | `Rex` | `noqeri/rex` |
+| `noqeri-bytes` | `Octet` | `noqeri/octet` |
+| `noqeri-rand` | `Entropy` | `noqeri/entropy` |
+| `noqeri-crypto` | `Cipher` | `noqeri/cipher` |
+| `noqeri-compress` | `Deflate` | `noqeri/deflate` |
+| `noqeri-sync` | `Mutex` | `noqeri/mutex` |
+| `noqeri-path` | `Path` | `noqeri/path` |
+| `noqeri-std-io` | `Stdio` | `noqeri/stdio` |
+| `noqeri-fs` | `Inode` | `noqeri/inode` |
+| `noqeri-log` | `Trace` | `noqeri/trace` |
+| `noqeri-sqlite` | `Lite` | `noqeri/lite` |
+| `noqeri-test` | `Assert` | `noqeri/assert` |
+| `noqeri-time` | `Epoch` | `noqeri/epoch` |
+| `noqeri-std-env` | `Env` | `noqeri/env` |
+
+Each package remains portable and uses caller-owned buffers. The canonical
+source APIs are additive aliases, so existing `http*`, `net*`, `json*` and
+similar code can migrate without a flag day.
+
+## One executable runtime check
+
+The compiler's single-binary path is exercised by:
+
+```sh
+NOQERI_BIN=./build/noqeri NOQERI_BACKEND=llvm scripts/release/verify-ecosystem-single-binary.sh
+```
+
+This runs `check`, emits a native executable with Loom static linking, and
+executes the result. On hosts without clang/LLVM, set `NOQERI_BACKEND=c` to
+exercise the qualified portable-C fallback; the script never silently changes
+backend. The package archives themselves are then produced with `noqeri pkg
+pack`; publishing is a separate authenticated registry operation.
+
 For a Gcore CDN mirroring the same distribution/ paths, set
 NOQERI_NODULE_ARCHIVE_BASE to the HTTPS CDN base (with the pinned content
 available under distribution/). Downloads still require the pinned digest.
