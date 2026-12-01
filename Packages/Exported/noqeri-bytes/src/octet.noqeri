@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.octet
+
+export function octetEqual(left: []u8, right: []u8): bool {
+    if len(left) != len(right) { return false }
+    let different: u32 = 0 as u32
+    let i: usize = 0 as usize
+    while i < len(left) {
+        if left[i] != right[i] { different = different + 1 as u32 }
+        i = i + 1 as usize
+    }
+    return different == 0 as u32
+}
+
+export function octetReadU16Le(src: []u8, start: usize, out: *u16): bool {
+    if start + 2 as usize > len(src) { return false }
+    out[0 as usize] = (src[start] as u16) + ((src[start + 1 as usize] as u16) * 256 as u16)
+    return true
+}
+
+export function octetReadU32Le(src: []u8, start: usize, out: *u32): bool {
+    if start + 4 as usize > len(src) { return false }
+    out[0 as usize] = (src[start] as u32) + ((src[start + 1 as usize] as u32) * 256 as u32) + ((src[start + 2 as usize] as u32) * 65536 as u32) + ((src[start + 3 as usize] as u32) * 16777216 as u32)
+    return true
+}
+
+export function octetWriteU16Le(dst: []u8, start: usize, value: u16): bool {
+    if start + 2 as usize > len(dst) { return false }
+    dst[start] = value as u8
+    dst[start + 1 as usize] = (value / 256 as u16) as u8
+    return true
+}
+
+export function octetWriteU32Le(dst: []u8, start: usize, value: u32): bool {
+    if start + 4 as usize > len(dst) { return false }
+    let v: u64 = value as u64
+    dst[start] = v as u8
+    dst[start + 1 as usize] = (v / 256 as u64) as u8
+    dst[start + 2 as usize] = (v / 65536 as u64) as u8
+    dst[start + 3 as usize] = (v / 16777216 as u64) as u8
+    return true
+}
+
+export function octetXorInto(dst: []u8, left: []u8, right: []u8): bool {
+    if len(dst) < len(left) || len(left) != len(right) { return false }
+    let i: usize = 0 as usize
+    while i < len(left) {
+        let a: u8 = left[i]
+        let b: u8 = right[i]
+        if a >= b { dst[i] = a - b } else { dst[i] = b - a }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+export function octetChecksum8(src: []u8): u8 {
+    let sum: u32 = 0 as u32
+    let i: usize = 0 as usize
+    while i < len(src) { sum = sum + src[i] as u32 i = i + 1 as usize }
+    return (sum % 256 as u32) as u8
+}

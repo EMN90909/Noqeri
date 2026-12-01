@@ -1,0 +1,10 @@
+package {
+    name: "noqeri/jot"
+    version: "1.1.0"
+    edition: "2026"
+    entry: "src/json.noqeri"
+    profile: "library"
+    target: "portable"
+    license: "Apache-2.0"
+}
+

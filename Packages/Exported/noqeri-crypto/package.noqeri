@@ -1,0 +1,10 @@
+package {
+    name: "noqeri/cipher"
+    version: "1.1.0"
+    edition: "2026"
+    entry: "src/crypto.noqeri"
+    profile: "library"
+    target: "portable"
+    license: "Apache-2.0"
+}
+

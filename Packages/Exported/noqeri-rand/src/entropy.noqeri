@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.entropy
+
+record EntropyState { state: u64 }
+
+export function entropySeedValid(seed: u64): bool { return seed != 0 as u64 }
+
+export function entropyInit(state: *EntropyState, seed: u64): void {
+    if seed == 0 as u64 { state.state = 88172645463325252 as u64 } else { state.state = seed }
+}
+
+export function entropyNext(state: *EntropyState): u64 {
+    state.state = state.state * 6364136223846793005 as u64 + 1442695040888963407 as u64
+    return state.state
+}
+
+export function entropyBounded(state: *EntropyState, upperExclusive: u64): u64 {
+    if upperExclusive == 0 as u64 { return 0 as u64 }
+    return entropyNext(state) % upperExclusive
+}
+
+export function entropyFill(state: *EntropyState, dst: []u8): bool {
+    let i: usize = 0 as usize
+    let word: u64 = 0 as u64
+    let remaining: usize = 0 as usize
+    while i < len(dst) {
+        if remaining == 0 as usize { word = entropyNext(state) remaining = 8 as usize }
+        dst[i] = (word % 256 as u64) as u8
+        word = word / 256 as u64
+        remaining = remaining - 1 as usize
+        i = i + 1 as usize
+    }
+    return true
+}

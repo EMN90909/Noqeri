@@ -1,0 +1,15 @@
+import "../src/octet.noqeri"
+
+function require(ok: bool): void { if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) } }
+
+let buf: [u8; 8]
+require(octetWriteU32Le(slice(&buf[0 as usize], 8 as usize), 0 as usize, 0x12345678 as u32))
+let value: u32 = 0 as u32
+require(octetReadU32Le(slice(&buf[0 as usize], 8 as usize), 0 as usize, &value) && value == 0x12345678 as u32)
+let a: [u8; 3]
+a[0] = 1 as u8 a[1] = 2 as u8 a[2] = 3 as u8
+let b: [u8; 3]
+b[0] = 1 as u8 b[1] = 2 as u8 b[2] = 3 as u8
+require(octetEqual(slice(&a[0 as usize], 3 as usize), slice(&b[0 as usize], 3 as usize)))
+require(octetChecksum8(slice(&a[0 as usize], 3 as usize)) == 6 as u8)
+print("Octet package tests: OK")

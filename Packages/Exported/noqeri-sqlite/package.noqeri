@@ -1,0 +1,14 @@
+package {
+    name: "noqeri/lite"
+    version: "1.1.0"
+    edition: "2026"
+    entry: "src/sqlite.noqeri"
+    profile: "library"
+    target: "portable"
+    license: "Apache-2.0"
+}
+
+dependencies {
+    fs: "noqeri/inode@1.1.0"
+    std_io: "noqeri/stdio@1.1.0"
+}

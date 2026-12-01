@@ -1,0 +1,10 @@
+import "../src/path.noqeri"
+function require(ok: bool): void { if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) } }
+let value: [u8; 11]
+value[0] = 115 as u8 value[1] = 114 as u8 value[2] = 99 as u8 value[3] = 47 as u8 value[4] = 97 as u8
+value[5] = 112 as u8 value[6] = 112 as u8 value[7] = 46 as u8 value[8] = 110 as u8 value[9] = 113 as u8 value[10] = 114 as u8
+let path: []u8 = slice(&value[0 as usize], 11 as usize)
+require(pathRelativeSafe(path) && pathComponentCount(path) == 2 as usize && pathExtensionLen(path) == 3 as usize)
+let out: [u8; 11]
+require(pathCanonicalName(path, slice(&out[0 as usize], 11 as usize)) == 11 as usize)
+print("Path package tests: OK")

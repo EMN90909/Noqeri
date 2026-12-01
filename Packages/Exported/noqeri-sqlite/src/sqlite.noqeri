@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.sqlite
+
+record SqliteDb {
+    inTx: bool
+    nextRowId: u64
+    cap: usize
+    count: usize
+    active: []u8
+    rowIds: []u64
+    intVals: []int
+    tagHashes: []u64
+    lastStatus: int
+}
+
+export function sqliteStmtInvalid(): int { return 0 }
+export function sqliteStmtSelect(): int { return 1 }
+export function sqliteStmtInsert(): int { return 2 }
+export function sqliteStmtUpdate(): int { return 3 }
+export function sqliteStmtDelete(): int { return 4 }
+export function sqliteStmtCreate(): int { return 5 }
+export function sqliteStmtBegin(): int { return 6 }
+export function sqliteStmtCommit(): int { return 7 }
+export function sqliteStmtRollback(): int { return 8 }
+
+export function sqliteHeaderValid(page0: []u8): bool {
+    if len(page0) < 100 as usize { return false }
+    // "SQLite format 3\0"
+    if page0[0] != 83 as u8 || page0[1] != 81 as u8 || page0[2] != 76 as u8 || page0[3] != 105 as u8 { return false }
+    if page0[4] != 116 as u8 || page0[5] != 101 as u8 || page0[6] != 32 as u8 || page0[7] != 102 as u8 { return false }
+    if page0[8] != 111 as u8 || page0[9] != 114 as u8 || page0[10] != 109 as u8 || page0[11] != 97 as u8 { return false }
+    if page0[12] != 116 as u8 || page0[13] != 32 as u8 || page0[14] != 51 as u8 || page0[15] != 0 as u8 { return false }
+    let ps: u32 = ((page0[16] as u32) * 256 as u32) + (page0[17] as u32)
+    return ps == 1 as u32 || (ps >= 512 as u32 && ps <= 32768 as u32)
+}
+
+export function sqliteWriteHeader(page0: []u8, pageSize: u32): bool {
+    if len(page0) < 100 as usize { return false }
+    let i: usize = 0 as usize
+    while i < 100 as usize { page0[i] = 0 as u8 i = i + 1 as usize }
+    page0[0] = 83 as u8 page0[1] = 81 as u8 page0[2] = 76 as u8 page0[3] = 105 as u8
+    page0[4] = 116 as u8 page0[5] = 101 as u8 page0[6] = 32 as u8 page0[7] = 102 as u8
+    page0[8] = 111 as u8 page0[9] = 114 as u8 page0[10] = 109 as u8 page0[11] = 97 as u8
+    page0[12] = 116 as u8 page0[13] = 32 as u8 page0[14] = 51 as u8 page0[15] = 0 as u8
+    let ps: u32 = pageSize
+    if ps == 65536 as u32 { ps = 1 as u32 }
+    page0[16] = ((ps / 256 as u32) % 256 as u32) as u8
+    page0[17] = (ps % 256 as u32) as u8
+    page0[18] = 1 as u8
+    page0[19] = 1 as u8
+    page0[21] = 64 as u8
+    page0[22] = 32 as u8
+    page0[23] = 32 as u8
+    return true
+}
+
+export function sqliteCountPlaceholders(sql: []u8): usize {
+    let count: usize = 0 as usize
+    let quoted: bool = false
+    let i: usize = 0 as usize
+    while i < len(sql) {
+        let c: u8 = sql[i]
+        if c == 39 as u8 {
+            if quoted && i + 1 as usize < len(sql) && sql[i + 1 as usize] == 39 as u8 {
+                i = i + 2 as usize
+            } else {
+                quoted = !quoted
+                i = i + 1 as usize
+            }
+        } else {
+            if !quoted && c == 63 as u8 { count = count + 1 as usize }
+            i = i + 1 as usize
+        }
+    }
+    return count
+}
+
+export function sqliteHasUnterminatedQuote(sql: []u8): bool {
+    let quoted: bool = false
+    let i: usize = 0 as usize
+    while i < len(sql) {
+        if sql[i] == 39 as u8 {
+            if quoted && i + 1 as usize < len(sql) && sql[i + 1 as usize] == 39 as u8 {
+                i = i + 2 as usize
+            } else {
+                quoted = !quoted
+                i = i + 1 as usize
+            }
+        } else {
+            i = i + 1 as usize
+        }
+    }
+    return quoted
+}
+
+function sqliteUpper(c: u8): u8 {
+    if c >= 97 as u8 && c <= 122 as u8 { return c - 32 as u8 }
+    return c
+}
+
+export function sqliteClassifyStatement(sql: []u8): int {
+    if sqliteHasUnterminatedQuote(sql) { return sqliteStmtInvalid() }
+    let i: usize = 0 as usize
+    while i < len(sql) && (sql[i] == 32 as u8 || sql[i] == 9 as u8 || sql[i] == 10 as u8 || sql[i] == 13 as u8) {
+        i = i + 1 as usize
+    }
+    if i >= len(sql) { return sqliteStmtInvalid() }
+    let c0: u8 = sqliteUpper(sql[i])
+    if c0 == 83 as u8 && i + 6 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 69 as u8 && sqliteUpper(sql[i + 2 as usize]) == 76 as u8 { return sqliteStmtSelect() }
+    if c0 == 73 as u8 && i + 6 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 78 as u8 && sqliteUpper(sql[i + 2 as usize]) == 83 as u8 { return sqliteStmtInsert() }
+    if c0 == 85 as u8 && i + 6 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 80 as u8 && sqliteUpper(sql[i + 2 as usize]) == 68 as u8 { return sqliteStmtUpdate() }
+    if c0 == 68 as u8 && i + 6 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 69 as u8 && sqliteUpper(sql[i + 2 as usize]) == 76 as u8 { return sqliteStmtDelete() }
+    if c0 == 67 as u8 && i + 6 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 82 as u8 && sqliteUpper(sql[i + 2 as usize]) == 69 as u8 { return sqliteStmtCreate() }
+    if c0 == 66 as u8 && i + 5 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 69 as u8 { return sqliteStmtBegin() }
+    if c0 == 67 as u8 && i + 6 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 79 as u8 && sqliteUpper(sql[i + 2 as usize]) == 77 as u8 { return sqliteStmtCommit() }
+    if c0 == 82 as u8 && i + 8 as usize <= len(sql) && sqliteUpper(sql[i + 1 as usize]) == 79 as u8 { return sqliteStmtRollback() }
+    return sqliteStmtInvalid()
+}
+
+export function sqliteTagHash(tag: []u8): u64 {
+    let h: u64 = 14695981039346656037 as u64
+    let i: usize = 0 as usize
+    while i < len(tag) {
+        let b: u64 = tag[i] as u64
+        let hb: u64 = h & b
+        h = ((h + b) - (hb * (2 as u64))) * (1099511628211 as u64)
+        i = i + 1 as usize
+    }
+    return h
+}
+
+export function sqliteDbInit(db: *SqliteDb, active: []u8, rowIds: []u64, intVals: []int, tagHashes: []u64): void {
+    let cap: usize = len(active)
+    if len(rowIds) < cap { cap = len(rowIds) }
+    if len(intVals) < cap { cap = len(intVals) }
+    if len(tagHashes) < cap { cap = len(tagHashes) }
+    db.inTx = false
+    db.nextRowId = 1 as u64
+    db.cap = cap
+    db.count = 0 as usize
+    db.active = active
+    db.rowIds = rowIds
+    db.intVals = intVals
+    db.tagHashes = tagHashes
+    db.lastStatus = 0
+    let i: usize = 0 as usize
+    while i < cap {
+        db.active[i] = 0 as u8
+        db.rowIds[i] = 0 as u64
+        db.intVals[i] = 0
+        db.tagHashes[i] = 0 as u64
+        i = i + 1 as usize
+    }
+}
+
+export function sqliteInsertRow(db: *SqliteDb, tag: []u8, value: int): u64 {
+    let i: usize = 0 as usize
+    while i < db.cap {
+        if db.active[i] == 0 as u8 {
+            let rid: u64 = db.nextRowId
+            db.nextRowId = db.nextRowId + 1 as u64
+            db.active[i] = 1 as u8
+            db.rowIds[i] = rid
+            db.intVals[i] = value
+            db.tagHashes[i] = sqliteTagHash(tag)
+            db.count = db.count + 1 as usize
+            db.lastStatus = 0
+            return rid
+        }
+        i = i + 1 as usize
+    }
+    db.lastStatus = -1
+    return 0 as u64
+}
+
+export function sqliteSelectById(db: *SqliteDb, rowId: u64, outVal: *int): bool {
+    let i: usize = 0 as usize
+    while i < db.cap {
+        if db.active[i] != 0 as u8 && db.rowIds[i] == rowId {
+            outVal[0 as usize] = db.intVals[i]
+            db.lastStatus = 0
+            return true
+        }
+        i = i + 1 as usize
+    }
+    db.lastStatus = -2
+    return false
+}
+
+export function sqliteUpdateById(db: *SqliteDb, rowId: u64, newValue: int): bool {
+    let i: usize = 0 as usize
+    while i < db.cap {
+        if db.active[i] != 0 as u8 && db.rowIds[i] == rowId {
+            db.intVals[i] = newValue
+            db.lastStatus = 0
+            return true
+        }
+        i = i + 1 as usize
+    }
+    db.lastStatus = -2
+    return false
+}
+
+export function sqliteDeleteById(db: *SqliteDb, rowId: u64): bool {
+    let i: usize = 0 as usize
+    while i < db.cap {
+        if db.active[i] != 0 as u8 && db.rowIds[i] == rowId {
+            db.active[i] = 0 as u8
+            db.rowIds[i] = 0 as u64
+            if db.count > 0 as usize { db.count = db.count - 1 as usize }
+            db.lastStatus = 0
+            return true
+        }
+        i = i + 1 as usize
+    }
+    db.lastStatus = -2
+    return false
+}
+
+export function sqliteSumByTag(db: *SqliteDb, tag: []u8): int {
+    let h: u64 = sqliteTagHash(tag)
+    let sum: int = 0
+    let i: usize = 0 as usize
+    while i < db.cap {
+        if db.active[i] != 0 as u8 && db.tagHashes[i] == h {
+            sum = sum + db.intVals[i]
+        }
+        i = i + 1 as usize
+    }
+    return sum
+}
+
+// Lite is the canonical package name; sqlite* remains source-compatible.
+export function liteStatement(sql: []u8): int { return sqliteClassifyStatement(sql) }
+export function liteBindCount(sql: []u8): usize { return sqliteCountPlaceholders(sql) }
+export function liteInsert(db: *SqliteDb, tag: []u8, value: int): u64 { return sqliteInsertRow(db, tag, value) }
+export function liteFind(db: *SqliteDb, rowId: u64, outValue: *int): bool { return sqliteSelectById(db, rowId, outValue) }

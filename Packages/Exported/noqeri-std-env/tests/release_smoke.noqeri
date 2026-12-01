@@ -1,0 +1,10 @@
+import "../src/env.noqeri"
+function require(ok: bool): void { if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) } }
+let name: [u8; 4]
+name[0] = 65 as u8 name[1] = 80 as u8 name[2] = 80 as u8 name[3] = 95 as u8
+require(envNameValid(slice(&name[0 as usize], 4 as usize)))
+let assignment: [u8; 8]
+assignment[0] = 65 as u8 assignment[1] = 80 as u8 assignment[2] = 80 as u8 assignment[3] = 95 as u8 assignment[4] = 88 as u8 assignment[5] = 61 as u8 assignment[6] = 49 as u8 assignment[7] = 50 as u8
+let nameLen: usize = 0 as usize
+require(envAssignmentSplit(slice(&assignment[0 as usize], 8 as usize), &nameLen) && nameLen == 5 as usize)
+print("Env package tests: OK")

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.loc
+
+record LocSpan {
+    schemeStart: usize
+    schemeLen: usize
+    authorityStart: usize
+    authorityLen: usize
+    pathStart: usize
+    pathLen: usize
+    queryStart: usize
+    queryLen: usize
+    fragmentStart: usize
+    fragmentLen: usize
+    valid: bool
+}
+
+export function locIsAlpha(c: u8): bool {
+    return (c >= 65 as u8 && c <= 90 as u8) || (c >= 97 as u8 && c <= 122 as u8)
+}
+
+export function locIsSchemeByte(c: u8): bool {
+    return locIsAlpha(c) || (c >= 48 as u8 && c <= 57 as u8) || c == 43 as u8 || c == 45 as u8 || c == 46 as u8
+}
+
+export function locFindByte(value: []u8, needle: u8, start: usize): usize {
+    let i: usize = start
+    while i < len(value) {
+        if value[i] == needle { return i }
+        i = i + 1 as usize
+    }
+    return len(value)
+}
+
+export function locParse(value: []u8, out: *LocSpan): bool {
+    if out == null || len(value) == 0 as usize || len(value) > 8192 as usize { return false }
+    out.schemeStart = 0 as usize
+    out.schemeLen = 0 as usize
+    out.authorityStart = 0 as usize
+    out.authorityLen = 0 as usize
+    out.pathStart = 0 as usize
+    out.pathLen = 0 as usize
+    out.queryStart = 0 as usize
+    out.queryLen = 0 as usize
+    out.fragmentStart = 0 as usize
+    out.fragmentLen = 0 as usize
+    out.valid = false
+
+    let colon: usize = locFindByte(value, 58 as u8, 0 as usize)
+    let cursor: usize = 0 as usize
+    if colon < len(value) {
+        if colon == 0 as usize || !locIsAlpha(value[0]) { return false }
+        let i: usize = 1 as usize
+        while i < colon { if !locIsSchemeByte(value[i]) { return false } i = i + 1 as usize }
+        out.schemeLen = colon
+        cursor = colon + 1 as usize
+    }
+    if cursor + 1 as usize < len(value) && value[cursor] == 47 as u8 && value[cursor + 1 as usize] == 47 as u8 {
+        out.authorityStart = cursor + 2 as usize
+        let end: usize = locFindByte(value, 47 as u8, out.authorityStart)
+        let q: usize = locFindByte(value, 63 as u8, out.authorityStart)
+        let f: usize = locFindByte(value, 35 as u8, out.authorityStart)
+        let stop: usize = end
+        if q < stop { stop = q }
+        if f < stop { stop = f }
+        if stop == out.authorityStart { return false }
+        out.authorityLen = stop - out.authorityStart
+        cursor = stop
+    }
+    out.pathStart = cursor
+    let qpos: usize = locFindByte(value, 63 as u8, cursor)
+    let fpos: usize = locFindByte(value, 35 as u8, cursor)
+    let pathEnd: usize = len(value)
+    if qpos < pathEnd { pathEnd = qpos }
+    if fpos < pathEnd { pathEnd = fpos }
+    out.pathLen = pathEnd - cursor
+    if qpos < len(value) {
+        out.queryStart = qpos + 1 as usize
+        let queryEnd: usize = len(value)
+        if fpos < len(value) && fpos > qpos { queryEnd = fpos }
+        out.queryLen = queryEnd - out.queryStart
+    }
+    if fpos < len(value) { out.fragmentStart = fpos + 1 as usize out.fragmentLen = len(value) - out.fragmentStart }
+    out.valid = true
+    return true
+}
+
+export function locHexValue(c: u8): int {
+    if c >= 48 as u8 && c <= 57 as u8 { return (c - 48 as u8) as int }
+    if c >= 65 as u8 && c <= 70 as u8 { return (c - 55 as u8) as int }
+    if c >= 97 as u8 && c <= 102 as u8 { return (c - 87 as u8) as int }
+    return -1
+}
+
+export function locPercentDecode(src: []u8, dst: []u8): usize {
+    let i: usize = 0 as usize
+    let out: usize = 0 as usize
+    while i < len(src) && out < len(dst) {
+        if src[i] == 37 as u8 {
+            if i + 2 as usize >= len(src) { return 0 as usize }
+            let hi: int = locHexValue(src[i + 1 as usize])
+            let lo: int = locHexValue(src[i + 2 as usize])
+            if hi < 0 || lo < 0 { return 0 as usize }
+            dst[out] = (hi * 16 + lo) as u8
+            i = i + 3 as usize
+        } else {
+            dst[out] = src[i]
+            i = i + 1 as usize
+        }
+        out = out + 1 as usize
+    }
+    if i != len(src) { return 0 as usize }
+    return out
+}

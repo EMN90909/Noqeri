@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: Apache-2.0
+import "../src/sqlite.noqeri"
+
+function require(ok: bool): void {
+    if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) }
+}
+
+function test_sqlite(): int {
+    let hdr: [u8; 100]
+    require(sqliteWriteHeader(slice(&hdr[0 as usize], 100 as usize), 4096 as u32))
+    require(sqliteHeaderValid(slice(&hdr[0 as usize], 100 as usize)))
+    hdr[0] = 88 as u8
+    require(!sqliteHeaderValid(slice(&hdr[0 as usize], 100 as usize)))
+
+    // "SELECT * WHERE k = ?"
+    let q: [u8; 19]
+    q[0] = 83 as u8 q[1] = 69 as u8 q[2] = 76 as u8 q[3] = 69 as u8 q[4] = 67 as u8 q[5] = 84 as u8
+    q[6] = 32 as u8 q[7] = 42 as u8 q[8] = 32 as u8 q[9] = 87 as u8 q[10] = 72 as u8 q[11] = 69 as u8
+    q[12] = 82 as u8 q[13] = 69 as u8 q[14] = 32 as u8 q[15] = 107 as u8 q[16] = 61 as u8 q[17] = 32 as u8 q[18] = 63 as u8
+    require(sqliteClassifyStatement(slice(&q[0 as usize], 19 as usize)) == sqliteStmtSelect())
+    require(sqliteCountPlaceholders(slice(&q[0 as usize], 19 as usize)) == 1 as usize)
+
+    let act: [u8; 8]
+    let rids: [u64; 8]
+    let vals: [int; 8]
+    let tags: [u64; 8]
+    let db: SqliteDb
+    sqliteDbInit(&db, slice(&act[0 as usize], 8 as usize), slice(&rids[0 as usize], 8 as usize),
+                 slice(&vals[0 as usize], 8 as usize), slice(&tags[0 as usize], 8 as usize))
+
+    let t1: [u8; 3]
+    t1[0] = 117 as u8 t1[1] = 115 as u8 t1[2] = 114 as u8 // "usr"
+    let r1: u64 = sqliteInsertRow(&db, slice(&t1[0 as usize], 3 as usize), 100)
+    let r2: u64 = sqliteInsertRow(&db, slice(&t1[0 as usize], 3 as usize), 250)
+    require(r1 == 1 as u64 && r2 == 2 as u64)
+    require(sqliteSumByTag(&db, slice(&t1[0 as usize], 3 as usize)) == 350)
+
+    let got: int = 0
+    require(sqliteSelectById(&db, r2, &got) && got == 250)
+    require(sqliteUpdateById(&db, r2, 300))
+    require(sqliteSumByTag(&db, slice(&t1[0 as usize], 3 as usize)) == 400)
+    require(sqliteDeleteById(&db, r1))
+    require(sqliteSumByTag(&db, slice(&t1[0 as usize], 3 as usize)) == 300)
+    return 1
+}
+
+require(test_sqlite() == 1)
+print("noqeri-sqlite package tests: OK")

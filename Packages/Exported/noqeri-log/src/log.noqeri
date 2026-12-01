@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.log
+
+export function logLevelValid(level: int): bool { return level >= 0 && level <= 4 }
+export function logShouldEmit(configured: int, messageLevel: int): bool {
+    return logLevelValid(configured) && logLevelValid(messageLevel) && messageLevel >= configured
+}
+export function logMessageValid(message: []u8): bool { return len(message) <= 1048576 as usize }
+
+record TraceConfig { threshold: int enabled: bool }
+
+export function traceConfigInit(config: *TraceConfig, threshold: int): bool {
+    if config == null || !logLevelValid(threshold) { return false }
+    config.threshold = threshold
+    config.enabled = true
+    return true
+}
+
+export function traceShouldEmit(config: *TraceConfig, level: int, message: []u8): bool {
+    if config == null || !config.enabled || !logMessageValid(message) { return false }
+    return logShouldEmit(config.threshold, level)
+}
+
+export function traceLevelName(level: int): int {
+    if !logLevelValid(level) { return -1 }
+    return level
+}

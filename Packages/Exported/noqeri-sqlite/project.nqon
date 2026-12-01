@@ -1,0 +1,7 @@
+name = "noqeri-sqlite"
+version = "1.0.0"
+edition = "2026"
+entry = "src/sqlite.noqeri"
+profile = "library"
+target = "portable"
+license = "Apache-2.0"
