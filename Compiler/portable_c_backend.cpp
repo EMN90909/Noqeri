@@ -251,6 +251,17 @@ static uint64_t httpServerAccept(uint64_t server_bits){
     return (uint64_t)(uintptr_t)client_socket;
 }
 
+static uint64_t httpServerAcceptStatic(uint64_t server_bits){
+    nq_socket_t server=(nq_socket_t)(uintptr_t)server_bits;
+    struct sockaddr_storage peer;nq_socklen_t peer_length=(nq_socklen_t)sizeof(peer);
+    nq_socket_t client_socket=accept(server,(struct sockaddr*)&peer,&peer_length);
+    if(client_socket==NQ_INVALID_SOCKET)return UINT64_MAX;
+    nq_http_client* client=nq_client_create(client_socket);
+    if(!client){nq_socket_close(client_socket);return UINT64_MAX-1u;}
+    if(nq_http_read_request(client)!=0){nq_client_release(client);return UINT64_MAX-1u;}
+    return (uint64_t)(uintptr_t)client_socket;
+}
+
 static uint64_t httpServerRequestMethod(uint64_t client_bits){
     nq_http_client* client=nq_find_client(client_bits);return client?(uint64_t)(uintptr_t)client->method:0;
 }
@@ -272,14 +283,78 @@ static const char* nq_status_reason(int status){
     switch(status){case 200:return "OK";case 201:return "Created";case 202:return "Accepted";case 204:return "No Content";case 301:return "Moved Permanently";case 303:return "See Other";case 400:return "Bad Request";case 401:return "Unauthorized";case 403:return "Forbidden";case 404:return "Not Found";case 405:return "Method Not Allowed";case 500:return "Internal Server Error";case 101:return "Switching Protocols";default:return "Noqeri Response";}
 }
 
-static uint64_t httpServerRespondTyped(uint64_t client_bits,uint64_t status_bits,uint64_t content_type_bits,uint64_t body_bits){
+static uint64_t nq_http_respond_bytes(uint64_t client_bits,uint64_t status_bits,uint64_t content_type_bits,const void* body,size_t body_length){
     nq_http_client* client=nq_find_client(client_bits);if(!client||client->websocket)return UINT64_MAX;
-    int status=(int)status_bits;const char* type=(const char*)(uintptr_t)content_type_bits;const char* body=(const char*)(uintptr_t)body_bits;
-    if(status<100||status>599||!type)status=500;if(!body)body="";
-    size_t body_length=strlen(body);char header[4096];
+    int status=(int)status_bits;const char* type=(const char*)(uintptr_t)content_type_bits;
+    if(status<100||status>599||!type||strchr(type,'\r')||strchr(type,'\n')){status=500;type="text/plain";body="";body_length=0;}
+    if(!body){body="";body_length=0;}
+    char header[4096];
     int n=snprintf(header,sizeof(header),"HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\r\n",status,nq_status_reason(status),type,body_length);
-    if(n<=0||(size_t)n>=sizeof(header)||nq_send_all(client->socket,header,(size_t)n)!=0||nq_send_all(client->socket,body,body_length)!=0){nq_client_release(client);return UINT64_MAX;}
+    if(n<=0||(size_t)n>=sizeof(header)||nq_send_all(client->socket,header,(size_t)n)!=0||(strcmp(client->method,"HEAD")!=0&&nq_send_all(client->socket,body,body_length)!=0)){nq_client_release(client);return UINT64_MAX;}
     nq_client_release(client);return 0;
+}
+
+static uint64_t httpServerRespondTyped(uint64_t client_bits,uint64_t status_bits,uint64_t content_type_bits,uint64_t body_bits){
+    const char* body=(const char*)(uintptr_t)body_bits;
+    return nq_http_respond_bytes(client_bits,status_bits,content_type_bits,body,body?strlen(body):0);
+}
+
+// Bounded static assets: base64 is a source-safe encoding, never a wire encoding.
+static int nq_asset_digit(unsigned char c){
+    if(c>='A'&&c<='Z')return c-'A';
+    if(c>='a'&&c<='z')return c-'a'+26;
+    if(c>='0'&&c<='9')return c-'0'+52;
+    if(c=='+')return 62;if(c=='/')return 63;return -1;
+}
+static uint64_t httpServerRespondBase64(uint64_t client_bits,uint64_t status_bits,uint64_t type_bits,uint64_t encoded_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    if(!client||client->websocket)return UINT64_MAX;
+    const char* input=(const char*)(uintptr_t)encoded_bits;
+    const size_t max_encoded=32u*1024u*1024u;
+    size_t n=input?strlen(input):0;
+    if(!input||n>max_encoded||n%4u!=0u){nq_client_release(client);return UINT64_MAX;}
+    unsigned char* output=(unsigned char*)malloc(n/4u*3u+1u);
+    if(!output){nq_client_release(client);return UINT64_MAX;}
+    size_t used=0;
+    for(size_t i=0;i<n;i+=4u){
+        int a=nq_asset_digit(input[i]),b=nq_asset_digit(input[i+1]);
+        int c=nq_asset_digit(input[i+2]),d=nq_asset_digit(input[i+3]);
+        int last=(i+4u==n);
+        if(a<0||b<0||(!last&&(c<0||d<0))||
+           (c<0&&(input[i+2]!='='||input[i+3]!='='||(b&15)!=0))||
+           (c>=0&&d<0&&(input[i+3]!='='||(c&3)!=0))){
+            free(output);nq_client_release(client);return UINT64_MAX;
+        }
+        output[used++]=(unsigned char)((a<<2)|(b>>4));
+        if(c>=0){output[used++]=(unsigned char)((b<<4)|(c>>2));
+            if(d>=0)output[used++]=(unsigned char)((c<<6)|d);}
+    }
+    uint64_t result=nq_http_respond_bytes(client_bits,status_bits,type_bits,output,used);
+    free(output);return result;
+}
+static uint64_t httpServerReadMethod(uint64_t client_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    return client&&(strcmp(client->method,"GET")==0||strcmp(client->method,"HEAD")==0);
+}
+static uint64_t httpServerRouteMatches(uint64_t client_bits,uint64_t path_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    const char* path=(const char*)(uintptr_t)path_bits;
+    if(!client||!path)return 0;
+    size_t n=strcspn(client->path,"?");
+    return strlen(path)==n&&memcmp(client->path,path,n)==0;
+}
+
+static uint64_t httpServerRedirectStatic(uint64_t client_bits,uint64_t location_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    const char* location=(const char*)(uintptr_t)location_bits;
+    if(!client||client->websocket)return UINT64_MAX;
+    if(!location||location[0]!='/'||location[1]=='/'||strchr(location,'\r')||strchr(location,'\n')||strchr(location,'\\')){
+        nq_client_release(client);return UINT64_MAX;
+    }
+    char header[4096];
+    int n=snprintf(header,sizeof(header),"HTTP/1.1 308 Permanent Redirect\r\nLocation: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",location);
+    int ok=n>0&&(size_t)n<sizeof(header)&&nq_send_all(client->socket,header,(size_t)n)==0;
+    nq_client_release(client);return ok?0:UINT64_MAX;
 }
 
 static uint64_t httpServerClose(uint64_t handle_bits){
@@ -390,6 +465,7 @@ static void nq_print(uint64_t bits,int kind){
 bool nativeExternalSupported(const std::string& name){
     static const std::unordered_set<std::string> names={
         "httpServerListen","httpServerAccept","httpServerRespondTyped",
+        "httpServerRespondBase64","httpServerReadMethod","httpServerRouteMatches","httpServerRedirectStatic","httpServerAcceptStatic",
         "httpServerRequestMethod","httpServerRequestPath","httpServerRequestBody",
         "httpServerRequestHeader","httpServerClose","websocketUpgrade",
         "websocketSendText","websocketReceiveText","websocketClose"
