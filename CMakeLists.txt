@@ -7,17 +7,19 @@ option(NOQERI_THINLTO "Enable ThinLTO for the native SDK build" OFF)
 option(NOQERI_STATIC_RUNTIME "Prefer static host executables for the native SDK build" OFF)
 option(NOQERI_RELEASE_SECTIONS "Use function/data sections and dead-section elimination in Release builds" ON)
 if(NOQERI_THINLTO)
- set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
  if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  add_compile_options($<$<CONFIG:Release>:-flto=thin>)
-  add_link_options($<$<CONFIG:Release>:-flto=thin>)
   find_program(NOQERI_LLD_EXECUTABLE NAMES ld.lld lld)
   if(NOQERI_LLD_EXECUTABLE)
+   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
+   add_compile_options($<$<CONFIG:Release>:-flto=thin>)
+   add_link_options($<$<CONFIG:Release>:-flto=thin>)
    add_link_options($<$<CONFIG:Release>:-fuse-ld=lld> $<$<CONFIG:Release>:-Wl,--thinlto-jobs=all>)
    message(STATUS "Noqeri ThinLTO: clang + ${NOQERI_LLD_EXECUTABLE}, parallel LLD jobs")
   else()
-   message(WARNING "Noqeri ThinLTO requested but ld.lld was not found")
+   message(WARNING "Noqeri ThinLTO requested but ld.lld was not found; continuing without ThinLTO")
   endif()
+  else()
+   set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
  endif()
 endif()
 if(DEFINED CMAKE_BUILD_TYPE AND CMAKE_CONFIGURATION_TYPES)
@@ -477,7 +479,7 @@ if(NOT NOQERI_GRAPHICS_PORTABLE_BUILD OR NOQERI_INSTALL_AI)
 endif()
 
 # Supply project and legacy license notices within both archives and native installers.
-install(FILES LICENSE LICENSE-MIT LICENSE-APACHE LICENSES.md LICENSES/Apache-2.0.txt
+install(FILES LICENSE LICENSE-MIT LICENSES.md LICENSES/Apache-2.0.txt
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
 # Native registry manager is installed alongside the compiler.
 # Legacy Node-based JavaScript managers are NOT SDK runtime requirements.

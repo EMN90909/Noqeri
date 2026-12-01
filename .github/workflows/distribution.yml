@@ -88,7 +88,7 @@ jobs:
             cmake_args+=("-DNOQERI_STATIC_RUNTIME=ON")
           fi
           if [[ "$RELEASE_TARGET" == "linux-x86" ]]; then
-            cmake_args+=("-DCMAKE_CXX_FLAGS=-m32" "-DCMAKE_EXE_LINKER_FLAGS=-m32" "-DCMAKE_SHARED_LINKER_FLAGS=-m32")
+            cmake_args+=("-DCMAKE_C_FLAGS=-m32" "-DCMAKE_CXX_FLAGS=-m32" "-DCMAKE_EXE_LINKER_FLAGS=-m32" "-DCMAKE_SHARED_LINKER_FLAGS=-m32")
           fi
           cmake -S . -B build "${cmake_args[@]}"
       - name: Configure portable toolchain (Windows)

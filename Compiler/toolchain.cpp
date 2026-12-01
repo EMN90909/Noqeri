@@ -141,9 +141,9 @@ std::filesystem::path thinLtoCachePath(const std::filesystem::path& output,
     if(!compiler.empty()) {
         const auto status=std::filesystem::status(compiler,ec);
         if(!ec&&std::filesystem::is_regular_file(status)) {
-            fingerprint += ":size="+std::to_string(std::filesystem::file_size(compiler,ec));
+            fingerprint += ":size="+std::to_string(static_cast<unsigned long long>(std::filesystem::file_size(compiler,ec)));
             const auto mtime=std::filesystem::last_write_time(compiler,ec).time_since_epoch().count();
-            fingerprint += ":mtime="+std::to_string(mtime);
+            fingerprint += ":mtime="+std::to_string(static_cast<long long>(mtime));
         }
     }
     return root/hex64(fnv1a(fingerprint));
