@@ -52,4 +52,4 @@ The normal compiler build is self-hosted in `Compiler/selfhost/*.noqeri` and emi
 
 A powerful compiler for full-stack applications and OS programming additionally requires tested native targets, linker, memory/unsafe model, async I/O, TCP/TLS, process and filesystem APIs, and platform integration. This reference database engine does not establish any of those capabilities.
 
-The existing compiler version string reads 1.0.0. **NoeSQL remains unreleased** until Stage-2 full build, .noqeri-native frontend/executor, WAL/recovery, schema compatibility, performance and integration gates pass.
+The active compiler version is 0.1.5.3. **NoeSQL remains experimental** until Stage-2 full build, .noqeri-native frontend/executor, WAL/recovery, schema compatibility, performance and integration gates pass.

@@ -6,6 +6,8 @@ ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 ZIG_BIN="${ZIG_BIN:-/home/antigravity/tools/zig}"
 NOQERI_BIN="${ROOT_DIR}/build/noqeri"
+export NOQERI_EXTERNAL_MAIN=1
+LLVM_CC="${LLVM_CC:-$(command -v clang || command -v cc)}"
 
 echo "================================================================================"
 echo "          COMPILING BENCHMARK EXECUTABLES FROM SOURCE WITH NATIVE OPT"
@@ -14,12 +16,12 @@ echo "==========================================================================
 echo "--- Compiler Versions ---"
 echo "GCC:    $(gcc --version | head -n 1)"
 echo "G++:    $(g++ --version | head -n 1)"
-echo "Clang:  $(clang --version | head -n 1)"
+echo "Clang:  $($LLVM_CC --version | head -n 1)"
 echo "Rustc:  $(rustc --version)"
 echo "Zig:    $($ZIG_BIN version)"
 echo "Go:     $(go version)"
 echo "Node:   $(node --version)"
-echo "Noqeri: $($NOQERI_BIN --version 2>/dev/null || echo '0.1.5.1 dev')"
+echo "Noqeri: $($NOQERI_BIN --version 2>/dev/null || echo '0.1.5.3 dev')"
 echo ""
 
 cd "${SCRIPT_DIR}"
@@ -56,16 +58,16 @@ go build -o go_image bench_image.go
 
 echo "--- Compiling Noqeri LLVM AOT (Flags: --backend=llvm -O3) ---"
 "$NOQERI_BIN" build bench_modulo.noqeri noqeri_modulo_llvm.s -O3 --backend=llvm
-gcc -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_modulo_llvm.s harness_timed.c -o noqeri_modulo_llvm
+"$LLVM_CC" -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_modulo_llvm.s harness_timed.c -o noqeri_modulo_llvm
 
 "$NOQERI_BIN" build bench_matrix.noqeri noqeri_matrix_llvm.s -O3 --backend=llvm
-gcc -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_matrix_llvm.s harness_timed.c -o noqeri_matrix_llvm
+"$LLVM_CC" -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_matrix_llvm.s harness_timed.c -o noqeri_matrix_llvm
 
 "$NOQERI_BIN" build bench_sort.noqeri noqeri_sort_llvm.s -O3 --backend=llvm
-gcc -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_sort_llvm.s harness_timed.c -o noqeri_sort_llvm
+"$LLVM_CC" -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_sort_llvm.s harness_timed.c -o noqeri_sort_llvm
 
 "$NOQERI_BIN" build bench_image.noqeri noqeri_image_llvm.s -O3 --backend=llvm
-gcc -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_image_llvm.s harness_timed.c -o noqeri_image_llvm
+"$LLVM_CC" -O3 -I"${ROOT_DIR}/Include/noqeri" noqeri_image_llvm.s harness_timed.c -o noqeri_image_llvm
 
 echo "--- Compiling Noqeri Direct Native AOT (Flags: --backend=native -O3) ---"
 "$NOQERI_BIN" build bench_modulo.noqeri noqeri_modulo_native.s -O3 --backend=native

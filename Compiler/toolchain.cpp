@@ -655,6 +655,12 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         }
     };
     std::vector<std::string> args{optFlag()};
+    // Benchmark harnesses provide the process entry point themselves and call
+    // the stable noqeri_entry ABI. Keep ordinary AOT executables unchanged,
+    // but allow generated C/assembly to be linked into that harness without
+    // a duplicate main symbol.
+    const bool externalMain=std::getenv("NOQERI_EXTERNAL_MAIN")!=nullptr;
+    if(externalMain&&!options.directLlvm) args.emplace_back("-Dmain=noqeri_generated_main");
     if (options.isa==Isa::SSE42) args.emplace_back("-msse4.2");
     else if (options.isa==Isa::AVX2) args.emplace_back("-mavx2");
     else if (options.isa==Isa::AVX512) args.emplace_back("-mavx512f");

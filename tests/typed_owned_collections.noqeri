@@ -1,0 +1,13 @@
+// Explicit owned collection syntax: lowercase list<T> is compiler-managed
+// scalar storage; uppercase List<T> remains the caller-owned std descriptor.
+function verify(): int {
+    let values: list<int> = [1, 2]
+    values.push(3)
+    if values.size() != 3 as usize { return 1 }
+    if values[2] != 3 { return 2 }
+    if values.remove_last() != 3 { return 3 }
+    values.clear()
+    if values.length() != 0 as usize { return 4 }
+    return 0
+}
+print(verify())

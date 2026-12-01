@@ -7,7 +7,7 @@ using namespace noe;
 int main() {
     const auto manifest = NqonParser(R"(
         name = Noqeri
-        version = "0.1.5.2"
+        version = "0.1.5.3"
         features { tide = true precision = [fp16 fp32] }
     )", "test.nqon").parse();
     assert(manifest.isObject());

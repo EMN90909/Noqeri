@@ -52,7 +52,14 @@ For mutation with caller-owned storage, the existing bounded
 
 Adding to an already full bounded collection returns `false`. The generic
 record implementations currently need caller-provided backing storage,
-so they are **not yet** Python-style growable collections. Do not describe
+The compiler-managed lowercase `list<T>` is the small scalar-owned collection
+surface: `let values: list<int> = [1, 2]`, followed by `values.push(3)`,
+`values.size()`, `values.remove_last()` or `values.clear()`. It is deliberately
+separate from caller-owned `List<T>` so ownership is visible without lifetime
+ceremony. It currently supports numeric and bool elements only.
+
+The standard `List<T>`, `Map<K,V>` and `Set<T>` descriptors are **not yet**
+Python-style growable collections. Do not describe
 ordinary `[...]` arrays as automatically growable. Ownership, allocation,
 `List` literals, map/set literals and lifetime-safe append require a future
 language/runtime implementation.

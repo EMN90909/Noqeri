@@ -19,8 +19,8 @@ BASELINES = {"modulo": 0.007266, "matrix": 0.008265, "sorting": None, "image": N
 CHECKSUMS = {"modulo": 4979997198, "matrix": 39802911680, "sorting": 132721688901, "image": 2199023124480}
 
 
-def run(command: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False)
+def run(command: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(command, cwd=ROOT, text=True, capture_output=True, check=False, env=env)
 
 
 def parse_result(output: str) -> tuple[int | None, float | None]:
@@ -52,7 +52,9 @@ def qualify(binary_dir: Path, noqeri: str, llvm: str) -> dict[str, object]:
             source = SUITE / f"bench_{source_name}.noqeri"
             assembly = output_dir / f"{workload}.s"
             binary = binary_dir / f"noqeri_{workload}_llvm"
-            build = run([noqeri, "build", str(source), str(assembly), "-O3", "--backend=llvm"])
+            build_env = os.environ.copy()
+            build_env["NOQERI_EXTERNAL_MAIN"] = "1"
+            build = run([noqeri, "build", str(source), str(assembly), "-O3", "--backend=llvm"], build_env)
             if build.returncode != 0:
                 raise RuntimeError(f"LLVM build failed for {workload}: {build.stderr.strip()}")
             # LLVM's integrated assembler emits .addrsig in its assembly;
@@ -65,7 +67,7 @@ def qualify(binary_dir: Path, noqeri: str, llvm: str) -> dict[str, object]:
                 if run([str(binary)]).returncode != 0:
                     raise RuntimeError(f"warmup failed for {workload}")
             times: list[float] = []
-            checksum = None
+            checksums: list[int | None] = []
             for _ in range(5):
                 started = time.perf_counter()
                 measured = run([str(binary)])
@@ -73,13 +75,14 @@ def qualify(binary_dir: Path, noqeri: str, llvm: str) -> dict[str, object]:
                 if measured.returncode != 0:
                     raise RuntimeError(f"timed run failed for {workload}")
                 checksum, internal = parse_result(measured.stdout)
+                checksums.append(checksum)
+                if checksum != CHECKSUMS[workload]:
+                    raise RuntimeError(f"checksum mismatch for {workload}: {checksum} != {CHECKSUMS[workload]}")
                 times.append(internal if internal is not None else wall)
             median = statistics.median(times)
             baseline = BASELINES[workload]
             regression = baseline is not None and median > baseline * 1.02
-            results[workload] = {"status": "fail" if regression else "pass", "checksum": checksum, "expected_checksum": CHECKSUMS[workload], "checksum_ok": checksum == CHECKSUMS[workload], "runs": times, "median_seconds": median, "baseline_seconds": baseline, "regression_over_2_percent": regression, "matrix_d1_target": median <= BASELINES["matrix"] * 0.80 if workload == "matrix" else None}
-            if checksum != CHECKSUMS[workload]:
-                raise RuntimeError(f"checksum mismatch for {workload}: {checksum} != {CHECKSUMS[workload]}")
+            results[workload] = {"status": "fail" if regression else "pass", "checksum": checksums[-1], "checksums": checksums, "expected_checksum": CHECKSUMS[workload], "checksum_ok": all(value == CHECKSUMS[workload] for value in checksums), "runs": times, "median_seconds": median, "baseline_seconds": baseline, "regression_over_2_percent": regression, "matrix_d1_target": median <= BASELINES["matrix"] * 0.80 if workload == "matrix" else None}
             if regression:
                 raise RuntimeError(f"{workload} regressed by more than 2%")
     return results

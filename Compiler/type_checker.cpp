@@ -101,7 +101,7 @@ void collectGrowableAppendEvidence(const std::vector<StmtPtr>& statements,
             const auto call=std::dynamic_pointer_cast<CallExpr>(expression->expr);
             const auto member=call?std::dynamic_pointer_cast<MemberExpr>(call->callee):nullptr;
             const auto receiver=member?std::dynamic_pointer_cast<NameExpr>(member->object):nullptr;
-            if(receiver && receiver->name==name && member->member=="append") {
+            if(receiver && receiver->name==name && (member->member=="append" || member->member=="push")) {
                 evidence.found=true;
                 if(call->args.size()==1 && !evidence.literalElement) {
                     const auto candidate=privateLiteralParameterType(call->args.front());
@@ -134,13 +134,14 @@ void collectGrowableAppendEvidence(const std::vector<StmtPtr>& statements,
 void markGrowableIntLists(const std::vector<StmtPtr>& statements) {
     for(std::size_t i=0;i<statements.size();++i) {
         const StmtPtr& stmt=statements[i];
-        if(auto binding=std::dynamic_pointer_cast<LetStmt>(stmt)) {
+    if(auto binding=std::dynamic_pointer_cast<LetStmt>(stmt)) {
             if(!binding->annotation && !binding->isConst &&
                std::dynamic_pointer_cast<ArrayExpr>(binding->initializer)) {
                 GrowableAppendEvidence evidence;
                 collectGrowableAppendEvidence(statements,i+1,binding->name,evidence);
                 if(evidence.found) {
                     binding->inferredGrowableIntList=true;
+                    binding->inferredGrowableList=true;
                     if(evidence.literalElement)
                         binding->inferredGrowableElementType=*evidence.literalElement;
                 }
@@ -393,6 +394,36 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
         }
         if(s->annotation){
             Type declared=resolveType(*s->annotation,s->span);
+            if(declared.kind==TypeKind::List){
+                auto literal=std::dynamic_pointer_cast<ArrayExpr>(s->initializer);
+                if(!literal){
+                    diagnostics_.error("NQR-T3110",s->span,
+                        "owned list values must be initialized from a list literal",
+                        "write let values: list<int> = [1, 2], then use values.push(value)");
+                    define(s->name,declared,s->isConst,s->span);return;
+                }
+                if(!declared.element||!(declared.element->isNumeric()||
+                    declared.element->kind==TypeKind::Bool)){
+                    diagnostics_.error("NQR-T3111",s->span,
+                        "owned list<T> currently supports scalar numeric and bool elements",
+                        "use list<int>, list<float> or list<bool>; use std/List<T> for caller-owned descriptors");
+                    define(s->name,declared,s->isConst,s->span);return;
+                }
+                if(literal->elements.size()>1000000)
+                    diagnostics_.error("NQR-T3071",s->span,"owned list literal exceeds the one-million-element limit");
+                literal->elementSize=std::max<std::size_t>(1,declared.element->size());
+                for(const auto&item:literal->elements){
+                    const Type actual=checkExpr(item);
+                    if(actual!=*declared.element)
+                        diagnostics_.error("NQR-T3112",item->span,
+                            "list literal element is "+actual.name()+", expected "+declared.element->name(),
+                            "make every element match the declared list<T> type or use an explicit cast");
+                }
+                s->inferredGrowableList=true;
+                s->inferredGrowableIntList=true;
+                s->inferredGrowableElementType=*declared.element;
+                define(s->name,declared,s->isConst,s->span);return;
+            }
             if(auto array=std::dynamic_pointer_cast<ArrayExpr>(s->initializer);array&&array->elements.empty()&&declared.kind==TypeKind::Array&&declared.element){
                 if(declared.count!=0)diagnostics_.error("NOE-T3034",array->span,"empty array literal can initialize only a zero-length fixed array");
                 array->elementSize=std::max<std::size_t>(1,declared.element->size());
@@ -411,6 +442,7 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
                 Type element=s->inferredGrowableElementType.kind==TypeKind::Unknown?
                     simple(TypeKind::Int):s->inferredGrowableElementType;
                 list.element=std::make_shared<Type>(element);
+                s->inferredGrowableList=true;
                 define(s->name,list,false,s->span);
                 return;
             }
@@ -445,6 +477,7 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
             Type list=simple(TypeKind::List);
             list.element=init.element?init.element:
                 std::make_shared<Type>(simple(TypeKind::Int));
+            s->inferredGrowableList=true;
             define(s->name,list,false,s->span);
         }else{
             if(init.kind==TypeKind::List && !s->borrowedListLoopCapture)
@@ -744,7 +777,10 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                     return simple(TypeKind::Unknown);
                 }
                 if(receiver.kind==TypeKind::List){
-                    if(member->member=="append"){
+                    const std::string method=member->member=="push"?"append":
+                        (member->member=="size"?"length":
+                         (member->member=="remove_last"?"pop":member->member));
+                    if(method=="append"){
                         if(e->args.size()!=1){
                             diagnostics_.error("NQR-T3073",e->span,"list.append accepts exactly one element",
                                                "write numbers.append(15)");
@@ -760,23 +796,23 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                         e->builtinText="append";
                         return simple(TypeKind::Void);
                     }
-                    if(member->member=="length" && e->args.empty()){
+                    if(method=="length" && e->args.empty()){
                         e->growableListMethod=true;
                         e->builtinText="length";
                         return simple(TypeKind::Usize);
                     }
-                    if(member->member=="pop" && e->args.empty()){
+                    if(method=="pop" && e->args.empty()){
                         e->growableListMethod=true;e->builtinText="pop";
                         e->builtinResultType=receiver.element?*receiver.element:simple(TypeKind::Int);
                         return e->builtinResultType;
                     }
-                    if(member->member=="clear" && e->args.empty()){
+                    if(method=="clear" && e->args.empty()){
                         e->growableListMethod=true;e->builtinText="clear";
                         return simple(TypeKind::Void);
                     }
                     diagnostics_.error("NQR-T3075",e->span,
                         "unknown growable list method '"+member->member+"'",
-                        "use .append(value), .length(), .pop() or .clear()");
+                        "use .push(value), .size(), .remove_last() or .clear()");
                     return simple(TypeKind::Unknown);
                 }
             }

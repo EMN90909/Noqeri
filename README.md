@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.5.2 developer preview" src="https://img.shields.io/badge/version-0.1.5.2%20preview-F59E0B"></a>
+  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.5.3 developer preview" src="https://img.shields.io/badge/version-0.1.5.3%20preview-F59E0B"></a>
   <a href="LICENSE"><img alt="GPL toolchain, Apache libraries" src="https://img.shields.io/badge/license-GPL--3.0--only-2563EB"></a>
   <a href="Doc/PRODUCTION_READINESS.md"><img alt="Experimental development" src="https://img.shields.io/badge/readiness-experimental-64748B"></a>
 </p>
@@ -28,7 +28,7 @@
 
 Noqeri is an evolving **statically typed, general-purpose programming language** developed by [Noethric](https://noethric.xyz). It combines inferred local variables and a compact application-oriented syntax with lower-level capabilities such as fixed-width integers, pointers, slices, atomics, native interfaces and explicit compiler targets.
 
-This repository contains the working **C++17 Stage-0 compiler**, Noqeri-written compiler modules, the NQRI virtual machine, libraries, test infrastructure and experimental browser, graphics and distributed-computing subsystems. Their maturity is not uniform. **The current source version is `0.1.5.2`, an experimental developer preview, not a production-qualified release.** See [component-specific licenses](LICENSES.md).
+This repository contains the working **C++17 Stage-0 compiler**, Noqeri-written compiler modules, the NQRI virtual machine, libraries, test infrastructure and experimental browser, graphics and distributed-computing subsystems. Their maturity is not uniform. **The current source version is `0.1.5.3`, an experimental developer preview, not a production-qualified release.** See [component-specific licenses](LICENSES.md).
 
 ## AI Framework (experimental add-on)
 
@@ -362,7 +362,7 @@ node scripts/qualify-release.mjs
 
 ## Benchmarks
 
-Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks/suite/rebuild_and_benchmark.sh) (`Noqeri 0.1.5.1`, 2 warmups, 5 timed runs per binary, reporting median wall time; every workload verifies an exact deterministic output checksum).
+Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks/suite/rebuild_and_benchmark.sh) (`Noqeri 0.1.5.3`, 2 warmups, 5 timed runs per binary, reporting median wall time; every workload verifies an exact deterministic output checksum on every timed run).
 
 - **CPU:** Intel Xeon CPU @ 2.30 GHz (2 vCPUs, AVX2/FMA)
 - **Toolchains:** `gcc`/`g++` 13.3.0 (`-O3 -march=native`), `clang` 18.1.3 (`-O3 -march=native`, used by `--backend=llvm`), `rustc` 1.100.0 (`-C opt-level=3 -C target-cpu=native`), `zig` 0.13.0 (`-O ReleaseFast`), `go` 1.24.3, `node` v22.23.5
@@ -382,7 +382,7 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 
 ## Project status
 
-**Development version: `0.1.5.2`.** Version on `main`: 0.1.5.2. The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. It is **not** a published `1.0` stability claim.
+**Development version: `0.1.5.3`.** Version on `main`: 0.1.5.3. The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. It is **not** a published `1.0` stability claim.
 
 Current priorities include native Stage-2 compiler parity, broader conformance and portability evidence, qualified GPU/graphics execution, secure distributed recovery and completed Registry/NoeSQL integration. The repository contains working components and meaningful tests, but that is **not equivalent to a production-certified toolchain**.
 

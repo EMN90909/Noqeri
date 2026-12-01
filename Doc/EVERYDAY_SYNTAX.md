@@ -117,9 +117,9 @@ buffer rebind. `Utf8Iterator` reads validated **Unicode scalar values**,
 not raw UTF-8 bytes, and reports end-of-input separately from malformed
 sequences. The regression is `tests/collection_growth_unicode.noqeri`.
 
-These additions now have a qualified **`List<int>` subset** with contextual
+These additions now have a qualified **`list<int>` subset** with contextual
 owned literals, automatic growth, safe indexed reads and direct `for-in`.
-Generic `List<T>` and automatic custom iterator
+Generic caller-owned `List<T>` and automatic custom iterator
 dispatch in the compiler.
 
 ## Private parameters constrained by literal calls (experimental)

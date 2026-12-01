@@ -450,7 +450,7 @@ jobs:
           path: artifacts
           pattern: noqeri-*
           merge-multiple: true
-      - name: Verify all desktop and Android assets before making a prerelease
+      - name: Verify all desktop and Android assets before publishing the SDK
         id: verify
         shell: bash
         env:
@@ -506,16 +506,18 @@ jobs:
         with:
           tag_name: ${{ steps.verify.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Noqeri ${{ steps.verify.outputs.tag }} (platform preview)
-          prerelease: true
-          make_latest: false
+          name: Noqeri ${{ steps.verify.outputs.tag }} SDK
+          prerelease: ${{ contains(steps.verify.outputs.tag, '-platform-preview.') }}
+          make_latest: ${{ !contains(steps.verify.outputs.tag, '-platform-preview.') }}
           fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
-            Experimental complete Noqeri SDK prerelease, with
+            Complete Noqeri SDK release payload, with
             verified CI-built Windows, Linux, macOS and Android targets.
             Android APK is debug signed; installers are not production signed.
-            FreeBSD and OpenBSD assets may be added once their VM builds pass.
+            FreeBSD and OpenBSD assets are attached by the VM jobs after their
+            package checks pass. Exact version tags publish a stable GitHub
+            release; main-branch runs remain platform previews.
             SDK archives and installers require the matching host OS and CPU architecture.
           files: artifacts/*
       - name: Verify published early download assets
@@ -744,12 +746,12 @@ jobs:
           done < <(find dist -mindepth 2 -maxdepth 2 -type f ! -name fragment.json -print0)
           (cd artifacts && sha256sum noqeri-* > SHA256SUMS && sha256sum -c SHA256SUMS)
           cp artifacts/SHA256SUMS artifacts/checksums.txt
-      - name: Publish verified prerelease assets to GitHub Releases
+      - name: Publish verified SDK assets to GitHub Releases
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           tag_name: ${{ steps.verify.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Noqeri ${{ steps.verify.outputs.tag }} (platform preview)
+          name: Noqeri ${{ steps.verify.outputs.tag }} SDK
           body: |
             Experimental Noqeri SDK with native compiler, NQRI runtime,
             standard library, registry package manager and build tools.
@@ -762,8 +764,8 @@ jobs:
             qualification remain outstanding. Noqeri native code generation
             is not automatically 32-bit or cross-OS just because its compiler
             runs on additional host architectures.
-          prerelease: true
-          make_latest: false
+          prerelease: ${{ contains(steps.verify.outputs.tag, '-platform-preview.') }}
+          make_latest: ${{ !contains(steps.verify.outputs.tag, '-platform-preview.') }}
           fail_on_unmatched_files: true
           files: artifacts/*
           generate_release_notes: true

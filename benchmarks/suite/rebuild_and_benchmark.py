@@ -133,18 +133,19 @@ def main():
                 run_cmd(cmd)
             
             times = []
-            checksum = None
+            checksums = []
             for _ in range(BATCHES):
                 cs, t = run_cmd(cmd)
                 times.append(t)
-                checksum = cs
+                checksums.append(cs)
             
             med_time = statistics.median(times)
             if "C (gcc" in label:
                 c_time = med_time
             
-            verified = (checksum == w["expected_checksum"])
-            status = "PASS" if verified else f"MISMATCH ({checksum})"
+            verified = all(cs == w["expected_checksum"] for cs in checksums)
+            checksum = checksums[-1] if checksums else None
+            status = "PASS" if verified else f"MISMATCH ({checksums})"
             
             print(f"{label:<26} | {med_time:<15.6f} | {str(checksum):<18} | {status}")
 

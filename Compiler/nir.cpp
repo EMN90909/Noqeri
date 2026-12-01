@@ -60,7 +60,7 @@ void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
                 s->partition->elements});
             return;
         }
-        if(s->inferredGrowableIntList){
+        if(s->inferredGrowableList||s->inferredGrowableIntList){
             const auto literal=std::dynamic_pointer_cast<ArrayExpr>(s->initializer);
             NirInstruction open;open.op=NirOp::Call;open.dest=fn.nextReg++;
             open.text="nq_list_new";emit(fn,open);

@@ -25,7 +25,9 @@ struct Type {
     bool isInteger() const;
     bool isNumeric() const { return isInteger() || kind==TypeKind::Float; }
     bool isPointer() const { return kind==TypeKind::Pointer; }
-    bool isAggregate() const { return kind==TypeKind::Array || kind==TypeKind::Slice || kind==TypeKind::Record; }
+    bool isAggregate() const { return kind==TypeKind::Array || kind==TypeKind::Slice || kind==TypeKind::Record || kind==TypeKind::List; }
+    bool isCopy() const;
+    bool isEqualityComparable() const;
     std::size_t size() const;
     std::size_t alignment() const;
     bool operator==(const Type& o) const;
