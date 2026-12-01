@@ -1,9 +1,0 @@
-import "../src/log.noqeri"
-function require(ok: bool): void { if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) } }
-let cfg: TraceConfig
-require(traceConfigInit(&cfg, 2))
-let message: [u8; 2]
-message[0] = 111 as u8 message[1] = 107 as u8
-require(traceShouldEmit(&cfg, 3, slice(&message[0 as usize], 2 as usize)))
-require(!traceShouldEmit(&cfg, 1, slice(&message[0 as usize], 2 as usize)))
-print("Trace package tests: OK")

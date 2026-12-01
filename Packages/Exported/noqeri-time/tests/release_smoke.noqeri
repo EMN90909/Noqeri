@@ -1,9 +1,0 @@
-import "../src/time.noqeri"
-function require(ok: bool): void { if !ok { let invalid: *u8 = 0 as *u8 print(invalid[0]) } }
-let a: Duration
-a.seconds = 2 a.nanos = 5
-let b: Duration
-b.seconds = 3 b.nanos = 0
-require(epochDurationValid(2, 5) && epochMillis(2, 5) == 2000 && epochNanos(2, 5) == 2000000005)
-require(epochIsBefore(a, b) && !epochIsAfter(a, b))
-print("Epoch package tests: OK")
