@@ -251,6 +251,17 @@ static uint64_t httpServerAccept(uint64_t server_bits){
     return (uint64_t)(uintptr_t)client_socket;
 }
 
+static uint64_t httpServerAcceptStatic(uint64_t server_bits){
+    nq_socket_t server=(nq_socket_t)(uintptr_t)server_bits;
+    struct sockaddr_storage peer;nq_socklen_t peer_length=(nq_socklen_t)sizeof(peer);
+    nq_socket_t client_socket=accept(server,(struct sockaddr*)&peer,&peer_length);
+    if(client_socket==NQ_INVALID_SOCKET)return UINT64_MAX;
+    nq_http_client* client=nq_client_create(client_socket);
+    if(!client){nq_socket_close(client_socket);return UINT64_MAX-1u;}
+    if(nq_http_read_request(client)!=0){nq_client_release(client);return UINT64_MAX-1u;}
+    return (uint64_t)(uintptr_t)client_socket;
+}
+
 static uint64_t httpServerRequestMethod(uint64_t client_bits){
     nq_http_client* client=nq_find_client(client_bits);return client?(uint64_t)(uintptr_t)client->method:0;
 }
@@ -454,7 +465,7 @@ static void nq_print(uint64_t bits,int kind){
 bool nativeExternalSupported(const std::string& name){
     static const std::unordered_set<std::string> names={
         "httpServerListen","httpServerAccept","httpServerRespondTyped",
-        "httpServerRespondBase64","httpServerReadMethod","httpServerRouteMatches","httpServerRedirectStatic",
+        "httpServerRespondBase64","httpServerReadMethod","httpServerRouteMatches","httpServerRedirectStatic","httpServerAcceptStatic",
         "httpServerRequestMethod","httpServerRequestPath","httpServerRequestBody",
         "httpServerRequestHeader","httpServerClose","websocketUpgrade",
         "websocketSendText","websocketReceiveText","websocketClose"
