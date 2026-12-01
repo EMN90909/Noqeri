@@ -1,0 +1,10 @@
+// Component slots preserve caller scope through nested component calls.
+component Frame(title: string) {
+    section { h2 { title } slot {} }
+}
+component Nested(title: string) {
+    Frame("Inner") { p { title } slot {} }
+}
+route "/" {
+    main { Nested("Outer") { p { "Slotted content" } } }
+}

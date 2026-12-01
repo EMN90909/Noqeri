@@ -495,6 +495,7 @@ class Parser {
                         do { n.args.push_back(expression()); } while (take(","));
                         expect(")");
                     }
+                    if(peek().value=="{") n.children=children(depth+1);
                 } else if (peek().value=="{" || peek().value=="on" ||
                            (validName(peek().value) && tokens.at(pos+1).value==":")) {
                     n.kind="element"; n.tag=name;
@@ -841,14 +842,38 @@ bool safeUrl(const std::string& value) {
         value.find('\\')==std::string::npos &&
         value.find('\r')==std::string::npos && value.find('\n')==std::string::npos;
 }
+// A component slot captures the caller's lexical bindings, not the callee's.
+struct ComponentSlot {
+    const std::vector<Node>& nodes;
+    const std::map<std::string,std::string>& locals;
+    const ComponentSlot* parent;
+};
+std::size_t componentSlotCount(const std::vector<Node>& nodes) {
+    std::size_t count=0;
+    for(const auto& n:nodes) {
+        if(n.kind=="slot") ++count;
+        count+=componentSlotCount(n.children);
+    }
+    return count;
+}
+void validateComponentSlot(const Component& component,const Node& call) {
+    const auto count=componentSlotCount(component.children);
+    if(count>1)throw std::runtime_error("component supports at most one slot {}");
+    if(!call.children.empty()&&count==0)
+        throw std::runtime_error("component has no slot for supplied children: "+call.tag);
+}
 std::string render(const std::vector<Node>& nodes,const Project& p,
                    const std::map<std::string,std::string>& locals={},int depth=0,
-                   const std::vector<Node>* slotNodes=nullptr) {
+                   const std::vector<Node>* slotNodes=nullptr,const ComponentSlot* componentSlot=nullptr) {
     if (depth>32) throw std::runtime_error("component recursion limit exceeded");
     std::string result;
     for (const auto& n:nodes) {
         if(n.kind=="slot") {
-            if(!slotNodes)throw std::runtime_error("layout slot used outside a layout");
+            if(componentSlot) {
+                result+=render(componentSlot->nodes,p,componentSlot->locals,depth+1,slotNodes,componentSlot->parent);
+                continue;
+            }
+            if(!slotNodes)throw std::runtime_error("slot used outside component or layout");
             result+=render(*slotNodes,p,locals,depth+1,nullptr);continue;
         }
         if (n.kind=="text") {
@@ -869,7 +894,9 @@ std::string render(const std::vector<Node>& nodes,const Project& p,
             std::map<std::string,std::string> arguments;
             for (std::size_t i=0;i<n.args.size();++i)
                 arguments[component->second.params[i]]=evaluate(n.args[i],locals,p.globals);
-            result+=render(component->second.children,p,arguments,depth+1,slotNodes);
+            validateComponentSlot(component->second,n);
+            const ComponentSlot frame{n.children,locals,componentSlot};
+            result+=render(component->second.children,p,arguments,depth+1,slotNodes,&frame);
             continue;
         }
         if (!allowedTag(n.tag)) throw std::runtime_error("unsafe or unsupported HTML element "+n.tag);
@@ -897,7 +924,7 @@ std::string render(const std::vector<Node>& nodes,const Project& p,
         if (n.tag=="input"||n.tag=="img"||n.tag=="br"||n.tag=="hr") {
             if (!n.children.empty()) throw std::runtime_error("void HTML element cannot have children");
         } else {
-            result+=render(n.children,p,locals,depth+1,slotNodes);
+            result+=render(n.children,p,locals,depth+1,slotNodes,componentSlot);
             result+="</"+n.tag+">";
         }
     }
