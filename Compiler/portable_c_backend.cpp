@@ -333,6 +333,19 @@ static uint64_t httpServerRouteMatches(uint64_t client_bits,uint64_t path_bits){
     return strlen(path)==n&&memcmp(client->path,path,n)==0;
 }
 
+static uint64_t httpServerRedirectStatic(uint64_t client_bits,uint64_t location_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    const char* location=(const char*)(uintptr_t)location_bits;
+    if(!client||client->websocket)return UINT64_MAX;
+    if(!location||location[0]!='/'||location[1]=='/'||strchr(location,'\r')||strchr(location,'\n')||strchr(location,'\\')){
+        nq_client_release(client);return UINT64_MAX;
+    }
+    char header[4096];
+    int n=snprintf(header,sizeof(header),"HTTP/1.1 308 Permanent Redirect\r\nLocation: %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",location);
+    int ok=n>0&&(size_t)n<sizeof(header)&&nq_send_all(client->socket,header,(size_t)n)==0;
+    nq_client_release(client);return ok?0:UINT64_MAX;
+}
+
 static uint64_t httpServerClose(uint64_t handle_bits){
     nq_socket_t server=(nq_socket_t)(uintptr_t)handle_bits;
     for(size_t i=0;i<NQ_HTTP_MAX_CLIENTS;++i)if(nq_clients[i])nq_client_release(nq_clients[i]);
@@ -441,7 +454,7 @@ static void nq_print(uint64_t bits,int kind){
 bool nativeExternalSupported(const std::string& name){
     static const std::unordered_set<std::string> names={
         "httpServerListen","httpServerAccept","httpServerRespondTyped",
-        "httpServerRespondBase64","httpServerReadMethod","httpServerRouteMatches",
+        "httpServerRespondBase64","httpServerReadMethod","httpServerRouteMatches","httpServerRedirectStatic",
         "httpServerRequestMethod","httpServerRequestPath","httpServerRequestBody",
         "httpServerRequestHeader","httpServerClose","websocketUpgrade",
         "websocketSendText","websocketReceiveText","websocketClose"
