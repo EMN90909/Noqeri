@@ -606,6 +606,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
         for(const auto& [name,expr]:n.attrs) {
             const auto attr=safeAttr(name);
             const auto value=evaluate(expr,locals,p.globals);
+            validateDeclarativeAttr(n.tag,attr,value);
             if ((attr=="href"||attr=="src"||attr=="action")&&!safeUrl(value))
                 throw std::runtime_error("unsafe native URL attribute");
             if (attr=="method"&&value!="get") throw std::runtime_error("native forms only permit framework-owned POST");
@@ -616,7 +617,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
             if(attr=="rel")hasRel=true;
             if(attr=="name"&&value.rfind("_nq_",0)==0)
                 throw std::runtime_error("reserved native form field");
-            if(attr=="disabled"||attr=="checked"||attr=="required") {
+            if(booleanHtmlAttr(attr)) {
                 if(value!="false"&&value!="0"&&!value.empty())result+=" "+attr;
             }else result+=" "+attr+"=\""+escaped(value)+"\"";
         }

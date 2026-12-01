@@ -156,6 +156,8 @@ std::string clientNodes(const std::vector<Node>& nodes,const Project& project,
         bool firstAttr=true;
         for(const auto& attr:node.attrs) {
             const auto name=safeAttr(attr.first);
+            if(name=="command"||name=="commandfor"||name=="popover"||name=="popovertarget"||name=="popovertargetaction"||name=="contenteditable")
+                throw std::runtime_error("declarative controls require native build or serve-app");
             if(!firstAttr)attrs+=",";
             firstAttr=false;
             attrs+=clientQuote(name)+":"+clientExpr(attr.second,project,locals);

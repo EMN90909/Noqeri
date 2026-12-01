@@ -806,9 +806,9 @@ bool dynamicRoute(const std::string& route) {
 bool allowedTag(const std::string& tag) {
     static const std::set<std::string> tags={
         "a","abbr","article","aside","b","blockquote","br","button","caption","code",
-        "dd","details","div","dl","dt","em","fieldset","figcaption","figure","footer",
+        "datalist","dd","details","dialog","div","dl","dt","em","fieldset","figcaption","figure","footer",
         "form","h1","h2","h3","h4","h5","h6","header","hr","i","img","input",
-        "label","li","main","nav","ol","option","p","picture","pre","section",
+        "label","li","main","meter","nav","ol","option","output","p","picture","pre","progress","section",
         "select","small","span","strong","summary","table","tbody","td","textarea",
         "th","thead","time","tr","ul"
     };
@@ -818,7 +818,9 @@ std::string safeAttr(const std::string& key) {
     static const std::set<std::string> attrs={
         "id","class","title","role","href","src","alt","type","name","value",
         "placeholder","for","disabled","checked","target","rel","tabindex",
-        "action","method","required","minlength","maxlength","min","max","step","inputmode","autocomplete"
+        "action","method","required","minlength","maxlength","min","max","step","inputmode","autocomplete",
+        "command","commandfor","popover","popovertarget","popovertargetaction","list","open","selected","hidden",
+        "low","high","optimum","scope","colspan","rowspan","contenteditable"
     };
     if (attrs.count(key)) return key;
     if (key.rfind("aria_",0)==0 || key.rfind("data_",0)==0) {
@@ -830,6 +832,26 @@ std::string safeAttr(const std::string& key) {
         return result;
     }
     throw std::runtime_error("unsupported web-native attribute "+key);
+}
+// Declarative browser controls are deliberately allow-listed. No inline handlers,
+// arbitrary custom command strings, inline style, script elements or unsafe URLs.
+bool booleanHtmlAttr(const std::string& attr) {
+    return attr=="disabled"||attr=="checked"||attr=="required"||
+           attr=="open"||attr=="selected"||attr=="hidden";
+}
+void validateDeclarativeAttr(const std::string& tag,const std::string& attr,const std::string& value) {
+    if(attr=="command"&&(tag!="button"||(value!="show-modal"&&value!="close"&&value!="request-close"&&
+        value!="toggle-popover"&&value!="show-popover"&&value!="hide-popover")))
+        throw std::runtime_error("unsupported declarative command");
+    if((attr=="commandfor"||attr=="popovertarget")&&tag!="button"&&tag!="input")
+        throw std::runtime_error("invalid declarative trigger");
+    if(attr=="popovertargetaction"&&(value!="show"&&value!="hide"&&value!="toggle"))
+        throw std::runtime_error("unsupported popover action");
+    if(attr=="popover"&&value!="auto"&&value!="manual"&&value!="hint")
+        throw std::runtime_error("unsupported popover mode");
+    if(attr=="list"&&tag!="input")throw std::runtime_error("list requires input");
+    if(attr=="contenteditable"&&value!="true"&&value!="false"&&value!="plaintext-only")
+        throw std::runtime_error("invalid contenteditable mode");
 }
 bool safeUrl(const std::string& value) {
     const bool same=!value.empty()&&value[0]=='/'&&(value.size()<2||value[1]!='/');
@@ -879,6 +901,7 @@ std::string render(const std::vector<Node>& nodes,const Project& p,
         for (const auto& [key,expr]:n.attrs) {
             const auto attr=safeAttr(key);
             const auto value=evaluate(expr,locals,p.globals);
+            validateDeclarativeAttr(n.tag,attr,value);
             if (attr=="href"||attr=="src"||attr=="action") {
                 if (!safeUrl(value)) throw std::runtime_error("unsafe URL in "+attr);
             }
@@ -888,7 +911,7 @@ std::string render(const std::vector<Node>& nodes,const Project& p,
                 blankTarget=value=="_blank";
             }
             if (attr=="rel") hasRel=true;
-            if (attr=="disabled"||attr=="checked"||attr=="required") {
+            if (booleanHtmlAttr(attr)) {
                 if (value!="false"&&value!="0"&&value!="") result+=" "+attr;
             } else result+=" "+attr+"=\""+escaped(value)+"\"";
         }
