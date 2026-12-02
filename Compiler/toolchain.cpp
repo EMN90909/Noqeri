@@ -469,10 +469,10 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
                     d.error("NQR-I4408",{},"checked IR operand has no register type entry","rebuild NIR with a type for every operand");
                 if(i.dest && *i.dest<fn.registerTypes.size() &&
                    !resolvedType(fn.registerTypes[*i.dest],resolvedType))
-                    d.error("NQR-I4409",{},"checked IR value contains an unresolved nested type","resolve all generic and aggregate element types before lowering");
+                    d.error("NQR-I4409",{},"checked IR value in '"+fn.name+"' at pc "+std::to_string(pc)+" has unresolved type "+fn.registerTypes[*i.dest].name(),"resolve all generic and aggregate element types before lowering");
                 for(Reg r:i.args) if(r<fn.registerTypes.size() &&
                    !resolvedType(fn.registerTypes[r],resolvedType))
-                    d.error("NQR-I4409",{},"checked IR operand contains an unresolved nested type","resolve all generic and aggregate element types before lowering");
+                    d.error("NQR-I4409",{},"checked IR operand in '"+fn.name+"' at pc "+std::to_string(pc)+" has unresolved type "+fn.registerTypes[r].name(),"resolve all generic and aggregate element types before lowering");
             }
             // Unknown is useful only while frontend inference is in progress.
             // Once NIR exists, every produced value must have a concrete
@@ -481,7 +481,7 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
             // into backend-dependent behavior.
             if (i.dest && *i.dest<fn.registerTypes.size() &&
                 fn.registerTypes[*i.dest].kind==TypeKind::Unknown)
-                d.error("NQR-I4407",{},"checked IR contains a value with an unresolved type",
+                d.error("NQR-I4407",{},"checked IR value in '"+fn.name+"' at pc "+std::to_string(pc)+" is unresolved",
                         "add an explicit type annotation or resolve the generic before lowering to an executable backend");
             if (i.op==NirOp::CheckBounds && i.args.size()!=2) d.error("NQR-I4403",{},"checked bounds instruction requires index and length","repair the lowering contract");
             if ((i.op==NirOp::LoadMemory || i.op==NirOp::StoreMemory) && i.width==0) d.error("NQR-I4404",{},"checked IR memory access has zero width","use a typed non-zero memory width");
@@ -653,6 +653,16 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
 
 bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::path& output,
                              const ToolchainOptions& options, Diagnostics& d) const {
+    if(!program.entry.partitions.empty()){
+        d.error("NQR-PGAS301",{},"LLVM AOT does not yet lower @partition arrays to remote addresses; refusing local execution",
+                "select a distributed backend or remove the @partition attribute");
+        return false;
+    }
+    for(const auto& fn:program.functions)if(!fn.partitions.empty()){
+        d.error("NQR-PGAS301",{},"LLVM AOT does not yet lower @partition arrays to remote addresses; refusing local execution",
+                "select a distributed backend or remove the @partition attribute");
+        return false;
+    }
     const bool cuda=options.isa==Isa::CUDA;
     if (cuda) {
         const auto compiler=configuredTool("NOQERI_CUDA","nvcc");
@@ -736,7 +746,16 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     const auto process=ProcessRunner{}.run(compiler,args,d);
     const int rc=process.launched?process.exitCode:-1;
     std::error_code ec; std::filesystem::remove(c,ec);
-    if (rc!=0) { d.error("NQR-K5202",{},"LLVM AOT backend failed; clang/LLVM is required for the unified LLVM pipeline","install clang/LLVM or set NOQERI_LLVM to its executable path"); return false; }
+    if (!process.launched) {
+        d.error("NQR-K5206",{},"LLVM toolchain executable could not be launched",
+                "install clang/LLVM or set NOQERI_LLVM to its executable path");
+        return false;
+    }
+    if (rc!=0) {
+        d.error("NQR-K5207",{},"LLVM rejected the generated native source",
+                "inspect the preceding compiler diagnostic; this is a generated-source, ABI, or toolchain compatibility failure");
+        return false;
+    }
     if (executable) {
         const auto cache=options.thinLto&&!cuda?thinLtoCachePath(output,options,compiler):std::filesystem::path{};
         const bool linked=LoomLinker{}.link({objectOutput},output,options.staticLink,d,options.thinLto,cache,true);

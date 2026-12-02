@@ -83,6 +83,10 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/portable_web_abi.py ./build-portable/noqeri
+      - name: Qualify typed native ABI providers and fail-closed PGAS
+        run: |
+          set -euo pipefail
+          python3 tests/portable_abi_registry.py ./build-portable/noqeri
 
   portable-c11-cross-platform:
     name: Compiled native scalar C11 on alternative host

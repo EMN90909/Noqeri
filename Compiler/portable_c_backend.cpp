@@ -572,30 +572,86 @@ static void nq_print(uint64_t bits,int kind){
 }
 )C";
 
-bool nativeExternalSupported(const std::string& name){
-    static const std::unordered_set<std::string> names={
-        "httpServerListen","httpServerAccept","httpServerRespondTyped",
-        "httpServerRespondBase64","httpServerReadMethod","httpServerRouteMatches","httpServerRedirectStatic","httpServerAcceptStatic",
-        "httpServerRequestMethod","httpServerRequestPath","httpServerRequestBody",
-        "httpServerRequestHeader","httpServerClose","websocketUpgrade",
-        "websocketSendText","websocketReceiveText","websocketClose",
-        "nq_ai_gemm","nq_ai_softmax","nq_ai_sgd","nq_ai_adamw_step",
-        "nq_ai_tape_execute","nq_ai_bpe_encode",
-        "nq_ai_transformer_train_generate","nq_ai_model_train",
-        "nq_ai_model_generate","nq_ai_model_release","nq_ai_matrix_execute",
-        "nq_collection_new","nq_collection_add","nq_collection_get",
-        "nq_collection_set","nq_collection_pop","nq_collection_size",
-        "nq_collection_remove","nq_collection_clear","nq_collection_close",
-        "nq_value_list_new_copy","nq_value_list_append","nq_value_list_get",
-        "nq_value_list_remove","nq_value_list_size","nq_value_list_clear",
-        "nq_value_list_close","nq_value_map_new_copy","nq_value_map_put",
-        "nq_value_map_get","nq_value_map_remove","nq_value_map_size",
-        "nq_value_map_close","nq_value_set_new_copy","nq_value_set_add",
-        "nq_value_set_has","nq_value_set_remove","nq_value_set_size",
-        "nq_value_set_close"
+struct NativeAbiProvider {
+    const char* name;
+    const char* declaration;
+    const char* include;
+    bool definedInRuntime;
+    const char* resultCast;
+    std::vector<const char*> argumentCasts;
+};
+
+// This registry is deliberately typed.  The old name-only allow-list emitted
+// `extern int64_t name(...);`, which is rejected by C11 and also hid ABI
+// mismatches until link time.  Providers either refer to an embedded runtime
+// definition or carry the exact public C declaration supplied by the SDK.
+const NativeAbiProvider* nativeAbiProvider(const std::string& name){
+    static const std::vector<NativeAbiProvider> providers={
+        {"httpServerListen",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerAccept",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRespondTyped",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRespondBase64",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerReadMethod",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRouteMatches",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRedirectStatic",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerAcceptStatic",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRequestMethod",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRequestPath",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRequestBody",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerRequestHeader",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerClose",nullptr,nullptr,true,nullptr,{}},
+        {"websocketUpgrade",nullptr,nullptr,true,nullptr,{}},
+        {"websocketSendText",nullptr,nullptr,true,nullptr,{}},
+        {"websocketReceiveText",nullptr,nullptr,true,nullptr,{}},
+        {"websocketClose",nullptr,nullptr,true,nullptr,{}},
+        {"nq_ai_gemm","int64_t nq_ai_gemm(const nq_ai_gemm_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_gemm_request*)(uintptr_t)"}},
+        {"nq_ai_softmax","int64_t nq_ai_softmax(const nq_ai_softmax_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_softmax_request*)(uintptr_t)"}},
+        {"nq_ai_sgd","int64_t nq_ai_sgd(const nq_ai_sgd_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_sgd_request*)(uintptr_t)"}},
+        {"nq_ai_adamw_step","int64_t nq_ai_adamw_step(const nq_ai_adamw_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_adamw_request*)(uintptr_t)"}},
+        {"nq_ai_tape_execute","int64_t nq_ai_tape_execute(const nq_ai_tape_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_tape_request*)(uintptr_t)"}},
+        {"nq_ai_bpe_encode","int64_t nq_ai_bpe_encode(const nq_ai_bpe_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_bpe_request*)(uintptr_t)"}},
+        {"nq_ai_transformer_train_generate","int64_t nq_ai_transformer_train_generate(const nq_ai_transformer_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_transformer_request*)(uintptr_t)"}},
+        {"nq_ai_model_train","int64_t nq_ai_model_train(const nq_ai_model_train_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_model_train_request*)(uintptr_t)"}},
+        {"nq_ai_model_generate","int64_t nq_ai_model_generate(const nq_ai_model_generate_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_model_generate_request*)(uintptr_t)"}},
+        {"nq_ai_model_release","int64_t nq_ai_model_release(uint64_t);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_ai_matrix_execute","int64_t nq_ai_matrix_execute(const nq_ai_matrix_request*);","noqeri/ai_matrix_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_matrix_request*)(uintptr_t)"}},
+        {"nq_collection_new","int64_t nq_collection_new(int64_t);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_collection_add","int64_t nq_collection_add(int64_t,int64_t,int64_t);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_collection_get","int64_t nq_collection_get(int64_t,int64_t,int64_t*);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{"","","(int64_t*)(uintptr_t)"}},
+        {"nq_collection_set","int64_t nq_collection_set(int64_t,int64_t,int64_t);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_collection_pop","int64_t nq_collection_pop(int64_t,int64_t*);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{"","(int64_t*)(uintptr_t)"}},
+        {"nq_collection_size","int64_t nq_collection_size(int64_t);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_collection_remove","int64_t nq_collection_remove(int64_t,int64_t);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_collection_clear","int64_t nq_collection_clear(int64_t);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_collection_close","int64_t nq_collection_close(int64_t);","noqeri/owned_collections.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_list_new_copy","int64_t nq_value_list_new_copy(uint64_t,uint64_t);","noqeri/owned_value_list.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_list_append","int64_t nq_value_list_append(int64_t,const void*);","noqeri/owned_value_list.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)"}},
+        {"nq_value_list_get","int64_t nq_value_list_get(int64_t,int64_t,void*);","noqeri/owned_value_list.h",false,"(uint64_t)(int64_t)",{"","","(void*)(uintptr_t)"}},
+        {"nq_value_list_remove","int64_t nq_value_list_remove(int64_t,int64_t);","noqeri/owned_value_list.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_list_size","int64_t nq_value_list_size(int64_t);","noqeri/owned_value_list.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_list_clear","int64_t nq_value_list_clear(int64_t);","noqeri/owned_value_list.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_list_close","int64_t nq_value_list_close(int64_t);","noqeri/owned_value_list.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_map_new_copy","int64_t nq_value_map_new_copy(uint64_t,uint64_t,uint64_t,uint64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_map_put","int64_t nq_value_map_put(int64_t,const void*,const void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)","(const void*)(uintptr_t)"}},
+        {"nq_value_map_get","int64_t nq_value_map_get(int64_t,const void*,void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)","(void*)(uintptr_t)"}},
+        {"nq_value_map_remove","int64_t nq_value_map_remove(int64_t,const void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)"}},
+        {"nq_value_map_size","int64_t nq_value_map_size(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_map_close","int64_t nq_value_map_close(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_set_new_copy","int64_t nq_value_set_new_copy(uint64_t,uint64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_set_add","int64_t nq_value_set_add(int64_t,const void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)"}},
+        {"nq_value_set_has","int64_t nq_value_set_has(int64_t,const void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)"}},
+        {"nq_value_set_remove","int64_t nq_value_set_remove(int64_t,const void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)"}},
+        {"nq_value_set_size","int64_t nq_value_set_size(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_value_set_close","int64_t nq_value_set_close(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{}},
+        {"nq_os_framebuffer_memory","uint32_t* nq_os_framebuffer_memory(void);",nullptr,false,"(uint64_t)(uintptr_t)",{}},
+        {"nq_graphics_clear_argb32","int nq_graphics_clear_argb32(uint32_t*,size_t,uint32_t);","noqeri/graphics_fastpath.h",false,"(uint64_t)(int64_t)",{"(uint32_t*)(uintptr_t)"}},
+        {"nq_graphics_clear_rows_argb32","int nq_graphics_clear_rows_argb32(uint32_t*,size_t,size_t,size_t,size_t,uint32_t);","noqeri/graphics_fastpath.h",false,"(uint64_t)(int64_t)",{"(uint32_t*)(uintptr_t)"}}
     };
-    return names.count(name)!=0;
+    for(const auto& provider:providers)if(name==provider.name)return &provider;
+    return nullptr;
 }
+
+bool nativeExternalSupported(const std::string& name){return nativeAbiProvider(name)!=nullptr;}
 
 bool emitFunction(std::ostream& out,const NirFunction& fn,
                   const std::unordered_map<std::string,std::string>& symbols,
@@ -1276,8 +1332,16 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 for(std::size_t i=0;i<in.args.size();++i){if(i)out<<",";out<<args(in,i);}
                 out<<");\n";
             }else{
-                out<<" "<<dst<<"="<<symbols.at(in.text)<<"(";
-                for(std::size_t i=0;i<in.args.size();++i){if(i)out<<",";out<<args(in,i);}
+                const auto* provider=nativeAbiProvider(in.text);
+                out<<" "<<dst<<"=";
+                if(provider&&provider->resultCast)out<<provider->resultCast;
+                out<<symbols.at(in.text)<<"(";
+                for(std::size_t i=0;i<in.args.size();++i){
+                    if(i)out<<",";
+                    if(provider&&i<provider->argumentCasts.size()&&provider->argumentCasts[i]&&
+                       provider->argumentCasts[i][0])out<<provider->argumentCasts[i];
+                    out<<args(in,i);
+                }
                 out<<");\n";
             }
             break;
@@ -1384,6 +1448,16 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
 
 bool PortableCBackend::emitSource(const NirProgram& program,
     const std::filesystem::path& output,Diagnostics& diagnostics) const{
+    if(!program.entry.partitions.empty()){
+        diagnostics.error("NQR-PGAS301",{},"portable C backend does not yet lower @partition arrays to remote addresses; refusing local execution",
+            "select a distributed backend or remove the @partition attribute");
+        return false;
+    }
+    for(const auto& fn:program.functions)if(!fn.partitions.empty()){
+        diagnostics.error("NQR-PGAS301",{},"portable C backend does not yet lower @partition arrays to remote addresses; refusing local execution",
+            "select a distributed backend or remove the @partition attribute");
+        return false;
+    }
     std::unordered_map<std::string,std::string> symbols;
     for(std::size_t i=0;i<program.functions.size();++i){
         const auto& fn=program.functions[i];
@@ -1399,13 +1473,16 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     std::ostringstream out;
     out<<runtimePrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket
        <<"\n"<<runtimeCore<<"\n";
-    // Keep the generated C ABI independent of C++ header layout.  Every
-    // provider is already checked against the allow-list above; a varargs
-    // declaration preserves the platform calling convention for scalar and
-    // pointer-shaped NIR values while the selected static library supplies
-    // the strongly typed implementation.
-    for(const auto& fn:program.functions)
-        if(fn.isExtern)out<<"extern int64_t "<<fn.name<<"(...);\n";
+    std::unordered_set<std::string> emittedIncludes;
+    for(const auto& fn:program.functions){
+        if(!fn.isExtern)continue;
+        const auto* provider=nativeAbiProvider(fn.name);
+        if(!provider)continue;
+        if(provider->include&&emittedIncludes.insert(provider->include).second)
+            out<<"#include \""<<provider->include<<"\"\n";
+        if(!provider->definedInRuntime&&provider->declaration)
+            out<<provider->declaration<<"\n";
+    }
     for(const auto& fn:program.functions){
         if(fn.isExtern)continue;
         out<<"static uint64_t "<<symbols.at(fn.name)<<"(";
