@@ -1,0 +1,12 @@
+route "/" {
+    main class: "nq-page" {
+        nav aria_label: "Views" {
+            a href: "#home" { "Home" }
+            a href: "#settings" { "Settings" }
+        }
+        div class: "nq-route-deck" {
+            section class: "nq-route-panel" id: "home" { h1 { "Home" } p { "No JavaScript." } }
+            section class: "nq-route-panel" id: "settings" { h1 { "Settings" } p { "Same document." } }
+        }
+    }
+}

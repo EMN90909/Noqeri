@@ -98,3 +98,11 @@ The compiler renders `index.html`, `about/index.html`, `theme.css` and optionall
 The native compiler is a **C++ bootstrap implementation**, using Noqeri view syntax and Noqeri-authored UI definitions, not a completely self-hosted language compiler. The web standards **HTML and CSS are still required for normal browsers**; web-page rendering cannot bypass those standards without replacing the browser. It is independent of **Node.js and JavaScript**, not independent of operating systems, browsers or HTML/CSS.
 
 For projects requiring browser reactivity, see [WEB_FRAMEWORK.md](WEB_FRAMEWORK.md) and [WEB_VIEWS_V1.md](WEB_VIEWS_V1.md).
+
+## Smooth navigation and motion
+
+- `noqeri-web build`: strict zero browser JavaScript. Native cross-document View Transitions animate supported same-origin page changes; these are still document navigations. Use a fresh output directory.
+- For true same-document zero-JS switches, put sibling sections with distinct IDs inside a `nq-route-deck`, with class `nq-route-panel` on each section. Use regular fragment links (e.g. `#settings`). The first panel is default; unsupported browsers display all panels. All panels are downloaded together, so reserve this for small groups of views.
+- `noqeri-web build-soft source dist`: opt-in static route navigation, using a small dependency-free browser JS asset at `/__nq/navigation.js`. No Node or JS authoring is needed, but this is NOT zero JS on the wire. Deploy at the origin root; normal links fall back on unsupported or failed fetches. Route content is still pre-rendered; no client rendering or server runtime is required. It replaces body content, not arbitrary app state or head assets.
+- `NOQERI_WEB_REACTIVE=1 noqeri-web serve-app source 8080`: existing reactive server navigation now uses View Transitions when supported.
+- `nq-reveal` and `nq-interactive` are CSS motion classes; reduced-motion is respected. Unsupported browsers keep ordinary navigation and visible content.
