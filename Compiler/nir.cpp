@@ -74,7 +74,7 @@ void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
             }
             return;
         }
-        Reg r=0;if(s->zeroInitialized){NirInstruction z;if(s->zeroRequiresStorage){z.op=NirOp::StackAlloc;z.dest=fn.nextReg++;z.width=std::max<std::size_t>(1,s->zeroStorageBytes);}else{z.op=NirOp::Call;z.dest=fn.nextReg++;z.text=s->annotation.value_or("int");}emit(fn,z);r=*z.dest;}else r=lowerExpr(fn,s->initializer);NirInstruction i;i.op=NirOp::Store;i.text=s->name;i.args={r};emit(fn,std::move(i));return;}
+        Reg r=0;if(s->zeroInitialized){NirInstruction z;if(s->zeroRequiresStorage){z.op=NirOp::StackAlloc;z.dest=fn.nextReg++;z.width=std::max<std::size_t>(1,s->zeroStorageBytes);}else{z.op=NirOp::Call;z.dest=fn.nextReg++;z.text=s->annotation.value_or("int");z.type=typeFromName(z.text);}emit(fn,z);r=*z.dest;}else r=lowerExpr(fn,s->initializer);NirInstruction i;i.op=NirOp::Store;i.text=s->name;i.args={r};emit(fn,std::move(i));return;}
     if(auto s=std::dynamic_pointer_cast<ExprStmt>(stmt)){lowerExpr(fn,s->expr);return;}
     if(auto s=std::dynamic_pointer_cast<BlockStmt>(stmt)){
         const std::size_t boundary=ownedListVariables_.size();
@@ -542,6 +542,7 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
         if(name=="asm"){NirInstruction i;i.op=NirOp::InlineAsm;i.dest=fn.nextReg++;i.text=e->builtinText;emit(fn,i);return*i.dest;}
         if(name=="intrinsic"){NirInstruction i;i.op=NirOp::Intrinsic;i.dest=fn.nextReg++;i.text=e->builtinText;for(std::size_t a=1;a<e->args.size();++a)i.args.push_back(lowerExpr(fn,e->args[a]));emit(fn,i);return*i.dest;}
         NirInstruction i;i.op=NirOp::Call;i.dest=fn.nextReg++;i.text=name.empty()?"<call>":name;
+        i.type=e->builtinResultType;
         for(std::size_t index=0;index<e->args.size();++index){
             if(index<e->implicitSharedBorrowArgs.size()&&e->implicitSharedBorrowArgs[index]){
                 Reg data=lowerExpr(fn,e->args[index]);

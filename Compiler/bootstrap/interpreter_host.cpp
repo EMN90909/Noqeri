@@ -8,6 +8,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -212,7 +213,13 @@ void rawStore(std::uintptr_t address,std::size_t width,std::uint64_t value,bool 
         if(width!=1&&width!=2&&width!=4&&width!=8)throw std::runtime_error("unsupported volatile memory width");
     }
     switch(width){case 1:if(vol)*reinterpret_cast<volatile std::uint8_t*>(address)=static_cast<std::uint8_t>(value);else*reinterpret_cast<std::uint8_t*>(address)=static_cast<std::uint8_t>(value);break;case 2:if(vol)*reinterpret_cast<volatile std::uint16_t*>(address)=static_cast<std::uint16_t>(value);else*reinterpret_cast<std::uint16_t*>(address)=static_cast<std::uint16_t>(value);break;case 4:if(vol)*reinterpret_cast<volatile std::uint32_t*>(address)=static_cast<std::uint32_t>(value);else*reinterpret_cast<std::uint32_t*>(address)=static_cast<std::uint32_t>(value);break;case 8:if(vol)*reinterpret_cast<volatile std::uint64_t*>(address)=static_cast<std::uint64_t>(value);else*reinterpret_cast<std::uint64_t*>(address)=static_cast<std::uint64_t>(value);break;default:if(value==0){std::memset(reinterpret_cast<void*>(address),0,width);}else{std::memcpy(reinterpret_cast<void*>(address),reinterpret_cast<const void*>(static_cast<std::uintptr_t>(value)),width);}break;}}
-std::uintptr_t allocateBytes(std::size_t bytes){auto p=std::make_unique<std::uint8_t[]>(std::max<std::size_t>(bytes,1));std::memset(p.get(),0,std::max<std::size_t>(bytes,1));auto address=reinterpret_cast<std::uintptr_t>(p.get());allocations.push_back(std::move(p));if(checkedMemory)checkedRegions.add(address,std::max<std::size_t>(bytes,1));return address;}
+std::uintptr_t allocateBytes(std::size_t bytes){
+    const auto size=std::max<std::size_t>(bytes,1);
+    auto p=std::make_unique<std::uint8_t[]>(size);std::memset(p.get(),0,size);
+    auto address=reinterpret_cast<std::uintptr_t>(p.get());allocations.push_back(std::move(p));
+    if(checkedMemory)checkedRegions.add(address,size);
+    return address;
+}
 }
 
 std::string Interpreter::valueToString(const NirValue&v)const{if(std::holds_alternative<std::monostate>(v))return"null";if(auto p=std::get_if<std::int64_t>(&v))return std::to_string(*p);if(auto p=std::get_if<double>(&v))return std::to_string(*p);if(auto p=std::get_if<bool>(&v))return*p?"true":"false";return std::get<std::string>(v);}
@@ -222,7 +229,13 @@ int Interpreter::run(const NirProgram&p){CheckedRun checkedRun(checked_);try{
     allocations.clear();aggregateStrings.clear();growingIntLists.clear();runFunction(p,p.entry,{});aggregateStrings.clear();allocations.clear();growingIntLists.clear();return 0;}catch(const std::exception&e){aggregateStrings.clear();allocations.clear();growingIntLists.clear();std::cerr<<"NQR-R4000: runtime error: "<<e.what()<<"\n";return 1;}}
 NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const std::vector<NirValue>&argv){
     if(fn.isExtern)throw std::runtime_error("cannot directly interpret extern function "+fn.name);
-    std::unordered_map<std::string,NirValue>vars;std::unordered_map<std::string,std::uint64_t>cells;std::unordered_set<std::string>addressTaken;std::vector<NirValue>regs(fn.nextReg);
+    std::unordered_map<std::string,NirValue>vars;
+    // AddressOf exposes the storage address to Noqeri. unordered_map may
+    // relocate every value on insertion, which turns a valid earlier borrow
+    // into a dangling pointer during checked execution. map node addresses
+    // are stable until that node is erased; cells live for this whole frame.
+    std::map<std::string,std::uint64_t>cells;
+    std::unordered_set<std::string>addressTaken;std::vector<NirValue>regs(fn.nextReg);
     detail::CheckedFrame checkedFrame(checkedRegions);
     // Allocation identity is a checked-interpreter fact, not release-runtime
     // state. Keep the provenance table completely empty for normal execution.
@@ -266,7 +279,8 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                     regs[*i.dest]=(bits!=0);
                 }else {
                     regs[*i.dest]=typedBits(wrapped(bits),i.type.kind);
-                    if(i.type.kind==TypeKind::Pointer&&bits)pointerAllocations[*i.dest]=checkedRegions.allocationId(static_cast<std::uintptr_t>(bits),1);
+                    if(checkedMemory&&i.type.kind==TypeKind::Pointer&&bits)
+                        pointerAllocations[*i.dest]=checkedRegions.allocationId(static_cast<std::uintptr_t>(bits),1);
                 }
                 break;
             }

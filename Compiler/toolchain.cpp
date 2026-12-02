@@ -451,6 +451,15 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
                 d.error("NQR-I4401",{},"checked IR jump target is outside the function","regenerate NIR before optimization");
             if (i.dest && *i.dest>=fn.nextReg) d.error("NQR-I4402",{},"checked IR destination register is outside the function","repair the lowering contract");
             for (Reg r:i.args) if (r>=fn.nextReg) d.error("NQR-I4402",{},"checked IR uses an undefined register","the lowering pass produced malformed NIR");
+            // Unknown is useful only while frontend inference is in progress.
+            // Once NIR exists, every produced value must have a concrete
+            // representation.  Letting an unknown register reach an
+            // interpreter or AOT backend would turn a type-checking lapse
+            // into backend-dependent behavior.
+            if (i.dest && *i.dest<fn.registerTypes.size() &&
+                fn.registerTypes[*i.dest].kind==TypeKind::Unknown)
+                d.error("NQR-I4407",{},"checked IR contains a value with an unresolved type",
+                        "add an explicit type annotation or resolve the generic before lowering to an executable backend");
             if (i.op==NirOp::CheckBounds && i.args.size()!=2) d.error("NQR-I4403",{},"checked bounds instruction requires index and length","repair the lowering contract");
             if ((i.op==NirOp::LoadMemory || i.op==NirOp::StoreMemory) && i.width==0) d.error("NQR-I4404",{},"checked IR memory access has zero width","use a typed non-zero memory width");
             const auto shape=[&](std::size_t args,bool dest){

@@ -862,7 +862,37 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             e->mapInputType=input;e->mapOutputType=output;
             return simple(TypeKind::Usize);
         }
-        if(name=="host"||name=="abi"){if(e->args.empty()){diagnostics_.error("NOE-T3015",e->span,name+" requires a service name");return simple(TypeKind::Unknown);}Type service=checkExpr(e->args[0]);if(service.kind!=TypeKind::String&&service.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3016",e->args[0]->span,"service name must be a string");for(std::size_t i=1;i<e->args.size();++i)checkExpr(e->args[i]);return simple(TypeKind::Unknown);}
+        if(name=="host"||name=="abi"){
+            if(e->args.empty()){
+                diagnostics_.error("NOE-T3015",e->span,name+" requires a service name");
+                return simple(TypeKind::Unknown);
+            }
+            Type service=checkExpr(e->args[0]);
+            if(service.kind!=TypeKind::String&&service.kind!=TypeKind::Unknown)
+                diagnostics_.error("NOE-T3016",e->args[0]->span,"service name must be a string");
+            for(std::size_t i=1;i<e->args.size();++i)checkExpr(e->args[i]);
+            // A dynamic ABI result has no concrete storage representation in
+            // NIR.  Keep the boundary explicit and permit only the stable
+            // scalar services until a tagged ABI-value lowering exists.
+            const auto serviceName=literalString(e->args[0]);
+            if(!serviceName){
+                diagnostics_.error("NQR-T3113",e->args[0]->span,
+                    "host and abi service names must be string literals with a known result type",
+                    "call a typed wrapper or use one of print, clockMillis, platform or textLength directly");
+                return simple(TypeKind::Unknown);
+            }
+            if(*serviceName=="print")e->builtinResultType=simple(TypeKind::Void);
+            else if(*serviceName=="clockMillis")e->builtinResultType=simple(TypeKind::I64);
+            else if(*serviceName=="platform")e->builtinResultType=simple(TypeKind::String);
+            else if(*serviceName=="textLength")e->builtinResultType=simple(TypeKind::Usize);
+            else {
+                diagnostics_.error("NQR-T3113",e->args[0]->span,
+                    "host service '"+*serviceName+"' has no declared Noqeri result type",
+                    "wrap the service in a typed Noqeri function before it can cross the checked NIR boundary");
+                return simple(TypeKind::Unknown);
+            }
+            return e->builtinResultType;
+        }
         if(name=="sizeOf"||name=="alignOf"){
             if(e->args.size()!=1){
                 diagnostics_.error("NQR-T3065",e->span,name+" expects one typed value","write sizeOf(value) or alignOf(value)");

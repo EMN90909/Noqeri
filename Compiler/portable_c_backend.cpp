@@ -23,6 +23,18 @@ bool supportedScalar(TypeKind k) {
            k==TypeKind::Pointer||k==TypeKind::Slice||
            (t.isInteger()&&t.size()>0&&t.size()<=8);
 }
+bool isListRuntimeCall(const std::string& name) {
+    return name=="nq_list_new"||name=="nq_list_append"||
+           name=="nq_list_length"||name=="nq_list_close"||
+           name=="nq_list_at"||name=="nq_list_set"||
+           name=="nq_list_pop"||name=="nq_list_clear";
+}
+bool validListRuntimeCall(const NirInstruction& in) {
+    if(in.text=="nq_list_new")return in.args.empty();
+    if(in.text=="nq_list_append"||in.text=="nq_list_at")return in.args.size()==2;
+    if(in.text=="nq_list_set")return in.args.size()==3;
+    return in.args.size()==1;
+}
 std::string reg(Reg r) { return "r_" + std::to_string(r); }
 std::string args(const NirInstruction& in,std::size_t index) {
     return index<in.args.size()?reg(in.args[index]):"UINT64_C(0)";
@@ -36,8 +48,14 @@ std::string quote(const std::string& s) {
     }
     out << '"';return out.str();
 }
-const char* runtime=R"C(
+// Keep each embedded fragment below MSVC's per-literal limit.  Adjacent C++
+// literals are not sufficient here: MSVC diagnoses the individual token
+// before concatenation.  The emitter writes the fragments in source order.
+const char* runtimePrelude=R"C(
 /* Portable C11 machine-code bridge. Generated from typed Noqeri NIR. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <stdint.h>
 #include <inttypes.h>
 #include <stdio.h>
@@ -57,6 +75,7 @@ const char* runtime=R"C(
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -223,6 +242,9 @@ static int nq_http_read_request(nq_http_client* client){
     client->request[header_length+content_length]='\0';
     return 0;
 }
+)C";
+
+const char* runtimeHttp=R"C(
 
 static uint64_t httpServerListen(uint64_t address_bits,uint64_t port_bits){
 #if defined(_WIN32)
@@ -363,6 +385,9 @@ static uint64_t httpServerClose(uint64_t handle_bits){
     if(server!=NQ_INVALID_SOCKET)nq_socket_close(server);
     return 0;
 }
+)C";
+
+const char* runtimeWebsocket=R"C(
 
 static uint32_t nq_rotl32(uint32_t value,unsigned shift){return (value<<shift)|(value>>(32u-shift));}
 static void nq_sha1(const unsigned char* input,size_t length,unsigned char output[20]){
@@ -399,11 +424,79 @@ static uint64_t websocketReceiveText(uint64_t socket_bits){
 static uint64_t websocketClose(uint64_t socket_bits,uint64_t code_bits,uint64_t reason_bits){
     nq_http_client* client=nq_find_client(socket_bits);if(!client||!client->websocket)return UINT64_MAX;int code=(int)code_bits;const char* reason=(const char*)(uintptr_t)reason_bits;if(code<1000||code>4999)code=1000;size_t reason_length=reason?strlen(reason):0;if(reason_length>123u)reason_length=123u;unsigned char header[2]={0x88u,(unsigned char)(2u+reason_length)};unsigned char* payload=(unsigned char*)malloc(2u+reason_length);if(!payload){nq_client_release(client);return UINT64_MAX;}payload[0]=(unsigned char)(code>>8);payload[1]=(unsigned char)code;if(reason_length)memcpy(payload+2,reason,reason_length);nq_send_all(client->socket,header,2);nq_send_all(client->socket,payload,2u+reason_length);free(payload);nq_client_release(client);return 0;
 }
+)C";
+
+const char* runtimeCore=R"C(
+
+/* The compiler-managed list ABI stores scalar NIR values as raw 64-bit bits.
+ * Closed descriptors stay allocated until process exit so use-after-close is
+ * rejected deterministically instead of dereferencing freed memory. */
+#define NQ_LIST_MAX_ELEMENTS 1048576u
+typedef struct nq_list {
+    uint64_t* values;
+    size_t length;
+    size_t capacity;
+    int live;
+    struct nq_list* next;
+} nq_list;
+static nq_list* nq_all_lists = NULL;
+static int nq_list_cleanup_registered = 0;
+static void nq_list_cleanup(void){
+    nq_list* list=nq_all_lists;
+    while(list){nq_list* next=list->next;free(list->values);free(list);list=next;}
+    nq_all_lists=NULL;
+}
+static nq_list* nq_list_handle(uint64_t bits){
+    nq_list* list=(nq_list*)(uintptr_t)bits;
+    if(!list||!list->live)abort();
+    return list;
+}
+static uint64_t nq_list_new(void){
+    nq_list* list=(nq_list*)calloc(1,sizeof(*list));
+    if(!list)abort();
+    list->live=1;list->next=nq_all_lists;nq_all_lists=list;
+    if(!nq_list_cleanup_registered){if(atexit(nq_list_cleanup)!=0)abort();nq_list_cleanup_registered=1;}
+    return (uint64_t)(uintptr_t)list;
+}
+static uint64_t nq_list_append(uint64_t bits,uint64_t value){
+    nq_list* list=nq_list_handle(bits);
+    if(list->length==NQ_LIST_MAX_ELEMENTS)abort();
+    if(list->length==list->capacity){
+        size_t capacity=list->capacity?list->capacity*2u:4u;
+        if(capacity<list->capacity||capacity>NQ_LIST_MAX_ELEMENTS)capacity=NQ_LIST_MAX_ELEMENTS;
+        uint64_t* values=(uint64_t*)realloc(list->values,capacity*sizeof(*values));
+        if(!values)abort();
+        list->values=values;list->capacity=capacity;
+    }
+    list->values[list->length++]=value;return UINT64_C(0);
+}
+static uint64_t nq_list_length(uint64_t bits){return (uint64_t)nq_list_handle(bits)->length;}
+static uint64_t nq_list_at(uint64_t bits,uint64_t index){
+    nq_list* list=nq_list_handle(bits);if(index>=list->length)abort();return list->values[index];
+}
+static uint64_t nq_list_set(uint64_t bits,uint64_t index,uint64_t value){
+    nq_list* list=nq_list_handle(bits);if(index>=list->length)abort();list->values[index]=value;return value;
+}
+static uint64_t nq_list_pop(uint64_t bits){
+    nq_list* list=nq_list_handle(bits);if(list->length==0)abort();return list->values[--list->length];
+}
+static uint64_t nq_list_clear(uint64_t bits){nq_list_handle(bits)->length=0;return UINT64_C(0);}
+static uint64_t nq_list_close(uint64_t bits){
+    nq_list* list=nq_list_handle(bits);free(list->values);list->values=NULL;list->length=0;list->capacity=0;list->live=0;return UINT64_C(0);
+}
 
 static inline uint64_t nq_clock_millis(void){
+#if defined(_WIN32)
+    return (uint64_t)GetTickCount64();
+#elif defined(CLOCK_MONOTONIC)
     struct timespec ts;
     if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)return 0;
     return (uint64_t)ts.tv_sec*UINT64_C(1000)+(uint64_t)(ts.tv_nsec/1000000L);
+#else
+    struct timeval tv;
+    if(gettimeofday(&tv,NULL)!=0)return 0;
+    return (uint64_t)tv.tv_sec*UINT64_C(1000)+(uint64_t)(tv.tv_usec/1000L);
+#endif
 }
 static inline uint64_t nq_bits(double x){uint64_t b=0;memcpy(&b,&x,sizeof b);return b;}
 static inline double nq_double(uint64_t b){double x=0;memcpy(&x,&b,sizeof x);return x;}
@@ -537,6 +630,8 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                     return in.args.size()==1;
                 if(in.text=="clockMillis")
                     return in.args.empty();
+                if(isListRuntimeCall(in.text))
+                    return validListRuntimeCall(in);
                 auto it=symbols.find(in.text);
                 return it!=symbols.end()&&in.args.size()<=64;
             }
@@ -1137,6 +1232,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 out<<" "<<dst<<"=(uint64_t)(("<<lhs<<")?strlen((const char*)(uintptr_t)"<<lhs<<"):0);\n";
             }else if(in.text=="clockMillis"){
                 out<<" "<<dst<<"=nq_clock_millis();\n";
+            }else if(isListRuntimeCall(in.text)){
+                out<<" "<<dst<<"="<<in.text<<"(";
+                for(std::size_t i=0;i<in.args.size();++i){if(i)out<<",";out<<args(in,i);}
+                out<<");\n";
             }else{
                 out<<" "<<dst<<"="<<symbols.at(in.text)<<"(";
                 for(std::size_t i=0;i<in.args.size();++i){if(i)out<<",";out<<args(in,i);}
@@ -1252,7 +1351,8 @@ bool PortableCBackend::emitSource(const NirProgram& program,
         }
     }
     std::ostringstream out;
-    out<<runtime<<"\n";
+    out<<runtimePrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket
+       <<"\n"<<runtimeCore<<"\n";
     for(const auto& fn:program.functions){
         if(fn.isExtern)continue;
         out<<"static uint64_t "<<symbols.at(fn.name)<<"(";

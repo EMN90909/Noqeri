@@ -22,13 +22,13 @@ function sha256File(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex')
 }
 
-function run(command, args, cwd = root) {
+function run(command, args, cwd = root, extraEnv = {}) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
     maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, SOURCE_DATE_EPOCH: process.env.SOURCE_DATE_EPOCH || '0' }
+    env: { ...process.env, ...extraEnv, SOURCE_DATE_EPOCH: process.env.SOURCE_DATE_EPOCH || '0' }
   })
   if (result.error) fail(`could not launch ${command}: ${result.error.message}`)
   if (result.status !== 0) {
@@ -89,30 +89,28 @@ const temp = resolve(dirname(output), `.${basename(output)}.native-tmp`)
 rmSync(temp, { recursive: true, force: true })
 mkdirSync(temp, { recursive: true })
 
-const assembly = resolve(temp, 'program.s')
 const programObject = resolve(temp, 'program.o')
 const runnerObject = resolve(temp, 'runner.o')
 const runnerSource = resolve(root, 'Runtime/native/aot_runner.cpp')
 
 try {
-  const buildArgs = ['build', source, assembly, optimization]
+  // Ask the selected compiler for an object, rather than sending LLVM's
+  // textual assembly through an unrelated assembler.  LLVM assembly can
+  // contain target metadata such as .addrsig that GNU as does not accept;
+  // object emission keeps code generation and assembly in one toolchain.
+  const buildArgs = ['build', source, programObject, optimization]
   if (backend === 'llvm') buildArgs.push('--backend=llvm')
   else if (backend === 'c') buildArgs.push('--backend=c')
-  run(compilerPath, buildArgs)
-  if (!existsSync(assembly) || statSync(assembly).size === 0) fail('Noqeri compiler did not emit assembly')
-
-  const needsCompilerListRuntime = /\bcall\s+nq_list_(?:new|append|length|close|at|set|pop|clear)\b/.test(readFileSync(assembly, 'utf8'))
-  const compilerListObject = resolve(temp, 'compiler-list-runtime.o')
-  if (needsCompilerListRuntime && !linkOwnedCollections) {
-    // A beginner's `let values = [5, 10]; values.append(15)` must not
-    // require a separate build flag or a prebuilt static library.
-    run(cxx, [
-      '-std=c++17', '-O2', '-I', resolve(root, 'Include/noqeri'),
-      '-c', resolve(root, 'Runtime/native/owned_collections.cpp'),
-      '-o', compilerListObject
-    ])
+  run(compilerPath, buildArgs, root, { NOQERI_EXTERNAL_MAIN: '1' })
+  if (!existsSync(programObject) || statSync(programObject).size === 0) fail('Noqeri compiler did not emit an object')
+  const assembly = resolve(temp, 'program.s')
+  if (keepAsm) {
+    const asmArgs = ['build', source, assembly, optimization]
+    if (backend === 'llvm') asmArgs.push('--backend=llvm')
+    else if (backend === 'c') asmArgs.push('--backend=c')
+    run(compilerPath, asmArgs, root, { NOQERI_EXTERNAL_MAIN: '1' })
+    if (!existsSync(assembly) || statSync(assembly).size === 0) fail('Noqeri compiler did not emit assembly')
   }
-  run(cxx, ['-c', assembly, '-o', programObject])
   run(cxx, [
     '-std=c++17',
     '-O2',
@@ -120,7 +118,7 @@ try {
     '-c', runnerSource,
     '-o', runnerObject
   ])
-  run(cxx, [programObject, runnerObject, ...(linkAiFramework ? [aiLib] : []), ...(linkOwnedCollections ? [ownedLibrary] : needsCompilerListRuntime ? [compilerListObject] : []), '-o', output])
+  run(cxx, [programObject, runnerObject, ...(linkAiFramework ? [aiLib] : []), ...(linkOwnedCollections ? [ownedLibrary] : []), '-o', output])
 
   if (!existsSync(output) || statSync(output).size === 0) fail('native executable was not produced')
   chmodSync(output, 0o755)
@@ -136,7 +134,7 @@ try {
     artifact: relative(root, output),
     artifact_sha256: sha256File(output),
     artifact_bytes: statSync(output).size,
-    assembly_sha256: sha256File(assembly),
+    assembly_sha256: keepAsm ? sha256File(assembly) : null,
     assembly_artifact: keepAsm ? relative(root, `${output}.s`) : null,
     compiler: compiler,
     compiler_version: version(compilerPath),
