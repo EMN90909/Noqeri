@@ -959,6 +959,28 @@ button,input{font:inherit}a{color:var(--nq-primary)}
 .nq-stat-value{font-size:2rem;font-weight:750;line-height:1.2}
 .nq-stat-label{font-size:.9rem;color:var(--nq-muted)}
 )CSS";
+    out+=R"CSS(
+/* Browser-native motion, no script required. */
+@view-transition { navigation: auto; }
+::view-transition-old(root),::view-transition-new(root){animation-duration:220ms;animation-timing-function:cubic-bezier(.2,.75,.25,1)}
+.nq-reveal{animation:nq-motion-in 360ms cubic-bezier(.2,.75,.25,1) both}
+.nq-interactive{transition:transform 160ms ease,opacity 160ms ease}
+@media (hover:hover){.nq-interactive:hover{transform:translateY(-2px)}}
+.nq-interactive:active{transform:scale(.98)}
+@keyframes nq-motion-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+/* Hash routes stay in the same document; unsupported browsers show all content. */
+@supports selector(:has(*)){
+.nq-route-deck>.nq-route-panel:not(:first-child){display:none}
+.nq-route-deck:has(>.nq-route-panel:target)>.nq-route-panel:not(:target){display:none}
+.nq-route-deck>.nq-route-panel:target{display:block;animation:nq-motion-in 220ms ease both}
+}
+@media(prefers-reduced-motion:reduce){
+@view-transition{navigation:none}
+::view-transition-old(root),::view-transition-new(root){animation:none!important}
+.nq-reveal,.nq-route-deck>.nq-route-panel:target{animation:none!important}
+.nq-interactive{transition:none!important;transform:none!important}
+}
+)CSS";
     if(!customStyles.empty())out+="\n"+customStyles+"\n";
     return out;
 }
@@ -986,10 +1008,11 @@ void writeText(const fs::path& file,const std::string& content) {
     output << content;
     if (!output) throw std::runtime_error("failed writing "+file.string());
 }
-std::string htmlPage(const std::string& page,const std::string& cssPath,bool reactive=false) {
-    const std::string scriptPolicy=reactive?"; script-src 'self'; connect-src 'self'":"";
+std::string htmlPage(const std::string& page,const std::string& cssPath,bool reactive=false,bool soft=false) {
+    const std::string scriptPolicy=(reactive||soft)?"; script-src 'self'; connect-src 'self'":"";
     const std::string clientScript=reactive?
-        "<script defer src=\"/__nq/reactive.js\"></script>":"";
+        "<script defer src=\"/__nq/reactive.js\"></script>":soft?
+        "<meta name=\"noqeri-soft-navigation\" content=\"1\"><script defer src=\"/__nq/navigation.js\"></script>":"";
     return "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
@@ -1015,7 +1038,76 @@ fs::path webEntry(const fs::path& input) {
     if(fs::is_regular_file(resolved,ec)&&resolved.extension()==".noqeri")return resolved;
     throw std::runtime_error("native web input must be a .noqeri file or project directory");
 }
-void build(const fs::path& input,const fs::path& output,const char* executable) {
+std::string staticNavigationScript() { return R"NQSOFT("use strict";
+// Static Noqeri HTML navigation. No framework, dependencies or hydration.
+(() => {
+  let serial = 0, active;
+  const isLocal = url => url.origin === location.origin && /^https?:$/.test(url.protocol);
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  history.scrollRestoration = "manual";
+  const positions = new Map();
+  const remember = () => { positions.set(location.href, [scrollX, scrollY]); if (positions.size > 128) positions.delete(positions.keys().next().value); };
+  addEventListener("scroll", remember, {passive:true});
+  function focusPage(url, pop) {
+    if (pop && positions.has(url.href)) { scrollTo(...positions.get(url.href)); return; }
+    let target;
+    if (url.hash) { try { target = document.getElementById(decodeURIComponent(url.hash.slice(1))); } catch {} }
+    if (target) { target.scrollIntoView(); return; }
+    scrollTo(0,0);
+    const main = document.querySelector("main");
+    if (main) { if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex","-1"); main.focus({preventScroll:true}); }
+  }
+  async function go(url, pop) {
+    const ticket = ++serial;
+    active?.abort();
+    const controller = new AbortController();
+    active = controller;
+    try {
+      const res = await fetch(url.href, {credentials:"same-origin", headers:{Accept:"text/html"}, signal:controller.signal});
+      if (!res.ok || !isLocal(new URL(res.url)) || !(res.headers.get("content-type") || "").toLowerCase().includes("text/html")) throw Error("Not a static route");
+      const raw = await res.text();
+      if (raw.length > 1048576) throw Error("Route too large");
+      const next = new DOMParser().parseFromString(raw,"text/html");
+      if (!next.querySelector('meta[name="noqeri-soft-navigation"][content="1"]') || next.body.querySelector("script,base")) throw Error("Incompatible route");
+      const address = new URL(res.url); address.hash = url.hash;
+      if (ticket !== serial) return;
+      const commit = () => {
+        if (ticket !== serial) return;
+        if (!pop) { remember(); history.pushState(null,"",address.href); }
+        else if (location.href !== address.href) history.replaceState(null,"",address.href);
+        for (const attr of [...document.body.attributes]) document.body.removeAttribute(attr.name);
+        for (const attr of next.body.attributes) document.body.setAttribute(attr.name,attr.value);
+        document.body.replaceChildren(...Array.from(next.body.childNodes,n=>document.importNode(n,true)));
+        document.title = next.title;
+        focusPage(address,pop);
+      };
+      if (document.startViewTransition && !reduced.matches) {
+        const transition = document.startViewTransition(commit);
+        await transition.updateCallbackDone;
+      } else commit();
+    } catch (e) {
+      if (ticket === serial && e.name !== "AbortError") location.assign(url.href);
+    } finally { if (active === controller) active = undefined; }
+  }
+  document.addEventListener("click", e => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const a = e.target?.closest?.("a[href]");
+    if (!a || a.hasAttribute("download") || a.hasAttribute("data-nq-full") || (a.target && a.target !== "_self")) return;
+    const url = new URL(a.href,location.href);
+    if (!isLocal(url) || (url.pathname === location.pathname && url.search === location.search)) return;
+    e.preventDefault(); void go(url,false);
+  });
+  let lastDocumentPath = location.pathname + location.search;
+  // Hash-only history remains browser-native; route history uses the router.
+  addEventListener("popstate", () => {
+    const path = location.pathname + location.search;
+    if (path !== lastDocumentPath) { lastDocumentPath = path; void go(new URL(location.href),true); }
+  });
+  // Track successful route commits without intercepting native hash links.
+  const observer = new MutationObserver(() => { lastDocumentPath = location.pathname + location.search; });
+  observer.observe(document.body,{childList:true});
+})();)NQSOFT"; }
+void build(const fs::path& input,const fs::path& output,const char* executable,bool soft=false) {
     const fs::path sourceFile=webEntry(input);
     const fs::path root=sourceFile.parent_path();
     const fs::path dest=fs::absolute(output).lexically_normal();
@@ -1049,16 +1141,18 @@ void build(const fs::path& input,const fs::path& output,const char* executable) 
         for(int d=0;d<depth;++d)cssPath+="../";
         cssPath+="theme.css";
         pages.emplace(relative,htmlPage(project.hasLayout?
-            render(project.layout,project,{},0,&nodes):render(nodes,project),cssPath));
+            render(project.layout,project,{},0,&nodes):render(nodes,project),soft?"/theme.css":cssPath,false,soft));
     }
     if (project.hasFallback) pages.emplace("404.html",htmlPage(project.hasLayout?
-        render(project.layout,project,{},0,&project.fallback):render(project.fallback,project),"theme.css"));
+        render(project.layout,project,{},0,&project.fallback):render(project.fallback,project),soft?"/theme.css":"theme.css",false,soft));
     const auto styles=css(project.theme,project.styles);
     fs::create_directories(dest);
     for (const auto& [name,html]:pages) writeText(dest/name,html);
     writeText(dest/"theme.css",styles);
+    if(soft) writeText(dest/"__nq/navigation.js",staticNavigationScript());
+    else { std::error_code ignored; fs::remove(dest/"__nq/navigation.js",ignored); }
     std::cout << "noqeri-web: rendered "<<project.routes.size()
-              <<" static routes (no Node.js, JavaScript, or runtime dependencies) into "<<dest<<"\n";
+              <<(soft?" static routes (optional browser router, no Node.js) into ":" static routes (no Node.js, JavaScript, or runtime dependencies) into ")<<dest<<"\n";
 }
 #include "web_native_client.hpp"
 #if !defined(_WIN32)
@@ -1233,6 +1327,9 @@ int main(int argc,char** argv) {
         if (argc>=2 && std::string(argv[1])=="build-client" && argc==4) {
             buildClient(argv[2],argv[3],argv[0]); return 0;
         }
+        if (argc==4 && std::string(argv[1])=="build-soft") {
+            build(argv[2],argv[3],argv[0],true); return 0;
+        }
         if (argc>=2 && std::string(argv[1])=="build" && argc==4) {
             build(argv[2],argv[3],argv[0]); return 0;
         }
@@ -1251,6 +1348,7 @@ int main(int argc,char** argv) {
 #endif
         }
         std::cerr<<"Usage: noqeri-web build <project-dir> <output-dir>\n"
+                 <<"       noqeri-web build-soft <project-dir> <output-dir>  (static HTML + optional browser router)\n"
                  <<"       noqeri-web build-client <project-dir> <output-dir>  (native browser ESM, no Node)\n"
                  <<"       noqeri-web serve <output-dir> [port]  (localhost-only, POSIX)\n"
                  <<"       noqeri-web serve-app <source-dir|file.noqeri> [port] [state-file]  (server actions, POSIX)\n"

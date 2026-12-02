@@ -1077,14 +1077,26 @@ std::string reactiveClientScript() {
     if (!incoming.body || !incoming.querySelector('link[href="/theme.css"]'))
       throw Error("Not a native Noqeri document");
     if (ticket !== sequence) return;
-    reconcile(document.body, incoming.body);
-    if (incoming.title) document.title = incoming.title;
     const address = new URL(response.url);
+    address.hash = new URL(requestedUrl,location.href).hash;
+    const commit = () => {
+      if (ticket !== sequence) return;
+      reconcile(document.body, incoming.body);
+      if (incoming.title) document.title = incoming.title;
+    };
+    if (document.startViewTransition && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      await document.startViewTransition(commit).updateCallbackDone;
+    } else commit();
+    if (ticket !== sequence) return;
     if (mode === "push" && address.pathname + address.search !== location.pathname + location.search)
-      history.pushState(null, "", address.pathname + address.search);
+      history.pushState(null, "", address.pathname + address.search + address.hash);
     if (mode === "replace")
-      history.replaceState(null, "", address.pathname + address.search);
-    if (mode !== "replace" && mode !== "initial") window.scrollTo(0, 0);
+      history.replaceState(null, "", address.pathname + address.search + address.hash);
+    if (mode !== "replace" && mode !== "initial") {
+      let target;
+      try { if (address.hash) target = document.getElementById(decodeURIComponent(address.hash.slice(1))); } catch {}
+      if (target) target.scrollIntoView(); else window.scrollTo(0,0);
+    }
     document.dispatchEvent(new CustomEvent("noqeri:updated"));
   }
   async function navigate(url, mode) {
