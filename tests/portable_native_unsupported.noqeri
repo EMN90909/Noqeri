@@ -1,3 +1,4 @@
-// Rejected by emit-c: aggregate storage requires backend-specific lowering.
+// Fixed-array aggregate lowering is supported by the portable C backend.
+// Keep this fixture as a positive qualification of aggregate storage.
 let values: [int; 3] = [1, 2, 3]
 print(values[1])

@@ -155,7 +155,10 @@ std::uint32_t crc32(std::string_view bytes) {
     std::uint32_t crc = 0xffffffffu;
     for (const unsigned char byte : bytes) {
         crc ^= byte;
-        for (int bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ (0xedb88320u & -(crc & 1u));
+        for (int bit = 0; bit < 8; ++bit) {
+            const std::uint32_t mask = 0u - (crc & 1u);
+            crc = (crc >> 1) ^ (0xedb88320u & mask);
+        }
     }
     return ~crc;
 }

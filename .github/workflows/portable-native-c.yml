@@ -54,14 +54,15 @@ jobs:
               exit 1
             }
           done
-      - name: Reject unsupported aggregate NIR without generating artifacts
+      - name: Qualify aggregate lowering and reject unsupported text arithmetic
         shell: bash
         run: |
           set -euo pipefail
-          if ./build-portable/noqeri emit-c tests/portable_native_unsupported.noqeri build-portable/rejected.c; then
-            echo "unsupported aggregate was incorrectly emitted"; exit 1
-          fi
-          test ! -e build-portable/rejected.c
+          ./build-portable/noqeri emit-c tests/portable_native_unsupported.noqeri build-portable/aggregate.c
+          cc -std=c11 -O2 -Werror build-portable/aggregate.c -lm -o build-portable/aggregate
+          expected="$(./build-portable/noqeri run tests/portable_native_unsupported.noqeri)"
+          actual="$(build-portable/aggregate)"
+          test "$actual" = "$expected"
           if ./build-portable/noqeri emit-c tests/portable_native_unsupported_text.noqeri build-portable/rejected_text.c; then
             echo "unsupported text arithmetic was incorrectly emitted"; exit 1
           fi

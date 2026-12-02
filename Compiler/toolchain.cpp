@@ -444,6 +444,14 @@ bool SendSyncChecker::check(const Program& program,Diagnostics& diagnostics,bool
 
 bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std::size_t* count) const {
     std::size_t checked=0;
+    const auto resolvedType=[&](const Type& type, const auto& self)->bool {
+        if(type.kind==TypeKind::Unknown||type.kind==TypeKind::Generic)return false;
+        if(type.kind==TypeKind::Pointer)
+            return type.pointee&&self(*type.pointee,self);
+        if(type.kind==TypeKind::Array||type.kind==TypeKind::Slice||type.kind==TypeKind::List)
+            return type.element&&self(*type.element,self);
+        return true;
+    };
     auto validateFn=[&](const NirFunction& fn) {
         for (std::size_t pc=0;pc<fn.code.size();++pc) {
             const auto& i=fn.code[pc]; ++checked;
@@ -451,6 +459,21 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
                 d.error("NQR-I4401",{},"checked IR jump target is outside the function","regenerate NIR before optimization");
             if (i.dest && *i.dest>=fn.nextReg) d.error("NQR-I4402",{},"checked IR destination register is outside the function","repair the lowering contract");
             for (Reg r:i.args) if (r>=fn.nextReg) d.error("NQR-I4402",{},"checked IR uses an undefined register","the lowering pass produced malformed NIR");
+            // Compiler-produced NIR always carries a complete register type
+            // table.  Keep hand-authored opaque IR fixtures compatible, but
+            // reject missing or unresolved entries once a table is present.
+            if(!fn.registerTypes.empty()) {
+                if(i.dest && *i.dest>=fn.registerTypes.size())
+                    d.error("NQR-I4408",{},"checked IR destination has no register type entry","rebuild NIR with a type for every produced value");
+                for(Reg r:i.args) if(r>=fn.registerTypes.size())
+                    d.error("NQR-I4408",{},"checked IR operand has no register type entry","rebuild NIR with a type for every operand");
+                if(i.dest && *i.dest<fn.registerTypes.size() &&
+                   !resolvedType(fn.registerTypes[*i.dest],resolvedType))
+                    d.error("NQR-I4409",{},"checked IR value contains an unresolved nested type","resolve all generic and aggregate element types before lowering");
+                for(Reg r:i.args) if(r<fn.registerTypes.size() &&
+                   !resolvedType(fn.registerTypes[r],resolvedType))
+                    d.error("NQR-I4409",{},"checked IR operand contains an unresolved nested type","resolve all generic and aggregate element types before lowering");
+            }
             // Unknown is useful only while frontend inference is in progress.
             // Once NIR exists, every produced value must have a concrete
             // representation.  Letting an unknown register reach an
@@ -730,7 +753,14 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
     if(mkdirError) { d.error("NQR-L5300",{},"cannot create Loom output directory: "+mkdirError.message()); return false; }
     std::vector<std::string> args;
     if(staticLink)args.emplace_back("-static");
+#if defined(__APPLE__)
+    args.emplace_back("-Wl,-dead_strip");
+#elif defined(_WIN32)
+    // The MSVC/link.exe path does not understand GNU section-garbage flags.
+    // Link-time dead-code elimination is selected by the platform linker.
+#else
     args.emplace_back("-Wl,--gc-sections");
+#endif
     if(thinLto) {
         args.emplace_back("-flto=thin");
         if(executableOnPath("ld.lld")) {

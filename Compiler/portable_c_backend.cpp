@@ -69,6 +69,7 @@ const char* runtimePrelude=R"C(
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 #else
 #include <arpa/inet.h>
 #include <errno.h>
@@ -77,6 +78,7 @@ const char* runtimePrelude=R"C(
 #include <sys/types.h>
 #include <sys/time.h>
 #include <unistd.h>
+#include <pthread.h>
 #endif
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -429,37 +431,52 @@ static uint64_t websocketClose(uint64_t socket_bits,uint64_t code_bits,uint64_t 
 const char* runtimeCore=R"C(
 
 /* The compiler-managed list ABI stores scalar NIR values as raw 64-bit bits.
- * Closed descriptors stay allocated until process exit so use-after-close is
- * rejected deterministically instead of dereferencing freed memory. */
+ * Handles are generation-checked slots rather than process-lifetime pointers.
+ * This bounds descriptor memory, makes close/reuse deterministic, and keeps
+ * concurrent list operations serialized across the generated C11 program. */
 #define NQ_LIST_MAX_ELEMENTS 1048576u
-typedef struct nq_list {
+#define NQ_LIST_SLOT_COUNT 4096u
+typedef struct nq_list_slot {
     uint64_t* values;
     size_t length;
     size_t capacity;
+    uint32_t generation;
     int live;
-    struct nq_list* next;
-} nq_list;
-static nq_list* nq_all_lists = NULL;
-static int nq_list_cleanup_registered = 0;
-static void nq_list_cleanup(void){
-    nq_list* list=nq_all_lists;
-    while(list){nq_list* next=list->next;free(list->values);free(list);list=next;}
-    nq_all_lists=NULL;
-}
-static nq_list* nq_list_handle(uint64_t bits){
-    nq_list* list=(nq_list*)(uintptr_t)bits;
-    if(!list||!list->live)abort();
-    return list;
+} nq_list_slot;
+static nq_list_slot nq_list_slots[NQ_LIST_SLOT_COUNT];
+#if defined(_WIN32)
+static SRWLOCK nq_list_mutex=SRWLOCK_INIT;
+static void nq_list_lock(void){AcquireSRWLockExclusive(&nq_list_mutex);}
+static void nq_list_unlock(void){ReleaseSRWLockExclusive(&nq_list_mutex);}
+#else
+static pthread_mutex_t nq_list_mutex=PTHREAD_MUTEX_INITIALIZER;
+static void nq_list_lock(void){(void)pthread_mutex_lock(&nq_list_mutex);}
+static void nq_list_unlock(void){(void)pthread_mutex_unlock(&nq_list_mutex);}
+#endif
+static nq_list_slot* nq_list_handle(uint64_t bits){
+    const uint32_t index=(uint32_t)(bits&UINT64_C(0xffffffff));
+    const uint32_t generation=(uint32_t)(bits>>32);
+    if(index==0||index>NQ_LIST_SLOT_COUNT)abort();
+    nq_list_slot* slot=&nq_list_slots[index-1u];
+    if(!slot->live||slot->generation!=generation)abort();
+    return slot;
 }
 static uint64_t nq_list_new(void){
-    nq_list* list=(nq_list*)calloc(1,sizeof(*list));
-    if(!list)abort();
-    list->live=1;list->next=nq_all_lists;nq_all_lists=list;
-    if(!nq_list_cleanup_registered){if(atexit(nq_list_cleanup)!=0)abort();nq_list_cleanup_registered=1;}
-    return (uint64_t)(uintptr_t)list;
+    nq_list_lock();
+    for(uint32_t i=0;i<NQ_LIST_SLOT_COUNT;++i){
+        nq_list_slot* slot=&nq_list_slots[i];
+        if(slot->live)continue;
+        if(++slot->generation==0)slot->generation=1;
+        slot->values=NULL;slot->length=0;slot->capacity=0;slot->live=1;
+        const uint64_t handle=((uint64_t)slot->generation<<32)|(uint64_t)(i+1u);
+        nq_list_unlock();
+        return handle;
+    }
+    nq_list_unlock();
+    abort();
 }
 static uint64_t nq_list_append(uint64_t bits,uint64_t value){
-    nq_list* list=nq_list_handle(bits);
+    nq_list_lock();nq_list_slot* list=nq_list_handle(bits);
     if(list->length==NQ_LIST_MAX_ELEMENTS)abort();
     if(list->length==list->capacity){
         size_t capacity=list->capacity?list->capacity*2u:4u;
@@ -468,21 +485,21 @@ static uint64_t nq_list_append(uint64_t bits,uint64_t value){
         if(!values)abort();
         list->values=values;list->capacity=capacity;
     }
-    list->values[list->length++]=value;return UINT64_C(0);
+    list->values[list->length++]=value;nq_list_unlock();return UINT64_C(0);
 }
-static uint64_t nq_list_length(uint64_t bits){return (uint64_t)nq_list_handle(bits)->length;}
+static uint64_t nq_list_length(uint64_t bits){nq_list_lock();const uint64_t n=(uint64_t)nq_list_handle(bits)->length;nq_list_unlock();return n;}
 static uint64_t nq_list_at(uint64_t bits,uint64_t index){
-    nq_list* list=nq_list_handle(bits);if(index>=list->length)abort();return list->values[index];
+    nq_list_lock();nq_list_slot* list=nq_list_handle(bits);if(index>=list->length)abort();const uint64_t value=list->values[index];nq_list_unlock();return value;
 }
 static uint64_t nq_list_set(uint64_t bits,uint64_t index,uint64_t value){
-    nq_list* list=nq_list_handle(bits);if(index>=list->length)abort();list->values[index]=value;return value;
+    nq_list_lock();nq_list_slot* list=nq_list_handle(bits);if(index>=list->length)abort();list->values[index]=value;nq_list_unlock();return value;
 }
 static uint64_t nq_list_pop(uint64_t bits){
-    nq_list* list=nq_list_handle(bits);if(list->length==0)abort();return list->values[--list->length];
+    nq_list_lock();nq_list_slot* list=nq_list_handle(bits);if(list->length==0)abort();const uint64_t value=list->values[--list->length];nq_list_unlock();return value;
 }
-static uint64_t nq_list_clear(uint64_t bits){nq_list_handle(bits)->length=0;return UINT64_C(0);}
+static uint64_t nq_list_clear(uint64_t bits){nq_list_lock();nq_list_handle(bits)->length=0;nq_list_unlock();return UINT64_C(0);}
 static uint64_t nq_list_close(uint64_t bits){
-    nq_list* list=nq_list_handle(bits);free(list->values);list->values=NULL;list->length=0;list->capacity=0;list->live=0;return UINT64_C(0);
+    nq_list_lock();nq_list_slot* list=nq_list_handle(bits);free(list->values);list->values=NULL;list->length=0;list->capacity=0;list->live=0;nq_list_unlock();return UINT64_C(0);
 }
 
 static inline uint64_t nq_clock_millis(void){
@@ -561,7 +578,21 @@ bool nativeExternalSupported(const std::string& name){
         "httpServerRespondBase64","httpServerReadMethod","httpServerRouteMatches","httpServerRedirectStatic","httpServerAcceptStatic",
         "httpServerRequestMethod","httpServerRequestPath","httpServerRequestBody",
         "httpServerRequestHeader","httpServerClose","websocketUpgrade",
-        "websocketSendText","websocketReceiveText","websocketClose"
+        "websocketSendText","websocketReceiveText","websocketClose",
+        "nq_ai_gemm","nq_ai_softmax","nq_ai_sgd","nq_ai_adamw_step",
+        "nq_ai_tape_execute","nq_ai_bpe_encode",
+        "nq_ai_transformer_train_generate","nq_ai_model_train",
+        "nq_ai_model_generate","nq_ai_model_release","nq_ai_matrix_execute",
+        "nq_collection_new","nq_collection_add","nq_collection_get",
+        "nq_collection_set","nq_collection_pop","nq_collection_size",
+        "nq_collection_remove","nq_collection_clear","nq_collection_close",
+        "nq_value_list_new_copy","nq_value_list_append","nq_value_list_get",
+        "nq_value_list_remove","nq_value_list_size","nq_value_list_clear",
+        "nq_value_list_close","nq_value_map_new_copy","nq_value_map_put",
+        "nq_value_map_get","nq_value_map_remove","nq_value_map_size",
+        "nq_value_map_close","nq_value_set_new_copy","nq_value_set_add",
+        "nq_value_set_has","nq_value_set_remove","nq_value_set_size",
+        "nq_value_set_close"
     };
     return names.count(name)!=0;
 }
@@ -668,6 +699,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 return in.dest.has_value()&&in.args.size()==3&&(in.width==1||in.width==2||in.width==4||in.width==8);
             case NirOp::AtomicFence:
                 return true;
+            case NirOp::Try:
+                return in.dest.has_value()&&in.args.size()==1;
+            case NirOp::Throw:
+                return in.args.size()==1;
             default:return false;
             }
         }();
@@ -1142,6 +1177,8 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             else if(in.text=="~")out<<" "<<dst<<"=(uint64_t)(~"<<lhs<<");\n";
             else if(srcKind==TypeKind::Float)out<<" "<<dst<<"=nq_bits(-nq_double("<<lhs<<"));\n";
             else out<<" "<<dst<<"=UINT64_C(0)-"<<lhs<<";\n";
+            if(in.type.isInteger()&&in.type.size()<8)
+                out<<" "<<dst<<"=nq_narrow("<<dst<<","<<(in.type.size()*8)<<","<<(unsignedInteger(in.type.kind)?0:1)<<");\n";
             break;
         case NirOp::Binary:{
             const bool floating=srcKind==TypeKind::Float;
@@ -1196,6 +1233,8 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 else out<<"("<<lhs<<" "<<in.text<<" "<<rhs<<")";
                 out<<";\n";
             }
+            if(!comp&&in.type.isInteger()&&in.type.size()<8)
+                out<<" "<<dst<<"=nq_narrow("<<dst<<","<<(in.type.size()*8)<<","<<(unsignedInteger(in.type.kind)?0:1)<<");\n";
             break;
         }
         case NirOp::Cast:{
@@ -1245,6 +1284,13 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
         case NirOp::Jump:out<<" goto L"<<in.target<<";\n";break;
         case NirOp::JumpIfFalse:out<<" if(!"<<lhs<<")goto L"<<in.target<<";\n";break;
         case NirOp::Return:out<<" return "<<(in.args.empty()?"UINT64_C(0)":lhs)<<";\n";break;
+        case NirOp::Try:
+            out<<" if((int64_t)"<<lhs<<"<0)return "<<lhs<<";\n";
+            out<<" "<<dst<<"="<<lhs<<";\n";
+            break;
+        case NirOp::Throw:
+            out<<" { int64_t _nq_throw=(int64_t)"<<lhs<<"; return (uint64_t)(_nq_throw<0?_nq_throw:-(_nq_throw+1)); }\n";
+            break;
         case NirOp::Nop:out<<" (void)0;\n";break;
         case NirOp::StackAlloc:
             if(directAllocs.count(pc))out<<" (void)0;\n";
@@ -1353,6 +1399,13 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     std::ostringstream out;
     out<<runtimePrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket
        <<"\n"<<runtimeCore<<"\n";
+    // Keep the generated C ABI independent of C++ header layout.  Every
+    // provider is already checked against the allow-list above; a varargs
+    // declaration preserves the platform calling convention for scalar and
+    // pointer-shaped NIR values while the selected static library supplies
+    // the strongly typed implementation.
+    for(const auto& fn:program.functions)
+        if(fn.isExtern)out<<"extern int64_t "<<fn.name<<"(...);\n";
     for(const auto& fn:program.functions){
         if(fn.isExtern)continue;
         out<<"static uint64_t "<<symbols.at(fn.name)<<"(";

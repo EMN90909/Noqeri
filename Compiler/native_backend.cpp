@@ -110,7 +110,9 @@ std::size_t align16(std::size_t n){return(n+15u)&~std::size_t(15u);}
 struct FunctionLayout{std::vector<std::string>variables;std::unordered_map<std::string,std::size_t>variableIndex;std::vector<ValueKind>regKinds;std::unordered_map<std::string,ValueKind>varKinds;};
 FunctionLayout layoutFor(const NirFunction&fn,const std::unordered_map<std::string,ValueKind>&returns){
     FunctionLayout l;l.regKinds.assign(fn.nextReg,ValueKind::Unknown);auto add=[&](const std::string&n){if(!l.variableIndex.count(n)){l.variableIndex[n]=l.variables.size();l.variables.push_back(n);}};
-    for(const auto&p:fn.params)add(p);for(const auto&i:fn.code)if(i.op==NirOp::Load||i.op==NirOp::Store||i.op==NirOp::AddressOf)add(i.text);
+    for(const auto&p:fn.params)add(p);
+    for(const auto&i:fn.code)
+        if(i.op==NirOp::Load||i.op==NirOp::Store||i.op==NirOp::AddressOf)add(i.text);
     for(const auto&i:fn.code){auto rk=[&](Reg r){return r<l.regKinds.size()?l.regKinds[r]:ValueKind::Unknown;};
         if(i.op==NirOp::Const&&i.dest)l.regKinds[*i.dest]=literalKind(i.literal);
         else if(i.op==NirOp::Store&&!i.args.empty())l.varKinds[i.text]=rk(i.args[0]);
@@ -1292,7 +1294,7 @@ bool emitFunction(std::ostream&out,const NirFunction&fn,const std::unordered_map
             std::size_t bodyStart=guard1Pc+1;
             std::size_t body1End=backPc;
             Reg accReg=0;bool hasAcc=false;
-            std::unordered_set<Reg> skipBodyPcs;
+            std::unordered_set<std::size_t> skipBodyPcs;
 
             if(isCaseB){
                 // Case B (from unrollGuardedLoop2x): guard1 -> body1 -> idx1=idx+1 -> cmp2(idx1,limit) -> guard2 -> body2 -> idx2=idx1+1 -> latch -> backPc

@@ -111,14 +111,16 @@ try {
     run(compilerPath, asmArgs, root, { NOQERI_EXTERNAL_MAIN: '1' })
     if (!existsSync(assembly) || statSync(assembly).size === 0) fail('Noqeri compiler did not emit assembly')
   }
+  const threadFlags = process.platform === 'linux' ? ['-pthread'] : []
   run(cxx, [
     '-std=c++17',
     '-O2',
+    ...threadFlags,
     '-I', resolve(root, 'Include/noqeri'),
     '-c', runnerSource,
     '-o', runnerObject
   ])
-  run(cxx, [programObject, runnerObject, ...(linkAiFramework ? [aiLib] : []), ...(linkOwnedCollections ? [ownedLibrary] : []), '-o', output])
+  run(cxx, [...threadFlags, programObject, runnerObject, ...(linkAiFramework ? [aiLib] : []), ...(linkOwnedCollections ? [ownedLibrary] : []), '-o', output])
 
   if (!existsSync(output) || statSync(output).size === 0) fail('native executable was not produced')
   chmodSync(output, 0o755)
