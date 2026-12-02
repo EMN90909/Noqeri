@@ -1042,6 +1042,8 @@ std::string staticNavigationScript() { return R"NQSOFT("use strict";
 // Static Noqeri HTML navigation. No framework, dependencies or hydration.
 (() => {
   let serial = 0, active;
+  let renderedPath = location.pathname + location.search;
+  const cancel = () => { ++serial; active?.abort(); };
   const isLocal = url => url.origin === location.origin && /^https?:$/.test(url.protocol);
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   history.scrollRestoration = "manual";
@@ -1077,7 +1079,10 @@ std::string staticNavigationScript() { return R"NQSOFT("use strict";
         else if (location.href !== address.href) history.replaceState(null,"",address.href);
         for (const attr of [...document.body.attributes]) document.body.removeAttribute(attr.name);
         for (const attr of next.body.attributes) document.body.setAttribute(attr.name,attr.value);
-        document.body.replaceChildren(...Array.from(next.body.childNodes,n=>document.importNode(n,true)));
+        const fragment = document.createDocumentFragment();
+        for (const child of next.body.childNodes) fragment.append(document.importNode(child,true));
+        document.body.replaceChildren(fragment);
+        renderedPath = address.pathname + address.search;
         document.title = next.title;
         focusPage(address,pop);
       };
@@ -1094,18 +1099,16 @@ std::string staticNavigationScript() { return R"NQSOFT("use strict";
     const a = e.target?.closest?.("a[href]");
     if (!a || a.hasAttribute("download") || a.hasAttribute("data-nq-full") || (a.target && a.target !== "_self")) return;
     const url = new URL(a.href,location.href);
-    if (!isLocal(url) || (url.pathname === location.pathname && url.search === location.search)) return;
+    if (!isLocal(url)) return;
+    if (url.pathname === location.pathname && url.search === location.search) { cancel(); return; }
     e.preventDefault(); void go(url,false);
   });
-  let lastDocumentPath = location.pathname + location.search;
   // Hash-only history remains browser-native; route history uses the router.
   addEventListener("popstate", () => {
     const path = location.pathname + location.search;
-    if (path !== lastDocumentPath) { lastDocumentPath = path; void go(new URL(location.href),true); }
+    if (path !== renderedPath) void go(new URL(location.href),true);
+    else cancel();
   });
-  // Track successful route commits without intercepting native hash links.
-  const observer = new MutationObserver(() => { lastDocumentPath = location.pathname + location.search; });
-  observer.observe(document.body,{childList:true});
 })();)NQSOFT"; }
 void build(const fs::path& input,const fs::path& output,const char* executable,bool soft=false) {
     const fs::path sourceFile=webEntry(input);
