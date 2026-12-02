@@ -7,6 +7,9 @@ function example(): void {
     print(f"{{literal braces}}")
     let big: u64 = 18446744073709551615 as u64
     print(f"u64={big}")
+    let values: [int; 2] = [4, 9]
+    let label = "ok"
+    print(f"next={count + 1}, squared={values[1] * values[1]}, label={label}")
     print("raw {name}")
 }
 example()

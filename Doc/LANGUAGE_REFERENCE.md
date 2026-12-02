@@ -173,6 +173,31 @@ function caller(): isize {
 
 `throw code` converts a non-negative error code into a negative status and returns. `try expression` propagates a negative status from the current function. Higher-level libraries can layer more descriptive result models over this cheap boundary.
 
+The postfix form `expression?` is the concise spelling for the same integer
+status propagation. For borrowed `Result<T>` and `Outcome<T>` values it checks
+the carrier and returns the compatible failure carrier, otherwise yielding the
+typed scalar payload. It never boxes, allocates or converts errors silently.
+
+## String interpolation and collection transforms
+
+Use `f"..."` for readable messages. A placeholder contains an ordinary scalar
+expression, not a second mini-language. Escape literal braces as `{{` and `}}`.
+
+```noqeri
+let values: [int; 2] = [4, 9]
+print(f"next={values[0] + 1}; square={values[1] * values[1]}")
+```
+
+`map_into` and `filter_into` offer allocation-free collection transforms with
+non-escaping expression lambdas. They work on typed slices and enforce scalar
+element compatibility, output bounds, and a `bool` predicate for filtering.
+
+```noqeri
+let input: [int; 4] = [1, 2, 3, 4]
+let output: [int; 4]
+let kept = filter_into(slice(input), slice(output), |x| x > 2)
+```
+
 ## Safe code and `unsafe`
 
 Ordinary arrays/slices are checked. Operations that bypass ordinary memory guarantees must be visually explicit:

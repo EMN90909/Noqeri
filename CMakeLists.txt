@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(noqeri VERSION 0.1.5.3 LANGUAGES C CXX)
+project(noqeri VERSION 0.1.5.4 LANGUAGES C CXX)
 include(GNUInstallDirs)
 option(NOQERI_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(NOQERI_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
@@ -100,7 +100,7 @@ target_include_directories(noqeri_owned_collections PUBLIC
  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/noqeri>)
 target_compile_features(noqeri_owned_collections PUBLIC cxx_std_17)
 
-# Lightweight AI: first-party Apache library and GPL CLI host.
+# Lightweight AI: first-party dual-licensed library and CLI host.
 # All training and inference run locally on the CPU without Python/Node or
 # heavyweight ML/LLM dependencies. No autonomous shell/network privileges.
 add_library(noqeri_ai STATIC Runtime/native/ai_runtime.cpp Runtime/native/lm_runtime.cpp
@@ -159,7 +159,7 @@ add_executable(noqeri-web Compiler/bootstrap/web_native.cpp)
 target_compile_features(noqeri-web PRIVATE cxx_std_17)
 find_package(Threads REQUIRED)
 target_link_libraries(noqeri-web PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
-# The AOT bundler embeds the GPL bootstrap runtime when producing a standalone
+# The AOT bundler embeds the dual-licensed bootstrap runtime when producing a standalone
 # app. Package these sources for installed compiler users; no Node.js required.
 install(FILES
  Compiler/bootstrap/web_native.cpp
@@ -478,7 +478,7 @@ if(NOT NOQERI_GRAPHICS_PORTABLE_BUILD OR NOQERI_INSTALL_AI)
  install(TARGETS noqeri_ai ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
 
-# Supply project and legacy license notices within both archives and native installers.
+# Supply both options of the project dual license within archives and installers.
 install(FILES LICENSE LICENSE-MIT LICENSES.md LICENSES/Apache-2.0.txt
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
 # Native registry manager is installed alongside the compiler.

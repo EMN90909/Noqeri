@@ -541,16 +541,27 @@ ExprPtr Parser::primary(){
             }
             if(c!='{'){text.push_back(c);++i;continue;}
             const auto begin=i+1;
-            std::size_t end=begin;
-            while(end<contents.size()&&
-                  (std::isalnum(static_cast<unsigned char>(contents[end]))||
-                   contents[end]=='_'))++end;
-            if(end==begin||end>=contents.size()||contents[end]!='}'||
-               !(std::isalpha(static_cast<unsigned char>(contents[begin]))||
-                 contents[begin]=='_')){
+            std::size_t end=begin,depth=0;
+            bool inString=false,escaped=false;
+            for(;end<contents.size();++end){
+                const char part=contents[end];
+                if(inString){
+                    if(escaped){escaped=false;continue;}
+                    if(part=='\\') {escaped=true;continue;}
+                    if(part=='\"') inString=false;
+                    continue;
+                }
+                if(part=='\"'){inString=true;continue;}
+                if(part=='{'){++depth;continue;}
+                if(part=='}'){
+                    if(depth==0)break;
+                    --depth;
+                }
+            }
+            if(end==begin||end>=contents.size()||inString||depth!=0){
                 diagnostics_.error("NQR-P2095",token.span,
-                    "interpolation requires a named scalar placeholder",
-                    "use f\"Hello {name}\"; expressions and member paths are not supported yet");
+                    "interpolation requires a complete expression between '{' and '}'",
+                    "close the expression and escape literal braces as '{{' and '}}'");
                 throw ParseError("interpolation");
             }
             if(++substitutions>64){
@@ -559,9 +570,29 @@ ExprPtr Parser::primary(){
                 throw ParseError("interpolation");
             }
             appendLiteral();
-            auto name=std::make_shared<NameExpr>();
-            name->span=token.span;name->name=contents.substr(begin,end-begin);
-            result->parts.push_back(name);
+            // Parse each placeholder through the normal expression grammar.
+            // This keeps f-strings aligned with the language type checker and
+            // permits calls, indexing, arithmetic and parenthesised values
+            // without giving interpolation a second, subtly different syntax.
+            const std::string expressionText=contents.substr(begin,end-begin);
+            Diagnostics placeholderDiagnostics;
+            Lexer placeholderLexer("let __nq_interpolation_value = "+expressionText,
+                                   placeholderDiagnostics,token.span.source);
+            Parser placeholderParser(placeholderLexer.lex(),placeholderDiagnostics);
+            Program placeholderProgram=placeholderParser.parse();
+            if(placeholderDiagnostics.hasErrors()||placeholderProgram.statements.size()!=1){
+                diagnostics_.error("NQR-P2095",token.span,
+                    "invalid expression in interpolated string",
+                    "use any ordinary scalar expression between '{' and '}'");
+                throw ParseError("interpolation");
+            }
+            auto binding=std::dynamic_pointer_cast<LetStmt>(placeholderProgram.statements.front());
+            if(!binding||!binding->initializer){
+                diagnostics_.error("NQR-P2095",token.span,"invalid expression in interpolated string");
+                throw ParseError("interpolation");
+            }
+            binding->initializer->span=token.span;
+            result->parts.push_back(binding->initializer);
             i=end+1;
         }
         appendLiteral();

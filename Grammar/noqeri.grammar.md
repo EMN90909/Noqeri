@@ -155,6 +155,8 @@ primary        := INTEGER
                 | arrayLiteral
                 | "(" expression ")"
 
+interpolatedString := "f\"" (text | "{{" | "}}" | "{" expression "}")* "\""
+
 arrayLiteral   := "[" (expression ("," expression)*)? "]"
 ```
 
@@ -240,6 +242,27 @@ function start(): isize {
 ```
 
 A thrown non-negative code is encoded as a negative status. `try` returns from the current function immediately when it receives a negative status.
+
+`?` is the compact equivalent for an integer status expression and also
+propagates a compatible borrowed `Result<T>` or `Outcome<T>` payload. The
+compiler checks that the enclosing function can return the same error carrier;
+there is no implicit exception allocation or conversion.
+
+## String interpolation and collection lambdas
+
+Interpolated strings use `f"..."`. Every `{...}` contains one ordinary scalar
+expression, so the same calls, indexing, arithmetic and parentheses used
+outside a string work inside it. Literal braces are written `{{` and `}}`.
+
+```noqeri
+let values: [int; 2] = [4, 9]
+print(f"next={values[0] + 1}, square={values[1] * values[1]}")
+```
+
+`map_into(input, output, |item| expression)` and
+`filter_into(input, output, |item| predicate)` are non-escaping, allocation-free
+slice operations. Their lambda is checked in the caller's scope; captures are
+read directly and cannot be stored or passed as a first-class closure.
 
 ## Systems built-ins
 

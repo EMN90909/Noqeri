@@ -24,6 +24,9 @@ int main() {
     }
     assert(arena.liveBytes()==8);
     assert(arena.releases()==2);
+    // A checkpoint from another/older scope must not clear live allocations.
+    arena.releaseTo(9);
+    assert(arena.liveBytes()==8);
     arena.releaseScope();
     assert(arena.liveBytes()==0);
 

@@ -154,7 +154,10 @@ void LeashArena::allocate(std::size_t bytes) {
     liveBytes_ += bytes; ++allocations_;
 }
 void LeashArena::releaseTo(std::size_t checkpoint) noexcept {
-    if (checkpoint>liveBytes_) checkpoint=0;
+    // A stale or forged checkpoint must never free a live arena.  Scope
+    // unwinding is best-effort/noexcept, so fail closed rather than turning a
+    // bookkeeping error into an unexpected release of every allocation.
+    if (checkpoint>liveBytes_) return;
     if (liveBytes_>checkpoint) { liveBytes_=checkpoint; ++releases_; }
 }
 void LeashArena::releaseScope() { releaseTo(0); }
