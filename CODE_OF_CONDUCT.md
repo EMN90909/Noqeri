@@ -58,7 +58,7 @@ Maintainers should explain moderation decisions when it is safe and practical to
 
 If you experience or witness behaviour that violates this Code, report it privately to the project maintainers through the contact route listed in the repository's [SECURITY.md](SECURITY.md), or contact a repository owner/maintainer through GitHub.
 
-For security vulnerabilities, exposed credentials, or threats to systems, follow [SECURITY.md](SECURITY.md) rather than posting sensitive details in a public issue.
+For security vulnerabilities, exposed credentials, or threats to systems, email [report@noqeri.noethric.xyz](mailto:report@noqeri.noethric.xyz) and follow the instructions in [SECURITY.md](SECURITY.md). Do not post sensitive details in a public issue.
 
 When reporting, include what happened, where it happened, approximate dates, links or relevant evidence, and any context that may help the maintainers respond. Share only information you are comfortable providing. Do not publicly repost private information or evidence.
 
