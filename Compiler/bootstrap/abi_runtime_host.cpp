@@ -1,6 +1,7 @@
 #include "noe.hpp"
 #include "abi.h"
 #include "tcp_host.hpp"
+#include <cstdlib>
 #include <chrono>
 #include <thread>
 #include <iostream>
@@ -133,6 +134,16 @@ std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& n
         if (auto s = std::get_if<std::string>(&v)) return *s;
         return {};
     };
+
+    // Read-only environment configuration for native services.
+    if (name == "envGet" || name == "envHas") {
+        if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) return std::nullopt;
+        const auto key = getStr(args[0]);
+        if (key.empty() || key.find('=') != std::string::npos || key.find('\0') != std::string::npos) return std::nullopt;
+        const char* value = std::getenv(key.c_str());
+        if (name == "envHas") return NirValue(value != nullptr);
+        return NirValue(std::string(value ? value : ""));
+    }
 
     // TCP functions declared in Lib/std/tcp.noqeri.
     if (name == "tcpListen" || name == "tcpConnect") {
