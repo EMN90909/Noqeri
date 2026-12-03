@@ -55,14 +55,16 @@ This gives beginners two predictable loop ideas: **repeat N times** and **keep g
 
 ## Projects
 
-For a project, the normal commands are:
+For a project, create it and then work from its directory. The `check` command takes a single `.noqeri` source file, not a project directory:
 
 ```sh
 noqeri new my-app
-noqeri check my-app
-noqeri test my-app/tests
-noqeri run my-app/src/main.noqeri
-noqeri build my-app/src/main.noqeri
+cd my-app
+
+noqeri check src/main.noqeri
+noqeri test tests
+noqeri run src/main.noqeri
+noqeri build src/main.noqeri
 ```
 
 Application programmers should not need pointers, atomics, ABI layouts, object formats, assembly or FFI merely to use files, data formats, collections or ordinary concurrency abstractions. Those features remain available for systems work and interop.
