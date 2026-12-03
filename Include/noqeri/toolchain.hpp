@@ -30,6 +30,8 @@ struct ToolchainOptions {
     bool staticLink=false;
     bool emitLlvmIr=false;
     bool directLlvm=false;
+    bool release=false;
+    std::vector<std::filesystem::path> embeddedAssets;
 };
 struct ToolchainReport {
     std::vector<EtchInstance> etch;

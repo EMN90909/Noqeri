@@ -52,6 +52,8 @@ struct CompileOptions {
     bool thinLto=false;
     bool staticLink=false;
     bool allowUnsafe=true;
+    bool release=false;
+    std::vector<std::filesystem::path> embeddedAssets;
 };
 struct CompileResult { Program ast; NirProgram nir; Diagnostics diagnostics; std::shared_ptr<ModuleGraph> modules; };
 CompileResult compileProgram(Program program,Diagnostics diagnostics,const CompileOptions& options,std::shared_ptr<ModuleGraph> graph={});

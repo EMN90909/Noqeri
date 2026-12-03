@@ -1,0 +1,65 @@
+#include "noqeri/compute_runtime.h"
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
+#include <thread>
+#include <vector>
+#include <condition_variable>
+#include <chrono>
+#include <mutex>
+#include <new>
+#if defined(_MSC_VER)
+#include <malloc.h>
+#endif
+struct nq_compute_event { std::mutex mutex; std::condition_variable condition; bool signaled=false; };
+#if defined(__x86_64__) || defined(_M_X64)
+#include <cpuid.h>
+#endif
+extern "C" nq_compute_feature_mask nq_compute_cpu_features(void){
+    nq_compute_feature_mask mask=0;
+#if defined(__x86_64__) || defined(_M_X64)
+    unsigned a=0,b=0,c=0,d=0;
+    if(__get_cpuid(1,&a,&b,&c,&d)){if(c&(1u<<20))mask|=NQ_COMPUTE_SSE42;if(c&(1u<<12))mask|=NQ_COMPUTE_FMA;if(c&(1u<<29))mask|=NQ_COMPUTE_F16C;}
+    if(__get_cpuid_count(7,0,&a,&b,&c,&d)){if(b&(1u<<5))mask|=NQ_COMPUTE_AVX2;if(b&(1u<<16))mask|=NQ_COMPUTE_AVX512F;}
+#elif defined(__aarch64__) || defined(__arm__)
+#if defined(__ARM_NEON) || defined(__ARM_NEON__)
+    mask|=NQ_COMPUTE_NEON;
+#endif
+#if defined(__ARM_FEATURE_SVE)
+    mask|=NQ_COMPUTE_SVE;
+#endif
+#endif
+    return mask;
+}
+extern "C" void *nq_compute_aligned_alloc(size_t alignment,size_t bytes){
+    if(!alignment||alignment&(alignment-1)||!bytes)return nullptr;
+#if defined(_MSC_VER)
+    return _aligned_malloc(bytes,alignment);
+#else
+    void *p=nullptr;return posix_memalign(&p,alignment,bytes)==0?p:nullptr;
+#endif
+}
+extern "C" void nq_compute_aligned_free(void *p){
+#if defined(_MSC_VER)
+    _aligned_free(p);
+#else
+    std::free(p);
+#endif
+}
+extern "C" int nq_compute_parallel_for(size_t begin,size_t end,size_t grain,nq_compute_parallel_fn fn,void *ctx){
+    if(!fn||end<begin||!grain)return -1;const size_t count=end-begin;
+    const size_t workers=std::min<std::size_t>(std::max(1u,std::thread::hardware_concurrency()),(count+grain-1)/grain);
+    if(workers<=1){fn(begin,end,ctx);return 0;}
+    std::atomic<size_t> next{begin};std::vector<std::thread> threads;
+    for(size_t w=0;w<workers;++w)threads.emplace_back([&]{for(;;){const size_t b=next.fetch_add(grain);if(b>=end)break;fn(b,std::min(end,b+grain),ctx);}});
+    for(auto& t:threads)t.join();return 0;
+}
+extern "C" nq_compute_event *nq_compute_event_create(void){return new(std::nothrow)nq_compute_event{};}
+extern "C" void nq_compute_event_signal(nq_compute_event *event){if(!event)return;{std::lock_guard<std::mutex> lock(event->mutex);event->signaled=true;}event->condition.notify_all();}
+extern "C" int nq_compute_event_wait(nq_compute_event *event,uint64_t timeout_ns){
+    if(!event)return -1;std::unique_lock<std::mutex> lock(event->mutex);
+    if(timeout_ns==UINT64_MAX){event->condition.wait(lock,[&]{return event->signaled;});return 0;}
+    return event->condition.wait_for(lock,std::chrono::nanoseconds(timeout_ns),[&]{return event->signaled;})?0:1;
+}
+extern "C" void nq_compute_event_destroy(nq_compute_event *event){delete event;}
+extern "C" uint64_t nq_compute_monotonic_ns(void){const auto now=std::chrono::steady_clock::now().time_since_epoch();return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());}

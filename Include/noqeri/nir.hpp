@@ -1,5 +1,6 @@
 #pragma once
 #include "types.hpp"
+#include "compute.hpp"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -48,7 +49,7 @@ struct NirFunction {
     bool isExtern=false;
     bool isExport=false;
 };
-struct NirProgram { NirFunction entry; std::vector<NirFunction> functions; };
+struct NirProgram { NirFunction entry; std::vector<NirFunction> functions; std::vector<compute::ComputeKernel> computeKernels; };
 std::string printNir(const NirProgram& program);
 class NirAnalyzer { public: void analyze(const struct Program& program,NirProgram& nir) const; void rebuildControlFlow(NirProgram& nir) const; };
 

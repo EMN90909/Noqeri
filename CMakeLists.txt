@@ -31,7 +31,7 @@ endif()
 # the Noqeri compiler can compile the corresponding compiler/toolchain pieces.
 set(NOQERI_FRONTEND_SOURCES
  Compiler/core.cpp Compiler/modules.cpp Compiler/workspace.cpp Compiler/type_checker.cpp
-	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp Compiler/linker.cpp
+	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/compute_ir.cpp Compiler/gpu_backend.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp Compiler/linker.cpp
  Runtime/native/nodule_pack.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
@@ -56,6 +56,17 @@ target_include_directories(noqeri_leash_runtime PUBLIC
 target_compile_features(noqeri_leash_runtime PUBLIC cxx_std_17)
 if(UNIX AND NOT APPLE)
  target_link_libraries(noqeri_leash_runtime PUBLIC Threads::Threads)
+endif()
+
+# Core Compute is an optional, dependency-free ABI for hardware discovery,
+# aligned buffers and bounded parallel work. It contains no model algorithms.
+add_library(noqeri_compute_runtime STATIC Runtime/native/compute_runtime.cpp)
+target_include_directories(noqeri_compute_runtime PUBLIC
+ $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>
+ $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_compile_features(noqeri_compute_runtime PUBLIC cxx_std_17)
+if(UNIX AND NOT APPLE)
+ target_link_libraries(noqeri_compute_runtime PUBLIC Threads::Threads)
 endif()
 
 # M0 is the stable, dependency-free C boundary for generated C11 output and
@@ -171,6 +182,8 @@ install(FILES
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Compiler/bootstrap)
 install(FILES LICENSES.md LICENSES/Apache-2.0.txt
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/licenses)
+install(FILES Include/noqeri/compute.hpp Include/noqeri/compute_runtime.h Include/noqeri/gpu_backend.hpp
+ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/noqeri)
 # Optional native SQL drivers. NoeSQL is separately built from EMN90909/NoeSQL;
 # unavailable adapters fail explicitly (no engine or file format fallback).
 option(NOQERI_WEB_SQL_DRIVERS "Enable discovered native SQL client libraries" ON)
@@ -219,6 +232,13 @@ add_library(noqeri_abi SHARED ${NOQERI_FRONTEND_SOURCES})
 target_include_directories(noqeri_abi PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/noqeri> PRIVATE Compiler/bootstrap)
 target_compile_features(noqeri_abi PUBLIC cxx_std_17)
 target_compile_definitions(noqeri_abi PRIVATE NOQERI_BOOTSTRAP=1)
+if(BUILD_TESTING)
+ add_executable(noqeri-compute-foundation-test tests/cpp/compute_foundation_test.cpp)
+ target_link_libraries(noqeri-compute-foundation-test PRIVATE noqeri_abi noqeri_compute_runtime)
+ target_include_directories(noqeri-compute-foundation-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+ target_compile_features(noqeri-compute-foundation-test PRIVATE cxx_std_17)
+ add_test(NAME noqeri-compute-foundation COMMAND noqeri-compute-foundation-test)
+endif()
 set_source_files_properties(Compiler/bootstrap/noqeridb_host.cpp PROPERTIES COMPILE_DEFINITIONS NOQERI_DATABASE_SOURCE=1)
 set_target_properties(noqeri_abi PROPERTIES OUTPUT_NAME noqeri-abi WINDOWS_EXPORT_ALL_SYMBOLS ON)
 # Native owned collections always exercise the actual auto-growing C ABI.
@@ -342,6 +362,7 @@ noqeri_apply_warnings(noqeri-pkg)
 noqeri_apply_warnings(noqeri_ai)
 noqeri_apply_warnings(noqeri-ai)
 noqeri_apply_warnings(noqeri_owned_collections)
+noqeri_apply_warnings(noqeri_compute_runtime)
 if(TARGET noqeri-owned-collections-test)
 	 noqeri_apply_warnings(noqeri-owned-collections-test)
 endif()
@@ -703,7 +724,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_test(NAME noqeri-mailbox-tls COMMAND bash ${CMAKE_SOURCE_DIR}/tests/run-mailbox-tls.sh $<TARGET_FILE:noqeri-mailbox-tls-test>)
  endif()
 endif()
-install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime
+install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_compute_runtime
  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})

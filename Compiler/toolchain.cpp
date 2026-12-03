@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -48,6 +49,9 @@ bool executableOnPath(const char* name) {
         begin=end+1;
     }
     return false;
+}
+bool clangLike(const std::string& tool) {
+    return tool.find("clang")!=std::string::npos || tool.find("clang++")!=std::string::npos || tool.find("llvm")!=std::string::npos;
 }
 
 std::filesystem::path runningExecutable() {
@@ -126,6 +130,32 @@ std::optional<std::filesystem::path> sdkLibrary(const std::string& name) {
         ec.clear();
     }
     return std::nullopt;
+}
+bool appendEmbeddedAssets(const std::filesystem::path& source,
+                          const std::vector<std::filesystem::path>& assets,
+                          Diagnostics& d) {
+    if(assets.empty())return true;
+    std::ofstream out(source,std::ios::binary|std::ios::app);
+    if(!out){d.error("NQR-L5300",{},"cannot append embedded assets to generated source","choose a writable build output directory");return false;}
+    out<<"\n#include <stddef.h>\n";
+    for(std::size_t index=0;index<assets.size();++index){
+        std::ifstream in(assets[index],std::ios::binary|std::ios::ate);
+        if(!in){d.error("NQR-L5301",{},"embedded asset cannot be opened: "+assets[index].string(),"provide a readable .nqnx or model asset path");return false;}
+        const auto end=in.tellg();
+        if(end<0||static_cast<std::uint64_t>(end)>256u*1024u*1024u){d.error("NQR-L5302",{},"embedded asset exceeds the 256 MiB compiler limit: "+assets[index].string(),"use an external model file or split the asset");return false;}
+        in.seekg(0);
+        out<<"const unsigned char nq_embedded_asset_"<<index<<"[] = {\n";
+        std::uint64_t offset=0; unsigned char byte=0;
+        while(in.read(reinterpret_cast<char*>(&byte),1)){
+            if((offset++%16u)==0)out<<"  ";
+            out<<"0x"<<std::hex<<std::setw(2)<<std::setfill('0')<<static_cast<unsigned>(byte)<<std::dec;
+            if(offset<static_cast<std::uint64_t>(end))out<<", ";
+            if((offset%16u)==0)out<<"\n";
+        }
+        out<<"\n};\nconst size_t nq_embedded_asset_"<<index<<"_size = "<<static_cast<std::uint64_t>(end)<<";\n";
+        if(!in.eof()){d.error("NQR-L5303",{},"failed while reading embedded asset: "+assets[index].string());return false;}
+    }
+    return out.good();
 }
 }
 const char* isaName(Isa isa) { switch (isa) { case Isa::SSE42:return "sse4.2"; case Isa::AVX2:return "avx2"; case Isa::AVX512:return "avx512"; case Isa::NEON:return "neon"; case Isa::CUDA:return "cuda"; default:return "generic"; } }
@@ -527,6 +557,14 @@ bool SendSyncChecker::check(const Program& program,Diagnostics& diagnostics,bool
 }
 
 bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std::size_t* count) const {
+    for(const auto& kernel:program.computeKernels){
+        std::string error;
+        if(!compute::Validator{}.validate(kernel,error)){
+            d.error("NQR-I4501",{},"invalid NIR Compute kernel '"+kernel.name+"': "+error,
+                    "repair the compute lowering before selecting a CPU or GPU target");
+            return false;
+        }
+    }
     std::size_t checked=0;
     const auto resolvedType=[&](const Type& type, const auto& self)->bool {
         if(type.kind==TypeKind::Unknown||type.kind==TypeKind::Generic)return false;
@@ -737,6 +775,10 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
 
 bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::path& output,
                              const ToolchainOptions& options, Diagnostics& d) const {
+    if(options.directLlvm&&!options.embeddedAssets.empty()){
+        d.error("NQR-K5212",{},"direct LLVM cannot embed binary assets in this release","use the portable LLVM C bridge or embed the asset through an external runtime provider");
+        return false;
+    }
     if(!program.entry.partitions.empty()){
         d.error("NQR-PGAS301",{},"LLVM AOT does not yet lower @partition arrays to remote addresses; refusing local execution",
                 "select a distributed backend or remove the @partition attribute");
@@ -774,7 +816,10 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         std::ofstream stream(c,std::ios::binary);
         stream<<ir;stream.close();
         if(!stream){d.error("NQR-K5205",{},"cannot write direct LLVM input");return false;}
-    }else if(!PortableCBackend{}.emitSource(program,c,d))return false;
+    }else {
+        if(!PortableCBackend{}.emitSource(program,c,d))return false;
+        if(!appendEmbeddedAssets(c,options.embeddedAssets,d))return false;
+    }
     const auto optFlag=[&]() {
         switch (options.optimization) {
             case OptimizationLevel::O0:return std::string("-O0");
@@ -811,7 +856,8 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         d.error("NQR-K5203",{},"NEON requires an ARM host in the current AOT driver","choose a host-compatible ISA");return false;
 #endif
     }
-    if (options.thinLto) args.emplace_back("-flto=thin");
+    const auto compiler=cuda?configuredTool("NOQERI_CUDA","nvcc"):configuredTool("NOQERI_LLVM","clang");
+    if (options.thinLto) args.emplace_back(clangLike(compiler)?"-flto=thin":"-flto");
     // Loom's linker removes unreachable sections; give clang one section per
     // function/data object so unused .ndl helpers disappear as well.
     if(!cuda){args.emplace_back("-ffunction-sections");args.emplace_back("-fdata-sections");}
@@ -828,7 +874,6 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     }
     args.push_back(std::filesystem::absolute(c).string());
     args.emplace_back("-o");args.push_back(std::filesystem::absolute(executable?std::filesystem::path(objectOutput):output).string());
-    const auto compiler=cuda?configuredTool("NOQERI_CUDA","nvcc"):configuredTool("NOQERI_LLVM","clang");
     if (cuda) {
         args.insert(args.begin(),"-x");
         args.insert(args.begin()+1,"cu");
@@ -881,9 +926,11 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
 #else
     args.emplace_back("-Wl,--gc-sections");
 #endif
+    const auto fallback=thinLto?configuredTool("NOQERI_LLVM",configuredTool("CXX","c++").c_str()):configuredTool("CXX","c++");
+    const auto linker=configuredTool("NOQERI_LINKER",fallback.c_str());
     if(thinLto) {
-        args.emplace_back("-flto=thin");
-        if(executableOnPath("ld.lld")) {
+        args.emplace_back(clangLike(linker)?"-flto=thin":"-flto");
+        if(clangLike(linker)&&executableOnPath("ld.lld")) {
             args.emplace_back("-fuse-ld=lld");
             args.emplace_back("-Wl,--thinlto-jobs=0");
         }
@@ -907,8 +954,6 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
         args.push_back(std::filesystem::absolute(o).string());
     }
     args.emplace_back("-o");args.push_back(std::filesystem::absolute(output).string());
-    const auto fallback=thinLto?configuredTool("NOQERI_LLVM",configuredTool("CXX","c++").c_str()):configuredTool("CXX","c++");
-    const auto linker=configuredTool("NOQERI_LINKER",fallback.c_str());
     const auto process=ProcessRunner{}.run(linker,args,d);
     if(!process.launched||process.exitCode!=0){d.error("NQR-L5302",{},"Loom linker failed","check the platform C++ linker, libc availability and object files");return false;}
     return true;

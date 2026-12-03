@@ -30,6 +30,7 @@ void usage() {
               << "  run [file] [-O...]                execute through reference runtime\n"
               << "  build [file] [assembly] [-O...]   emit target assembly\n"
               << "  build-exe [file] [output] [-O...] compile a host executable via C\n"
+              << "  build flags: --release --target native --embed=<file> --thinlto\n"
               << "  pkg pack|publish|add|install|resolve|vendor|audit ...  native registry package tools\n"
               << "  emit-c [file] [out.c] [-O...]     emit checked portable C11 for native compilation\n"
               << "  nqri [file] [module.nqri]          emit portable NQRI module\n"
@@ -80,6 +81,11 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
     for (int i = 2; i < argc; ++i) {
         if (auto level = parseOptimization(argv[i])) options.optimization = *level;
         else if (std::string(argv[i]).rfind("--isa=", 0) == 0) options.isa = std::string(argv[i]).substr(6);
+        else if (std::string(argv[i])=="--target" && i+1<argc) { options.target=std::string(argv[++i]); if(options.target=="native")options.target=NOQERI_DEFAULT_TARGET; }
+        else if (std::string(argv[i]).rfind("--target=",0)==0) { options.target=std::string(argv[i]).substr(9); if(options.target=="native")options.target=NOQERI_DEFAULT_TARGET; }
+        else if (std::string(argv[i]) == "--release") { options.release=true; options.optimization=OptimizationLevel::O3; options.thinLto=true; }
+        else if (std::string(argv[i]).rfind("--embed=",0)==0) options.embeddedAssets.emplace_back(std::string(argv[i]).substr(8));
+        else if (std::string(argv[i])=="--embed" && i+1<argc) options.embeddedAssets.emplace_back(argv[++i]);
         else if (std::string(argv[i]) == "--thinlto") options.thinLto = true;
         else if (std::string(argv[i]) == "--static") options.staticLink = true;
         else if (std::string(argv[i]) == "--dynamic") options.staticLink = false;
@@ -944,6 +950,7 @@ int main(int argc, char** argv) {
                 toolchain.isa=*isa; toolchain.optimization=options.optimization;
                 toolchain.directLlvm=backendMode=="llvm-direct";
                 toolchain.thinLto=options.thinLto; toolchain.staticLink=options.staticLink;
+                toolchain.release=options.release; toolchain.embeddedAssets=options.embeddedAssets;
                 std::vector<EtchInstance> etch;
                 if (!EtchSpecializer{}.specialize(compilation.nir,*isa,&etch,d)) {
                     d.print(path.string()); return 1;
