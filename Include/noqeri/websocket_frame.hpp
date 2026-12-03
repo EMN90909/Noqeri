@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 #pragma once
 // Bounded RFC 6455 frame-layer foundation. No sockets, handshake, TLS or JS.
 // Includes a bounded fragmentation reassembler. Network handshake/socket transport is separate.

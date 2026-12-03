@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Native bootstrap adapter for the Noqeri registry. No Node.js or JavaScript
 // runtime: HTTPS and SHA-256 are provided by platform-native libraries.
 #include "nodule_pack.hpp"

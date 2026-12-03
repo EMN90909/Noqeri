@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: MIT OR Apache-2.0
 # Execute ONLY on a real Linux OpenCL GPU machine. Never label a CPU pass as GPU.
 set -euo pipefail
 

@@ -21,6 +21,7 @@ class PortableCBackend {
 public:
     bool emitSource(const NirProgram& program,const std::filesystem::path& output,
                     Diagnostics& diagnostics) const;
+    static std::vector<std::string> requiredLibraries(const NirProgram& program);
 };
 class AssemblerDriver { public: bool assemble(const std::filesystem::path& assembly,const std::filesystem::path& output,const TargetTriple& target,Diagnostics& diagnostics) const; };
 class LinkerDriver { public: bool link(const std::filesystem::path& assembly,const std::filesystem::path& output,Diagnostics& diagnostics) const; bool linkObjects(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,const TargetTriple& target,Diagnostics& diagnostics) const; };

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Stateless, failure-atomic AdamW step for the Noqeri native AOT C ABI.
 #include "noqeri/ai_framework_c.h"
 #include <algorithm>

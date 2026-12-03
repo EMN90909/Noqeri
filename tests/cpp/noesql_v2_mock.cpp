@@ -1,4 +1,4 @@
-// GPL-3.0-only test fixture for the NoeSQL ABI v2 wire adapter.
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // NOT a real NoeSQL storage engine. Verifies callback invocation and binds.
 #include "../../Compiler/bootstrap/web_native_noesql_v2.hpp"
 #include <cstring>

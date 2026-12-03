@@ -40,7 +40,7 @@ void NirAnalyzer::analyze(const Program&program,NirProgram&nir)const{
                 if(in.type.kind!=TypeKind::Unknown)t=in.type;
                 else {auto it=returns.find(in.text);
                     if(it!=returns.end())t=it->second;
-                    else if(in.text=="nq_list_new")t=simple(TypeKind::U64);
+                    else if(in.text=="nq_list_new"||in.text=="nq_list_clone")t=simple(TypeKind::U64);
                     else if(in.text=="nq_list_length"||in.text=="textLength"||in.text=="len")t=simple(TypeKind::Usize);
                     else if(in.text=="nq_list_append"||in.text=="nq_list_close"||in.text=="nq_list_clear"||in.text=="print")t=simple(TypeKind::Void);
                     else if(in.text=="clockMillis")t=simple(TypeKind::I64);

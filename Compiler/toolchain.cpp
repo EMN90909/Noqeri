@@ -10,7 +10,13 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
-#if !defined(_WIN32)
+#if defined(_WIN32)
+#define NOMINMAX
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <unistd.h>
+#else
 #include <unistd.h>
 #endif
 
@@ -42,6 +48,84 @@ bool executableOnPath(const char* name) {
         begin=end+1;
     }
     return false;
+}
+
+std::filesystem::path runningExecutable() {
+#if defined(_WIN32)
+    std::vector<char> buffer(32768);
+    const auto length=GetModuleFileNameA(nullptr,buffer.data(),static_cast<DWORD>(buffer.size()));
+    if(length>0&&length<buffer.size())return std::filesystem::path(std::string(buffer.data(),length));
+#elif defined(__APPLE__)
+    std::uint32_t size=0;
+    _NSGetExecutablePath(nullptr,&size);
+    std::vector<char> buffer(size+1);
+    if(size&&_NSGetExecutablePath(buffer.data(),&size)==0)return std::filesystem::path(buffer.data());
+#elif defined(__linux__)
+    std::error_code error;
+    auto executable=std::filesystem::read_symlink("/proc/self/exe",error);
+    if(!error)return executable;
+#endif
+    return {};
+}
+
+std::optional<std::filesystem::path> sdkIncludeDirectory() {
+    std::vector<std::filesystem::path> candidates;
+    if (const char* configured=std::getenv("NOQERI_INCLUDE_DIR");configured&&*configured)
+        candidates.emplace_back(configured);
+    if (const char* sdk=std::getenv("NOQERI_SDK_ROOT");sdk&&*sdk)
+        candidates.emplace_back(std::filesystem::path(sdk)/"include");
+
+    const auto executable=runningExecutable();
+    if(!executable.empty()) {
+        const auto directory=executable.parent_path();
+        candidates.emplace_back(directory/"../include");
+        // Source-tree builds place the compiler in build*/ and headers in
+        // the adjacent Include/ directory.
+        candidates.emplace_back(directory/"../Include");
+        candidates.emplace_back(directory/"include");
+    }
+    candidates.emplace_back(std::filesystem::current_path()/"Include");
+#if !defined(_WIN32)
+    candidates.emplace_back("/usr/local/include");
+    candidates.emplace_back("/usr/include");
+#endif
+    std::error_code ec;
+    for(auto candidate:candidates) {
+        candidate=std::filesystem::weakly_canonical(candidate,ec);
+        if(ec){ec.clear();continue;}
+        if(std::filesystem::is_regular_file(candidate/"noqeri/version.hpp",ec))
+            return candidate;
+        ec.clear();
+    }
+    return std::nullopt;
+}
+
+std::optional<std::filesystem::path> sdkLibrary(const std::string& name) {
+    std::vector<std::filesystem::path> directories;
+    if(const char* configured=std::getenv("NOQERI_LIBRARY_DIR");configured&&*configured)
+        directories.emplace_back(configured);
+    if(const char* sdk=std::getenv("NOQERI_SDK_ROOT");sdk&&*sdk)
+        directories.emplace_back(std::filesystem::path(sdk)/"lib");
+    const auto executable=runningExecutable();
+    if(!executable.empty()) {
+        directories.emplace_back(executable.parent_path());
+        directories.emplace_back(executable.parent_path()/"../lib");
+    }
+    directories.emplace_back(std::filesystem::current_path()/"build");
+    directories.emplace_back(std::filesystem::current_path()/"lib");
+#if defined(_WIN32)
+    const std::vector<std::string> filenames{name+".lib","lib"+name+".a"};
+#else
+    const std::vector<std::string> filenames{"lib"+name+".a","lib"+name+".so"};
+#endif
+    std::error_code ec;
+    for(const auto& directory:directories)for(const auto& filename:filenames){
+        const auto candidate=directory/filename;
+        if(std::filesystem::is_regular_file(candidate,ec))
+            return std::filesystem::absolute(candidate);
+        ec.clear();
+    }
+    return std::nullopt;
 }
 }
 const char* isaName(Isa isa) { switch (isa) { case Isa::SSE42:return "sse4.2"; case Isa::AVX2:return "avx2"; case Isa::AVX512:return "avx512"; case Isa::NEON:return "neon"; case Isa::CUDA:return "cuda"; default:return "generic"; } }
@@ -708,6 +792,12 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     // a duplicate main symbol.
     const bool externalMain=std::getenv("NOQERI_EXTERNAL_MAIN")!=nullptr;
     if(externalMain&&!options.directLlvm) args.emplace_back("-Dmain=noqeri_generated_main");
+    if(!options.directLlvm) {
+        if(const auto include=sdkIncludeDirectory()) {
+            args.emplace_back("-I");
+            args.push_back(include->string());
+        }
+    }
     if (options.isa==Isa::SSE42) args.emplace_back("-msse4.2");
     else if (options.isa==Isa::AVX2) args.emplace_back("-mavx2");
     else if (options.isa==Isa::AVX512) args.emplace_back("-mavx512f");
@@ -747,18 +837,29 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     const int rc=process.launched?process.exitCode:-1;
     std::error_code ec; std::filesystem::remove(c,ec);
     if (!process.launched) {
-        d.error("NQR-K5206",{},"LLVM toolchain executable could not be launched",
+        d.error("NQR-K5210",{},"LLVM toolchain executable could not be launched",
                 "install clang/LLVM or set NOQERI_LLVM to its executable path");
         return false;
     }
     if (rc!=0) {
-        d.error("NQR-K5207",{},"LLVM rejected the generated native source",
+        d.error("NQR-K5211",{},"LLVM rejected the generated native source",
                 "inspect the preceding compiler diagnostic; this is a generated-source, ABI, or toolchain compatibility failure");
         return false;
     }
     if (executable) {
         const auto cache=options.thinLto&&!cuda?thinLtoCachePath(output,options,compiler):std::filesystem::path{};
-        const bool linked=LoomLinker{}.link({objectOutput},output,options.staticLink,d,options.thinLto,cache,true);
+        std::vector<std::filesystem::path> linkInputs{objectOutput};
+        for(const auto& library:PortableCBackend::requiredLibraries(program)){
+            const auto path=sdkLibrary(library);
+            if(!path){
+                d.error("NQR-C8211",{},"native ABI provider library '"+library+"' was not found",
+                    "install the complete SDK, set NOQERI_SDK_ROOT, or set NOQERI_LIBRARY_DIR");
+                std::filesystem::remove(objectOutput,ec);
+                return false;
+            }
+            linkInputs.push_back(*path);
+        }
+        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true);
         std::filesystem::remove(objectOutput,ec);
         if (!linked) return false;
     }

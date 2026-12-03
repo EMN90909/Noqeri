@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Optional, fail-closed bearer authorization for native app routes.
 // Secrets come from environment variables, never from the policy file.
 #pragma once

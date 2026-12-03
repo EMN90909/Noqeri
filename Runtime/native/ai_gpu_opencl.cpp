@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Explicit OpenCL GPU-only fp32 training GEMM (forward and backward GEMMs).
 #include "noqeri/ai_framework.hpp"
 #include <cmath>

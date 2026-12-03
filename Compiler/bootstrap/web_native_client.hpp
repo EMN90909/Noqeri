@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Native Noqeri -> browser ESM compiler (bounded CSR milestone).
 // Emits client JavaScript from Noqeri declarations in C++; Node is not needed
 // to build or run the output. Unsupported features fail closed.

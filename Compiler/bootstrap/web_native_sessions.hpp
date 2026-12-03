@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Optional durable native sessions for multiple processes sharing one SQLite WAL.
 // Not a multi-host distributed session service. Requires NOQERI_WEB_SQLITE.
 #pragma once

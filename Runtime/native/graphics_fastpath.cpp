@@ -19,6 +19,11 @@
 # endif
 #endif
 namespace {
+// A hosted application still needs a concrete framebuffer provider for
+// integration tests and headless rendering. Keeping this in BSS avoids heap
+// ownership and makes the pointer stable for the process lifetime.
+constexpr std::size_t hostedFramebufferPixels=1920u*1080u;
+alignas(64) std::uint32_t hostedFramebuffer[hostedFramebufferPixels]{};
 inline void fill_pixels(std::uint32_t* pixels,std::size_t n,std::uint32_t color) noexcept {
     std::size_t i=0;
 #if defined(NOQERI_GRAPHICS_SSE2)
@@ -44,6 +49,12 @@ inline void fill_pixels(std::uint32_t* pixels,std::size_t n,std::uint32_t color)
 #endif
     for(;i<n;++i)pixels[i]=color;
 }
+}
+extern "C" std::uint32_t* nq_os_framebuffer_memory(void) {
+    return hostedFramebuffer;
+}
+extern "C" std::size_t nq_os_framebuffer_capacity(void) {
+    return hostedFramebufferPixels;
 }
 extern "C" int nq_graphics_clear_argb32(std::uint32_t* pixels,std::size_t count,
                                           std::uint32_t color) {

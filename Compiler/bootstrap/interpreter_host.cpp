@@ -405,12 +405,18 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                     growingIntLists.emplace(id,std::vector<NirValue>{});
                     regs[*i.dest]=id;break;
                 }
-                if(i.text=="nq_list_append"||i.text=="nq_list_length"||i.text=="nq_list_close"||i.text=="nq_list_at"||i.text=="nq_list_set"||i.text=="nq_list_pop"||i.text=="nq_list_clear"){
+                if(i.text=="nq_list_append"||i.text=="nq_list_length"||i.text=="nq_list_close"||i.text=="nq_list_clone"||i.text=="nq_list_at"||i.text=="nq_list_set"||i.text=="nq_list_pop"||i.text=="nq_list_clear"){
                     if(a.empty())throw std::runtime_error("growable list handle missing");
                     const auto id=asInt(a[0]);
+                    if(i.text=="nq_list_close"&&id==0){regs[*i.dest]=std::int64_t{0};break;}
                     auto it=growingIntLists.find(id);
                     if(it==growingIntLists.end())throw std::runtime_error("growable list has been released or is invalid");
-                    if(i.text=="nq_list_pop"){
+                    if(i.text=="nq_list_clone"){
+                        if(nextGrowingIntList==std::numeric_limits<std::int64_t>::max())
+                            throw std::runtime_error("growable list ID space exhausted");
+                        const auto cloneId=nextGrowingIntList++;
+                        growingIntLists.emplace(cloneId,it->second);regs[*i.dest]=cloneId;
+                    }else if(i.text=="nq_list_pop"){
                         if(a.size()!=1)throw std::runtime_error("growable list pop accepts no arguments");
                         if(it->second.empty())throw std::runtime_error("cannot pop an empty growable list");
                         regs[*i.dest]=it->second.back();

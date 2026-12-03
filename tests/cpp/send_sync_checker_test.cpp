@@ -52,5 +52,14 @@ int main() {
     Diagnostics captureDiagnostics;
     assert(!SendSyncChecker{}.check(capturedProgram,captureDiagnostics,false));
     assert(captureDiagnostics.hasErrors());
+
+    auto listFunction=std::make_shared<FunctionStmt>();listFunction->name="list";listFunction->body=std::make_shared<BlockStmt>();
+    auto list=std::make_shared<LetStmt>();list->name="items";list->annotation="list";
+    list->initializer=std::make_shared<LiteralExpr>();listFunction->body->statements.push_back(list);
+    listFunction->body->statements.push_back(expression(call("thread_spawn",{name("items")})));
+    Program listProgram;listProgram.statements={listFunction};
+    Diagnostics listDiagnostics;
+    assert(SendSyncChecker{}.check(listProgram,listDiagnostics,false));
+    assert(!listDiagnostics.hasErrors());
     std::cout << "Send/Sync thread-boundary checks passed\n";
 }

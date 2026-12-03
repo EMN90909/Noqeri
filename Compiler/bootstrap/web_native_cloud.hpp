@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Explicit server-side HTTPS adapters. Credentials never enter generated HTML.
 #pragma once
 #ifdef NOQERI_WEB_CURL

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Native Noqeri AI development host. The reusable runtime library is Apache-2.0.
 #include "noqeri/ai.hpp"
 #include "noqeri/lm.hpp"

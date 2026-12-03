@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 #ifndef NOQERI_OWNED_VALUE_LIST_H
 #define NOQERI_OWNED_VALUE_LIST_H
 #include <stdint.h>

@@ -1,0 +1,9 @@
+function closureValue(): int {
+    let offset: int = 3
+    let addOffset = |value| value + offset
+    let first: int = addOffset(4)
+    let second: int = addOffset(9)
+    return first * 10 + second
+}
+
+print(closureValue())

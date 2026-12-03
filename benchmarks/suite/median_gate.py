@@ -43,8 +43,9 @@ def compiler_available() -> tuple[str | None, str | None, str | None]:
     return noqeri, llvm, None
 
 
-def qualify(binary_dir: Path, noqeri: str, llvm: str) -> dict[str, object]:
+def qualify(binary_dir: Path, noqeri: str, llvm: str) -> tuple[dict[str, object], list[str]]:
     results: dict[str, object] = {}
+    failures: list[str] = []
     with tempfile.TemporaryDirectory(prefix="noqeri-median-gate-") as temporary:
         output_dir = Path(temporary)
         for workload in CHECKSUMS:
@@ -84,8 +85,8 @@ def qualify(binary_dir: Path, noqeri: str, llvm: str) -> dict[str, object]:
             regression = baseline is not None and median > baseline * 1.02
             results[workload] = {"status": "fail" if regression else "pass", "checksum": checksums[-1], "checksums": checksums, "expected_checksum": CHECKSUMS[workload], "checksum_ok": all(value == CHECKSUMS[workload] for value in checksums), "runs": times, "median_seconds": median, "baseline_seconds": baseline, "regression_over_2_percent": regression, "matrix_d1_target": median <= BASELINES["matrix"] * 0.80 if workload == "matrix" else None}
             if regression:
-                raise RuntimeError(f"{workload} regressed by more than 2%")
-    return results
+                failures.append(f"{workload} regressed by more than 2%")
+    return results, failures
 
 
 def main() -> int:
@@ -103,7 +104,16 @@ def main() -> int:
         return 2 if args.require_llvm else 0
     try:
         report["llvm"] = "qualified"
-        report["workloads"] = qualify(Path(args.binary_dir), noqeri, llvm)
+        workloads, failures = qualify(Path(args.binary_dir), noqeri, llvm)
+        report["workloads"] = workloads
+        if failures:
+            report["llvm"] = "failed"
+            report["failures"] = failures
+            report["error"] = "; ".join(failures)
+            Path(args.report).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            print(json.dumps(report, indent=2))
+            print(f"FAIL: {report['error']}", file=sys.stderr)
+            return 1
     except RuntimeError as error:
         report["llvm"] = "failed"
         report["error"] = str(error)

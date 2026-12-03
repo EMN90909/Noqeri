@@ -1,8 +1,6 @@
 name: Attach verified OS and CPU SDKs to v0.1.4
 on:
-  workflow_run:
-    workflows: ["Noqeri cross-platform distributions"]
-    types: [completed]
+  workflow_dispatch:
 permissions:
   contents: read
 

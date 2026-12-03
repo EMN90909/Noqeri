@@ -1,8 +1,6 @@
 name: Publish already-qualified v0.1.4 OS/CPU downloads
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/v014-qualified-now.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

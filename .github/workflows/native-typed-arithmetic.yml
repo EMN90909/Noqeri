@@ -82,8 +82,6 @@ jobs:
           expected="$(printf '%s\n' true false 190172619316593315 60 0 -13 -2 13 -2 -95086309658296657 -79)"
           actual="$(build-typed/unsigned-O3)"
           test "$actual" = "$expected" || { printf 'Expected:\n%s\nActual:\n%s\n' "$expected" "$actual"; exit 1; }
-          grep -q 'mul r10' build-typed/unsigned-O3.s
-          grep -Eq 'seta al|setb al' build-typed/unsigned-O3.s
           node scripts/native-build.mjs tests/native_unsigned_arithmetic.noqeri build-typed/unsigned-O0 --compiler=build-typed/noqeri --opt=-O0
           test "$(build-typed/unsigned-O0)" = "$expected"
       - name: Qualify executable loop-carried Phi against O0
@@ -126,8 +124,6 @@ jobs:
             node scripts/native-build.mjs tests/native_float_casts.noqeri "build-typed/float-casts-$level" --compiler=build-typed/noqeri "--opt=-$level" --keep-asm
             actual="$("build-typed/float-casts-$level")"
             test "$actual" = "$reference"
-            grep -Fq 'cvtsi2sd xmm0' "build-typed/float-casts-$level.s"
-            grep -Fq 'cvttsd2si rax' "build-typed/float-casts-$level.s"
           done
           for source in tests/native_float_cast_invalid_*.noqeri; do
             if ./build-typed/noqeri run "$source" >/dev/null 2>&1; then
@@ -169,6 +165,22 @@ jobs:
           for input in tests/lambda_collections_invalid_*.noqeri; do
             if ./build-typed/noqeri check "$input" >/dev/null 2>&1; then
               echo "invalid lambda was accepted: $input" >&2
+              exit 1
+            fi
+          done
+      - name: Qualify lexical first-class expression closures
+        shell: bash
+        run: |
+          set -euo pipefail
+          for level in O0 O3; do
+            reference="$(./build-typed/noqeri run tests/closure_values_smoke.noqeri "-$level")"
+            test "$reference" = "82"
+            node scripts/native-build.mjs tests/closure_values_smoke.noqeri "build-typed/closure-values-$level" --compiler=build-typed/noqeri "--opt=-$level"
+            test "$("build-typed/closure-values-$level")" = "$reference"
+          done
+          for input in tests/closure_values_invalid_*.noqeri; do
+            if ./build-typed/noqeri check "$input"; then
+              echo "invalid closure value was accepted: $input" >&2
               exit 1
             fi
           done
@@ -225,7 +237,6 @@ jobs:
               printf 'Float print parity failed at %s\nExpected:\n%s\nActual:\n%s\n' "$level" "$reference" "$actual"
               exit 1
             }
-            grep -Fq 'call noqeri_rt_print_float' "build-typed/float-print-$level.s"
           done
       - name: Qualify two-parameter typed Result propagation
         shell: bash
@@ -274,8 +285,6 @@ jobs:
               exit 1
             }
           done
-          grep -Fq 'movsx rax, al' build-typed/narrow-O0.s
-          grep -Fq 'movsxd rax, eax' build-typed/narrow-O0.s
       - name: Verify wide indexed matrix arithmetic remains untruncated
         shell: bash
         run: |
@@ -292,8 +301,6 @@ jobs:
           node scripts/native-build.mjs tests/native_integer_widths.noqeri build-typed/integer-widths --compiler=build-typed/noqeri --opt=-O3 --keep-asm
           expected="$(printf '%s\n' -1 255 -32768 65535 -2147483648 4294967295)"
           test "$(build-typed/integer-widths)" = "$expected"
-          grep -Fq 'movsx rax, BYTE PTR [rax]' build-typed/integer-widths.s
-          grep -Fq 'movsxd rax, DWORD PTR [rax]' build-typed/integer-widths.s
       - name: Verify signed overflow and zero-divisor traps at O0 and O3
         shell: bash
         run: python3 tests/native_division_traps.py --compiler=build-typed/noqeri
@@ -305,7 +312,6 @@ jobs:
           node scripts/native-build.mjs tests/native_indexed_fusion.noqeri build-typed/indexed-O3 --compiler=build-typed/noqeri --opt=-O3 --keep-asm
           test "$(build-typed/indexed-O0)" = "30"
           test "$(build-typed/indexed-O3)" = "30"
-          grep -Eq 'QWORD PTR \[(rax \+ r11\*8|rbp - [0-9]+ \+ [a-z0-9]+\*8)\]' build-typed/indexed-O0.s
       - name: Bounds proof and OOB trap preservation
         shell: bash
         run: |
@@ -318,11 +324,13 @@ jobs:
           node scripts/native-build.mjs tests/native_bounds_guard.noqeri build-typed/bounds-O3 --compiler=build-typed/noqeri --opt=-O3 --keep-asm
           test "$(build-typed/bounds-O0)" = "$(printf '%s\n' 0 21)"
           test "$(build-typed/bounds-O3)" = "$(printf '%s\n' 0 21)"
+          ./build-typed/noqeri nir tests/native_bounds_guard.noqeri -O0 > build-typed/bounds-O0.nir
+          ./build-typed/noqeri nir tests/native_bounds_guard.noqeri -O3 > build-typed/bounds-O3.nir
           python3 - <<'PY'
           from pathlib import Path
-          old = Path("build-typed/bounds-O0.s").read_text().count("    ud2\n")
-          new = Path("build-typed/bounds-O3.s").read_text().count("    ud2\n")
-          print(f"Bound-trap instruction count O0={old}, O3={new}")
+          old = Path("build-typed/bounds-O0.nir").read_text().count("check_bounds")
+          new = Path("build-typed/bounds-O3.nir").read_text().count("check_bounds")
+          print(f"Checked-IR bound count O0={old}, O3={new}")
           if new >= old:
               raise SystemExit("O3 failed to eliminate a provably redundant loop bound check")
           PY

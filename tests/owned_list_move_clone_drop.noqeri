@@ -1,0 +1,15 @@
+function verify(): int {
+    let original: list<int> = [1, 2, 3]
+    let moved = original.move()
+    moved.append(4)
+    let cloned = moved.clone()
+    cloned[0] = 9
+    if moved[0] != 1 { return 1 }
+    if cloned[0] != 9 { return 2 }
+    if moved.length() != 4 as usize { return 3 }
+    if cloned.length() != 4 as usize { return 4 }
+    moved.drop()
+    if cloned.pop() != 4 { return 5 }
+    return cloned.length() as int
+}
+print(verify())

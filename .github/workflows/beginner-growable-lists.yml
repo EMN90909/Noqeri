@@ -15,6 +15,7 @@ on:
       - 'Runtime/native/nqri_vm_part3.inc'
       - 'scripts/native-build.mjs'
       - 'tests/beginner_growable_*.noqeri'
+      - 'tests/owned_list_*.noqeri'
       - '.github/workflows/beginner-growable-lists.yml'
 permissions:
   contents: read
@@ -144,6 +145,23 @@ jobs:
           test "$(./build-beginner-list/noqeri-nqri build-beginner-list/try-cleanup.nqri verify)" = "0"
           node scripts/native-build.mjs tests/beginner_growable_try_cleanup.noqeri build-beginner-list/try-cleanup-native --compiler=build-beginner-list/noqeri
           test "$(./build-beginner-list/try-cleanup-native)" = "0"
+
+      - name: Qualify explicit move clone and drop ownership
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./build-beginner-list/noqeri check tests/owned_list_move_clone_drop.noqeri
+          test "$(./build-beginner-list/noqeri run tests/owned_list_move_clone_drop.noqeri -O0)" = "3"
+          test "$(./build-beginner-list/noqeri run tests/owned_list_move_clone_drop.noqeri -O3)" = "3"
+          node scripts/native-build.mjs tests/owned_list_move_clone_drop.noqeri build-beginner-list/owned-move-native --compiler=build-beginner-list/noqeri
+          test "$(build-beginner-list/owned-move-native)" = "3"
+          for path in tests/owned_list_use_after_move.noqeri tests/owned_list_use_after_drop.noqeri; do
+            if ./build-beginner-list/noqeri check "$path" >build-beginner-list/owned-invalid.log 2>&1; then
+              echo "accepted invalid ownership program: $path"
+              exit 1
+            fi
+            grep -q 'NQR-T3119' build-beginner-list/owned-invalid.log
+          done
 
       - name: Empty pop rejects at runtime in reference, NQRI and native AOT
         run: |

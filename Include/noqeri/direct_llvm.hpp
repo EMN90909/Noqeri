@@ -21,10 +21,10 @@ public:
         for(const auto& fn:program.functions)metadataRegs_=std::max(metadataRegs_,static_cast<std::size_t>(fn.nextReg));
         metadataEligible_.assign(metadataRegs_,false);
         for(Reg r=0;r<program.entry.nextReg;++r)
-            if(r<program.entry.registerTypes.size()&&scalar(program.entry.registerTypes[r].kind))metadataEligible_[r]=true;
+            if(r<program.entry.registerTypes.size()&&metadataScalar(program.entry.registerTypes[r].kind))metadataEligible_[r]=true;
         for(const auto& fn:program.functions)
             for(Reg r=0;r<fn.nextReg;++r)
-                if(r<fn.registerTypes.size()&&scalar(fn.registerTypes[r].kind))metadataEligible_[r]=true;
+                if(r<fn.registerTypes.size()&&metadataScalar(fn.registerTypes[r].kind))metadataEligible_[r]=true;
         if(!program.entry.params.empty())return fail(error,"entry must not take scalar arguments");
         for(const auto& fn:program.functions)
             if(!function(fn,symbols_.at(fn.name).name,error,false))return false;
@@ -42,9 +42,14 @@ public:
 private:
     struct Symbol {std::string name;const NirFunction* fn;};
     static bool scalar(TypeKind k) {
-        return k==TypeKind::Int||k==TypeKind::I64||k==TypeKind::U64||k==TypeKind::Isize||k==TypeKind::Usize||k==TypeKind::Bool;
+        return k==TypeKind::Int||k==TypeKind::I8||k==TypeKind::I16||k==TypeKind::I32||k==TypeKind::I64||
+               k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32||k==TypeKind::U64||
+               k==TypeKind::Isize||k==TypeKind::Usize||k==TypeKind::Bool||
+               k==TypeKind::Pointer||k==TypeKind::Null;
     }
-    static bool unsignedType(TypeKind k){return k==TypeKind::U64||k==TypeKind::Usize;}
+    static bool metadataScalar(TypeKind k){return scalar(k)&&k!=TypeKind::Pointer&&k!=TypeKind::Null;}
+    static bool unsignedType(TypeKind k){return k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32||k==TypeKind::U64||k==TypeKind::Usize;}
+    static bool signedType(TypeKind k){return k==TypeKind::Int||k==TypeKind::I8||k==TypeKind::I16||k==TypeKind::I32||k==TypeKind::I64||k==TypeKind::Isize;}
     static bool fail(std::string& e,const std::string& reason){e=reason;return false;}
     std::string temp(){return "%t"+std::to_string(next_++);}
     static std::string slot(Reg r){return "%r"+std::to_string(r);}
@@ -147,6 +152,58 @@ private:
                     auto t=temp();out_<<"  "<<t<<" = call i64 "<<it->second.name<<"(";
                     for(std::size_t n=0;n<args.size();++n)out_<<(n?", ":"")<<"i64 "<<args[n];
                     out_<<")\n";store(*i.dest,t);break;
+                }
+                case NirOp::StackAlloc:{
+                    if(!i.dest||!i.args.empty()||i.width==0||kind!=TypeKind::Pointer)
+                        return bad("stack allocation shape/type");
+                    auto memory=temp();out_<<"  "<<memory<<" = alloca i8, i64 "<<i.width<<"\n";
+                    auto address=temp();out_<<"  "<<address<<" = ptrtoint ptr "<<memory<<" to i64\n";
+                    store(*i.dest,address);break;
+                }
+                case NirOp::AddressOf:{
+                    if(!i.dest||!i.args.empty()||kind!=TypeKind::Pointer||!vars.count(i.text))
+                        return bad("address-of shape/type");
+                    auto address=temp();out_<<"  "<<address<<" = ptrtoint ptr %v"<<vars.at(i.text)<<" to i64\n";
+                    store(*i.dest,address);break;
+                }
+                case NirOp::PtrOffset:{
+                    if(!i.dest||(i.args.size()!=1&&i.args.size()!=2)||kind!=TypeKind::Pointer||i.width==0)
+                        return bad("pointer offset shape/type");
+                    const auto base=read(i.args[0]);std::string offset=std::to_string(i.target);
+                    if(i.args.size()==2){
+                        const auto index=read(i.args[1]);auto scaled=temp();
+                        out_<<"  "<<scaled<<" = mul i64 "<<index<<", "<<i.width<<"\n";offset=scaled;
+                    }
+                    auto address=temp();out_<<"  "<<address<<" = add i64 "<<base<<", "<<offset<<"\n";
+                    store(*i.dest,address);break;
+                }
+                case NirOp::LoadMemory:{
+                    if(!i.dest||i.args.size()!=1||!scalar(kind)||(i.width!=1&&i.width!=2&&i.width!=4&&i.width!=8))
+                        return bad("memory load shape/type");
+                    const auto address=read(i.args[0]);auto pointer=temp();
+                    out_<<"  "<<pointer<<" = inttoptr i64 "<<address<<" to ptr\n";
+                    const auto bits=static_cast<unsigned>(i.width*8);auto value=temp();
+                    out_<<"  "<<value<<" = load "<<(i.isVolatile?"volatile ":"")<<"i"<<bits<<", ptr "<<pointer<<"\n";
+                    if(bits<64){auto extended=temp();out_<<"  "<<extended<<" = "<<(signedType(kind)?"sext":"zext")<<" i"<<bits<<" "<<value<<" to i64\n";value=extended;}
+                    store(*i.dest,value);break;
+                }
+                case NirOp::StoreMemory:{
+                    if(i.dest||i.args.size()!=2||(i.width!=1&&i.width!=2&&i.width!=4&&i.width!=8))
+                        return bad("memory store shape/type");
+                    const auto address=read(i.args[0]);auto value=read(i.args[1]);auto pointer=temp();
+                    out_<<"  "<<pointer<<" = inttoptr i64 "<<address<<" to ptr\n";
+                    const auto bits=static_cast<unsigned>(i.width*8);
+                    if(bits<64){auto narrowed=temp();out_<<"  "<<narrowed<<" = trunc i64 "<<value<<" to i"<<bits<<"\n";value=narrowed;}
+                    out_<<"  store "<<(i.isVolatile?"volatile ":"")<<"i"<<bits<<" "<<value<<", ptr "<<pointer<<"\n";break;
+                }
+                case NirOp::CheckNonNull:{
+                    if(!shape(1,false))return bad("null check shape");
+                    auto valid=temp();out_<<"  "<<valid<<" = icmp ne i64 "<<read(i.args[0])<<", 0\n";guard(valid);break;
+                }
+                case NirOp::CheckBounds:{
+                    if(!shape(2,false))return bad("bounds check shape");
+                    const auto index=read(i.args[0]),length=read(i.args[1]);
+                    auto valid=temp();out_<<"  "<<valid<<" = icmp ult i64 "<<index<<", "<<length<<"\n";guard(valid);break;
                 }
                 case NirOp::Jump:
                     if(!shape(0,false)||i.target>fn.code.size())return bad("invalid jump");

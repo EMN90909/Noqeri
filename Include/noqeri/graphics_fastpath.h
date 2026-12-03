@@ -17,6 +17,13 @@ int nq_graphics_clear_argb32(uint32_t *pixels, size_t pixel_count, uint32_t colo
 int nq_graphics_clear_rows_argb32(uint32_t *pixels, size_t pixel_capacity,
                                  size_t width, size_t height, size_t pitch,
                                  uint32_t color);
+/* Hosted fallback framebuffer used when an application has not supplied a
+ * platform surface. It is deterministic, process-owned ARGB32 storage and is
+ * intentionally not MMIO. Kernels may override this symbol with their mapped
+ * framebuffer provider when linking a freestanding image.
+ */
+uint32_t *nq_os_framebuffer_memory(void);
+size_t nq_os_framebuffer_capacity(void);
 /* Compiled CPU clear kernel and platform diagnostics (static strings).
  * These APIs do not probe GPU devices, so never imply actual hardware support.
  */

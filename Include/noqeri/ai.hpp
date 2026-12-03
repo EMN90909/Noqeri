@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 #pragma once
 // Small on-CPU binary classifier and capability-bounded agent loop.
 // No remote calls, hidden external tools, accelerators or training framework.

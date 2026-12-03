@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Native web DB boundary. All engines are opt-in; NoeSQL owns .noedb.
 // No implicit NoqeriDB/NoeSQL format conversion and no SQL source interpolation.
 #pragma once

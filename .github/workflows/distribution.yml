@@ -443,6 +443,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -501,6 +503,10 @@ jobs:
           done
           require "noqeri-$version-android-universal-debug.apk"
           (cd artifacts && sha256sum noqeri-* > SHA256SUMS-available && sha256sum -c SHA256SUMS-available)
+      - name: Sign build provenance for verified desktop and Android assets
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/*
       - name: Publish verified desktop and Android targets
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
@@ -654,6 +660,8 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -746,6 +754,10 @@ jobs:
           done < <(find dist -mindepth 2 -maxdepth 2 -type f ! -name fragment.json -print0)
           (cd artifacts && sha256sum noqeri-* > SHA256SUMS && sha256sum -c SHA256SUMS)
           cp artifacts/SHA256SUMS artifacts/checksums.txt
+      - name: Sign build provenance for every release asset
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: artifacts/*
       - name: Publish verified SDK assets to GitHub Releases
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
@@ -759,7 +771,8 @@ jobs:
             four Android CLI ABIs, a debug-signed Android APK, installers,
             portable SDK archives and SHA256SUMS; no compiler-only downloads.
             Match your operating system AND CPU architecture when downloading.
-            These are unsigned preview installers, not production-qualified.
+            Every asset has GitHub keyless build-provenance attestation.
+            Platform-native installer signing remains a separate qualification.
             Android APK is debug signed; device testing and GPU driver
             qualification remain outstanding. Noqeri native code generation
             is not automatically 32-bit or cross-OS just because its compiler

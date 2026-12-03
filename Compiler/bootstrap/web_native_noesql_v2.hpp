@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // NoeSQL session_v2 ABI mirrors the canonical Rust NoeSqlSessionV2 callback table.
 // The provider supplies actual query/transaction behavior; this file does not
 // implement NoeSQL storage or translate NoeSQL source into another SQL dialect.

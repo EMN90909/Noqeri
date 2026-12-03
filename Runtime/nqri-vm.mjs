@@ -124,7 +124,7 @@ function builtinListSymbol(word) {
   return (hash + 1n).toString()
 }
 const listBuiltins = new Map(
-  ['nq_list_new', 'nq_list_append', 'nq_list_length', 'nq_list_close',
+  ['nq_list_new', 'nq_list_append', 'nq_list_length', 'nq_list_close', 'nq_list_clone',
    'nq_list_at', 'nq_list_set', 'nq_list_pop', 'nq_list_clear']
     .map(name => [builtinListSymbol(name), name])
 )
@@ -228,9 +228,16 @@ export class NqriVm {
     }
     if (builtin) {
       const id = asBigInt(args[0])
+      if (builtin === 'nq_list_close' && id === 0n) return 0n
       const list = this.growingLists.get(id)
       if (!list) throw new NqriError('invalid or released growable list', ins)
       if (builtin === 'nq_list_close') { this.growingLists.delete(id); return 0n }
+      if (builtin === 'nq_list_clone') {
+        const cloneId = this.nextGrowingListId++
+        if (cloneId >= (1n << 63n)) throw new NqriError('growable list handle space exhausted', ins)
+        this.growingLists.set(cloneId, [...list])
+        return cloneId
+      }
       if (builtin === 'nq_list_length') return BigInt(list.length)
       if (builtin === 'nq_list_clear') { list.length = 0; return 0n }
       if (builtin === 'nq_list_append') {

@@ -1,0 +1,5 @@
+function invalid(): int {
+    let original: list<int> = [1, 2]
+    let moved = original.move()
+    return original.length() as int
+}

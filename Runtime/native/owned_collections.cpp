@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 #include "owned_collections.h"
 #include <cstdint>
 #include <limits>
@@ -149,12 +149,26 @@ extern "C" int64_t nq_list_append(int64_t handle,int64_t value) {
     if(status!=0)listRuntimeTrap("append",status);
     return 0;
 }
+extern "C" int64_t nq_list_clone(int64_t handle) {
+    const auto length=nq_collection_size(handle);
+    if(length<0)listRuntimeTrap("clone",length);
+    const auto clone=nq_collection_new(1);
+    if(clone<=0)listRuntimeTrap("clone",clone);
+    for(std::int64_t index=0;index<length;++index){
+        std::int64_t value=0;
+        const auto read=nq_collection_get(handle,index,&value);
+        const auto write=read==0?nq_collection_add(clone,0,value):read;
+        if(write!=0){(void)nq_collection_close(clone);listRuntimeTrap("clone",write);}
+    }
+    return clone;
+}
 extern "C" int64_t nq_list_length(int64_t handle) {
     auto result=nq_collection_size(handle);
     if(result<0)listRuntimeTrap("length",result);
     return result;
 }
 extern "C" int64_t nq_list_close(int64_t handle) {
+    if(handle==0)return 0;
     auto status=nq_collection_close(handle);
     if(status!=0)listRuntimeTrap("close",status);
     return 0;

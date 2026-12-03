@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Bounded f64 AdamW optimizer and robust global gradient norm.
 #include "noqeri/ai_framework.hpp"
 #include <algorithm>

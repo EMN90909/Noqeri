@@ -1,9 +1,5 @@
 name: Noqeri v0.1.4 AI patch
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/release-ai-v014-patch.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -59,7 +55,7 @@ jobs:
           cp Include/noqeri/ai.hpp patch/include/noqeri/
           cp Lib/ai/*.noqeri patch/share/noqeri/Lib/ai/
           if [[ "$TARGET" == windows-* ]]; then cp stage/lib/noqeri_ai.lib patch/lib/; else cp stage/lib/libnoqeri_ai.a patch/lib/; fi
-          cp LICENSE patch/licenses/GPL-3.0-only.txt
+          cp LICENSE-MIT patch/licenses/MIT.txt
           cp LICENSES/Apache-2.0.txt patch/licenses/Apache-2.0.txt
           cp Doc/AI_PATCH_V0_1_4.md patch/README-AI-PATCH.md
           printf '%s\n' "$GITHUB_SHA" > patch/PATCH_SOURCE_SHA

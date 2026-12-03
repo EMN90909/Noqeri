@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: MIT OR Apache-2.0
 // Physical-device-only OpenCL AI regression. Intentionally NOT in CPU CTest.
 // A passing test proves that actual OpenCL GPU kernels were dispatched,
 // GPU-computed gradients agree with a CPU reference, and training updates run.

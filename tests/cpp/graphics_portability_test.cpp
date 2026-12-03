@@ -46,6 +46,13 @@ int main() {
         check(backend&&arch&&os&&*backend&&*arch&&*os,"missing target identifiers");
         check(std::strcmp(backend,"scalar")==0||std::strcmp(backend,"sse2")==0||
               std::strcmp(backend,"neon")==0,"unexpected architecture dispatch");
+        auto* hosted=nq_os_framebuffer_memory();
+        const auto hostedCapacity=nq_os_framebuffer_capacity();
+        check(hosted&&hostedCapacity>=1920u*1080u,"hosted framebuffer provider unavailable");
+        check(nq_graphics_clear_argb32(hosted,16,0xff102030u)==0,
+              "hosted framebuffer clear failed");
+        for(std::size_t i=0;i<16;++i)check(hosted[i]==0xff102030u,
+              "hosted framebuffer returned unstable storage");
 #ifdef NOQERI_GRAPHICS_FORCE_SCALAR
         check(std::strcmp(backend,"scalar")==0,"forced scalar build used SIMD");
 #endif

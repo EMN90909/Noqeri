@@ -164,11 +164,14 @@ void markGrowableIntLists(const std::vector<StmtPtr>& statements) {
 }
 
 TypeChecker::TypeChecker(Diagnostics& diagnostics):diagnostics_(diagnostics){pushScope();currentReturn_=simple(TypeKind::Void);}
-void TypeChecker::pushScope(){scopes_.push_back({});constScopes_.push_back({});}
-void TypeChecker::popScope(){scopes_.pop_back();constScopes_.pop_back();}
+void TypeChecker::pushScope(){scopes_.push_back({});constScopes_.push_back({});movedScopes_.push_back({});lambdaScopes_.push_back({});}
+void TypeChecker::popScope(){scopes_.pop_back();constScopes_.pop_back();movedScopes_.pop_back();lambdaScopes_.pop_back();}
 void TypeChecker::define(const std::string&name,Type type,bool isConst,Span span){auto&scope=scopes_.back();auto&cs=constScopes_.back();if(scope.count(name))diagnostics_.error("NOE-T3003",span,"symbol '"+name+"' is already defined in this scope");else{scope[name]=std::move(type);cs[name]=isConst;}}
 std::optional<Type> TypeChecker::resolve(const std::string&name)const{for(auto it=scopes_.rbegin();it!=scopes_.rend();++it){auto f=it->find(name);if(f!=it->end())return f->second;}return std::nullopt;}
+std::shared_ptr<LambdaExpr> TypeChecker::resolveLambda(const std::string&name)const{for(auto it=lambdaScopes_.rbegin();it!=lambdaScopes_.rend();++it){auto f=it->find(name);if(f!=it->end())return f->second;}return {};}
 bool TypeChecker::isConstSymbol(const std::string&name)const{for(auto it=constScopes_.rbegin();it!=constScopes_.rend();++it){auto f=it->find(name);if(f!=it->end())return f->second;}return false;}
+bool TypeChecker::isMovedSymbol(const std::string&name)const{for(std::size_t i=scopes_.size();i>0;--i)if(scopes_[i-1].count(name))return movedScopes_[i-1].count(name)!=0;return false;}
+void TypeChecker::markMovedSymbol(const std::string&name){for(std::size_t i=scopes_.size();i>0;--i)if(scopes_[i-1].count(name)){movedScopes_[i-1].insert(name);return;}}
 
 Type TypeChecker::resolveType(const std::string& name,Span span){
     if(activeGenericParams_.count(name)){Type t;t.kind=TypeKind::Generic;t.genericName=name;return t;}
@@ -368,6 +371,15 @@ bool TypeChecker::check(const Program&program){
 void TypeChecker::checkStmt(const StmtPtr&stmt){
     if(std::dynamic_pointer_cast<RecordStmt>(stmt)||std::dynamic_pointer_cast<ImportStmt>(stmt)||std::dynamic_pointer_cast<ModuleStmt>(stmt))return;
     if(auto s=std::dynamic_pointer_cast<LetStmt>(stmt)){
+        if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(s->initializer)){
+            if(s->annotation)
+                diagnostics_.error("NQR-T3114",s->span,
+                    "local expression closures infer their call signature and cannot use a value annotation",
+                    "write let transform = |value| expression, then call transform(argument)");
+            define(s->name,simple(TypeKind::Unknown),true,s->span);
+            lambdaScopes_.back()[s->name]=lambda;
+            return;
+        }
         if(s->partition){
             if(!s->annotation||!s->zeroInitialized){
                 diagnostics_.error("NQR-PGAS201",s->span,"partition declarations require uninitialized typed storage: let name: [i64; N]");
@@ -480,10 +492,14 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
             s->inferredGrowableList=true;
             define(s->name,list,false,s->span);
         }else{
-            if(init.kind==TypeKind::List && !s->borrowedListLoopCapture)
+            const auto call=std::dynamic_pointer_cast<CallExpr>(s->initializer);
+            const bool ownedResult=call&&(call->builtinText=="move_owned_list"||
+                call->builtinText=="clone_owned_list");
+            if(init.kind==TypeKind::List && !s->borrowedListLoopCapture&&!ownedResult)
                 diagnostics_.error("NQR-T3072",s->span,
                     "growable lists cannot be copied or aliased",
-                    "mutate the original list directly; owned list moves and clones are not yet implemented");
+                    "use source.move() to transfer ownership or source.clone() for an explicit deep copy");
+            s->ownsListResult=ownedResult;
             define(s->name,init,s->isConst,s->span);
         }
         return;
@@ -495,6 +511,12 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
     if(auto s=std::dynamic_pointer_cast<BreakStmt>(stmt)){if(loopDepth_==0)diagnostics_.error("NOE-T3057",s->span,"break is only valid inside a loop");return;}
     if(auto s=std::dynamic_pointer_cast<ContinueStmt>(stmt)){if(loopDepth_==0)diagnostics_.error("NOE-T3058",s->span,"continue is only valid inside a loop");return;}
     if(auto s=std::dynamic_pointer_cast<ReturnStmt>(stmt)){
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(s->value);name&&resolveLambda(name->name)){
+            diagnostics_.error("NQR-T3118",s->span,
+                "local expression closure '"+name->name+"' cannot escape its lexical scope",
+                "invoke the closure locally or declare a named function; a stable closure ABI is not yet available");
+            return;
+        }
         Type v=s->value?checkExpr(s->value):simple(TypeKind::Void);
         if(v.kind==TypeKind::List)
             diagnostics_.error("NQR-T3076",s->span,"owned growable lists cannot escape their defining scope",
@@ -638,7 +660,7 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         for(std::size_t i=1;i<e->elements.size();++i){Type t=checkExpr(e->elements[i]);if(!canAssignValue(element,t,e->elements[i]))diagnostics_.error("NOE-T3035",e->elements[i]->span,"array literal elements must have one compatible type");}
         e->elementSize=std::max<std::size_t>(1,element.size());Type out;out.kind=TypeKind::Array;out.element=std::make_shared<Type>(element);out.count=e->elements.size();return out;
     }
-    if(auto e=std::dynamic_pointer_cast<NameExpr>(expr)){auto t=resolve(e->name);if(t){e->aggregateStorage=t->kind==TypeKind::Array||t->kind==TypeKind::Record||t->kind==TypeKind::Slice;return*t;}if(functions_.count(e->name)||e->name=="host"||e->name=="abi")return simple(TypeKind::Unknown);diagnostics_.error("NOE-T3002",e->span,"unknown symbol '"+e->name+"'");return simple(TypeKind::Unknown);}
+    if(auto e=std::dynamic_pointer_cast<NameExpr>(expr)){auto t=resolve(e->name);if(t){if(isMovedSymbol(e->name))diagnostics_.error("NQR-T3119",e->span,"use of moved or dropped owned value '"+e->name+"'","bind the result of .move() to its new owner or clone before consuming the original");e->aggregateStorage=t->kind==TypeKind::Array||t->kind==TypeKind::Record||t->kind==TypeKind::Slice;return*t;}if(functions_.count(e->name)||e->name=="host"||e->name=="abi")return simple(TypeKind::Unknown);diagnostics_.error("NOE-T3002",e->span,"unknown symbol '"+e->name+"'");return simple(TypeKind::Unknown);}
     if(auto e=std::dynamic_pointer_cast<UnaryExpr>(expr)){
         Type t=checkExpr(e->operand);
         if(e->op==TokenKind::Ampersand){
@@ -742,6 +764,34 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
     }
     if(auto e=std::dynamic_pointer_cast<CallExpr>(expr)){
         std::string name=calleeName(e->callee);
+        if(auto closure=resolveLambda(name)){
+            if(e->args.size()!=1){
+                diagnostics_.error("NQR-T3115",e->span,
+                    "expression closure '"+name+"' expects exactly one argument");
+                return simple(TypeKind::Unknown);
+            }
+            const Type input=checkExpr(e->args.front());
+            if(closure->inputType.kind!=TypeKind::Unknown&&closure->inputType!=input){
+                diagnostics_.error("NQR-T3116",e->args.front()->span,
+                    "closure '"+name+"' was inferred for "+closure->inputType.name()+
+                    " but is called with "+input.name(),
+                    "use one concrete input type per local closure");
+                return simple(TypeKind::Unknown);
+            }
+            pushScope();
+            define(closure->parameter,input,false,closure->span);
+            const Type output=checkExpr(closure->body);
+            popScope();
+            if(closure->outputType.kind!=TypeKind::Unknown&&closure->outputType!=output){
+                diagnostics_.error("NQR-T3117",e->span,
+                    "closure '"+name+"' has inconsistent inferred result types");
+                return simple(TypeKind::Unknown);
+            }
+            closure->inputType=input;closure->outputType=output;
+            e->inlineClosureCall=true;e->closureParameter=closure->parameter;
+            e->closureBody=closure->body;e->builtinResultType=output;
+            return output;
+        }
         if(name.rfind("atomic.",0)!=0){
             if(auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee)){
                 Type receiver=checkExpr(member->object);
@@ -759,6 +809,23 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                         return result;
                     }
                     return receiver;
+                }
+                if(receiver.kind==TypeKind::List&&e->args.empty()&&
+                   (member->member=="move"||member->member=="clone"||member->member=="drop")){
+                    const auto owner=std::dynamic_pointer_cast<NameExpr>(member->object);
+                    if(!owner){
+                        diagnostics_.error("NQR-T3120",e->span,
+                            "owned list transfer requires a named local owner");
+                        return simple(TypeKind::Unknown);
+                    }
+                    if(member->member=="move"){
+                        e->builtinText="move_owned_list";markMovedSymbol(owner->name);return receiver;
+                    }
+                    if(member->member=="clone"){
+                        e->builtinText="clone_owned_list";return receiver;
+                    }
+                    e->builtinText="drop_owned_list";markMovedSymbol(owner->name);
+                    return simple(TypeKind::Void);
                 }
                 // Scalar copies are already register values. Keeping copy()
                 // as an explicit identity makes ownership boundaries readable

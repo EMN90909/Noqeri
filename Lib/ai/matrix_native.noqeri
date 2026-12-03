@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 module noqeri.ai.matrix_native
 
 // Linux x86-64 native AOT preview. Explicitly link libnoqeri_ai.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 #ifndef NOQERI_OWNED_COLLECTIONS_H
 #define NOQERI_OWNED_COLLECTIONS_H
 #include <stdint.h>
@@ -21,6 +21,7 @@ int64_t nq_collection_close(int64_t handle);
 // invalid-ownership failure these abort with a diagnostic instead of silently
 // returning an incorrect value. List handles never alias ordinary integers.
 int64_t nq_list_new(void);
+int64_t nq_list_clone(int64_t handle);
 int64_t nq_list_append(int64_t handle,int64_t value);
 int64_t nq_list_length(int64_t handle);
 int64_t nq_list_at(int64_t handle,int64_t index);

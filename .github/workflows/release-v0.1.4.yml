@@ -1,23 +1,5 @@
 name: Noqeri v0.1.4 verified public developer preview
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/release-v0.1.4.yml'
-      - 'CMakeLists.txt'
-      - 'Include/noqeri/version.hpp'
-      - 'Compiler/bootstrap/web_native*'
-      - 'tests/native_web_*.py'
-      - 'LICENSES.md'
-      - 'LICENSES/**'
-      - 'Doc/V0_1_4_RELEASE.md'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/release-v0.1.4.yml'
-      - 'CMakeLists.txt'
-      - 'Include/noqeri/version.hpp'
-      - 'Doc/V0_1_4_RELEASE.md'
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +17,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y build-essential cmake libsqlite3-dev libpq-dev libmariadb-dev
-      - name: Verify compiler version and license split
+      - name: Verify compiler version and dual-license artifacts
         shell: bash
         run: |
           set -euo pipefail
@@ -43,10 +25,10 @@ jobs:
           grep -Fq 'NOQERI_COMPILER_VERSION = "0.1.4"' Include/noqeri/version.hpp
           grep -Fq 'version = "0.1.4"' project.nqon
           grep -Fq 'version: "0.1.4"' project.noqeri
-          grep -Fq 'GNU GENERAL PUBLIC LICENSE' LICENSE
+          grep -Fq 'MIT License' LICENSE-MIT
           grep -Fq 'Apache License' LICENSES/Apache-2.0.txt
-          grep -Fq 'SPDX-License-Identifier: GPL-3.0-only' Compiler/bootstrap/web_native.cpp
-          grep -Fq 'SPDX-License-Identifier: Apache-2.0' Lib/web/ui.noqeri
+          grep -Fq 'SPDX-License-Identifier: MIT OR Apache-2.0' Compiler/bootstrap/web_native.cpp
+          grep -Fq 'SPDX-License-Identifier: MIT OR Apache-2.0' Lib/web/ui.noqeri
       - name: Build release-mode compiler, VM and web runtime
         run: |
           cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \

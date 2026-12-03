@@ -10,6 +10,8 @@ static ExprPtr sliceOf(ExprPtr source){auto e=std::make_shared<CallExpr>();e->ca
 static StmtPtr let(const std::string& n,ExprPtr value){auto s=std::make_shared<LetStmt>();s->name=n;s->initializer=std::move(value);return s;}
 static StmtPtr expr(ExprPtr value){auto s=std::make_shared<ExprStmt>();s->expr=std::move(value);return s;}
 static StmtPtr assign(ExprPtr a,ExprPtr b){auto e=std::make_shared<BinaryExpr>();e->op=TokenKind::Equal;e->left=std::move(a);e->right=std::move(b);auto s=std::make_shared<ExprStmt>();s->expr=e;return s;}
+static ExprPtr member(const std::string& object,const std::string& field){auto e=std::make_shared<MemberExpr>();e->object=name(object);e->member=field;return e;}
+static StmtPtr ret(ExprPtr value){auto s=std::make_shared<ReturnStmt>();s->value=std::move(value);return s;}
 static StmtPtr write(const std::string& n){auto e=std::make_shared<IndexExpr>();e->object=name(n);e->index=lit();return assign(e,lit());}
 static ExprPtr methodCall(const std::string& object,const std::string& method){auto callee=std::make_shared<MemberExpr>();callee->object=name(object);callee->member=method;auto call=std::make_shared<CallExpr>();call->callee=callee;return call;}
 static ExprPtr lambdaReset(const std::string& object){auto lambda=std::make_shared<LambdaExpr>();lambda->parameter="item";lambda->body=methodCall(object,"reset");return lambda;}
@@ -37,5 +39,18 @@ int main(){
     expect(rejected({let("arena",lit()),let("view",methodCall("arena","alloc")),branch(block({expr(methodCall("arena","reset"))}))}));
     expect(rejected({let("arena",lit()),let("view",methodCall("arena","alloc")),loop(block({expr(methodCall("arena","reset"))}))}));
     expect(rejected({let("arena",lit()),let("view",methodCall("arena","alloc")),expr(lambdaReset("arena"))}));
+    // Borrow origins stored in aggregate fields remain live and cannot
+    // escape function-owned storage.
+    expect(rejected({let("a",lit()),let("holder",lit()),assign(member("holder","view"),slice("a")),write("a")}));
+    expect(rejected({let("a",lit()),let("holder",lit()),assign(member("holder","view"),slice("a")),ret(member("holder","view"))}));
+    // Shadowed aggregates have different lexical field identities.
+    expect(!rejected({let("a",lit()),let("holder",lit()),assign(member("holder","view"),slice("a")),block({let("holder",lit()),assign(member("holder","view"),lit())})}));
+    FunctionStmt borrowedParameter;
+    Parameter parameter;parameter.name="input";parameter.annotation="[]int";
+    borrowedParameter.params.push_back(parameter);
+    borrowedParameter.body=block({ret(name("input"))});
+    Diagnostics parameterDiagnostics;
+    detail::LexicalLoanChecker(parameterDiagnostics).function(borrowedParameter);
+    expect(!parameterDiagnostics.hasErrors());
     std::cout<<"loan checker AST tests passed\n";
 }

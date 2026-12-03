@@ -25,10 +25,10 @@ std::string Lowerer::binding(const std::string&name) const{
 }
 void Lowerer::closeOwnedLists(NirFunction&fn,std::size_t boundary){
     for(std::size_t index=ownedListVariables_.size();index>boundary;--index){
-        // Close the original SSA handle, not whatever a shadowed local
-        // variable of the same name happens to reference now.
+        NirInstruction load;load.op=NirOp::Load;load.dest=fn.nextReg++;
+        load.text=ownedListVariables_[index-1];emit(fn,load);
         NirInstruction close;close.op=NirOp::Call;close.dest=fn.nextReg++;
-        close.text="nq_list_close";close.args={ownedListVariables_[index-1]};
+        close.text="nq_list_close";close.args={*load.dest};
         emit(fn,close);
     }
 }
@@ -75,6 +75,10 @@ NirProgram Lowerer::lower(const Program&program){
 }
 void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
     if(auto s=std::dynamic_pointer_cast<LetStmt>(stmt)){
+        // Local expression closures are compile-time values. Their bodies are
+        // inlined at checked call sites, so no untyped runtime descriptor is
+        // stored and captures continue to resolve through lexical bindings.
+        if(std::dynamic_pointer_cast<LambdaExpr>(s->initializer))return;
         if(s->partition){
             // Persist compiler-validated placement in NIR. No local array
             // is allocated: executing a distributed array as local storage
@@ -93,7 +97,7 @@ void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
             const std::string storage=binding(s->name);
             NirInstruction bind;bind.op=NirOp::Store;bind.text=s->name;
             bind.text=storage;bind.args={*open.dest};emit(fn,bind);
-            ownedListVariables_.push_back(*open.dest);
+            ownedListVariables_.push_back(storage);
             for(const auto& element:literal->elements){
                 const Reg value=lowerExpr(fn,element);
                 NirInstruction append;append.op=NirOp::Call;append.dest=fn.nextReg++;
@@ -101,7 +105,7 @@ void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
             }
             return;
         }
-        Reg r=0;if(s->zeroInitialized){NirInstruction z;if(s->zeroRequiresStorage){z.op=NirOp::StackAlloc;z.dest=fn.nextReg++;z.width=std::max<std::size_t>(1,s->zeroStorageBytes);}else{z.op=NirOp::Call;z.dest=fn.nextReg++;z.text=s->annotation.value_or("int");z.type=typeFromName(z.text);}emit(fn,z);r=*z.dest;}else r=lowerExpr(fn,s->initializer);bind(s->name);NirInstruction i;i.op=NirOp::Store;i.text=binding(s->name);i.args={r};emit(fn,std::move(i));return;}
+        Reg r=0;if(s->zeroInitialized){NirInstruction z;if(s->zeroRequiresStorage){z.op=NirOp::StackAlloc;z.dest=fn.nextReg++;z.width=std::max<std::size_t>(1,s->zeroStorageBytes);}else{z.op=NirOp::Call;z.dest=fn.nextReg++;z.text=s->annotation.value_or("int");z.type=typeFromName(z.text);}emit(fn,z);r=*z.dest;}else r=lowerExpr(fn,s->initializer);bind(s->name);const auto storage=binding(s->name);NirInstruction i;i.op=NirOp::Store;i.text=storage;i.args={r};emit(fn,std::move(i));if(s->ownsListResult)ownedListVariables_.push_back(storage);return;}
     if(auto s=std::dynamic_pointer_cast<ExprStmt>(stmt)){lowerExpr(fn,s->expr);return;}
     if(auto s=std::dynamic_pointer_cast<BlockStmt>(stmt)){
         pushBindings();
@@ -384,6 +388,20 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
         Reg l=lowerExpr(fn,e->left),r=lowerExpr(fn,e->right);NirInstruction i;i.op=NirOp::Binary;i.dest=fn.nextReg++;i.text=opText(e->op);i.args={l,r};emit(fn,i);return*i.dest;
     }
     if(auto e=std::dynamic_pointer_cast<CallExpr>(expr)){
+        if(e->inlineClosureCall){
+            if(e->args.size()!=1||!e->closureBody){
+                NirInstruction invalid;invalid.op=NirOp::Const;invalid.dest=fn.nextReg++;
+                invalid.literal=std::int64_t{0};emit(fn,invalid);return *invalid.dest;
+            }
+            const Reg argument=lowerExpr(fn,e->args.front());
+            pushBindings();
+            bind(e->closureParameter);
+            NirInstruction parameter;parameter.op=NirOp::Store;
+            parameter.text=binding(e->closureParameter);parameter.args={argument};emit(fn,parameter);
+            const Reg result=lowerExpr(fn,e->closureBody);
+            popBindings();
+            return result;
+        }
         if(e->inlineLambdaCollection){
             auto lambda=std::dynamic_pointer_cast<LambdaExpr>(e->args[2]);
             const bool filter=e->builtinText=="filter_into";
@@ -478,6 +496,25 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             emit(fn,loop);
             fn.code[leaveAt].target=fn.code.size();
             return filter?loadLocal(writtenName):sourceLength;
+        }
+        if(e->builtinText=="move_owned_list"||e->builtinText=="clone_owned_list"||
+           e->builtinText=="drop_owned_list"){
+            const auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee);
+            const auto owner=member?std::dynamic_pointer_cast<NameExpr>(member->object):nullptr;
+            const Reg list=lowerExpr(fn,member->object);
+            if(e->builtinText=="clone_owned_list"){
+                NirInstruction clone;clone.op=NirOp::Call;clone.dest=fn.nextReg++;
+                clone.text="nq_list_clone";clone.args={list};emit(fn,clone);return *clone.dest;
+            }
+            if(e->builtinText=="drop_owned_list"){
+                NirInstruction close;close.op=NirOp::Call;close.dest=fn.nextReg++;
+                close.text="nq_list_close";close.args={list};emit(fn,close);
+            }
+            NirInstruction zero;zero.op=NirOp::Const;zero.dest=fn.nextReg++;
+            zero.literal=std::int64_t{0};emit(fn,zero);
+            if(owner){NirInstruction clear;clear.op=NirOp::Store;
+                clear.text=binding(owner->name);clear.args={*zero.dest};emit(fn,clear);}
+            return e->builtinText=="move_owned_list"?list:*zero.dest;
         }
         if(e->growableListMethod){
             auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee);

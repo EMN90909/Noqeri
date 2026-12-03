@@ -21,11 +21,14 @@ public:
         if(fn.body) collectStatement(fn.body);
         names_.clear();
         locals_.clear();
+        functionLocals_.clear();
+        functionScope_=true;
         for(const auto& param:fn.params) {
             auto id=identity(&param);names_[param.name]=id;
             if(sliceType(param.annotation))slices_.insert(id);
         }
         statement(fn.body);
+        functionScope_=false;
     }
     void entry(const Program& program) {
         collectNames_.clear();
@@ -60,8 +63,11 @@ private:
         if(auto name=std::dynamic_pointer_cast<NameExpr>(expr))return lookup(name->name);
         if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr))return root(index->object);
         if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr)) {
-            const auto key=path(expr);
-            if(key.empty())return root(member->object);
+            const auto owner=root(member->object);
+            if(!owner)return 0;
+            // A field identity is anchored to the lexical identity of its
+            // owner. Source spelling alone would alias shadowed aggregates.
+            const auto key=std::to_string(owner)+"."+member->member;
             auto result=fieldIdentities_.emplace(key,nextIdentity_++);
             return result.first->second;
         }
@@ -126,10 +132,11 @@ private:
         }
     }
     LoanRoots source(const ExprPtr& expr) {
-        if(auto name=std::dynamic_pointer_cast<NameExpr>(expr)) {
-            auto id=lookup(name->name);
-            if(slices_.count(id)||flow_.isView(id))return flow_.roots(id);
-        }
+        const bool borrowBinding=std::dynamic_pointer_cast<NameExpr>(expr)!=nullptr||
+            std::dynamic_pointer_cast<MemberExpr>(expr)!=nullptr;
+        const auto aggregate=borrowBinding?root(expr):0;
+        if(aggregate&&(slices_.count(aggregate)||flow_.isView(aggregate)))
+            return flow_.roots(aggregate);
         if(auto call=std::dynamic_pointer_cast<CallExpr>(expr);call) {
             if(auto name=std::dynamic_pointer_cast<NameExpr>(call->callee);name&&name->name=="slice")
                 if(!call->args.empty())return flow_.roots(root(call->args.front()));
@@ -174,11 +181,14 @@ private:
         if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(expr)) {
             if(binary->op==TokenKind::Equal) {
                 expression(binary->right);
-                auto name=std::dynamic_pointer_cast<NameExpr>(binary->left);
-                const auto id=name?lookup(name->name):0;
-                const bool rebind=id&&(slices_.count(id)||flow_.isView(id));
+                const auto id=root(binary->left);
+                auto origins=source(binary->right);
+                const bool directBinding=std::dynamic_pointer_cast<NameExpr>(binary->left)!=nullptr||
+                    std::dynamic_pointer_cast<MemberExpr>(binary->left)!=nullptr;
+                const bool rebind=id&&directBinding&&
+                    (slices_.count(id)||flow_.isView(id)||!origins.empty());
                 write(binary->left,rebind);
-                if(rebind)flow_.bind(id,source(binary->right));
+                if(rebind)flow_.bind(id,std::move(origins));
                 expression(binary->left);
             } else {
                 expression(binary->left);
@@ -235,6 +245,7 @@ private:
         if(auto let=std::dynamic_pointer_cast<LetStmt>(stmt)) {
             expression(let->initializer);auto origins=source(let->initializer);
             auto id=identity(let.get());names_[let->name]=id;
+            if(functionScope_)functionLocals_.insert(id);
             if(!locals_.empty())locals_.back().push_back(id);
             if(sliceType(let->annotation)||!origins.empty())slices_.insert(id);
             flow_.bind(id,std::move(origins));
@@ -261,7 +272,18 @@ private:
             flow_=head;expression(loop->condition);auto exit=flow_;loopPass(*loop);flow_.merge(exit);flow_.merge(head);
         } else if(std::dynamic_pointer_cast<BreakStmt>(stmt)||std::dynamic_pointer_cast<ContinueStmt>(stmt))abruptExit();
         else if(auto expr=std::dynamic_pointer_cast<ExprStmt>(stmt))expression(expr->expr);
-        else if(auto ret=std::dynamic_pointer_cast<ReturnStmt>(stmt))expression(ret->value);
+        else if(auto ret=std::dynamic_pointer_cast<ReturnStmt>(stmt)){
+            expression(ret->value);
+            if(functionScope_){
+                const auto origins=source(ret->value);
+                for(const auto origin:origins)if(functionLocals_.count(origin)){
+                    diagnostics_.error("NQR-A4204",ret->span,
+                        "borrowed view escapes storage owned by this function",
+                        "return owned data or borrow storage supplied by the caller");
+                    break;
+                }
+            }
+        }
         else if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt))expression(thrown->value);
     }
     Diagnostics& diagnostics_;LoanFlow flow_;bool report_=true;
@@ -270,6 +292,7 @@ private:
     std::unordered_map<std::string,BindingId> names_;
     std::unordered_map<std::string,BindingId> collectNames_;
     std::unordered_set<BindingId> slices_;
+    std::unordered_set<BindingId> functionLocals_;
     std::vector<std::vector<BindingId>> locals_;
     std::vector<std::vector<BindingId>> collectLocals_;
     std::unordered_map<BindingId,std::size_t> lastUse_;
@@ -277,5 +300,6 @@ private:
     struct LoopState { std::size_t boundary;LoanFlow abrupt; };
     std::vector<LoopState> loops_;
     BindingId nextIdentity_=1;
+    bool functionScope_=false;
 };
 } // namespace noe::detail

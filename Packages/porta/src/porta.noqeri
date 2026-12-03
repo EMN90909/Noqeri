@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 module noqeri.porta
 
 export function portaSourceValid(bytes: usize): bool { return bytes > 0 as usize && bytes <= 9437184 as usize }

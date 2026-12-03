@@ -1,0 +1,6 @@
+function invalidMixedClosure(): int {
+    let identity = |value| value
+    let number: int = identity(4)
+    identity(true)
+    return number
+}

@@ -20,6 +20,7 @@ private:
         static const std::uint64_t kSymListAppend = builtinListSymbol("nq_list_append");
         static const std::uint64_t kSymListLength = builtinListSymbol("nq_list_length");
         static const std::uint64_t kSymListClose = builtinListSymbol("nq_list_close");
+        static const std::uint64_t kSymListClone = builtinListSymbol("nq_list_clone");
         static const std::uint64_t kSymListAt = builtinListSymbol("nq_list_at");
         static const std::uint64_t kSymListSet = builtinListSymbol("nq_list_set");
         static const std::uint64_t kSymListPop = builtinListSymbol("nq_list_pop");
@@ -29,6 +30,7 @@ private:
         else if(ins.symbol==kSymListAppend)dispatch="nq_list_append";
         else if(ins.symbol==kSymListLength)dispatch="nq_list_length";
         else if(ins.symbol==kSymListClose)dispatch="nq_list_close";
+        else if(ins.symbol==kSymListClone)dispatch="nq_list_clone";
         else if(ins.symbol==kSymListAt)dispatch="nq_list_at";
         else if(ins.symbol==kSymListSet)dispatch="nq_list_set";
         else if(ins.symbol==kSymListPop)dispatch="nq_list_pop";
@@ -40,11 +42,20 @@ private:
             growingIntLists_.emplace(id,std::vector<Value>{});
             return id;
         }
-        if(dispatch=="nq_list_append"||dispatch=="nq_list_length"||dispatch=="nq_list_close"||dispatch=="nq_list_at"||dispatch=="nq_list_set"||dispatch=="nq_list_pop"||dispatch=="nq_list_clear"){
+        if(dispatch=="nq_list_append"||dispatch=="nq_list_length"||dispatch=="nq_list_close"||dispatch=="nq_list_clone"||dispatch=="nq_list_at"||dispatch=="nq_list_set"||dispatch=="nq_list_pop"||dispatch=="nq_list_clear"){
             if(args.empty())throw RuntimeError("growable list handle is missing");
             const auto id=asInt(args[0]);
+            if(dispatch=="nq_list_close"&&id==0)return std::int64_t{0};
             auto it=growingIntLists_.find(id);
             if(it==growingIntLists_.end())throw RuntimeError("invalid or released growable list");
+            if(dispatch=="nq_list_clone"){
+                if(args.size()!=1)throw RuntimeError("growable list clone accepts no arguments");
+                if(nextGrowingIntList_==std::numeric_limits<std::int64_t>::max())
+                    throw RuntimeError("growable list ID space exhausted");
+                const auto cloneId=nextGrowingIntList_++;
+                growingIntLists_.emplace(cloneId,it->second);
+                return cloneId;
+            }
             if(dispatch=="nq_list_pop"){
                 if(args.size()!=1)throw RuntimeError("growable list pop accepts no arguments");
                 if(it->second.empty())throw RuntimeError("cannot pop an empty growable list");

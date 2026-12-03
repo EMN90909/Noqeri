@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: GPL-3.0-only
+# SPDX-License-Identifier: MIT OR Apache-2.0
 """End-to-end Noqeri AI CLI training, eval, failure behavior and reproducibility."""
 import pathlib
 import subprocess

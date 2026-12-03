@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 #pragma once
 // Optional, dependency-free CPU numerical / small autoregressive language-model SDK.
 // Ordinary C++ library routines; no special language syntax or hidden tool access.

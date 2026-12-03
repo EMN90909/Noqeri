@@ -13,6 +13,9 @@ test('active public language and toolchain release fields agree on 0.1.5.4', asy
     ['Programs/version.noqeri', /nqLanguageVersionMinor\(\): int \{ return 1 \}/],
     ['Programs/version.noqeri', /nqLanguageVersionPatch\(\): int \{ return 5 \}/],
     ['scripts/qualify-release.mjs', /version: '0\.1\.5\.4'/],
+    ['tests/release-qualification.test.mjs', /report\.version, '0\.1\.5\.4'/],
+    ['Runtime/native/nodule_pack.cpp', /m\.languageVersion\.empty\(\) \? "0\.1\.5\.4"/],
+    ['AndroidApp/app/build.gradle', /versionName '0\.1\.5\.4'/],
     ['README.md', /Version on \x60main\x60: 0\.1\.5\.4/]
   ]
   for (const [file, pattern] of checks)

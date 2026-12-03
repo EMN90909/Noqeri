@@ -1,0 +1,4 @@
+function invalidEscapingClosure(): int {
+    let closure = |value| value + 1
+    return closure
+}

@@ -1,8 +1,6 @@
 name: Publish previously qualified Noqeri v0.1.4 AI patch
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish-verified-v014-ai-patch.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

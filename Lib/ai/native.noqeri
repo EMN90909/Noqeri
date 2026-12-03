@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 module noqeri.ai.native
 
 // Native-AOT framework ABI (Linux x86-64 preview). This is a statically

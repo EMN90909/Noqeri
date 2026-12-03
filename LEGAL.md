@@ -2,7 +2,10 @@
 
 Copyright (C) 2026 Noethric and Noqeri contributors.
 
-The source code in this repository is provided under **GNU GPL v3 only (GPL-3.0-only)**. See `LICENSE` and the Free Software Foundation's GPL v3 text linked there.
+The source code in this repository is dual-licensed under your choice of the
+**MIT License** or the **Apache License, Version 2.0**
+(`MIT OR Apache-2.0`). See `LICENSE`, `LICENSE-MIT`, and
+`LICENSES/Apache-2.0.txt`.
 
 The **Noqeri** name, wolf/code logo and related project identity are project branding. The software license grants rights to the code; it does not independently grant trademark rights in names or logos.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 #ifndef NOQERI_LEASH_RUNTIME_H
 #define NOQERI_LEASH_RUNTIME_H
 

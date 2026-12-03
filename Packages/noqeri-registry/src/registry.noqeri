@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT OR Apache-2.0
 module noqeri.registry
 
 export function registryProtocolValid(protocol: []u8): bool { return len(protocol) == 10 as usize }

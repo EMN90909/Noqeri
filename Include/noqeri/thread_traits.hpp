@@ -25,6 +25,14 @@ private:
                 return {true,true};
             case TypeKind::Array:
                 return type.element?infer(*type.element,active):ThreadTraits{};
+            case TypeKind::List: {
+                // A growable list is transferable when its elements are
+                // transferable, but it is not implicitly shareable: the
+                // handle denotes unique mutable storage. Callers must use an
+                // explicit clone or synchronised collection API for Sync.
+                const auto element=type.element?infer(*type.element,active):ThreadTraits{};
+                return {element.send,false};
+            }
             case TypeKind::Record: {
                 auto it=records_.find(type.recordName);
                 if(it==records_.end()||!active.insert(type.recordName).second)return {};

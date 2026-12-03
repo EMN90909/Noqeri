@@ -63,7 +63,7 @@ def checked_entries(archive, target, entries, read, sha, extra_required, readme_
         *extra_required,
         "patch/share/noqeri/Lib/ai/agent.noqeri",
         "patch/share/noqeri/Lib/ai/learn.noqeri",
-        "patch/licenses/GPL-3.0-only.txt",
+        "patch/licenses/MIT.txt",
         "patch/licenses/Apache-2.0.txt",
         "patch/PATCH_SOURCE_SHA",
         "patch/ORIGINAL_V014_TAG_SHA",
