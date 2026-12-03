@@ -49,6 +49,7 @@ endif()
 # Leash runtime: a small, dependency-free, zero-GC arena/lane backend. It is
 # kept as a separate static library so unused applications pay no runtime cost.
 find_package(Threads REQUIRED)
+target_link_libraries(noqeri PRIVATE Threads::Threads)
 add_library(noqeri_leash_runtime STATIC Runtime/native/leash_runtime.cpp)
 target_include_directories(noqeri_leash_runtime PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri>
@@ -216,6 +217,7 @@ target_include_directories(noqeri PRIVATE Include/noqeri Compiler/bootstrap)
 target_compile_features(noqeri PRIVATE cxx_std_17)
 target_compile_definitions(noqeri PRIVATE NOQERI_BOOTSTRAP=1)
 add_library(noqeri_abi SHARED ${NOQERI_FRONTEND_SOURCES})
+target_link_libraries(noqeri_abi PRIVATE Threads::Threads)
 target_include_directories(noqeri_abi PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/noqeri> PRIVATE Compiler/bootstrap)
 target_compile_features(noqeri_abi PUBLIC cxx_std_17)
 target_compile_definitions(noqeri_abi PRIVATE NOQERI_BOOTSTRAP=1)
@@ -224,6 +226,12 @@ set_target_properties(noqeri_abi PROPERTIES OUTPUT_NAME noqeri-abi WINDOWS_EXPOR
 # Native owned collections always exercise the actual auto-growing C ABI.
 include(CTest)
 if(BUILD_TESTING)
+  add_executable(noqeri-tcp-host-test tests/cpp/tcp_host_test.cpp)
+  target_include_directories(noqeri-tcp-host-test PRIVATE Compiler/bootstrap)
+  target_compile_features(noqeri-tcp-host-test PRIVATE cxx_std_17)
+  target_link_libraries(noqeri-tcp-host-test PRIVATE Threads::Threads)
+  add_test(NAME noqeri-tcp-host COMMAND noqeri-tcp-host-test)
+
  add_executable(noqeri-leash-runtime-test tests/cpp/leash_runtime_test.cpp)
  target_link_libraries(noqeri-leash-runtime-test PRIVATE noqeri_leash_runtime)
  target_include_directories(noqeri-leash-runtime-test PRIVATE Include/noqeri)

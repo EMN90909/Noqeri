@@ -1,5 +1,7 @@
 #include "noe.hpp"
 #include "abi.h"
+#include "tcp_host.hpp"
+#include <cstdlib>
 #include <chrono>
 #include <thread>
 #include <iostream>
@@ -132,6 +134,45 @@ std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& n
         if (auto s = std::get_if<std::string>(&v)) return *s;
         return {};
     };
+
+    // Read-only environment configuration for native services.
+    if (name == "envGet" || name == "envHas") {
+        if (args.size() != 1 || !std::holds_alternative<std::string>(args[0])) return std::nullopt;
+        const auto key = getStr(args[0]);
+        if (key.empty() || key.find('=') != std::string::npos || key.find('\0') != std::string::npos) return std::nullopt;
+        const char* value = std::getenv(key.c_str());
+        if (name == "envHas") return NirValue(value != nullptr);
+        return NirValue(std::string(value ? value : ""));
+    }
+
+    // TCP functions declared in Lib/std/tcp.noqeri.
+    if (name == "tcpListen" || name == "tcpConnect") {
+        if (args.size() != 3 || !std::holds_alternative<std::string>(args[0])) return NirValue(std::int64_t{-1});
+        auto address = getStr(args[0]);
+        auto port = getI64(args[1]);
+        auto option = getI64(args[2]);
+        return NirValue(name == "tcpListen" ? tcp_host::listen(address, port, option) : tcp_host::connect(address, port, option));
+    }
+    if (name == "tcpAccept") {
+        if (args.size() != 1) return NirValue(std::int64_t{-1});
+        return NirValue(tcp_host::accept(getI64(args[0])));
+    }
+    if (name == "tcpRead" || name == "tcpWrite") {
+        if (args.size() != 3) return NirValue(std::int64_t{-1});
+        auto handle = getI64(args[0]);
+        auto address = reinterpret_cast<void*>(static_cast<std::uintptr_t>(getI64(args[1])));
+        auto count = getI64(args[2]);
+        return NirValue(name == "tcpRead" ? tcp_host::read(handle, address, count) : tcp_host::write(handle, address, count));
+    }
+    if (name == "tcpShutdown") {
+        if (args.size() != 2) return NirValue(std::int64_t{-1});
+        return NirValue(tcp_host::shutdown(getI64(args[0]), getI64(args[1])));
+    }
+    if (name == "tcpClose") {
+        if (args.size() != 1) return std::nullopt;
+        tcp_host::close(getI64(args[0]));
+        return NirValue(std::monostate{});
+    }
 
     if (name == "fileOpen") {
         if (args.size() < 2) { error = "fileOpen requires path and flags"; return std::nullopt; }
