@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report security vulnerabilities privately by emailing **[report@noqeri.noethric.xyz](mailto:report@noqeri.noethric.xyz)**.
+Please report security vulnerabilities privately by emailing **[noqeri-report@noethric.xyz](mailto:noqeri-report@noethric.xyz)**.
 
 Do not disclose vulnerabilities in public GitHub issues, discussions, pull requests, or social posts. Please allow the maintainers a reasonable opportunity to investigate and prepare a fix before making a public disclosure.
 
@@ -43,4 +43,4 @@ Security fixes are currently targeted at the `main` branch while Noqeri is on it
 
 ## Contact
 
-**Security reports:** [report@noqeri.noethric.xyz](mailto:report@noqeri.noethric.xyz)
+**Security reports:** [noqeri-report@noethric.xyz](mailto:noqeri-report@noethric.xyz)
