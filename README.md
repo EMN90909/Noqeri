@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Brand/noqeri-logo.webp" width="210" alt="Noqeri logo">
+  <img src="Brand/noqeri-emblem.svg" width="210" alt="Noqeri gold and silver emblem">
 </p>
 
 <h1 align="center">Noqeri</h1>
