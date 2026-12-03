@@ -21,6 +21,31 @@
 using namespace noe;
 
 namespace {
+std::string nativeTarget() {
+#if defined(_WIN32)
+#if defined(_M_ARM64)
+    return "aarch64-pc-windows-msvc";
+#elif defined(_M_IX86)
+    return "i686-pc-windows-msvc";
+#else
+    return "x86_64-pc-windows-msvc";
+#endif
+#elif defined(__APPLE__) && defined(__aarch64__)
+    return "aarch64-apple-darwin";
+#elif defined(__APPLE__) && defined(__x86_64__)
+    return "x86_64-apple-darwin";
+#elif defined(__aarch64__)
+    return "aarch64-unknown-linux-gnu";
+#elif defined(__arm__)
+    return "armv7-unknown-linux-gnueabihf";
+#elif defined(__x86_64__)
+    return "x86_64-unknown-linux-gnu";
+#elif defined(__i386__)
+    return "i686-unknown-linux-gnu";
+#else
+    return NOQERI_DEFAULT_TARGET;
+#endif
+}
 void usage() {
     std::cout << "noqeri " << NOQERI_COMPILER_VERSION << "\nusage: noqeri <command> [options]\n\n"
               << "  new <name> [dir]                 create a Noqeri project\n"
@@ -81,8 +106,8 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
     for (int i = 2; i < argc; ++i) {
         if (auto level = parseOptimization(argv[i])) options.optimization = *level;
         else if (std::string(argv[i]).rfind("--isa=", 0) == 0) options.isa = std::string(argv[i]).substr(6);
-        else if (std::string(argv[i])=="--target" && i+1<argc) { options.target=std::string(argv[++i]); if(options.target=="native")options.target=NOQERI_DEFAULT_TARGET; }
-        else if (std::string(argv[i]).rfind("--target=",0)==0) { options.target=std::string(argv[i]).substr(9); if(options.target=="native")options.target=NOQERI_DEFAULT_TARGET; }
+        else if (std::string(argv[i])=="--target" && i+1<argc) { options.target=std::string(argv[++i]); if(options.target=="native")options.target=nativeTarget(); }
+        else if (std::string(argv[i]).rfind("--target=",0)==0) { options.target=std::string(argv[i]).substr(9); if(options.target=="native")options.target=nativeTarget(); }
         else if (std::string(argv[i]) == "--release") { options.release=true; options.optimization=OptimizationLevel::O3; options.thinLto=true; }
         else if (std::string(argv[i]).rfind("--embed=",0)==0) options.embeddedAssets.emplace_back(std::string(argv[i]).substr(8));
         else if (std::string(argv[i])=="--embed" && i+1<argc) options.embeddedAssets.emplace_back(argv[++i]);

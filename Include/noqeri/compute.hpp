@@ -4,6 +4,7 @@
 #include "types.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,27 @@ bool isSigned(Precision precision);
 double roundToPrecision(double value, Precision precision);
 std::uint8_t packInt4(std::int8_t value);
 std::int8_t unpackInt4(std::uint8_t packed, bool highNibble);
+std::uint16_t encodeF16(double value);
+double decodeF16(std::uint16_t bits);
+std::uint16_t encodeBF16(double value);
+double decodeBF16(std::uint16_t bits);
+std::uint8_t encodeFP8(double value, Precision format);
+double decodeFP8(std::uint8_t bits, Precision format);
+std::int64_t convertInteger(double value, Precision format);
+double quantizeNormalized(double value, Precision format);
+
+class PackedInt4 {
+public:
+    explicit PackedInt4(std::size_t count=0):count_(count),bytes_((count+1)/2,0){}
+    std::size_t size() const { return count_; }
+    std::int8_t get(std::size_t index) const;
+    void set(std::size_t index, std::int8_t value);
+    const std::vector<std::uint8_t>& bytes() const { return bytes_; }
+private:
+    std::size_t count_=0;
+    std::vector<std::uint8_t> bytes_;
+};
+struct QuantizedInt4 { PackedInt4 data; double scale=1.0; std::int8_t zeroPoint=0; };
 
 enum class Device { CPU, NVIDIA, AMD, Vulkan, OpenCL, Metal, WebGPU };
 enum class ComputeOp { Input, Constant, Convert, Add, Multiply, Fma, VectorLoad,

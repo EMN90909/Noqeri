@@ -137,14 +137,15 @@ bool appendEmbeddedAssets(const std::filesystem::path& source,
     if(assets.empty())return true;
     std::ofstream out(source,std::ios::binary|std::ios::app);
     if(!out){d.error("NQR-L5300",{},"cannot append embedded assets to generated source","choose a writable build output directory");return false;}
-    out<<"\n#include <stddef.h>\n";
+    out<<"\n#include <stddef.h>\n#include <stdint.h>\n#if defined(__GNUC__) || defined(__clang__)\n#define NQ_EMBED_USED __attribute__((used,retain))\n#elif defined(_MSC_VER)\n#define NQ_EMBED_USED __declspec(selectany)\n#else\n#define NQ_EMBED_USED\n#endif\n";
+    out<<"struct nq_embedded_asset_record { const char* name; const unsigned char* data; size_t size; };\n";
     for(std::size_t index=0;index<assets.size();++index){
         std::ifstream in(assets[index],std::ios::binary|std::ios::ate);
         if(!in){d.error("NQR-L5301",{},"embedded asset cannot be opened: "+assets[index].string(),"provide a readable .nqnx or model asset path");return false;}
         const auto end=in.tellg();
         if(end<0||static_cast<std::uint64_t>(end)>256u*1024u*1024u){d.error("NQR-L5302",{},"embedded asset exceeds the 256 MiB compiler limit: "+assets[index].string(),"use an external model file or split the asset");return false;}
         in.seekg(0);
-        out<<"const unsigned char nq_embedded_asset_"<<index<<"[] = {\n";
+        out<<"NQ_EMBED_USED const unsigned char nq_embedded_asset_"<<index<<"[] = {\n";
         std::uint64_t offset=0; unsigned char byte=0;
         while(in.read(reinterpret_cast<char*>(&byte),1)){
             if((offset++%16u)==0)out<<"  ";
@@ -152,9 +153,15 @@ bool appendEmbeddedAssets(const std::filesystem::path& source,
             if(offset<static_cast<std::uint64_t>(end))out<<", ";
             if((offset%16u)==0)out<<"\n";
         }
-        out<<"\n};\nconst size_t nq_embedded_asset_"<<index<<"_size = "<<static_cast<std::uint64_t>(end)<<";\n";
+        out<<"\n};\nNQ_EMBED_USED const size_t nq_embedded_asset_"<<index<<"_size = "<<static_cast<std::uint64_t>(end)<<";\n";
         if(!in.eof()){d.error("NQR-L5303",{},"failed while reading embedded asset: "+assets[index].string());return false;}
     }
+    out<<"NQ_EMBED_USED const struct nq_embedded_asset_record nq_embedded_assets[] = {\n";
+    for(std::size_t index=0;index<assets.size();++index)
+        out<<"  { \""<<assets[index].filename().string()<<"\", nq_embedded_asset_"<<index<<", nq_embedded_asset_"<<index<<"_size },\n";
+    out<<"};\nNQ_EMBED_USED const size_t nq_embedded_asset_count = "<<assets.size()<<";\n"
+        <<"const struct nq_embedded_asset_record* nq_embedded_asset_lookup(const char* name) {\n"
+        <<"  for(size_t i=0;i<nq_embedded_asset_count;++i) { const char* a=nq_embedded_assets[i].name; const char* b=name; while(*a&&*b&&*a==*b){++a;++b;} if(!*a&&!*b) return &nq_embedded_assets[i]; } return (const struct nq_embedded_asset_record*)0;\n}\n";
     return out.good();
 }
 }
@@ -934,7 +941,7 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
             args.emplace_back("-fuse-ld=lld");
             args.emplace_back("-Wl,--thinlto-jobs=0");
         }
-        if(!thinLtoCacheDir.empty()) {
+        if(clangLike(linker)&&executableOnPath("ld.lld")&&!thinLtoCacheDir.empty()) {
             std::error_code cacheError;
             std::filesystem::create_directories(thinLtoCacheDir,cacheError);
             if(cacheError){d.error("NQR-L5304",{},"cannot create ThinLTO cache directory: "+cacheError.message(),"set NOQERI_THINLTO_CACHE_DIR to a writable directory");return false;}
