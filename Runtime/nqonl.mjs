@@ -31,23 +31,99 @@ function unicode(s){
 }
 function quote(s){unicode(s);return JSON.stringify(s).replace(/\ufeff/g,'\\ufeff')}
 function str(s){return s.length&&!reserved.has(s)&&!number.test(s)&&!s.includes('//')&&!s.includes('/*')&&/^[A-Za-z0-9_./@:+-]+$/.test(s)?s:quote(s)}
-function compact(v,depth=0){
+// Explicit storage values are never implicitly coerced to JS Number.
+// Integer values are canonical decimal strings; floats are exact IEEE bits.
+const intTypes=/^([iu])(4|8|16|32|64)$/
+const floatWidths={f16:4,bf16:4,f32:8,f64:16}
+export class NqonlTyped {
+  constructor(type,value){
+    if(typeof type!=='string'||typeof value!=='string')throw new TypeError('typed literal requires type and text')
+    const m=intTypes.exec(type)
+    if(m){
+      if(!/^-?(?:0|[1-9]\d*|0x[0-9a-fA-F]+)$/.test(value)||value.length>24)throw new SyntaxError('invalid integer literal')
+      const neg=value.startsWith('-'), n=neg?-BigInt(value.slice(1)):BigInt(value),bits=BigInt(m[2]), signed=m[1]==='i'
+      const lo=signed?-(1n<<(bits-1n)):0n,hi=signed?(1n<<(bits-1n))-1n:(1n<<bits)-1n
+      if(n<lo||n>hi)throw new RangeError('integer outside '+type)
+      value=n.toString()
+    }else if(Object.hasOwn(floatWidths,type)){
+      if(!/^0x[0-9a-fA-F]+$/.test(value)||value.length!==floatWidths[type]+2)throw new SyntaxError('float literal requires exact IEEE bit width')
+      value=value.toLowerCase()
+    }else if(type==='bytes'){
+      if(!/^(?:[0-9a-fA-F]{2})*$/.test(value))throw new SyntaxError('bytes require even hexadecimal digits')
+      value=value.toLowerCase()
+    }else throw new SyntaxError('unknown storage type '+type)
+    this.type=type;this.value=value;Object.freeze(this)
+  }
+  toJSON(){return {$nqonl:this.type,value:this.value}}
+  asBigInt(){if(!intTypes.test(this.type))throw new TypeError('not an integer');return BigInt(this.value)}
+  asBytes(){if(this.type!=='bytes')throw new TypeError('not bytes');return Uint8Array.from(this.value.match(/../g)||[],x=>parseInt(x,16))}
+}
+export const typedNqonl=(type,value)=>new NqonlTyped(type,String(value))
+class LineParser {
+  constructor(s){this.s=s;this.i=0}
+  ws(){while(this.i<this.s.length&&/\s/.test(this.s[this.i]))this.i++}
+  peek(){return this.s[this.i]}
+  quoted(){const start=this.i++;let escape=false;while(this.i<this.s.length){const c=this.s[this.i++];if(escape)escape=false;else if(c==='\\')escape=true;else if(c==='"')return parseNqonValue(this.s.slice(start,this.i))}throw new SyntaxError('unterminated string')}
+  key(){this.ws();if(this.peek()==='"')return this.quoted();const m=/^[A-Za-z_][A-Za-z0-9_-]*/.exec(this.s.slice(this.i));if(!m)throw new SyntaxError('expected key');this.i+=m[0].length;return m[0]}
+  object(depth,braced){
+    if(depth>=NQONL_MAX_DEPTH)throw new RangeError('nesting limit')
+    if(braced)this.i++
+    const out=Object.create(null)
+    for(;;){this.ws();if(braced&&this.peek()==='}'){this.i++;return out}if(this.i===this.s.length){if(braced)throw new SyntaxError('expected }');return out}
+      const key=this.key();this.ws();let val
+      if(this.peek()==='='){this.i++;val=this.value(depth+1)}
+      else if(this.peek()==='{')val=this.object(depth+1,true)
+      else throw new SyntaxError('expected = or { after key')
+      if(Object.hasOwn(out,key))throw new SyntaxError('duplicate key '+key)
+      out[key]=val;this.ws();if(this.peek()===',')this.i++
+    }
+  }
+  value(depth){
+    this.ws();const c=this.peek()
+    if(c==='"')return this.quoted()
+    if(c==='{')return this.object(depth,true)
+    if(c==='['){
+      if(depth>=NQONL_MAX_DEPTH)throw new RangeError('nesting limit')
+      this.i++;const out=[]
+      for(;;){this.ws();if(this.peek()===']'){this.i++;return out}if(this.i===this.s.length)throw new SyntaxError('expected ]');out.push(this.value(depth+1));this.ws();if(this.peek()===',')this.i++}
+    }
+    const tag=/^@([A-Za-z][A-Za-z0-9]*)\[/.exec(this.s.slice(this.i))
+    if(tag){const start=this.i+tag[0].length,end=this.s.indexOf(']',start);if(end<0)throw new SyntaxError('unterminated storage literal');this.i=end+1;return new NqonlTyped(tag[1],this.s.slice(start,end))}
+    const start=this.i;while(this.i<this.s.length&&!/[\s,\]=}{\[]/.test(this.peek()))this.i++
+    if(this.i===start)throw new SyntaxError('expected value')
+    return parseNqonValue(this.s.slice(start,this.i))
+  }
+  parse(){
+    this.ws();const start=this.i;let implicit=false
+    try{this.key();this.ws();implicit=this.peek()==='='||this.peek()==='{'}catch{}
+    this.i=start
+    const value=implicit?this.object(0,false):this.value(0)
+    this.ws();if(this.i!==this.s.length)throw new SyntaxError('unexpected trailing input')
+    return value
+  }
+}
+
+function compact(v,depth=0,style='short'){
+  if(v instanceof NqonlTyped){if(style==='legacy')throw new TypeError('typed values not supported by legacy syntax');return '@'+v.type+'['+v.value+']'}
   if(typeof v==='string')return str(v)
   if(typeof v==='number'){if(!Number.isFinite(v))throw new TypeError('nonfinite number');return String(v)}
   if(v===null||typeof v==='boolean')return String(v)
   if(depth>=NQONL_MAX_DEPTH)throw new RangeError('NQONL nesting limit')
-  if(Array.isArray(v))return '['+Array.from(v,x=>compact(x,depth+1)).join(' ')+']'
-  if(v&&typeof v==='object'&&(Object.getPrototypeOf(v)===null||Object.getPrototypeOf(v)===Object.prototype))return '{'+Object.entries(v).map(([k,x])=>(ident.test(k)?k:quote(k))+' = '+compact(x,depth+1)).join(' ')+'}'
+  if(Array.isArray(v))return '['+Array.from(v,x=>compact(x,depth+1,style)).join(' ')+']'
+  if(v&&typeof v==='object'&&(Object.getPrototypeOf(v)===null||Object.getPrototypeOf(v)===Object.prototype)){
+    const fields=Object.entries(v).map(([k,x])=>{const key=ident.test(k)?k:quote(k),value=compact(x,depth+1,style);return style==='legacy'?key+' = '+value:key+(value.startsWith('{')?'':'=')+value}).join(' ')
+    return style==='short'&&depth===0&&fields?fields:'{'+fields+'}'
+  }
   throw new TypeError('unsupported NQONL value')
 }
-export function stringifyNqonlRecord(value,{maxLineBytes=NQONL_MAX_LINE_BYTES}={}){
-  const s=compact(value);if(encoder.encode(s).length>limit(maxLineBytes))throw new RangeError('NQONL line too large');return s
+export function stringifyNqonlRecord(value,{maxLineBytes=NQONL_MAX_LINE_BYTES,style='short'}={}){
+  if(!['short','legacy'].includes(style))throw new TypeError('unknown NQONL style');const s=compact(value,0,style);if(encoder.encode(s).length>limit(maxLineBytes))throw new RangeError('NQONL line too large');return s
 }
 export function parseNqonlRecord(text,{line=1,maxLineBytes=NQONL_MAX_LINE_BYTES}={}){
   if(typeof text!=='string')throw new TypeError('expected NQONL text')
   if(encoder.encode(text).length>limit(maxLineBytes))throw error(line,'record exceeds byte limit')
   scan(text,line)
-  try{const v=parseNqonValue(text,{source:'<nqonl>'});compact(v);return v}catch(e){throw error(line,e.message)}
+  try{const v=new LineParser(text).parse();compact(v);return v}catch(e){throw error(line,e.message)}
 }
 // Accept byte chunks, including a UTF-8 code point split across chunks.
 // Memory is bounded to one line plus the supplied chunk.
