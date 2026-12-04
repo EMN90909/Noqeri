@@ -22,45 +22,45 @@ using namespace noe;
 
 namespace {
 std::string nativeTarget() {
+    const char* arch=nullptr;
 #if defined(_M_ARM64)||defined(__aarch64__)
-    const std::string arch="aarch64";
+    arch="aarch64";
 #elif defined(_M_ARM)||defined(__arm__)
-    const std::string arch="armv7";
+    arch="armv7";
 #elif defined(_M_IX86)||defined(__i386__)
-    const std::string arch="i686";
+    arch="i686";
 #elif defined(_M_X64)||defined(__x86_64__)
-    const std::string arch="x86_64";
+    arch="x86_64";
 #elif defined(__riscv) && __riscv_xlen == 64
-    const std::string arch="riscv64";
-#else
-    return NOQERI_DEFAULT_TARGET;
+    arch="riscv64";
 #endif
-#if defined(_M_ARM64)||defined(__aarch64__)||defined(_M_ARM)||defined(__arm__)||defined(_M_IX86)||defined(__i386__)||defined(_M_X64)||defined(__x86_64__)||(defined(__riscv) && __riscv_xlen == 64)
+    if(!arch)return NOQERI_DEFAULT_TARGET;
+    const std::string a(arch);
 #if defined(__MINGW32__)
-    return arch+"-w64-windows-gnu";
+    return a+"-w64-windows-gnu";
 #elif defined(_WIN32)
-    return arch+"-pc-windows-msvc";
+    return a+"-pc-windows-msvc";
 #elif defined(__ANDROID__)
-    return arch+"-linux-android";
+    return a+"-linux-android";
 #elif defined(__APPLE__)
-    return arch+"-apple-darwin";
+    return a+"-apple-darwin";
 #elif defined(__FreeBSD__)
-    return arch+"-unknown-freebsd";
+    return a+"-unknown-freebsd";
 #elif defined(__OpenBSD__)
-    return arch+"-unknown-openbsd";
+    return a+"-unknown-openbsd";
 #elif defined(__NetBSD__)
-    return arch+"-unknown-netbsd";
+    return a+"-unknown-netbsd";
 #elif defined(__linux__)
 #if defined(__arm__) && !defined(__ARM_PCS_VFP)
-    return arch+"-unknown-linux-gnueabi";
+    return a+"-unknown-linux-gnueabi";
 #elif defined(__arm__)
-    return arch+"-unknown-linux-gnueabihf";
+    return a+"-unknown-linux-gnueabihf";
 #else
-    return arch+"-unknown-linux-gnu";
+    return a+"-unknown-linux-gnu";
 #endif
 #else
+    (void)a;
     return NOQERI_DEFAULT_TARGET;
-#endif
 #endif
 }
 void usage() {

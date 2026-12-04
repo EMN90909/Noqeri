@@ -54,39 +54,7 @@ fi
 "${cmake_cmd[@]}" --build "${build_dir}" --config Release --parallel "${NOQERI_BUILD_JOBS:-2}" \
   --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime \
           noqeri_owned_collections noqeri_compute_runtime noqeri-compute-foundation-test noqeri_graphics_fastpath noqeri-graphics-portability-test
-ctest --test-dir "${build_dir}" -C Release --output-on-failure -R '^noqeri-compute-foundation "${build_dir}" --config Release --prefix "${stage_dir}"
-
-exe="${stage_dir}/bin/noqeri"
-vm="${stage_dir}/bin/noqeri-nqri"
-web="${stage_dir}/bin/noqeri-web"
-pkg="${stage_dir}/bin/noqeri-pkg"
-if [[ "${target}" == windows-* ]]; then
-  exe+=".exe"; vm+=".exe"; web+=".exe"; pkg+=".exe"
-fi
-for required in "${exe}" "${vm}" "${web}" "${pkg}" \
-  "${stage_dir}/share/noqeri/SDK.md" "${stage_dir}/share/noqeri/Lib/std/string.noqeri" \
-  "${stage_dir}/share/noqeri/Lib/std/file.noqeri" "${stage_dir}/share/noqeri/Lib/std/http.noqeri"; do
-  [[ -s "${required}" ]] || { echo "missing SDK asset: ${required}" >&2; exit 1; }
-done
-
-if [[ "${target}" == linux-* ]]; then
-  ldd_output="$(ldd "${exe}" 2>&1 || true)"
-  grep -F 'not a dynamic executable' <<<"${ldd_output}" >/dev/null || {
-    echo "CPU SDK is dynamically linked; static release invariant failed" >&2
-    echo "${ldd_output}" >&2
-    exit 1
-  }
-fi
-"${root}/scripts/verify_no_gc_symbols.sh" "${exe}" "${vm}" "${web}" "${pkg}"
-
-NOQERI_RELEASE_TARGET="${target}" NOQERI_STAGE_DIR="${stage_dir}" \
-  NOQERI_ARTIFACT_DIR="${artifact_dir}" bash "${root}/scripts/distribution/archive-sdk.sh"
-NOQERI_SOURCE_REVISION="$(git -C "${root}" rev-parse HEAD)" \
-  SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git -C "${root}" log -1 --format=%ct)}" \
-  node "${root}/Tools/release/release-evidence.mjs" "${artifact_dir}" "--version=${version}"
-
-echo "Noqeri SDK verified: ${artifact_dir} (v${version}, ${target})"
-
+(cd "${build_dir}" && ctest -C Release --output-on-failure -R '^noqeri-compute-foundation$')
 "${cmake_cmd[@]}" --install "${build_dir}" --config Release --prefix "${stage_dir}"
 
 exe="${stage_dir}/bin/noqeri"
