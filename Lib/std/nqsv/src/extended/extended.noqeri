@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.extended
+import "../parser/parser.noqeri"
+import "../schema/schema.noqeri"
+// Extended profile scanner: byte spans, space/tab separators, JSON-style escapes.
+function nqsv_ext_space(b: u8): bool { return b==32 as u8 || b==9 as u8 }
+function nqsv_ext_hex(b: u8): bool { return nqsv_digit(b) || (b>=65 as u8 && b<=70 as u8) || (b>=97 as u8 && b<=102 as u8) }
+export function nqsv_extended_scan(data: []u8, start: usize, end: usize, starts: []usize, ends: []usize): isize {
+ if start>end || end>len(data) { return -1 as isize }
+ let i: usize=start
+ let n: usize=0 as usize
+ while i<end {
+  while i<end && nqsv_ext_space(data[i]) { i=i+1 as usize }
+  if i==end { break }
+  if n>=len(starts) || n>=len(ends) { return -2 as isize }
+  starts[n]=i
+  if data[i]==34 as u8 {
+   i=i+1 as usize
+   let closed: bool=false
+   while i<end {
+    let c: u8=data[i]
+    i=i+1 as usize
+    if c==34 as u8 { closed=true break }
+    if c<32 as u8 { return -1 as isize }
+    if c==92 as u8 {
+     if i>=end { return -1 as isize }
+     let e: u8=data[i]
+     i=i+1 as usize
+     if e==117 as u8 {
+      if end-i<4 as usize { return -1 as isize }
+      let j: usize=0 as usize
+      while j<4 as usize { if !nqsv_ext_hex(data[i+j]) { return -1 as isize } j=j+1 as usize }
+      i=i+4 as usize
+     } else if e!=34 as u8 && e!=92 as u8 && e!=47 as u8 && e!=98 as u8 && e!=102 as u8 && e!=110 as u8 && e!=114 as u8 && e!=116 as u8 { return -1 as isize }
+    }
+   }
+   if !closed || (i<end && !nqsv_ext_space(data[i])) { return -1 as isize }
+  } else {
+   while i<end && !nqsv_ext_space(data[i]) {
+    let c: u8=data[i]
+    if c<32 as u8 || c==34 as u8 || c==44 as u8 || c==91 as u8 || c==93 as u8 || c==123 as u8 || c==125 as u8 || c==61 as u8 { return -1 as isize }
+    if c==47 as u8 && i+1 as usize<end && (data[i+1 as usize]==47 as u8 || data[i+1 as usize]==42 as u8) { return -1 as isize }
+    i=i+1 as usize
+   }
+  }
+  ends[n]=i
+  n=n+1 as usize
+ }
+ return n as isize
+}
+function nqsv_extended_word(data: []u8, a: usize, b: usize): int {
+ if a>b || b>len(data) { return 0 }
+ if b-a==7 as usize && data[a+0 as usize]==64 as u8 && data[a+1 as usize]==115 as u8 && data[a+2 as usize]==99 as u8 && data[a+3 as usize]==104 as u8 && data[a+4 as usize]==101 as u8 && data[a+5 as usize]==109 as u8 && data[a+6 as usize]==97 as u8 { return 1 }
+ if b-a==8 as usize && data[a+0 as usize]==64 as u8 && data[a+1 as usize]==105 as u8 && data[a+2 as usize]==110 as u8 && data[a+3 as usize]==104 as u8 && data[a+4 as usize]==101 as u8 && data[a+5 as usize]==114 as u8 && data[a+6 as usize]==105 as u8 && data[a+7 as usize]==116 as u8 { return 2 }
+ if b-a==8 as usize && data[a+0 as usize]==64 as u8 && data[a+1 as usize]==100 as u8 && data[a+2 as usize]==101 as u8 && data[a+3 as usize]==102 as u8 && data[a+4 as usize]==97 as u8 && data[a+5 as usize]==117 as u8 && data[a+6 as usize]==108 as u8 && data[a+7 as usize]==116 as u8 { return 3 }
+ if b-a==5 as usize && data[a+0 as usize]==64 as u8 && data[a+1 as usize]==100 as u8 && data[a+2 as usize]==105 as u8 && data[a+3 as usize]==99 as u8 && data[a+4 as usize]==116 as u8 { return 4 }
+ if b-a==6 as usize && data[a+0 as usize]==64 as u8 && data[a+1 as usize]==100 as u8 && data[a+2 as usize]==101 as u8 && data[a+3 as usize]==108 as u8 && data[a+4 as usize]==116 as u8 && data[a+5 as usize]==97 as u8 { return 5 }
+ if b-a==6 as usize && data[a+0 as usize]==64 as u8 && data[a+1 as usize]==98 as u8 && data[a+2 as usize]==108 as u8 && data[a+3 as usize]==111 as u8 && data[a+4 as usize]==99 as u8 && data[a+5 as usize]==107 as u8 { return 6 }
+ if b-a==3 as usize && data[a+0 as usize]==115 as u8 && data[a+1 as usize]==116 as u8 && data[a+2 as usize]==114 as u8 { return 7 }
+ if b-a==4 as usize && data[a+0 as usize]==98 as u8 && data[a+1 as usize]==111 as u8 && data[a+2 as usize]==111 as u8 && data[a+3 as usize]==108 as u8 { return 8 }
+ if b-a==2 as usize && data[a+0 as usize]==117 as u8 && data[a+1 as usize]==56 as u8 { return 9 }
+ if b-a==3 as usize && data[a+0 as usize]==117 as u8 && data[a+1 as usize]==49 as u8 && data[a+2 as usize]==54 as u8 { return 10 }
+ if b-a==3 as usize && data[a+0 as usize]==117 as u8 && data[a+1 as usize]==51 as u8 && data[a+2 as usize]==50 as u8 { return 11 }
+ if b-a==2 as usize && data[a+0 as usize]==105 as u8 && data[a+1 as usize]==56 as u8 { return 12 }
+ if b-a==3 as usize && data[a+0 as usize]==105 as u8 && data[a+1 as usize]==49 as u8 && data[a+2 as usize]==54 as u8 { return 13 }
+ if b-a==3 as usize && data[a+0 as usize]==105 as u8 && data[a+1 as usize]==51 as u8 && data[a+2 as usize]==50 as u8 { return 14 }
+ if b-a==3 as usize && data[a+0 as usize]==102 as u8 && data[a+1 as usize]==51 as u8 && data[a+2 as usize]==50 as u8 { return 15 }
+ if b-a==3 as usize && data[a+0 as usize]==102 as u8 && data[a+1 as usize]==54 as u8 && data[a+2 as usize]==52 as u8 { return 16 }
+ if b-a==4 as usize && data[a+0 as usize]==110 as u8 && data[a+1 as usize]==117 as u8 && data[a+2 as usize]==108 as u8 && data[a+3 as usize]==108 as u8 { return 17 }
+ if b-a==4 as usize && data[a+0 as usize]==116 as u8 && data[a+1 as usize]==114 as u8 && data[a+2 as usize]==117 as u8 && data[a+3 as usize]==101 as u8 { return 18 }
+ if b-a==5 as usize && data[a+0 as usize]==102 as u8 && data[a+1 as usize]==97 as u8 && data[a+2 as usize]==108 as u8 && data[a+3 as usize]==115 as u8 && data[a+4 as usize]==101 as u8 { return 19 }
+ return 0
+}
+
+function nqsv_ext_equal(data: []u8,a: usize,b: usize,c: usize,d: usize): bool {
+ if b-a!=d-c { return false }
+ let i: usize=0 as usize
+ while i<b-a { if data[a+i]!=data[c+i] { return false } i=i+1 as usize }
+ return true
+}
+function nqsv_ext_alpha(b: u8): bool { return (b>=65 as u8 && b<=90 as u8)||(b>=97 as u8 && b<=122 as u8)||b==95 as u8 }
+function nqsv_ext_name(data: []u8,a: usize,b: usize): bool {
+ if a>=b || !nqsv_ext_alpha(data[a]) { return false }
+ let i: usize=a+1 as usize
+ while i<b { if !nqsv_ext_alpha(data[i]) && !nqsv_digit(data[i]) && data[i]!=45 as u8 { return false } i=i+1 as usize }
+ return true
+}
+function nqsv_ext_column(data: []u8,a: usize,b: usize,ns: []usize,ne: []usize,width: usize): isize {
+ let i: usize=0 as usize
+ while i<width { if nqsv_ext_equal(data,a,b,ns[i],ne[i]) { return i as isize } i=i+1 as usize }
+ return -1 as isize
+}
+// Canonical decimal integer, bounded before accumulation; returns false on overflow.
+export function nqsv_extended_integer(data: []u8,a: usize,b: usize,out: *i64): bool {
+ if out==null || a>=b || b>len(data) { return false }
+ let i: usize=a
+ let neg: bool=data[i]==45 as u8
+ if neg { i=i+1 as usize }
+ if i>=b || (b-i>1 as usize && data[i]==48 as u8) { return false }
+ let n: i64=0 as i64
+ while i<b {
+  if !nqsv_digit(data[i]) || n>900719925474099 as i64 { return false }
+  n=n*10 as i64+(data[i]-48 as u8) as i64
+  if n>9007199254740991 as i64 { return false }
+  i=i+1 as usize
+ }
+ if neg { n=0 as i64-n }
+ out[0 as usize]=n
+ return true
+}
+function nqsv_ext_range(n: i64,kind: int): bool {
+ if kind==9 { return n>=0 as i64 && n<=255 as i64 }
+ if kind==10 { return n>=0 as i64 && n<=65535 as i64 }
+ if kind==11 { return n>=0 as i64 && n<=4294967295 as i64 }
+ if kind==12 { return n>=-128 as i64 && n<=127 as i64 }
+ if kind==13 { return n>=-32768 as i64 && n<=32767 as i64 }
+ if kind==14 { return n>=-2147483648 as i64 && n<=2147483647 as i64 }
+ return false
+}
+function nqsv_ext_number_lex(data: []u8,a: usize,b: usize): bool {
+ if a>=b { return false }
+ let i: usize=a
+ if data[i]==45 as u8 { i=i+1 as usize }
+ if i>=b || !nqsv_digit(data[i]) { return false }
+ if data[i]==48 as u8 { i=i+1 as usize }
+ else { while i<b && nqsv_digit(data[i]) { i=i+1 as usize } }
+ if i<b && data[i]==46 as u8 {
+  i=i+1 as usize
+  let first: usize=i
+  while i<b && nqsv_digit(data[i]) { i=i+1 as usize }
+  if first==i { return false }
+ }
+ if i<b && (data[i]==101 as u8 || data[i]==69 as u8) {
+  i=i+1 as usize
+  if i<b && (data[i]==43 as u8 || data[i]==45 as u8) { i=i+1 as usize }
+  let first: usize=i
+  while i<b && nqsv_digit(data[i]) { i=i+1 as usize }
+  if first==i { return false }
+ }
+ return i==b
+}
+// Return 1 for present integer, 2 for other valid scalar, 3 for null.
+function nqsv_ext_value(data: []u8,a: usize,b: usize,kind: int,nullable: bool,out: *i64): int {
+ let word: int=nqsv_extended_word(data,a,b)
+ if word==17 { if nullable { return 3 } return 0 }
+ if kind==7 {
+  if data[a]==34 as u8 { return 2 }
+  if word==18 || word==19 || nqsv_ext_number_lex(data,a,b) { return 0 }
+  return 2
+ }
+ if kind==8 {
+  if word==18 || word==19 || (b-a==1 as usize && (data[a]==48 as u8 || data[a]==49 as u8)) { return 2 }
+  return 0
+ }
+ if kind>=9 && kind<=14 {
+  if nqsv_extended_integer(data,a,b,out) && nqsv_ext_range(out[0 as usize],kind) { return 1 }
+  return 0
+ }
+ // Floating-point materialization is not implemented in this native entry point.
+ return 0
+}
+export function nqsv_extended_validate(data: []u8): isize {
+ if !nqsv_utf8_valid(data) { return -1 as isize }
+ let ss: [usize; 4096]
+ let ee: [usize; 4096]
+ let ns: [usize; 1024]
+ let ne: [usize; 1024]
+ let kinds: [int; 1024]
+ let nullable: [bool; 1024]
+ let inherit: [bool; 1024]
+ let delta: [bool; 1024]
+ let defaults: [int; 1024]
+ let defaultnums: [i64; 1024]
+ let dictcounts: [usize; 1024]
+ let previous: [int; 1024]
+ let numbers: [i64; 1024]
+ let width: usize=0 as usize
+ let start: usize=0 as usize
+ let rows: usize=0 as usize
+ let started: bool=false
+ let prior: bool=false
+ while start<len(data) {
+  let end: usize=nqsv_record_end(data,start,10 as u8)
+  let stop: usize=end
+  if end<len(data) && stop>start && data[stop-1 as usize]==13 as u8 { stop=stop-1 as usize }
+  if stop-start>1048574 as usize { return -2 as isize }
+  let scanned: isize=nqsv_extended_scan(data,start,stop,slice(ss),slice(ee))
+  if scanned<0 as isize { return scanned }
+  let n: usize=scanned as usize
+  if n==0 as usize {
+   if width==0 as usize { return -1 as isize }
+  } else {
+   let op: int=nqsv_extended_word(data,ss[0],ee[0])
+   if width==0 as usize {
+    if op!=1 || ss[0]!=start || n<2 as usize || n>1025 as usize { return -1 as isize }
+    let i: usize=1 as usize
+    while i<n {
+     let a: usize=ss[i]
+     let b: usize=ee[i]
+     let colon: usize=a
+     while colon<b && data[colon]!=58 as u8 { colon=colon+1 as usize }
+     if colon==b || !nqsv_ext_name(data,a,colon) || nqsv_ext_column(data,a,colon,slice(ns),slice(ne),width)>=0 as isize { return -1 as isize }
+     let optional: bool=data[b-1 as usize]==63 as u8
+     if optional { b=b-1 as usize }
+     let k: int=nqsv_extended_word(data,colon+1 as usize,b)
+     if k<7 || k>14 { return -3 as isize }
+     ns[width]=a ne[width]=colon kinds[width]=k nullable[width]=optional
+     inherit[width]=false delta[width]=false defaults[width]=0 defaultnums[width]=0 as i64 dictcounts[width]=0 as usize previous[width]=0 numbers[width]=0 as i64
+     width=width+1 as usize
+     i=i+1 as usize
+    }
+   } else if op==6 {
+    if n!=1 as usize { return -1 as isize }
+    started=true prior=false
+   } else if data[ss[0]]==64 as u8 {
+    if started || n<2 as usize { return -1 as isize }
+    if op==2 || op==5 {
+     let i: usize=1 as usize
+     while i<n {
+      let found: isize=nqsv_ext_column(data,ss[i],ee[i],slice(ns),slice(ne),width)
+      if found<0 as isize { return -1 as isize }
+      let col: usize=found as usize
+      if op==2 { if inherit[col] { return -1 as isize } inherit[col]=true }
+      else { if delta[col] || kinds[col]<9 || kinds[col]>14 { return -1 as isize } delta[col]=true }
+      i=i+1 as usize
+     }
+    } else if op==3 || op==4 {
+     if n<3 as usize { return -1 as isize }
+     let found: isize=nqsv_ext_column(data,ss[1],ee[1],slice(ns),slice(ne),width)
+     if found<0 as isize { return -1 as isize }
+     let col: usize=found as usize
+     if op==3 {
+      if n!=3 as usize || defaults[col]!=0 { return -1 as isize }
+      let v: i64=0 as i64
+      let k: int=nqsv_ext_value(data,ss[2],ee[2],kinds[col],nullable[col],&v)
+      if k==0 { return -1 as isize }
+      defaults[col]=k defaultnums[col]=v
+     } else {
+      if kinds[col]!=7 || dictcounts[col]!=0 as usize { return -1 as isize }
+      let i: usize=2 as usize
+      while i<n {
+       let v: i64=0 as i64
+       if nqsv_ext_value(data,ss[i],ee[i],7,false,&v)!=2 { return -1 as isize }
+       let j: usize=2 as usize
+       while j<i {
+        if nqsv_ext_equal(data,ss[i],ee[i],ss[j],ee[j]) { return -1 as isize }
+        j=j+1 as usize
+       }
+       i=i+1 as usize
+      }
+      dictcounts[col]=n-2 as usize
+     }
+    } else { return -1 as isize }
+   } else {
+    started=true
+    if n>width { return -1 as isize }
+    let col: usize=0 as usize
+    while col<width {
+     if col>=n || (ee[col]-ss[col]==1 as usize && data[ss[col]]==126 as u8) {
+      if !inherit[col] || !prior {
+       if defaults[col]==0 { return -1 as isize }
+       previous[col]=defaults[col] numbers[col]=defaultnums[col]
+      }
+     } else {
+      let a: usize=ss[col]
+      let b: usize=ee[col]
+      let v: i64=0 as i64
+      let k: int=0
+      if dictcounts[col]>0 as usize && data[a]==36 as u8 && a+1 as usize<b && nqsv_extended_integer(data,a+1 as usize,b,&v) && v>=0 as i64 {
+       if v>=dictcounts[col] as i64 { return -1 as isize }
+       k=2
+      } else if delta[col] && b-a>=3 as usize && data[a]==126 as u8 && (data[a+1 as usize]==43 as u8 || data[a+1 as usize]==45 as u8) {
+       if !prior || previous[col]!=1 || !nqsv_extended_integer(data,a+2 as usize,b,&v) || v<0 as i64 { return -1 as isize }
+       if data[a+1 as usize]==45 as u8 { v=0 as i64-v }
+       v=numbers[col]+v
+       if !nqsv_ext_range(v,kinds[col]) { return -1 as isize }
+       k=1
+      } else { k=nqsv_ext_value(data,a,b,kinds[col],nullable[col],&v) }
+      if k==0 { return -1 as isize }
+      previous[col]=k numbers[col]=v
+     }
+     col=col+1 as usize
+    }
+    prior=true rows=rows+1 as usize
+   }
+  }
+  if end==len(data) { break }
+  start=end+1 as usize
+ }
+ if width==0 as usize { return -1 as isize }
+ return rows as isize
+}
+// NQSVB001 LSB-first bitmap. Input is 0/1 bytes; caller owns buffers.
+export function nqsv_pack_bools(values: []u8,output: []u8): isize {
+ let count: usize=len(values)/8 as usize
+ if len(values)%8 as usize!=0 as usize { count=count+1 as usize }
+ if len(output)<count { return -2 as isize }
+ let i: usize=0 as usize
+ while i<count { output[i]=0 as u8 i=i+1 as usize }
+ i=0 as usize
+ let bit: u8=1 as u8
+ while i<len(values) {
+  if values[i]>1 as u8 { return -1 as isize }
+  if values[i]==1 as u8 { output[i/8 as usize]=output[i/8 as usize]+bit }
+  if bit==128 as u8 { bit=1 as u8 } else { bit=bit*2 as u8 }
+  i=i+1 as usize
+ }
+ return count as isize
+}
+export function nqsv_unpack_bools(packed: []u8,count: usize,output: []u8): isize {
+ let need: usize=count/8 as usize
+ if count%8 as usize!=0 as usize { need=need+1 as usize }
+ if len(packed)<need || len(output)<count { return -2 as isize }
+ let i: usize=0 as usize
+ let bit: u8=1 as u8
+ while i<count {
+  output[i]=(packed[i/8 as usize]/bit)%2 as u8
+  if bit==128 as u8 { bit=1 as u8 } else { bit=bit*2 as u8 }
+  i=i+1 as usize
+ }
+ return count as isize
+}

@@ -12,3 +12,7 @@ Runtime/nqsv.mjs provides parseNqsvRow, stringifyNqsvRow and bounded async readN
 
 ## Native NQSV v0.1.1
 The native specification profile is exposed through `Lib/std/nqsv.noqeri`. `noqeri check data.nqsv` and `noqeri nqsv-check data.nqsv` validate the quoted string profile; `noqeri nqsv-convert csv nqsv INPUT OUTPUT` converts it. The existing JavaScript NQNX compatibility profile remains separate. See [NQSV-native.md](NQSV-native.md).
+
+## Optional extended profile
+
+See [NQSV-extended.md](NQSV-extended.md) for the shared FLWM typed text and packed binary specification. The original native CLI retains its minimal profile.
