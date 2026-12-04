@@ -149,7 +149,8 @@ function nqsv_ext_value(data: []u8,a: usize,b: usize,kind: int,nullable: bool,ou
   return 2
  }
  if kind==8 {
-  if word==18 || word==19 || (b-a==1 as usize && (data[a]==48 as u8 || data[a]==49 as u8)) { return 2 }
+  if word==18 || (b-a==1 as usize && data[a]==49 as u8) { out[0 as usize]=1 as i64 return 2 }
+  if word==19 || (b-a==1 as usize && data[a]==48 as u8) { out[0 as usize]=0 as i64 return 2 }
   return 0
  }
  if kind>=9 && kind<=14 {
@@ -159,7 +160,7 @@ function nqsv_ext_value(data: []u8,a: usize,b: usize,kind: int,nullable: bool,ou
  // Floating-point materialization is not implemented in this native entry point.
  return 0
 }
-export function nqsv_extended_validate(data: []u8): isize {
+function nqsv_ext_parse(data: []u8,target: isize,output_kinds: []int,output_states: []int,output_nums: []i64,output_starts: []usize,output_ends: []usize,output_names: []usize,output_name_ends: []usize): isize {
  if !nqsv_utf8_valid(data) { return -1 as isize }
  let ss: [usize; 4096]
  let ee: [usize; 4096]
@@ -171,6 +172,14 @@ export function nqsv_extended_validate(data: []u8): isize {
  let delta: [bool; 1024]
  let defaults: [int; 1024]
  let defaultnums: [i64; 1024]
+ let defaultstarts: [usize; 1024]
+ let defaultends: [usize; 1024]
+ let valuestarts: [usize; 1024]
+ let valueends: [usize; 1024]
+ let dictstarts: [usize; 4096]
+ let dictends: [usize; 4096]
+ let dictbase: [usize; 1024]
+ let dictused: usize=0 as usize
  let dictcounts: [usize; 1024]
  let previous: [int; 1024]
  let numbers: [i64; 1024]
@@ -205,7 +214,7 @@ export function nqsv_extended_validate(data: []u8): isize {
      let k: int=nqsv_extended_word(data,colon+1 as usize,b)
      if k<7 || k>14 { return -3 as isize }
      ns[width]=a ne[width]=colon kinds[width]=k nullable[width]=optional
-     inherit[width]=false delta[width]=false defaults[width]=0 defaultnums[width]=0 as i64 dictcounts[width]=0 as usize previous[width]=0 numbers[width]=0 as i64
+     inherit[width]=false delta[width]=false defaults[width]=0 defaultnums[width]=0 as i64 defaultstarts[width]=0 as usize defaultends[width]=0 as usize valuestarts[width]=0 as usize valueends[width]=0 as usize dictbase[width]=0 as usize dictcounts[width]=0 as usize previous[width]=0 numbers[width]=0 as i64
      width=width+1 as usize
      i=i+1 as usize
     }
@@ -234,9 +243,10 @@ export function nqsv_extended_validate(data: []u8): isize {
       let v: i64=0 as i64
       let k: int=nqsv_ext_value(data,ss[2],ee[2],kinds[col],nullable[col],&v)
       if k==0 { return -1 as isize }
-      defaults[col]=k defaultnums[col]=v
+      defaults[col]=k defaultnums[col]=v defaultstarts[col]=ss[2] defaultends[col]=ee[2]
      } else {
-      if kinds[col]!=7 || dictcounts[col]!=0 as usize { return -1 as isize }
+      if kinds[col]!=7 || dictcounts[col]!=0 as usize || n-2 as usize>4096 as usize-dictused { return -1 as isize }
+      dictbase[col]=dictused
       let i: usize=2 as usize
       while i<n {
        let v: i64=0 as i64
@@ -246,6 +256,7 @@ export function nqsv_extended_validate(data: []u8): isize {
         if nqsv_ext_equal(data,ss[i],ee[i],ss[j],ee[j]) { return -1 as isize }
         j=j+1 as usize
        }
+       dictstarts[dictused]=ss[i] dictends[dictused]=ee[i] dictused=dictused+1 as usize
        i=i+1 as usize
       }
       dictcounts[col]=n-2 as usize
@@ -259,15 +270,18 @@ export function nqsv_extended_validate(data: []u8): isize {
      if col>=n || (ee[col]-ss[col]==1 as usize && data[ss[col]]==126 as u8) {
       if !inherit[col] || !prior {
        if defaults[col]==0 { return -1 as isize }
-       previous[col]=defaults[col] numbers[col]=defaultnums[col]
+       previous[col]=defaults[col] numbers[col]=defaultnums[col] valuestarts[col]=defaultstarts[col] valueends[col]=defaultends[col]
       }
      } else {
       let a: usize=ss[col]
       let b: usize=ee[col]
       let v: i64=0 as i64
       let k: int=0
+      let va: usize=a
+      let vb: usize=b
       if dictcounts[col]>0 as usize && data[a]==36 as u8 && a+1 as usize<b && nqsv_extended_integer(data,a+1 as usize,b,&v) && v>=0 as i64 {
        if v>=dictcounts[col] as i64 { return -1 as isize }
+       va=dictstarts[dictbase[col]+v as usize] vb=dictends[dictbase[col]+v as usize]
        k=2
       } else if delta[col] && b-a>=3 as usize && data[a]==126 as u8 && (data[a+1 as usize]==43 as u8 || data[a+1 as usize]==45 as u8) {
        if !prior || previous[col]!=1 || !nqsv_extended_integer(data,a+2 as usize,b,&v) || v<0 as i64 { return -1 as isize }
@@ -277,9 +291,17 @@ export function nqsv_extended_validate(data: []u8): isize {
        k=1
       } else { k=nqsv_ext_value(data,a,b,kinds[col],nullable[col],&v) }
       if k==0 { return -1 as isize }
-      previous[col]=k numbers[col]=v
+      previous[col]=k numbers[col]=v valuestarts[col]=va valueends[col]=vb
      }
      col=col+1 as usize
+    }
+    if target>=0 as isize && rows==target as usize {
+     if width>len(output_kinds) || width>len(output_states) || width>len(output_nums) || width>len(output_starts) || width>len(output_ends) || width>len(output_names) || width>len(output_name_ends) { return -2 as isize }
+     let i: usize=0 as usize
+     while i<width {
+      output_kinds[i]=kinds[i] output_states[i]=previous[i] output_nums[i]=numbers[i] output_starts[i]=valuestarts[i] output_ends[i]=valueends[i] output_names[i]=ns[i] output_name_ends[i]=ne[i]
+      i=i+1 as usize
+     }
     }
     prior=true rows=rows+1 as usize
    }
@@ -288,7 +310,24 @@ export function nqsv_extended_validate(data: []u8): isize {
   start=end+1 as usize
  }
  if width==0 as usize { return -1 as isize }
+ if target>=0 as isize { if target as usize>=rows { return -1 as isize } return width as isize }
  return rows as isize
+}
+export function nqsv_extended_validate(data: []u8): isize {
+ let k: [int; 1]
+ let s: [int; 1]
+ let v: [i64; 1]
+ let a: [usize; 1]
+ let b: [usize; 1]
+ let c: [usize; 1]
+ let d: [usize; 1]
+ return nqsv_ext_parse(data,-1 as isize,slice(k),slice(s),slice(v),slice(a),slice(b),slice(c),slice(d))
+}
+// Materialize a selected row using caller-owned arrays. String and name spans
+// reference the original immutable input; integer/boolean values are normalized.
+export function nqsv_extended_read_row(data: []u8,target: isize,kinds: []int,states: []int,nums: []i64,starts: []usize,ends: []usize,names: []usize,name_ends: []usize): isize {
+ if target<0 as isize { return -1 as isize }
+ return nqsv_ext_parse(data,target,kinds,states,nums,starts,ends,names,name_ends)
 }
 // NQSVB001 LSB-first bitmap. Input is 0/1 bytes; caller owns buffers.
 export function nqsv_pack_bools(values: []u8,output: []u8): isize {
@@ -319,4 +358,76 @@ export function nqsv_unpack_bools(packed: []u8,count: usize,output: []u8): isize
   i=i+1 as usize
  }
  return count as isize
+}
+
+function nqsv_ext_hex_digit(b: u8): i64 {
+ if b>=48 as u8 && b<=57 as u8 { return (b-48 as u8) as i64 }
+ if b>=65 as u8 && b<=70 as u8 { return (b-55 as u8) as i64 }
+ if b>=97 as u8 && b<=102 as u8 { return (b-87 as u8) as i64 }
+ return -1 as i64
+}
+function nqsv_ext_hex4(data: []u8,a: usize): i64 {
+ if a>len(data) || len(data)-a<4 as usize { return -1 as i64 }
+ let n: i64=0 as i64
+ let i: usize=0 as usize
+ while i<4 as usize { let h: i64=nqsv_ext_hex_digit(data[a+i]) if h<0 as i64 { return -1 as i64 } n=n*16 as i64+h i=i+1 as usize }
+ return n
+}
+function nqsv_ext_utf8_emit(n: i64,out: []u8,at: usize): isize {
+ if n<0 as i64 || n>1114111 as i64 || (n>=55296 as i64 && n<=57343 as i64) || at>len(out) { return -1 as isize }
+ let need: usize=1 as usize
+ if n>=128 as i64 { need=2 as usize }
+ if n>=2048 as i64 { need=3 as usize }
+ if n>=65536 as i64 { need=4 as usize }
+ if len(out)-at<need { return -2 as isize }
+ if need==1 as usize { out[at]=n as u8 }
+ else if need==2 as usize { out[at]=(192 as i64+n/64 as i64) as u8 out[at+1 as usize]=(128 as i64+n%64 as i64) as u8 }
+ else if need==3 as usize { out[at]=(224 as i64+n/4096 as i64) as u8 out[at+1 as usize]=(128 as i64+(n/64 as i64)%64 as i64) as u8 out[at+2 as usize]=(128 as i64+n%64 as i64) as u8 }
+ else { out[at]=(240 as i64+n/262144 as i64) as u8 out[at+1 as usize]=(128 as i64+(n/4096 as i64)%64 as i64) as u8 out[at+2 as usize]=(128 as i64+(n/64 as i64)%64 as i64) as u8 out[at+3 as usize]=(128 as i64+n%64 as i64) as u8 }
+ return need as isize
+}
+// Decode JSON-style quoted strings and UTF-16 escape pairs to UTF-8.
+export function nqsv_extended_decode_string(data: []u8,start: usize,end: usize,out: []u8): isize {
+ if start>=end || end>len(data) { return -1 as isize }
+ let i: usize=start
+ let stop: usize=end
+ let quoted: bool=data[start]==34 as u8
+ if quoted {
+  if end-start<2 as usize || data[end-1 as usize]!=34 as u8 { return -1 as isize }
+  i=i+1 as usize stop=stop-1 as usize
+ }
+ let at: usize=0 as usize
+ while i<stop {
+  let b: u8=data[i]
+  i=i+1 as usize
+  if quoted && b==92 as u8 {
+   if i>=stop { return -1 as isize }
+   b=data[i] i=i+1 as usize
+   if b==117 as u8 {
+    if stop-i<4 as usize { return -1 as isize }
+    let code: i64=nqsv_ext_hex4(data,i)
+    i=i+4 as usize
+    if code>=55296 as i64 && code<=56319 as i64 {
+     if stop-i<6 as usize || data[i]!=92 as u8 || data[i+1 as usize]!=117 as u8 { return -1 as isize }
+     let low: i64=nqsv_ext_hex4(data,i+2 as usize)
+     if low<56320 as i64 || low>57343 as i64 { return -1 as isize }
+     code=65536 as i64+(code-55296 as i64)*1024 as i64+low-56320 as i64
+     i=i+6 as usize
+    }
+    let written: isize=nqsv_ext_utf8_emit(code,out,at)
+    if written<0 as isize { return written }
+    at=at+written as usize
+    continue
+   } else if b==98 as u8 { b=8 as u8 }
+   else if b==102 as u8 { b=12 as u8 }
+   else if b==110 as u8 { b=10 as u8 }
+   else if b==114 as u8 { b=13 as u8 }
+   else if b==116 as u8 { b=9 as u8 }
+   else if b!=34 as u8 && b!=92 as u8 && b!=47 as u8 { return -1 as isize }
+  } else if quoted && (b<32 as u8 || b==34 as u8) { return -1 as isize }
+  if at>=len(out) { return -2 as isize }
+  out[at]=b at=at+1 as usize
+ }
+ if !nqsv_utf8_valid(slice(out,at)) { return -1 as isize }
+ return at as isize
 }

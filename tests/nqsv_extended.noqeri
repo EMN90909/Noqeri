@@ -23,6 +23,21 @@ function verify_extended(): int {
  if nqsv_unpack_bools(slice(packed),9 as usize,slice(out))!=9 as isize { return 10 }
  let i: usize=0 as usize
  while i<9 as usize { if out[i]!=values[i] { return 11 } i=i+1 as usize }
+ let k: [int; 4]
+ let st: [int; 4]
+ let nums: [i64; 4]
+ let a: [usize; 4]
+ let b: [usize; 4]
+ let names: [usize; 4]
+ let name_ends: [usize; 4]
+ if nqsv_extended_read_row(slice(a0),2 as isize,slice(k),slice(st),slice(nums),slice(a),slice(b),slice(names),slice(name_ends))!=4 as isize { return 12 }
+ if nums[0]!=3 as i64 || nums[2]!=0 as i64 || k[3]!=7 || st[3]!=2 || b[3]-a[3]!=5 as usize { return 13 }
+ let text: [u8; 16]
+ if nqsv_extended_decode_string(slice(a0),a[3],b[3],slice(text))!=5 as isize || text[0]!=75 as u8 { return 14 }
+ if nqsv_extended_read_row(slice(a1),1 as isize,slice(k),slice(st),slice(nums),slice(a),slice(b),slice(names),slice(name_ends))!=3 as isize { return 15 }
+ if nums[0]!=2 as i64 || nums[2]!=0 as i64 || nqsv_extended_decode_string(slice(a1),a[1],b[1],slice(text))!=5 as isize || text[0]!=75 as u8 { return 16 }
+ let quoted: [u8; 14]=[34 as u8,92 as u8,117 as u8,68 as u8,56 as u8,51 as u8,68 as u8,92 as u8,117 as u8,68 as u8,69 as u8,48 as u8,48 as u8,34 as u8]
+ if nqsv_extended_decode_string(slice(quoted),0 as usize,14 as usize,slice(text))!=4 as isize || text[0]!=240 as u8 || text[3]!=128 as u8 { return 17 }
  return 0
 }
 print(verify_extended())
