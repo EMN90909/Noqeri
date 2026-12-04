@@ -73,6 +73,8 @@ void usage() {
               << "  new <name> [dir]                 create a Noqeri project\n"
               << "  lex <file>                        print lexer tokens\n"
               << "  check [file] [-O...] [--json]     show beginner hints or machine-readable errors\n"
+              << "  nqsv-check <file>                validate legacy or extended NQSV data\n"
+              << "  nqsv-convert <from> <to> <in> <out>  convert legacy nqsv/csv/tsv\n"
               << "  nir [file] [-O...]                lower module graph to typed NIR\n"
               << "  compute-wgsl <file> <function> <elements> <out.wgsl>  lift pure float code to Spark f32\n"
               << "  compute-run <file> <function> <elements> <input-csv>...  execute reference f64 kernel\n"

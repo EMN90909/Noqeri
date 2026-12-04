@@ -30,7 +30,14 @@ export function nqsv_extended_scan(data: []u8, start: usize, end: usize, starts:
       if end-i<4 as usize { return -1 as isize }
       let j: usize=0 as usize
       while j<4 as usize { if !nqsv_ext_hex(data[i+j]) { return -1 as isize } j=j+1 as usize }
+      let code: i64=nqsv_ext_hex4(data,i)
       i=i+4 as usize
+      if code>=55296 as i64 && code<=56319 as i64 {
+       if end-i<6 as usize || data[i]!=92 as u8 || data[i+1 as usize]!=117 as u8 { return -1 as isize }
+       let low: i64=nqsv_ext_hex4(data,i+2 as usize)
+       if low<56320 as i64 || low>57343 as i64 { return -1 as isize }
+       i=i+6 as usize
+      } else if code>=56320 as i64 && code<=57343 as i64 { return -1 as isize }
      } else if e!=34 as u8 && e!=92 as u8 && e!=47 as u8 && e!=98 as u8 && e!=102 as u8 && e!=110 as u8 && e!=114 as u8 && e!=116 as u8 { return -1 as isize }
     }
    }

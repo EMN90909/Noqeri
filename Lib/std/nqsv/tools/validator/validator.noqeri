@@ -1,7 +1,21 @@
 // SPDX-License-Identifier: 0BSD
 module nqsv.validator
 import "../../src/streaming/streaming.noqeri"
+import "../../src/extended/extended.noqeri"
 export function nqsv_check(data: []u8): isize {
  let types: [u8; 1]
  return nqsv_validate(data,32 as u8,10 as u8,true,false,false,false,true,0 as usize,slice(types,0 as usize))
+}
+
+// Exact, unquoted @schema at byte zero is reserved by the extended profile.
+export function nqsv_is_extended(data: []u8): bool {
+ if len(data)<7 as usize { return false }
+ if data[0 as usize]!=64 as u8 || data[1 as usize]!=115 as u8 || data[2 as usize]!=99 as u8 || data[3 as usize]!=104 as u8 || data[4 as usize]!=101 as u8 || data[5 as usize]!=109 as u8 || data[6 as usize]!=97 as u8 { return false }
+ if len(data)==7 as usize { return true }
+ let b: u8=data[7 as usize]
+ return b==32 as u8 || b==9 as u8 || b==10 as u8 || b==13 as u8
+}
+export function nqsv_check_auto(data: []u8): isize {
+ if nqsv_is_extended(data) { return nqsv_extended_validate(data) }
+ return nqsv_check(data)
 }

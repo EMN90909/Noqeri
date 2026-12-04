@@ -1,7 +1,7 @@
 name: Native NQSV qualification
 on:
   push:
-    paths: ['Lib/std/nqsv/**','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
+    paths: ['Lib/std/nqsv/**','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,3 +26,10 @@ jobs:
           "$BIN" check /tmp/nqsv.nqsv
           printf 'a b\n1\n' > /tmp/bad.nqsv
           if "$BIN" check /tmp/bad.nqsv; then exit 1; fi
+          "$BIN" check tests/nqsv_regressions.noqeri
+          test "$("$BIN" run tests/nqsv_regressions.noqeri -O0)" = 0
+          printf '@schema id:u8 name:str\n1 Alice\n' > /tmp/typed.nqsv
+          "$BIN" check /tmp/typed.nqsv
+          printf '@schema id:u8\n256\n' > /tmp/typed-bad.nqsv
+          if "$BIN" check /tmp/typed-bad.nqsv; then exit 1; fi
+          python3 benchmarks/nqsv_cli.py "$BIN" --repeats 3

@@ -27,6 +27,8 @@ export function nqsv_decode_field(data: []u8, start: usize, end: usize, quoted: 
 export function nqsv_field_equal(data: []u8, a: usize, ae: usize, aq: bool, b: usize, be: usize, bq: bool): bool {
  if a > ae || ae > len(data) || b > be || be > len(data) { return false }
  if (aq && ae-a < 2 as usize) || (bq && be-b < 2 as usize) { return false }
+ if aq && (data[a]!=34 as u8 || data[ae-1 as usize]!=34 as u8) { return false }
+ if bq && (data[b]!=34 as u8 || data[be-1 as usize]!=34 as u8) { return false }
  let i: usize = a
  let j: usize = b
  let x: usize = ae
@@ -35,8 +37,8 @@ export function nqsv_field_equal(data: []u8, a: usize, ae: usize, aq: bool, b: u
  if bq { j = j+1 as usize y = y-1 as usize }
  while i < x && j < y {
   if data[i] != data[j] { return false }
-  if aq && data[i] == 34 as u8 { i = i+1 as usize }
-  if bq && data[j] == 34 as u8 { j = j+1 as usize }
+  if aq && data[i] == 34 as u8 { i = i+1 as usize if i>=x || data[i]!=34 as u8 { return false } }
+  if bq && data[j] == 34 as u8 { j = j+1 as usize if j>=y || data[j]!=34 as u8 { return false } }
   i = i+1 as usize
   j = j+1 as usize
  }

@@ -5,6 +5,11 @@ import "../inheritance/inheritance.noqeri"
 export function nqsv_validate(data: []u8, sep: u8, boundary: u8, quotes: bool, inherit: bool, bool01: bool, nulls: bool, header: bool, external_width: usize, types: []u8): isize {
  if !nqsv_separator_valid(sep,boundary) || !nqsv_utf8_valid(data) || external_width>1024 as usize { return -1 as isize }
  if !header && external_width==0 as usize { return -1 as isize }
+ let type_index: usize=0 as usize
+ while type_index<len(types) {
+  if types[type_index]>3 as u8 { return -1 as isize }
+  type_index=type_index+1 as usize
+ }
  let starts: [usize; 1024]
  let ends: [usize; 1024]
  let flags: [u8; 1024]

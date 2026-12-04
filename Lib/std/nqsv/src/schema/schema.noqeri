@@ -5,6 +5,8 @@ export function nqsv_header_valid(data: []u8, starts: []usize, ends: []usize, fl
  if width == 0 as usize || width > len(starts) || width > len(ends) || width > len(flags) { return false }
  let i: usize = 0 as usize
  while i < width {
+  if starts[i]>ends[i] || ends[i]>len(data) || flags[i]>1 as u8 { return false }
+  if flags[i]==1 as u8 && (ends[i]-starts[i]<2 as usize || data[starts[i]]!=34 as u8 || data[ends[i]-1 as usize]!=34 as u8) { return false }
   if ends[i] == starts[i] || (flags[i] == 1 as u8 && ends[i]-starts[i] == 2 as usize) { return false }
   let j: usize = 0 as usize
   while j < i {

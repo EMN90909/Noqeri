@@ -6,13 +6,14 @@ export function nqsv_validate_path(path: string): isize {
  let data: [u8; 1048576]
  let size: isize=readText(path,slice(data))
  if size<0 as isize { return size }
- return nqsv_check(slice(data,size as usize))
+ return nqsv_check_auto(slice(data,size as usize))
 }
 export function nqsv_convert_path(input: string, output: string, source_sep: u8, target_sep: u8): isize {
  let data: [u8; 1048576]
  let destination: [u8; 2097152]
  let size: isize=readText(input,slice(data))
  if size<0 as isize { return size }
+ if source_sep==32 as u8 && nqsv_is_extended(slice(data,size as usize)) { return -3 as isize }
  let converted: isize=nqsv_convert(slice(data,size as usize),source_sep,target_sep,slice(destination))
  if converted<0 as isize { return converted }
  return writeText(output,slice(destination,converted as usize))

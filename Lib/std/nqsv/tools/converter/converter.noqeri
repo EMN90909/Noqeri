@@ -15,6 +15,7 @@ export function nqsv_convert(data: []u8, source_sep: u8, target_sep: u8, output:
   let end: usize=nqsv_record_end(data,start,10 as u8)
   let stop: usize=end
   if end<len(data) && stop>start && data[stop-1 as usize]==13 as u8 { stop=stop-1 as usize }
+  if stop==start { return -1 as isize }
   let count: isize=nqsv_scan(data,start,stop,source_sep,true,source_sep!=32 as u8,slice(starts),slice(ends),slice(flags))
   if count<0 as isize { return count }
   if width==0 as usize {
