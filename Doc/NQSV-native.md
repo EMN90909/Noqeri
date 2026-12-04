@@ -22,3 +22,5 @@ Specification CC0-1.0 (LICENSE-SPEC); source and bindings 0BSD (LICENSE).
 
 ## Compact NQSV and CSV interoperability
 The automatic check accepts missing trailing cells after a complete first row; CSV/TSV checks require rectangular records. The strict `nqsv_check` library API remains unchanged. Use `noqeri nqsv-convert nqsv csv input.nqsv output.csv --bool-column=3` and `noqeri nqsv-convert csv nqsv output.csv input.nqsv --bool-column=3 --compact` for the example in `examples/nqsv`. Boolean selection is explicit and one-based; other columns retain their exact lexical values. The default conversion expands inherited cells; compact output is opt-in. File and field capacity limits still apply.
+
+The ASCII validation fast path counts fields and rows without materializing data-row spans; quoted, non-ASCII and CR-containing files restart on the reference path. Native AOT benchmarks compare identical 327,660-row workloads and report executable sizes; compilation is excluded, process startup is included.

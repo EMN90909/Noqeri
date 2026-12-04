@@ -2,6 +2,7 @@
 module nqsv.validator
 import "../../src/streaming/streaming.noqeri"
 import "../../src/extended/extended.noqeri"
+import "../../src/fast/fast.noqeri"
 export function nqsv_check(data: []u8): isize {
  let types: [u8; 1]
  return nqsv_validate(data,32 as u8,10 as u8,true,false,false,false,true,0 as usize,slice(types,0 as usize))
@@ -15,13 +16,13 @@ export function nqsv_is_extended(data: []u8): bool {
  let b: u8=data[7 as usize]
  return b==32 as u8 || b==9 as u8 || b==10 as u8 || b==13 as u8
 }
-export function nqsv_check_auto(data: []u8): isize {
+export function nqsv_check_reference(data: []u8): isize {
  if nqsv_is_extended(data) { return nqsv_extended_validate(data) }
  let types: [u8; 1]
  return nqsv_validate(data,32 as u8,10 as u8,true,true,false,false,true,0 as usize,slice(types,0 as usize))
 }
 // Delimited CSV/TSV are rectangular; empty cells are explicit strings.
-export function nqsv_check_delimited(data: []u8, sep: u8): isize {
+export function nqsv_check_delimited_reference(data: []u8, sep: u8): isize {
  if !nqsv_utf8_valid(data) || (sep!=44 as u8 && sep!=9 as u8) { return -1 as isize }
  let starts: [usize; 1024]
  let ends: [usize; 1024]
@@ -48,4 +49,17 @@ export function nqsv_check_delimited(data: []u8, sep: u8): isize {
  }
  if width==0 as usize { return -1 as isize }
  return rows as isize
+}
+
+export function nqsv_check_auto(data: []u8): isize {
+ if nqsv_is_extended(data) { return nqsv_extended_validate(data) }
+ let result: isize=nqsv_ascii_count(data,32 as u8,true)
+ if result != -4 as isize { return result }
+ return nqsv_check_reference(data)
+}
+export function nqsv_check_delimited(data: []u8, sep: u8): isize {
+ if sep!=44 as u8 && sep!=9 as u8 { return -1 as isize }
+ let result: isize=nqsv_ascii_count(data,sep,false)
+ if result != -4 as isize { return result }
+ return nqsv_check_delimited_reference(data,sep)
 }

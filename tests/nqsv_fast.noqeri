@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+import "../Lib/std/nqsv.noqeri"
+function verify_fast(): int {
+ let case0: [u8; 9]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,32 as u8,50 as u8,10 as u8,51 as u8]
+ if nqsv_check_auto(slice(case0))!=nqsv_check_reference(slice(case0)) { return 1 }
+ let case1: [u8; 9]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,10 as u8,50 as u8,32 as u8,51 as u8]
+ if nqsv_check_auto(slice(case1))!=nqsv_check_reference(slice(case1)) { return 2 }
+ let case2: [u8; 9]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,32 as u8,50 as u8,10 as u8,10 as u8]
+ if nqsv_check_auto(slice(case2))!=nqsv_check_reference(slice(case2)) { return 3 }
+ let case3: [u8; 18]=[32 as u8,97 as u8,32 as u8,32 as u8,98 as u8,32 as u8,10 as u8,32 as u8,49 as u8,32 as u8,32 as u8,50 as u8,32 as u8,10 as u8,32 as u8,51 as u8,32 as u8,32 as u8]
+ if nqsv_check_auto(slice(case3))!=nqsv_check_reference(slice(case3)) { return 4 }
+ let case4: [u8; 13]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,32 as u8,50 as u8,10 as u8,51 as u8,32 as u8,52 as u8,32 as u8,53 as u8]
+ if nqsv_check_auto(slice(case4))!=nqsv_check_reference(slice(case4)) { return 5 }
+ let case5: [u8; 12]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,32 as u8,50 as u8,13 as u8,10 as u8,51 as u8,32 as u8,52 as u8]
+ if nqsv_check_auto(slice(case5))!=nqsv_check_reference(slice(case5)) { return 6 }
+ let case6: [u8; 17]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,32 as u8,34 as u8,116 as u8,119 as u8,111 as u8,32 as u8,119 as u8,111 as u8,114 as u8,100 as u8,115 as u8,34 as u8]
+ if nqsv_check_auto(slice(case6))!=nqsv_check_reference(slice(case6)) { return 7 }
+ let case7: [u8; 11]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,32 as u8,50 as u8,10 as u8,32 as u8,32 as u8,32 as u8]
+ if nqsv_check_auto(slice(case7))!=nqsv_check_reference(slice(case7)) { return 8 }
+ let case8: [u8; 7]=[97 as u8,32 as u8,97 as u8,10 as u8,49 as u8,32 as u8,50 as u8]
+ if nqsv_check_auto(slice(case8))!=nqsv_check_reference(slice(case8)) { return 9 }
+ let case9: [u8; 3]=[97 as u8,32 as u8,98 as u8]
+ if nqsv_check_auto(slice(case9))!=nqsv_check_reference(slice(case9)) { return 10 }
+ let case10: [u8; 4]=[97 as u8,32 as u8,98 as u8,10 as u8]
+ if nqsv_check_auto(slice(case10))!=nqsv_check_reference(slice(case10)) { return 11 }
+ let case11: [u8; 11]=[97 as u8,32 as u8,98 as u8,10 as u8,49 as u8,32 as u8,50 as u8,10 as u8,51 as u8,10 as u8,52 as u8]
+ if nqsv_check_auto(slice(case11))!=nqsv_check_reference(slice(case11)) { return 12 }
+ let case12: [u8; 1]=[0 as u8]
+ if nqsv_check_auto(slice(case12,0 as usize))!=nqsv_check_reference(slice(case12,0 as usize)) { return 13 }
+ let case13: [u8; 10]=[97 as u8,44 as u8,98 as u8,10 as u8,49 as u8,44 as u8,50 as u8,10 as u8,51 as u8,44 as u8]
+ if nqsv_check_delimited(slice(case13),44 as u8)!=nqsv_check_delimited_reference(slice(case13),44 as u8) { return 14 }
+ let case14: [u8; 6]=[97 as u8,44 as u8,98 as u8,10 as u8,49 as u8,10 as u8]
+ if nqsv_check_delimited(slice(case14),44 as u8)!=nqsv_check_delimited_reference(slice(case14),44 as u8) { return 15 }
+ let case15: [u8; 6]=[97 as u8,44 as u8,98 as u8,10 as u8,44 as u8,10 as u8]
+ if nqsv_check_delimited(slice(case15),44 as u8)!=nqsv_check_delimited_reference(slice(case15),44 as u8) { return 16 }
+ let case16: [u8; 5]=[97 as u8,44 as u8,98 as u8,10 as u8,10 as u8]
+ if nqsv_check_delimited(slice(case16),44 as u8)!=nqsv_check_delimited_reference(slice(case16),44 as u8) { return 17 }
+ let case17: [u8; 17]=[97 as u8,44 as u8,98 as u8,10 as u8,49 as u8,44 as u8,34 as u8,116 as u8,119 as u8,111 as u8,44 as u8,116 as u8,104 as u8,114 as u8,101 as u8,101 as u8,34 as u8]
+ if nqsv_check_delimited(slice(case17),44 as u8)!=nqsv_check_delimited_reference(slice(case17),44 as u8) { return 18 }
+ let case18: [u8; 9]=[97 as u8,44 as u8,98 as u8,10 as u8,49 as u8,44 as u8,50 as u8,13 as u8,10 as u8]
+ if nqsv_check_delimited(slice(case18),44 as u8)!=nqsv_check_delimited_reference(slice(case18),44 as u8) { return 19 }
+ let case19: [u8; 13]=[97 as u8,44 as u8,98 as u8,10 as u8,49 as u8,44 as u8,50 as u8,10 as u8,51 as u8,44 as u8,52 as u8,44 as u8,53 as u8]
+ if nqsv_check_delimited(slice(case19),44 as u8)!=nqsv_check_delimited_reference(slice(case19),44 as u8) { return 20 }
+ return 0
+}
+print(verify_fast())
