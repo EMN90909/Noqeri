@@ -1,0 +1,26 @@
+name: Native NQSV qualification
+on:
+  push:
+    paths: ['Lib/std/nqsv/**','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-nqsv -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+      - run: cmake --build build-nqsv --target noqeri --parallel 2
+      - run: |
+          set -euo pipefail
+          BIN=./build-nqsv/noqeri
+          "$BIN" check tests/nqsv_native.noqeri
+          test "$("$BIN" run tests/nqsv_native.noqeri -O0)" = 0
+          "$BIN" nqsv-check examples/nqsv/table.nqsv
+          "$BIN" nqsv-convert nqsv csv examples/nqsv/table.nqsv /tmp/nqsv.csv
+          "$BIN" nqsv-convert csv nqsv /tmp/nqsv.csv /tmp/nqsv.nqsv
+          "$BIN" check /tmp/nqsv.nqsv
+          printf 'a b\n1\n' > /tmp/bad.nqsv
+          if "$BIN" check /tmp/bad.nqsv; then exit 1; fi

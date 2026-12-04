@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.integrity
+extern function cryptoSha256(input: []u8, output: []u8): isize
+export function nqsv_sha256(data: []u8, output: []u8): isize {
+ if len(output)<32 as usize { return -2 as isize }
+ return cryptoSha256(data,output)
+}
+export function nqsv_digest_equal(left: []u8, right: []u8): bool {
+ if len(left)!=32 as usize || len(right)!=32 as usize { return false }
+ let i: usize=0 as usize
+ let different: bool=false
+ while i<32 as usize { if left[i]!=right[i] { different=true } i=i+1 as usize }
+ return !different
+}

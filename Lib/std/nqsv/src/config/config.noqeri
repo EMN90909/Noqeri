@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.config
+export function nqsv_version_patch(): int { return 1 }
+export function nqsv_separator_valid(s: u8, r: u8): bool {
+ return s > 0 as u8 && s < 128 as u8 && r > 0 as u8 && r < 128 as u8 && s != r && s != 10 as u8 && s != 13 as u8 && s != 34 as u8 && r != 13 as u8 && r != 34 as u8
+}

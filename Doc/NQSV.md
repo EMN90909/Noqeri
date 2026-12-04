@@ -9,3 +9,6 @@ id name active
 ```
 
 Runtime/nqsv.mjs provides parseNqsvRow, stringifyNqsvRow and bounded async readNqsv. CLI: node Tools/nqsv.mjs check data.nqsv or to-jsonl data.nqsv. This draft is selected for NQNX training interoperability; it does not change CSV/TSV formats.
+
+## Native NQSV v0.1.1
+The native specification profile is exposed through `Lib/std/nqsv.noqeri`. `noqeri check data.nqsv` and `noqeri nqsv-check data.nqsv` validate the quoted string profile; `noqeri nqsv-convert csv nqsv INPUT OUTPUT` converts it. The existing JavaScript NQNX compatibility profile remains separate. See [NQSV-native.md](NQSV-native.md).

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.decoder
+import "../parser/parser.noqeri"
+export function nqsv_decode_field(data: []u8, start: usize, end: usize, quoted: bool, output: []u8): isize {
+ if start > end || end > len(data) { return -1 as isize }
+ let i: usize = start
+ let stop: usize = end
+ let n: usize = 0 as usize
+ if quoted {
+  if end-start < 2 as usize || data[start] != 34 as u8 || data[end-1 as usize] != 34 as u8 { return -1 as isize }
+  i = start+1 as usize
+  stop = end-1 as usize
+ }
+ while i < stop {
+  let b: u8 = data[i]
+  if quoted && b == 34 as u8 {
+   i = i+1 as usize
+   if i >= stop || data[i] != 34 as u8 { return -1 as isize }
+  }
+  if n >= len(output) { return -2 as isize }
+  output[n] = b
+  n = n+1 as usize
+  i = i+1 as usize
+ }
+ return n as isize
+}
+export function nqsv_field_equal(data: []u8, a: usize, ae: usize, aq: bool, b: usize, be: usize, bq: bool): bool {
+ if a > ae || ae > len(data) || b > be || be > len(data) { return false }
+ if (aq && ae-a < 2 as usize) || (bq && be-b < 2 as usize) { return false }
+ let i: usize = a
+ let j: usize = b
+ let x: usize = ae
+ let y: usize = be
+ if aq { i = i+1 as usize x = x-1 as usize }
+ if bq { j = j+1 as usize y = y-1 as usize }
+ while i < x && j < y {
+  if data[i] != data[j] { return false }
+  if aq && data[i] == 34 as u8 { i = i+1 as usize }
+  if bq && data[j] == 34 as u8 { j = j+1 as usize }
+  i = i+1 as usize
+  j = j+1 as usize
+ }
+ return i == x && j == y
+}

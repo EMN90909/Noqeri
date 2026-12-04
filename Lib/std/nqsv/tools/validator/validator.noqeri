@@ -1,0 +1,7 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.validator
+import "../../src/streaming/streaming.noqeri"
+export function nqsv_check(data: []u8): isize {
+ let types: [u8; 1]
+ return nqsv_validate(data,32 as u8,10 as u8,true,false,false,false,true,0 as usize,slice(types,0 as usize))
+}

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.encoder
+import "../decoder/decoder.noqeri"
+export function nqsv_encode_field(data: []u8, size: usize, sep: u8, boundary: u8, quotes: bool, force: bool, output: []u8, offset: usize): isize {
+ if size>len(data) || offset>len(output) || !nqsv_separator_valid(sep,boundary) { return -1 as isize }
+ let quoted: bool=force || size==0 as usize
+ let i: usize=0 as usize
+ while i<size {
+  let b: u8=data[i]
+  if b==boundary || b==10 as u8 || b==13 as u8 { return -1 as isize }
+  if b==sep || (quotes && b==34 as u8) { quoted=true }
+  i=i+1 as usize
+ }
+ if quoted && !quotes { return -1 as isize }
+ let n: usize=offset
+ if quoted { if n>=len(output) { return -2 as isize } output[n]=34 as u8 n=n+1 as usize }
+ i=0 as usize
+ while i<size {
+  if n>=len(output) { return -2 as isize }
+  output[n]=data[i]
+  n=n+1 as usize
+  if quoted && data[i]==34 as u8 { if n>=len(output) { return -2 as isize } output[n]=34 as u8 n=n+1 as usize }
+  i=i+1 as usize
+ }
+ if quoted { if n>=len(output) { return -2 as isize } output[n]=34 as u8 n=n+1 as usize }
+ return n as isize
+}
+export function nqsv_suffix_width(data: []u8, starts: []usize, ends: []usize, flags: []u8, ps: []usize, pe: []usize, pf: []u8, width: usize): usize {
+ if width>len(starts) || width>len(ends) || width>len(flags) || width>len(ps) || width>len(pe) || width>len(pf) { return 0 as usize }
+ let n: usize=width
+ while n>1 as usize {
+  let i: usize=n-1 as usize
+  if flags[i]!=pf[i] || !nqsv_field_equal(data,starts[i],ends[i],flags[i]==1 as u8,ps[i],pe[i],pf[i]==1 as u8) { return n }
+  n=n-1 as usize
+ }
+ return n
+}

@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv
+import "../../src/encoder/encoder.noqeri"
+import "../../src/streaming/streaming.noqeri"
+import "../../src/indexing/indexing.noqeri"
+import "../../src/integrity/integrity.noqeri"
+import "../../tools/converter/converter.noqeri"
+import "../../tools/validator/validator.noqeri"

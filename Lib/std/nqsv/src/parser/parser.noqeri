@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.parser
+import "../config/config.noqeri"
+export function nqsv_utf8_valid(data: []u8): bool {
+ let i: usize = 0 as usize
+ while i < len(data) {
+  let b: u8 = data[i]
+  let n: usize = 1 as usize
+  if b >= 128 as u8 {
+   if b >= 194 as u8 && b <= 223 as u8 { n = 2 as usize }
+   else if b >= 224 as u8 && b <= 239 as u8 { n = 3 as usize }
+   else if b >= 240 as u8 && b <= 244 as u8 { n = 4 as usize }
+   else { return false }
+   if n > len(data)-i { return false }
+   let second: u8 = data[i+1 as usize]
+   if b == 224 as u8 && second < 160 as u8 { return false }
+   if b == 237 as u8 && second > 159 as u8 { return false }
+   if b == 240 as u8 && second < 144 as u8 { return false }
+   if b == 244 as u8 && second > 143 as u8 { return false }
+   let j: usize = 1 as usize
+   while j < n {
+    if data[i+j] < 128 as u8 || data[i+j] > 191 as u8 { return false }
+    j = j+1 as usize
+   }
+  }
+  i = i+n
+ }
+ return true
+}
+export function nqsv_record_end(data: []u8, start: usize, boundary: u8): usize {
+ let i: usize = start
+ while i < len(data) && data[i] != boundary { i = i+1 as usize }
+ return i
+}
+export function nqsv_scan(data: []u8, start: usize, end: usize, sep: u8, quotes: bool, empty: bool, starts: []usize, ends: []usize, flags: []u8): isize {
+ if start > end || end > len(data) { return -1 as isize }
+ let i: usize = start
+ let count: usize = 0 as usize
+ if sep == 32 as u8 { while i < end && data[i] == sep { i = i+1 as usize } }
+ if i == end && !empty { return -1 as isize }
+ while i <= end {
+  if count >= len(starts) || count >= len(ends) || count >= len(flags) { return -2 as isize }
+  let begin: usize = i
+  let quoted: bool = false
+  if i < end && quotes && data[i] == 34 as u8 {
+   quoted = true
+   i = i+1 as usize
+   let closed: bool = false
+   while i < end {
+    if data[i] == 10 as u8 || data[i] == 13 as u8 { return -1 as isize }
+    if data[i] == 34 as u8 {
+     i = i+1 as usize
+     if i < end && data[i] == 34 as u8 { i = i+1 as usize }
+     else { closed = true break }
+    } else { i = i+1 as usize }
+   }
+   if !closed { return -1 as isize }
+   if i < end && data[i] != sep { return -1 as isize }
+  } else {
+   while i < end && data[i] != sep {
+    if data[i] == 10 as u8 || data[i] == 13 as u8 || (quotes && data[i] == 34 as u8) { return -1 as isize }
+    i = i+1 as usize
+   }
+   if i == begin && !empty { return -1 as isize }
+  }
+  starts[count] = begin
+  ends[count] = i
+  flags[count] = 0 as u8
+  if quoted { flags[count] = 1 as u8 }
+  count = count+1 as usize
+  if i == end { return count as isize }
+  i = i+1 as usize
+  if sep == 32 as u8 {
+   while i < end && data[i] == sep { i = i+1 as usize }
+   if i == end { return count as isize }
+  }
+ }
+ return -1 as isize
+}

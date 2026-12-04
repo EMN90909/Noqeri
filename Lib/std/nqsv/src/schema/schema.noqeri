@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.schema
+import "../decoder/decoder.noqeri"
+export function nqsv_header_valid(data: []u8, starts: []usize, ends: []usize, flags: []u8, width: usize): bool {
+ if width == 0 as usize || width > len(starts) || width > len(ends) || width > len(flags) { return false }
+ let i: usize = 0 as usize
+ while i < width {
+  if ends[i] == starts[i] || (flags[i] == 1 as u8 && ends[i]-starts[i] == 2 as usize) { return false }
+  let j: usize = 0 as usize
+  while j < i {
+   if nqsv_field_equal(data,starts[i],ends[i],flags[i]==1 as u8,starts[j],ends[j],flags[j]==1 as u8) { return false }
+   j = j+1 as usize
+  }
+  i = i+1 as usize
+ }
+ return true
+}
+export function nqsv_digit(b: u8): bool { return b >= 48 as u8 && b <= 57 as u8 }
+export function nqsv_is_null(data: []u8, a: usize, b: usize): bool {
+ if a > b || b > len(data) || b-a != 4 as usize { return false }
+ return data[a]==110 as u8 && data[a+1 as usize]==117 as u8 && data[a+2 as usize]==108 as u8 && data[a+3 as usize]==108 as u8
+}
+// 0 string, 1 integer, 2 Boolean, 3 decimal lexical token.
+export function nqsv_type_valid(data: []u8, a: usize, b: usize, quoted: bool, kind: u8, bool01: bool, nulls: bool): bool {
+ if a > b || b > len(data) || kind > 3 as u8 { return false }
+ if quoted || kind == 0 as u8 { return true }
+ if nulls && nqsv_is_null(data,a,b) { return true }
+ if a == b { return false }
+ if kind == 2 as u8 {
+  if bool01 { return b-a==1 as usize && (data[a]==48 as u8 || data[a]==49 as u8) }
+  if b-a==4 as usize { return data[a]==116 as u8 && data[a+1 as usize]==114 as u8 && data[a+2 as usize]==117 as u8 && data[a+3 as usize]==101 as u8 }
+  if b-a==5 as usize { return data[a]==102 as u8 && data[a+1 as usize]==97 as u8 && data[a+2 as usize]==108 as u8 && data[a+3 as usize]==115 as u8 && data[a+4 as usize]==101 as u8 }
+  return false
+ }
+ let i: usize = a
+ if data[i]==43 as u8 || data[i]==45 as u8 { i=i+1 as usize }
+ let digits: usize = 0 as usize
+ while i<b && nqsv_digit(data[i]) { digits=digits+1 as usize i=i+1 as usize }
+ if kind==3 as u8 && i<b && data[i]==46 as u8 {
+  i=i+1 as usize
+  while i<b && nqsv_digit(data[i]) { digits=digits+1 as usize i=i+1 as usize }
+ }
+ if digits==0 as usize { return false }
+ if kind==3 as u8 && i<b && (data[i]==101 as u8 || data[i]==69 as u8) {
+  i=i+1 as usize
+  if i<b && (data[i]==43 as u8 || data[i]==45 as u8) { i=i+1 as usize }
+  let first: usize=i
+  while i<b && nqsv_digit(data[i]) { i=i+1 as usize }
+  if first==i { return false }
+ }
+ return i==b
+}

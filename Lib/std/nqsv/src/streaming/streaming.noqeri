@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.streaming
+import "../schema/schema.noqeri"
+import "../inheritance/inheritance.noqeri"
+export function nqsv_validate(data: []u8, sep: u8, boundary: u8, quotes: bool, inherit: bool, bool01: bool, nulls: bool, header: bool, external_width: usize, types: []u8): isize {
+ if !nqsv_separator_valid(sep,boundary) || !nqsv_utf8_valid(data) || external_width>1024 as usize { return -1 as isize }
+ if !header && external_width==0 as usize { return -1 as isize }
+ let starts: [usize; 1024]
+ let ends: [usize; 1024]
+ let flags: [u8; 1024]
+ let start: usize=0 as usize
+ let width: usize=external_width
+ let rows: usize=0 as usize
+ let need_header: bool=header
+ while start<len(data) {
+  let end: usize=nqsv_record_end(data,start,boundary)
+  let stop: usize=end
+  if boundary==10 as u8 && end<len(data) && stop>start && data[stop-1 as usize]==13 as u8 { stop=stop-1 as usize }
+  let count: isize=nqsv_scan(data,start,stop,sep,quotes,false,slice(starts),slice(ends),slice(flags))
+  if count<0 as isize { return count }
+  let actual: usize=count as usize
+  if need_header {
+   if !nqsv_header_valid(data,slice(starts),slice(ends),slice(flags),actual) || (width>0 as usize && width!=actual) { return -1 as isize }
+   width=actual
+   need_header=false
+  } else {
+   if !nqsv_width_valid(actual,width,inherit,rows>0 as usize) { return -1 as isize }
+   if len(types)!=0 as usize {
+    if len(types)!=width { return -1 as isize }
+    let i: usize=0 as usize
+    while i<actual {
+     if !nqsv_type_valid(data,starts[i],ends[i],flags[i]==1 as u8,types[i],bool01,nulls) { return -1 as isize }
+     i=i+1 as usize
+    }
+   }
+   rows=rows+1 as usize
+  }
+  if end==len(data) { break }
+  start=end+1 as usize
+ }
+ if need_header || (len(types)!=0 as usize && len(types)!=width) { return -1 as isize }
+ return rows as isize
+}
+export function nqsv_stream_byte(buffer: []u8, used: usize, value: u8, boundary: u8, next: *usize): isize {
+ if next==null || used>len(buffer) { return -1 as isize }
+ if value==boundary { next[0 as usize]=used return 1 as isize }
+ if used==len(buffer) { return -2 as isize }
+ buffer[used]=value
+ next[0 as usize]=used+1 as usize
+ return 0 as isize
+}

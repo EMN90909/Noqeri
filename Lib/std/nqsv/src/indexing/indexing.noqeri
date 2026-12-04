@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.indexing
+import "../parser/parser.noqeri"
+export function nqsv_index_offsets(data: []u8, boundary: u8, header: bool, every: usize, offsets: []usize): isize {
+ if every==0 as usize { return -1 as isize }
+ let position: usize=0 as usize
+ let row: usize=0 as usize
+ let n: usize=0 as usize
+ if header && len(data)>0 as usize {
+  position=nqsv_record_end(data,0 as usize,boundary)
+  if position<len(data) { position=position+1 as usize }
+ }
+ while position<len(data) {
+  if row%every==0 as usize {
+   if n>=len(offsets) { return -2 as isize }
+   offsets[n]=position
+   n=n+1 as usize
+  }
+  position=nqsv_record_end(data,position,boundary)
+  if position<len(data) { position=position+1 as usize }
+  row=row+1 as usize
+ }
+ return n as isize
+}
+export function nqsv_index_slot(row: usize, every: usize): isize {
+ if every==0 as usize { return -1 as isize }
+ return (row/every) as isize
+}

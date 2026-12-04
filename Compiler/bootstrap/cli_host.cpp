@@ -490,6 +490,32 @@ int main(int argc, char** argv) {
         }
         if (sourceIndex > 2) std::swap(argv[2], argv[sourceIndex]);
     }
+    const bool nqsvCheck = cmd=="nqsv-check" || (cmd=="check" && argc>=3 && std::filesystem::path(argv[2]).extension()==".nqsv");
+    if(nqsvCheck || cmd=="nqsv-convert") {
+        const bool converting=cmd=="nqsv-convert";
+        if((converting && argc!=6) || (!converting && argc<3) || (cmd=="nqsv-check" && argc!=3)) {
+            std::cerr<<"usage: noqeri nqsv-check FILE | noqeri nqsv-convert FROM TO INPUT OUTPUT\n"; return 2;
+        }
+        const char* root=std::getenv("NOQERI_STDLIB_ROOT");
+        const auto module=(root && *root ? std::filesystem::path(root) : std::filesystem::path("Lib")) / "std/nqsv/native_file.noqeri";
+        if(!std::filesystem::is_regular_file(module)) { std::cerr<<"NQR-NQSV: native library missing\n"; return 1; }
+        auto compiled=compileFile(module);
+        if(compiled.diagnostics.hasErrors()) { compiled.diagnostics.print(module.string()); return 1; }
+        std::vector<NirValue> args;
+        if(converting) {
+            const auto sep=[](const std::string& format)->std::int64_t {
+                if(format=="nqsv")return 32; if(format=="csv")return 44; if(format=="tsv")return 9; return 0;
+            };
+            auto from=sep(argv[2]),to=sep(argv[3]);
+            if(!from||!to) { std::cerr<<"NQR-NQSV: unsupported format\n"; return 2; }
+            if(std::filesystem::path(argv[4])==std::filesystem::path(argv[5])) { std::cerr<<"NQR-NQSV: use distinct output path\n"; return 2; }
+            args={std::string(argv[4]),std::string(argv[5]),from,to};
+        } else args={std::string(argv[2])};
+        const int status=Interpreter{}.runNamedInt(compiled.nir,converting?"nqsv_convert_path":"nqsv_validate_path",args);
+        if(jsonCheck) std::cout<<"{\"schema\":1,\"ok\":"<<(status==0?"true":"false")<<",\"diagnostics\":[]}\n";
+        else if(status==0) std::cout<<"NQSV "<<(converting?"conversion":"validation")<<" succeeded\n";
+        return status;
+    }
     if (cmd == "--version" || cmd == "version") {
         std::cout << "noqeri " << NOQERI_COMPILER_VERSION << "\nlanguage=" << NOQERI_LANGUAGE_VERSION
                   << "\nedition=" << NOQERI_EDITION << "\nabi=" << NOQERI_ABI_VERSION

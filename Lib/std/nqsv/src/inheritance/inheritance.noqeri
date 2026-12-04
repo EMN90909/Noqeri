@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: 0BSD
+module nqsv.inheritance
+export function nqsv_width_valid(actual: usize, width: usize, inherit: bool, previous: bool): bool {
+ return actual>0 as usize && actual<=width && (actual==width || (inherit && previous))
+}
+export function nqsv_merge_spans(starts: []usize, ends: []usize, flags: []u8, actual: usize, ps: []usize, pe: []usize, pf: []u8, width: usize, inherit: bool, previous: bool): bool {
+ if !nqsv_width_valid(actual,width,inherit,previous) || width>len(starts) || width>len(ends) || width>len(flags) || width>len(ps) || width>len(pe) || width>len(pf) { return false }
+ let i: usize=0 as usize
+ while i<width {
+  if i<actual { ps[i]=starts[i] pe[i]=ends[i] pf[i]=flags[i] }
+  else { starts[i]=ps[i] ends[i]=pe[i] flags[i]=pf[i] }
+  i=i+1 as usize
+ }
+ return true
+}

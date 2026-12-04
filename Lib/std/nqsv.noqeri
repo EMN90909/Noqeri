@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: 0BSD
+module noqeri.std.nqsv
+import "nqsv/bindings/noqeri/nqsv.noqeri"

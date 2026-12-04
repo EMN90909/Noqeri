@@ -227,6 +227,25 @@ int Interpreter::run(const NirProgram&p){CheckedRun checkedRun(checked_);try{
     if(!p.entry.partitions.empty())throw std::runtime_error("PGAS partitions require a distributed backend; local interpreter is disabled");
     for(const auto&fn:p.functions)if(!fn.partitions.empty())throw std::runtime_error("PGAS partitions require a distributed backend; local interpreter is disabled");
     allocations.clear();aggregateStrings.clear();growingIntLists.clear();runFunction(p,p.entry,{});aggregateStrings.clear();allocations.clear();growingIntLists.clear();return 0;}catch(const std::exception&e){aggregateStrings.clear();allocations.clear();growingIntLists.clear();std::cerr<<"NQR-R4000: runtime error: "<<e.what()<<"\n";return 1;}}
+int Interpreter::runNamedInt(const NirProgram& p,const std::string& name,const std::vector<NirValue>& args) {
+    CheckedRun checkedRun(checked_);
+    try {
+        allocations.clear(); aggregateStrings.clear(); growingIntLists.clear();
+        const NirFunction* target=nullptr;
+        for(const auto& fn:p.functions) if(fn.name==name) { target=&fn; break; }
+        if(!target || target->isExtern || target->params.size()!=args.size()) throw std::runtime_error("native NQSV entry unavailable");
+        const auto result=runFunction(p,*target,args);
+        const auto* value=std::get_if<std::int64_t>(&result);
+        if(!value) throw std::runtime_error("native NQSV entry returned noninteger");
+        const bool success=*value>=0;
+        aggregateStrings.clear(); allocations.clear(); growingIntLists.clear();
+        if(!success) std::cerr<<"NQR-NQSV: invalid data, unsupported profile, or capacity/I/O error ("<<*value<<")\n";
+        return success?0:1;
+    } catch(const std::exception& e) {
+        aggregateStrings.clear(); allocations.clear(); growingIntLists.clear();
+        std::cerr<<"NQR-NQSV: "<<e.what()<<"\n"; return 1;
+    }
+}
 NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const std::vector<NirValue>&argv){
     if(fn.isExtern)throw std::runtime_error("cannot directly interpret extern function "+fn.name);
     std::unordered_map<std::string,NirValue>vars;
