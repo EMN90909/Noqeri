@@ -26,3 +26,18 @@ test('exact integer, float bits and byte control',()=>{
   assert.equal(parseNqonlRecord('0xff'),'0xff')
   assert.throws(()=>stringifyNqonlRecord(x,{style:'legacy'}))
 })
+
+test('optional quotes preserve ambiguous strings and compact ordinary values',async()=>{
+  const lines=['id=2 name="Noqeri AI" active=true','id=1 name=Noqeri active=true tags=[ai native]','id=3 value="true" enabled=true']
+  const records=await collect(readNqonl([enc.encode(lines.join('\n')+'\n')]))
+  assert.equal(records[0].name,'Noqeri AI');assert.equal(records[0].active,true)
+  assert.equal(records[1].name,'Noqeri');assert.deepEqual(records[1].tags,['ai','native'])
+  assert.equal(records[2].value,'true');assert.equal(records[2].enabled,true)
+  assert.deepEqual(records.map(r=>stringifyNqonlRecord(r)),lines)
+  const mixed=parseNqonlRecord('values=[true "true" false "false" null "null" 42 "42" 1e3 "1e3" "" "Noqeri AI" "@u8[255]"]')
+  assert.deepEqual(mixed.values,[true,'true',false,'false',null,'null',42,'42',1000,'1e3','','Noqeri AI','@u8[255]'])
+  assert.deepEqual(parseNqonlRecord(stringifyNqonlRecord(mixed)).values,mixed.values)
+  assert.equal(stringifyNqonlRecord(parseNqonlRecord('name="Noqeri"')),'name=Noqeri')
+  assert.equal(stringifyNqonlRecord({text:'a=b',path:'https://example.com',message:'He said "hi"'}),'text="a=b" path="https://example.com" message="He said \\"hi\\""')
+  assert.throws(()=>parseNqonlRecord('name=Noqeri AI active=true'))
+})

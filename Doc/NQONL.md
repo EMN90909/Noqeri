@@ -11,6 +11,31 @@ request=read file=weights.bin offset=@u64[0x1000] length=@u32[4096]
 
 (The last record describes data; it does not perform I/O.)
 
+## Optional quotes and type identity
+
+```nqonl
+id=2 name="Noqeri AI" active=true
+id=1 name=Noqeri active=true tags=[ai native]
+id=3 value="true" enabled=true
+```
+
+Double quotes always denote a string, even when the contents look like another type. Unquoted simple strings such as Noqeri and native remain strings; unquoted true, false and null are boolean/null values, and decimal numbers are numbers. Quote multiword text, empty strings, literal strings that match a number, boolean, null or typed-literal syntax, and text with structural delimiters or comment markers. Escape quotes, backslashes and line breaks using the NQON string escapes.
+
+| Input | Decoded value |
+|---|---|
+| name=Noqeri | String Noqeri |
+| name="Noqeri AI" | String Noqeri AI |
+| value="true" | String true |
+| enabled=true | Boolean true |
+| count=42 | Number 42 |
+| count="42" | String 42 |
+| value=null | Null |
+| value="null" | String null |
+| value="" | Empty string |
+| value="@u8[255]" | Ordinary string, not a typed integer |
+
+Optional quotes are accepted for any string, including name="Noqeri". Canonical formatting removes only redundant quotes and retains those necessary to preserve type and content. This is semantic round-trip preservation, not verbatim preservation of original spelling. Each record occupies its own line; unquoted multiword strings are not inferred.
+
 ## Exact storage notation
 
 Ordinary numbers remain finite binary64. Explicit literals preserve exact representation and reject out-of-range values:
