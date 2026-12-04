@@ -1,7 +1,11 @@
 #include "noe.hpp"
+#include "../Include/noqeri/loan_flow.hpp"
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -87,17 +91,62 @@ SummaryMap buildSummaries(const Program&program){
     return summaries;
 }
 
-struct BorrowInfo{int sourceDepth=0;std::string source;bool parameter=false;std::size_t parameterIndex=0;};
+struct BorrowInfo{
+    int sourceDepth=0;
+    std::string source;
+    bool parameter=false;
+    std::size_t parameterIndex=0;
+    detail::BindingId sourceBinding=0;
+    std::set<std::size_t> parameterOrigins;
+};
+
+BorrowInfo mergeBorrowInfo(BorrowInfo left,const BorrowInfo&right){
+    left.sourceDepth=std::min(left.sourceDepth,right.sourceDepth);
+    if(left.source.empty())left.source=right.source;
+    left.parameter=left.parameter&&right.parameter;
+    if(!left.parameterOrigins.empty()||right.parameter){
+        if(left.parameter)left.parameterOrigins.insert(left.parameterIndex);
+        if(right.parameter)left.parameterOrigins.insert(right.parameterIndex);
+        left.parameterOrigins.insert(right.parameterOrigins.begin(),right.parameterOrigins.end());
+    }
+    if(left.sourceBinding!=right.sourceBinding)left.sourceBinding=0;
+    return left;
+}
 
 class LifetimeInspector {
 public:
     LifetimeInspector(Diagnostics&diagnostics,bool returnsBorrowable,const SummaryMap&summaries):diagnostics_(diagnostics),returnsBorrowable_(returnsBorrowable),summaries_(summaries){}
-    void parameter(const Parameter&parameter,std::size_t index){declaredDepth_[parameter.name]=0;parameters_[parameter.name]=index;if(auto count=fixedArrayCount(parameter.annotation))arraySizes_[parameter.name]=*count;if(borrowType(parameter.annotation))borrowed_[parameter.name]=BorrowInfo{0,parameter.name,true,index};}
+    void parameter(const Parameter&parameter,std::size_t index){declaredDepth_[parameter.name]=0;parameters_[parameter.name]=index;bindingIds_[parameter.name]=nextBindingId_++;if(auto count=fixedArrayCount(parameter.annotation))arraySizes_[parameter.name]=*count;if(borrowType(parameter.annotation)){BorrowInfo info{0,parameter.name,true,index,bindingIds_[parameter.name],{index}};borrowed_[parameter.name]=std::move(info);}}
     void run(const std::shared_ptr<BlockStmt>&body){if(body)for(const auto&stmt:body->statements)statement(stmt,0);}
 private:
+    struct State {
+        std::unordered_map<std::string,int> declaredDepth;
+        std::unordered_map<std::string,std::size_t> arraySizes;
+        std::unordered_map<std::string,std::size_t> parameters;
+        std::unordered_map<std::string,detail::BindingId> bindingIds;
+        std::unordered_map<std::string,BorrowInfo> borrowed;
+        std::unordered_map<std::string,BorrowInfo> aggregateBorrows;
+        std::unordered_set<std::string> dangling;
+        std::unordered_set<std::string> danglingFields;
+        detail::BindingId nextBindingId=1;
+    };
+    State state() const { return {declaredDepth_,arraySizes_,parameters_,bindingIds_,borrowed_,aggregateBorrows_,dangling_,danglingFields_,nextBindingId_}; }
+    void restore(const State&value){declaredDepth_=value.declaredDepth;arraySizes_=value.arraySizes;parameters_=value.parameters;bindingIds_=value.bindingIds;borrowed_=value.borrowed;aggregateBorrows_=value.aggregateBorrows;dangling_=value.dangling;danglingFields_=value.danglingFields;nextBindingId_=value.nextBindingId;}
+    void mergeFacts(const State&base,const State&branch){
+        restore(base);
+        for(const auto&[name,fact]:branch.borrowed){auto it=borrowed_.find(name);if(it==borrowed_.end())borrowed_[name]=fact;else it->second=mergeBorrowInfo(it->second,fact);}
+        for(const auto&[key,fact]:branch.aggregateBorrows){auto it=aggregateBorrows_.find(key);if(it==aggregateBorrows_.end())aggregateBorrows_[key]=fact;else it->second=mergeBorrowInfo(it->second,fact);}
+        dangling_.insert(branch.dangling.begin(),branch.dangling.end());
+        danglingFields_.insert(branch.danglingFields.begin(),branch.danglingFields.end());
+    }
+    void mergePaths(const State&base,const State&first,const State&second){
+        mergeFacts(base,first);
+        State joined=state();
+        mergeFacts(joined,second);
+    }
     std::optional<BorrowInfo> sourceOf(const ExprPtr&expression){
         if(!expression)return std::nullopt;
-        if(auto name=std::dynamic_pointer_cast<NameExpr>(expression)){auto depth=declaredDepth_.find(name->name);if(depth==declaredDepth_.end())return std::nullopt;auto p=parameters_.find(name->name);return BorrowInfo{depth->second,name->name,p!=parameters_.end(),p==parameters_.end()?0:p->second};}
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(expression)){auto depth=declaredDepth_.find(name->name);if(depth==declaredDepth_.end())return std::nullopt;auto p=parameters_.find(name->name);BorrowInfo info{depth->second,name->name,p!=parameters_.end(),p==parameters_.end()?0:p->second,bindingIds_[name->name],{}};if(info.parameter)info.parameterOrigins.insert(info.parameterIndex);return info;}
         if(auto index=std::dynamic_pointer_cast<IndexExpr>(expression))return sourceOf(index->object);
         if(auto member=std::dynamic_pointer_cast<MemberExpr>(expression))return sourceOf(member->object);
         if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expression))return sourceOf(unary->operand);
@@ -105,15 +154,17 @@ private:
     }
     std::optional<BorrowInfo> borrowOf(const ExprPtr&expression){
         if(!expression)return std::nullopt;
-        if(auto name=std::dynamic_pointer_cast<NameExpr>(expression)){auto it=borrowed_.find(name->name);if(it!=borrowed_.end())return it->second;return std::nullopt;}
-        if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expression);unary&&unary->op==TokenKind::Ampersand){auto source=sourceOf(unary->operand);if(source){if(auto n=std::dynamic_pointer_cast<NameExpr>(unary->operand);n&&parameters_.count(n->name)){source->parameter=false;source->source="address of parameter variable '"+n->name+"'";}return source;}}
+        std::optional<BorrowInfo> result;
+        auto add=[&](const std::optional<BorrowInfo>&candidate){if(!candidate)return;if(result)result=mergeBorrowInfo(*result,*candidate);else result=candidate;};
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(expression)){auto it=borrowed_.find(name->name);if(it!=borrowed_.end())add(it->second);}
+        if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expression);unary&&unary->op==TokenKind::Ampersand){auto source=sourceOf(unary->operand);if(source){if(auto n=std::dynamic_pointer_cast<NameExpr>(unary->operand);n&&parameters_.count(n->name)){source->parameter=false;source->source="address of parameter variable '"+n->name+"'";}add(source);}}
         if(auto call=std::dynamic_pointer_cast<CallExpr>(expression)){
-            const auto name=calleeName(call->callee);if(name=="slice"&&!call->args.empty())return sourceOf(call->args.front());
-            auto it=summaries_.find(name);if(it!=summaries_.end())for(auto index:it->second.returnParams)if(index<call->args.size()){auto source=borrowOf(call->args[index]);if(!source)source=sourceOf(call->args[index]);if(source)return source;}
+            const auto name=calleeName(call->callee);if(name=="slice"&&!call->args.empty()){add(borrowOf(call->args.front()));add(sourceOf(call->args.front()));}
+            auto it=summaries_.find(name);if(it!=summaries_.end())for(auto index:it->second.returnParams)if(index<call->args.size()){add(borrowOf(call->args[index]));add(sourceOf(call->args[index]));}
         }
-        if(auto member=std::dynamic_pointer_cast<MemberExpr>(expression)){if(auto base=std::dynamic_pointer_cast<NameExpr>(member->object)){auto it=aggregateBorrows_.find(base->name+"."+member->member);if(it!=aggregateBorrows_.end())return it->second;}}
-        if(auto cast=std::dynamic_pointer_cast<CastExpr>(expression))return borrowOf(cast->value);
-        return std::nullopt;
+        if(auto member=std::dynamic_pointer_cast<MemberExpr>(expression)){if(auto base=std::dynamic_pointer_cast<NameExpr>(member->object)){auto it=aggregateBorrows_.find(base->name+"."+member->member);if(it!=aggregateBorrows_.end())add(it->second);}}
+        if(auto cast=std::dynamic_pointer_cast<CastExpr>(expression))add(borrowOf(cast->value));
+        return result;
     }
     void checkIndex(const std::shared_ptr<IndexExpr>&index){
         // The original literal may have begun as [int; N], but the type
@@ -165,22 +216,50 @@ private:
     }
     void statement(const StmtPtr&stmt,int depth){
         if(!stmt)return;
-        if(auto let=std::dynamic_pointer_cast<LetStmt>(stmt)){expression(let->initializer);declaredDepth_[let->name]=depth;if(auto count=fixedArrayCount(let->annotation))arraySizes_[let->name]=*count;else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(let->initializer))arraySizes_[let->name]=array->elements.size();assignBorrow(let->name,let->initializer);return;}
+        if(auto let=std::dynamic_pointer_cast<LetStmt>(stmt)){expression(let->initializer);declaredDepth_[let->name]=depth;bindingIds_[let->name]=nextBindingId_++;if(auto count=fixedArrayCount(let->annotation))arraySizes_[let->name]=*count;else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(let->initializer))arraySizes_[let->name]=array->elements.size();assignBorrow(let->name,let->initializer);return;}
         if(auto expr=std::dynamic_pointer_cast<ExprStmt>(stmt)){if(auto assignment=std::dynamic_pointer_cast<BinaryExpr>(expr->expr);assignment&&assignment->op==TokenKind::Equal){expression(assignment->right);if(auto target=std::dynamic_pointer_cast<NameExpr>(assignment->left)){assignBorrow(target->name,assignment->right);return;}if(auto member=std::dynamic_pointer_cast<MemberExpr>(assignment->left)){expression(member->object);assignAggregate(member,assignment->right);return;}}expression(expr->expr);return;}
         if(auto returned=std::dynamic_pointer_cast<ReturnStmt>(stmt)){checkReturn(returned);return;}
         if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt)){expression(thrown->value);return;}
-        if(auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)){for(const auto&child:block->statements)statement(child,depth+1);expireScope(depth+1);return;}
-        if(auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)){expression(branch->condition);statement(branch->thenBranch,depth+1);expireScope(depth+1);statement(branch->elseBranch,depth+1);expireScope(depth+1);return;}
-        if(auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)){expression(loop->condition);statement(loop->body,depth+1);expireScope(depth+1);return;}
+        if(auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)){const State base=state();for(const auto&child:block->statements)statement(child,depth+1);expireScope(depth+1);const State branchState=state();mergeFacts(base,branchState);return;}
+        if(auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)){
+            expression(branch->condition);const State base=state();
+            statement(branch->thenBranch,depth+1);expireScope(depth+1);const State thenState=state();
+            restore(base);if(branch->elseBranch)statement(branch->elseBranch,depth+1);expireScope(depth+1);const State elseState=state();
+            mergePaths(base,thenState,elseState);return;
+        }
+        if(auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)){
+            expression(loop->condition);const State base=state();statement(loop->body,depth+1);expireScope(depth+1);const State bodyState=state();
+            // A loop may execute zero times. Joining the incoming state with
+            // the body state is the monotone first step of the loop worklist;
+            // it prevents a one-pass body from proving a borrow is absent.
+            mergeFacts(base,bodyState);return;
+        }
     }
-    Diagnostics&diagnostics_;bool returnsBorrowable_=false;const SummaryMap&summaries_;std::unordered_map<std::string,int>declaredDepth_;std::unordered_map<std::string,std::size_t>arraySizes_;std::unordered_map<std::string,std::size_t>parameters_;std::unordered_map<std::string,BorrowInfo>borrowed_;std::unordered_map<std::string,BorrowInfo>aggregateBorrows_;std::unordered_set<std::string>dangling_;std::unordered_set<std::string>danglingFields_;
+    Diagnostics&diagnostics_;bool returnsBorrowable_=false;const SummaryMap&summaries_;std::unordered_map<std::string,int>declaredDepth_;std::unordered_map<std::string,std::size_t>arraySizes_;std::unordered_map<std::string,std::size_t>parameters_;std::unordered_map<std::string,detail::BindingId>bindingIds_;detail::BindingId nextBindingId_=1;std::unordered_map<std::string,BorrowInfo>borrowed_;std::unordered_map<std::string,BorrowInfo>aggregateBorrows_;std::unordered_set<std::string>dangling_;std::unordered_set<std::string>danglingFields_;
 };
 
 } // namespace
 
 bool BorrowChecker::check(const Program&program,Diagnostics&diagnostics)const{
     const auto summaries=buildSummaries(program);
-    for(const auto&statement:program.statements){auto function=std::dynamic_pointer_cast<FunctionStmt>(statement);if(!function||function->isExtern||!function->body)continue;const bool returnsBorrowable=function->returnType&&(function->returnType->rfind("[]",0)==0||function->returnType->rfind("*",0)==0);LifetimeInspector inspector(diagnostics,returnsBorrowable,summaries);for(std::size_t i=0;i<function->params.size();++i)inspector.parameter(function->params[i],i);inspector.run(function->body);}
+    std::function<bool(const std::string&,std::set<std::string>&)> carriesBorrow=[&](const std::string&raw,std::set<std::string>&visiting){
+        if(raw.rfind("[]",0)==0||raw.rfind("*",0)==0)return true;
+        const auto generic=raw.find('<');const auto name=raw.substr(0,generic);
+        if(!visiting.insert(name).second)return false;
+        bool result=false;
+        for(const auto&statement:program.statements){
+            const auto record=std::dynamic_pointer_cast<RecordStmt>(statement);if(!record||record->name!=name)continue;
+            for(const auto&field:record->fields)if(carriesBorrow(field.typeName,visiting)){result=true;break;}
+            break;
+        }
+        visiting.erase(name);return result;
+    };
+    for(const auto&statement:program.statements){auto function=std::dynamic_pointer_cast<FunctionStmt>(statement);if(!function||function->isExtern||!function->body)continue;
+        bool returnsBorrowable=function->returnType&&(function->returnType->rfind("[]",0)==0||function->returnType->rfind("*",0)==0);
+        if(function->returnType){std::set<std::string> visiting;returnsBorrowable=returnsBorrowable||carriesBorrow(*function->returnType,visiting);}
+        LifetimeInspector inspector(diagnostics,returnsBorrowable,summaries);
+        for(std::size_t i=0;i<function->params.size();++i)inspector.parameter(function->params[i],i);inspector.run(function->body);
+    }
     return!diagnostics.hasErrors();
 }
 

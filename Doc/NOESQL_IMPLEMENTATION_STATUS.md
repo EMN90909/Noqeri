@@ -2,7 +2,7 @@
 
 ## Decision for the Noqeri 1.0 request
 
-- **Compiler:** preserve the normal Noqeri-authored `Compiler/selfhost/*.noqeri` path; do not reintroduce C++ into the normal build. Retain the archival C++ stage-0 seed and do NOT claim self-hosting until `Doc/SELF_HOSTING.md` Stage-2/Stage-3 proof succeeds on actual compiled artifacts. `project.noqeri` declares the active 0.1.5.4 development version; a manifest version is not a release-qualification certificate.
+- **Compiler:** preserve the normal Noqeri-authored `Compiler/selfhost/*.noqeri` path; do not reintroduce C++ into the normal build. Retain the archival C++ stage-0 seed and do NOT claim self-hosting until `Doc/SELF_HOSTING.md` Stage-2/Stage-3 proof succeeds on actual compiled artifacts. `project.noqeri` declares the active 0.1.5.5 development version; a manifest version is not a release-qualification certificate.
 - **Naming:** NoeSQL is the intended native Noqeri database language/engine. The existing `Database/noqeridb.noqeri` implementation has primitive integer-key map behavior and does not yet implement relational storage or transactions. Renaming it today without a migration would hide incompatibilities; compatibility and migration must be explicit.
 - **Extensions:** `.noqeri` Noqeri source, `.noe` NoeSQL scripts, `.nqri` compiled/web output, `.nqd` database data/embedded storage, `.nqdb` legacy database naming pending a versioned migration. Experimental reference `.nqd` data here is NOT compatible with a future native page/WAL format.
 - **Adapters:** SQLite and PostgreSQL will be optional backends via parameterized, type-checked adapters, not runtime requirements for NoeSQL. No drivers are shipped in this increment; no compatibility is claimed.

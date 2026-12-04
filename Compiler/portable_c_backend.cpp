@@ -524,15 +524,17 @@ static uint64_t nq_list_close(uint64_t bits){
 
 static inline uint64_t nq_clock_millis(void){
 #if defined(_WIN32)
+    /* GetTickCount64 is monotonic and is not affected by wall-clock changes. */
     return (uint64_t)GetTickCount64();
 #elif defined(CLOCK_MONOTONIC)
     struct timespec ts;
-    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)return 0;
+    /* A clock failure is explicit: never silently substitute wall time. */
+    if(clock_gettime(CLOCK_MONOTONIC,&ts)!=0)abort();
     return (uint64_t)ts.tv_sec*UINT64_C(1000)+(uint64_t)(ts.tv_nsec/1000000L);
 #else
-    struct timeval tv;
-    if(gettimeofday(&tv,NULL)!=0)return 0;
-    return (uint64_t)tv.tv_sec*UINT64_C(1000)+(uint64_t)(tv.tv_usec/1000L);
+    /* C11 has no portable monotonic clock. Fail closed on targets that do not
+       expose one rather than falling back to an adjustable wall clock. */
+    abort();
 #endif
 }
 static inline uint64_t nq_bits(double x){uint64_t b=0;memcpy(&b,&x,sizeof b);return b;}

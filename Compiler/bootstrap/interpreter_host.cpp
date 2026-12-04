@@ -257,25 +257,57 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
     std::unordered_set<std::string>addressTaken;std::vector<NirValue>regs(fn.nextReg);
     detail::CheckedFrame checkedFrame(checkedRegions);
     // Allocation identity is a checked-interpreter fact, not release-runtime
-    // state. Keep the provenance table completely empty for normal execution.
+    // state. Keep it attached to registers and named storage so a pointer
+    // copied through a local or a call cannot silently reacquire a different
+    // allocation.
     std::vector<std::optional<detail::CheckedRegions::AllocationId>> pointerAllocations;
     if(checkedMemory)pointerAllocations.resize(fn.nextReg);
+    std::unordered_map<std::string,std::optional<detail::CheckedRegions::AllocationId>> pointerVariables;
     auto checkPointerProvenance=[&](Reg reg,std::uintptr_t address,std::size_t width){
         if(!checkedMemory)return;
+        if(!address||!width)throw std::runtime_error("checked pointer access has an empty address or extent");
         const auto actual=checkedRegions.allocationId(address,width);
         if(reg<pointerAllocations.size()&&pointerAllocations[reg]&&*pointerAllocations[reg]!=actual)
             throw std::runtime_error("checked pointer allocation identity changed");
     };
     std::vector<bool> defined(checkedMemory?fn.nextReg:0,false);
-    for(std::size_t i=0;i<fn.params.size()&&i<argv.size();++i){vars[fn.params[i]]=argv[i];if(std::holds_alternative<std::int64_t>(argv[i]))cells[fn.params[i]]=static_cast<std::uint64_t>(std::get<std::int64_t>(argv[i]));}
+    for(std::size_t i=0;i<fn.params.size()&&i<argv.size();++i){
+        vars[fn.params[i]]=argv[i];
+        if(std::holds_alternative<std::int64_t>(argv[i])){
+            const auto value=static_cast<std::uint64_t>(std::get<std::int64_t>(argv[i]));
+            cells[fn.params[i]]=value;
+            if(checkedMemory&&i<fn.paramTypes.size()&&fn.paramTypes[i].kind==TypeKind::Pointer&&value)
+                pointerVariables[fn.params[i]]=checkedRegions.allocationId(static_cast<std::uintptr_t>(value),1);
+        }
+    }
     std::size_t pc=0;
     while(pc<fn.code.size()){
         const auto&i=fn.code[pc];auto get=[&](Reg r)->const NirValue&{if(r>=regs.size())throw std::runtime_error("invalid NIR register");if(checkedMemory&&!defined[r])throw std::runtime_error("read of uninitialized NIR register");return regs[r];};
         if(checkedMemory&&i.dest)pointerAllocations[*i.dest].reset();
         switch(i.op){
             case NirOp::Const:regs[*i.dest]=i.literal;break;
-            case NirOp::Load:{if(addressTaken.count(i.text)){regs[*i.dest]=static_cast<std::int64_t>(cells[i.text]);break;}auto it=vars.find(i.text);if(it==vars.end())throw std::runtime_error("undefined variable "+i.text);regs[*i.dest]=it->second;break;}
-            case NirOp::Store:{vars[i.text]=get(i.args[0]);if(auto n=std::get_if<std::int64_t>(&vars[i.text]))cells[i.text]=static_cast<std::uint64_t>(*n);else if(auto b=std::get_if<bool>(&vars[i.text]))cells[i.text]=*b?1:0;break;}
+            case NirOp::Load:{
+                if(addressTaken.count(i.text)){regs[*i.dest]=static_cast<std::int64_t>(cells[i.text]);}
+                else {auto it=vars.find(i.text);if(it==vars.end())throw std::runtime_error("undefined variable "+i.text);regs[*i.dest]=it->second;}
+                if(checkedMemory&&i.type.kind==TypeKind::Pointer){
+                    const auto value=static_cast<std::uintptr_t>(asInt(regs[*i.dest]));
+                    if(value){
+                        auto known=pointerVariables.find(i.text);
+                        if(known!=pointerVariables.end()&&known->second)pointerAllocations[*i.dest]=*known->second;
+                        else pointerAllocations[*i.dest]=checkedRegions.allocationId(value,1);
+                    }
+                }
+                break;
+            }
+            case NirOp::Store:{
+                const auto& source=get(i.args[0]);vars[i.text]=source;
+                if(auto n=std::get_if<std::int64_t>(&vars[i.text])){
+                    cells[i.text]=static_cast<std::uint64_t>(*n);
+                    if(checkedMemory&&i.args[0]<fn.registerTypes.size()&&fn.registerTypes[i.args[0]].kind==TypeKind::Pointer&&*n)
+                        pointerVariables[i.text]=checkedRegions.allocationId(static_cast<std::uintptr_t>(*n),1);
+                }else if(auto b=std::get_if<bool>(&vars[i.text]))cells[i.text]=*b?1:0;
+                break;
+            }
             case NirOp::AddressOf:{const bool first=addressTaken.insert(i.text).second;cells.try_emplace(i.text,0);const auto address=reinterpret_cast<std::uintptr_t>(&cells[i.text]);if(checkedMemory&&first)checkedFrame.add(address,sizeof(std::uint64_t));regs[*i.dest]=static_cast<std::int64_t>(address);if(checkedMemory)pointerAllocations[*i.dest]=checkedRegions.allocationId(address,sizeof(std::uint64_t));break;}
             case NirOp::LoadMemory:{
                 const auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
@@ -334,14 +366,14 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                 if(checkedMemory&&bytes)checkedRegions.require(data,bytes);
                 auto descriptor=allocateBytes(16);rawStore(descriptor,8,data,false);rawStore(descriptor+8,8,static_cast<std::uint64_t>(length),false);regs[*i.dest]=static_cast<std::int64_t>(descriptor);if(checkedMemory)pointerAllocations[*i.dest]=checkedRegions.allocationId(descriptor,16);break;
             }
-            case NirOp::SliceData:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));const auto data=static_cast<std::uintptr_t>(rawLoad(descriptor,8,false));regs[*i.dest]=static_cast<std::int64_t>(data);if(checkedMemory&&data)pointerAllocations[*i.dest]=checkedRegions.allocationId(data,1);break;}
-            case NirOp::SliceLen:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));regs[*i.dest]=static_cast<std::int64_t>(rawLoad(descriptor+8,8,false));break;}
+            case NirOp::SliceData:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],descriptor,16);const auto data=static_cast<std::uintptr_t>(rawLoad(descriptor,8,false));regs[*i.dest]=static_cast<std::int64_t>(data);if(checkedMemory&&data)pointerAllocations[*i.dest]=checkedRegions.allocationId(data,1);break;}
+            case NirOp::SliceLen:{auto descriptor=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],descriptor,16);regs[*i.dest]=static_cast<std::int64_t>(rawLoad(descriptor+8,8,false));break;}
             case NirOp::CheckNonNull:{if(i.args.empty()||asInt(get(i.args[0]))==0)throw std::runtime_error("null pointer or slice access");break;}
             case NirOp::CheckBounds:{if(i.args.size()<2)throw std::runtime_error("malformed bounds check");const auto index=asInt(get(i.args[0]));const auto length=asInt(get(i.args[1]));if(index<0||length<0||index>=length)throw std::runtime_error("index out of bounds: index="+std::to_string(index)+", length="+std::to_string(length));break;}
-            case NirOp::AtomicLoad:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));regs[*i.dest]=static_cast<std::int64_t>(rawLoad(address,i.width,true));break;}
-            case NirOp::AtomicStore:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[1]))),true);break;}
-            case NirOp::AtomicExchange:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));auto old=rawLoad(address,i.width,true);rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[1]))),true);regs[*i.dest]=static_cast<std::int64_t>(old);break;}
-            case NirOp::AtomicCompareExchange:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));auto old=rawLoad(address,i.width,true);auto expected=static_cast<std::uint64_t>(asInt(get(i.args[1])));if(old==expected)rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[2]))),true);regs[*i.dest]=static_cast<std::int64_t>(old);break;}
+            case NirOp::AtomicLoad:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],address,i.width);regs[*i.dest]=static_cast<std::int64_t>(rawLoad(address,i.width,true));break;}
+            case NirOp::AtomicStore:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],address,i.width);rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[1]))),true);break;}
+            case NirOp::AtomicExchange:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],address,i.width);auto old=rawLoad(address,i.width,true);rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[1]))),true);regs[*i.dest]=static_cast<std::int64_t>(old);break;}
+            case NirOp::AtomicCompareExchange:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],address,i.width);auto old=rawLoad(address,i.width,true);auto expected=static_cast<std::uint64_t>(asInt(get(i.args[1])));if(old==expected)rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[2]))),true);regs[*i.dest]=static_cast<std::int64_t>(old);break;}
             case NirOp::AtomicFence:std::atomic_thread_fence(std::memory_order_seq_cst);if(i.dest)regs[*i.dest]=std::monostate{};break;
             case NirOp::Intrinsic:{if(i.text=="x86.rdtsc"){auto now=std::chrono::high_resolution_clock::now().time_since_epoch().count();regs[*i.dest]=static_cast<std::int64_t>(now);}else if(i.text=="compiler.fence")std::atomic_signal_fence(std::memory_order_seq_cst);else if(i.text=="x86.pause"){}else if(i.text=="x86.halt")throw std::runtime_error("x86.halt is not executable in the reference interpreter");else throw std::runtime_error("unknown intrinsic "+i.text);if(i.dest&&i.text!="x86.rdtsc")regs[*i.dest]=std::monostate{};break;}
             case NirOp::InlineAsm:if(i.dest)regs[*i.dest]=std::monostate{};break;
@@ -380,7 +412,11 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                         std::memcpy(&signedBits,&bits,sizeof(bits));
                         regs[*i.dest]=typedBits(signedBits,t.kind);
                     }else regs[*i.dest]=typedBits(asInt(v),t.kind);
-                }else if(t.kind==TypeKind::Pointer)regs[*i.dest]=asInt(v);
+                }else if(t.kind==TypeKind::Pointer){
+                    regs[*i.dest]=asInt(v);
+                    if(checkedMemory&&i.args[0]<pointerAllocations.size()&&pointerAllocations[i.args[0]])
+                        pointerAllocations[*i.dest]=pointerAllocations[i.args[0]];
+                }
                 else regs[*i.dest]=v;
                 break;
             }
@@ -392,7 +428,7 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                                          kind,i.type.kind);
                 break;
             }
-            case NirOp::Call:{std::vector<NirValue>a;for(auto r:i.args)a.push_back(get(r));auto user=std::find_if(p.functions.begin(),p.functions.end(),[&](const auto&x){return x.name==i.text&&!x.isExtern;});if(user!=p.functions.end()){regs[*i.dest]=runFunction(p,*user,a);break;}
+            case NirOp::Call:{std::vector<NirValue>a;for(auto r:i.args)a.push_back(get(r));auto user=std::find_if(p.functions.begin(),p.functions.end(),[&](const auto&x){return x.name==i.text&&!x.isExtern;});if(user!=p.functions.end()){regs[*i.dest]=runFunction(p,*user,a);if(checkedMemory&&user->resultType.kind==TypeKind::Pointer){const auto value=static_cast<std::uintptr_t>(asInt(regs[*i.dest]));if(value)pointerAllocations[*i.dest]=checkedRegions.allocationId(value,1);}break;}
                 if(i.text.rfind("nq_internal_interp_",0)==0){
                     if(i.text=="nq_internal_interp_join"){
                         if(a.size()!=2||!std::holds_alternative<std::string>(a[0])||

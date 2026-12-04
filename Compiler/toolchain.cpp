@@ -582,7 +582,7 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
     auto validateFn=[&](const NirFunction& fn) {
         for (std::size_t pc=0;pc<fn.code.size();++pc) {
             const auto& i=fn.code[pc]; ++checked;
-            if ((i.op==NirOp::Jump || i.op==NirOp::JumpIfFalse) && i.target>fn.code.size())
+            if ((i.op==NirOp::Jump || i.op==NirOp::JumpIfFalse) && i.target>=fn.code.size())
                 d.error("NQR-I4401",{},"checked IR jump target is outside the function","regenerate NIR before optimization");
             if (i.dest && *i.dest>=fn.nextReg) d.error("NQR-I4402",{},"checked IR destination register is outside the function","repair the lowering contract");
             for (Reg r:i.args) if (r>=fn.nextReg) d.error("NQR-I4402",{},"checked IR uses an undefined register","the lowering pass produced malformed NIR");
@@ -612,6 +612,9 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
                         "add an explicit type annotation or resolve the generic before lowering to an executable backend");
             if (i.op==NirOp::CheckBounds && i.args.size()!=2) d.error("NQR-I4403",{},"checked bounds instruction requires index and length","repair the lowering contract");
             if ((i.op==NirOp::LoadMemory || i.op==NirOp::StoreMemory) && i.width==0) d.error("NQR-I4404",{},"checked IR memory access has zero width","use a typed non-zero memory width");
+            if ((i.op==NirOp::AtomicLoad || i.op==NirOp::AtomicStore || i.op==NirOp::AtomicExchange || i.op==NirOp::AtomicCompareExchange) &&
+                (i.width!=1 && i.width!=2 && i.width!=4 && i.width!=8))
+                d.error("NQR-I4410",{},"checked IR atomic access has an unsupported width","use a naturally sized 1, 2, 4 or 8 byte atomic access");
             const auto shape=[&](std::size_t args,bool dest){
                 return i.args.size()==args&&i.dest.has_value()==dest;
             };
