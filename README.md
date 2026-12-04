@@ -340,7 +340,20 @@ scripts/        Build and verification tools
 Brand/          Project artwork
 ```
 
-**File extensions:** `.noqeri` is source, `.nqri` is portable compiler bytecode, and `.nqon` is Noqeri Object Notation. Older `.nqr` and `.nqo` names are legacy migration formats, not the canonical names for new projects.
+**File formats and extensions**
+
+Noqeri uses a small family of formats for source code, structured data and machine-learning workflows:
+
+| Extension | Format | Purpose |
+| :--- | :--- | :--- |
+| `.noqeri` | Noqeri source | Human-written programs and library modules. |
+| `.nqri` | NQRI bytecode | Portable compiled instructions for the Noqeri runtime. |
+| `.nqon` | **NQON · Noqeri Object Notation** | Structured objects and project/configuration data in a Noqeri-oriented notation. |
+| `.nqonl` | **NQONL · Noqeri Object Notation Lines** | A line-oriented stream of NQON records, suited to sequential processing and event/data pipelines. |
+| `.nqnx` | **NQNX · Noqeri Neural eXchange** | A model and tensor exchange format for moving machine-learning models between Noqeri tools and compatible workflows, serving a role in the same space as ONNX. |
+| `.nqsv` | **NQSV · Noqeri Separated Values** | A tabular data format for rows and fields, intended for datasets and data exchange in CSV-style workflows. |
+
+These formats have distinct roles: NQON handles structured objects, NQONL handles streams of those records, NQNX targets model exchange, and NQSV targets tabular data. See the [NQON specification](Doc/NQON.md), [NQONL specification](Doc/NQONL.md), and [NQNX format documentation](Doc/NQNX.md).
 
 ## Testing and release evidence
 
