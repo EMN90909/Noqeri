@@ -50,6 +50,11 @@ with the configured LLVM/Clang executable (`NOQERI_LLVM`, or `clang`). This
 keeps the interpreter, portable C and LLVM paths on one NIR contract. `--thinlto`
 adds LLVM ThinLTO and uses `ld.lld` when it is available.
 
+For the host compiler itself, CMake exposes `NOQERI_COMPILER_PROFILE`:
+`balanced` keeps the platform default, `size` uses size-oriented release code,
+and `speed` selects the fastest portable release profile. Generated program
+optimization remains controlled independently by the Noqeri `-O` option.
+
 `build-exe` emits an object through LLVM and hands the final link to Loom.
 Loom owns section garbage collection, optional ThinLTO linker jobs and the
 static-link decision. It defaults to a standalone binary; pass `--dynamic`

@@ -31,6 +31,9 @@ int main() {
     const auto before = nq_leash_arena_used(arena);
     assert(nq_leash_arena_rewind(arena, mark) == 0);
     assert(nq_leash_arena_used(arena) < before);
+    nq_leash_mark forged = mark;
+    forged.used = nq_leash_arena_used(arena) + 1;
+    assert(nq_leash_arena_rewind(arena, forged) == -1);
     const auto required = nq_leash_arena_used(arena);
     std::string snapshot(required, '\0');
     std::size_t snapshotSize = snapshot.size();

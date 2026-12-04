@@ -65,6 +65,7 @@ bool powerOfTwo(std::size_t value) { return value && (value & (value - 1u)) == 0
 
 std::uintptr_t alignUp(std::uintptr_t value, std::size_t alignment) {
     const auto mask = static_cast<std::uintptr_t>(alignment - 1u);
+    if (value > std::numeric_limits<std::uintptr_t>::max() - mask) return 0;
     return (value + mask) & ~mask;
 }
 } // namespace
@@ -104,6 +105,7 @@ extern "C" void *nq_leash_arena_alloc(nq_leash_arena *arena, std::size_t bytes, 
     if (!powerOfTwo(alignment) || alignment > 4096u) return nullptr;
     if(!arena->head){
         const auto address=alignUp(reinterpret_cast<std::uintptr_t>(arena->inlineStorage),alignment);
+        if (!address) return nullptr;
         const auto padding=static_cast<std::size_t>(address-reinterpret_cast<std::uintptr_t>(arena->inlineStorage));
         if(padding<=sizeof(arena->inlineStorage)&&bytes<=sizeof(arena->inlineStorage)-padding){
             arena->head=&arena->inlineChunk;
@@ -117,6 +119,7 @@ extern "C" void *nq_leash_arena_alloc(nq_leash_arena *arena, std::size_t bytes, 
     auto fits = [&](Chunk *candidate) {
         if (!candidate) return false;
         const auto address = alignUp(reinterpret_cast<std::uintptr_t>(candidate->data + candidate->used), alignment);
+        if (!address) return false;
         const auto padding = static_cast<std::size_t>(address - reinterpret_cast<std::uintptr_t>(candidate->data + candidate->used));
         return padding <= candidate->capacity - candidate->used && bytes <= candidate->capacity - candidate->used - padding;
     };
@@ -134,6 +137,7 @@ extern "C" void *nq_leash_arena_alloc(nq_leash_arena *arena, std::size_t bytes, 
         ++arena->regions;
     }
     const auto address = alignUp(reinterpret_cast<std::uintptr_t>(chunk->data + chunk->used), alignment);
+    if (!address) return nullptr;
     const auto padding = static_cast<std::size_t>(address - reinterpret_cast<std::uintptr_t>(chunk->data + chunk->used));
     chunk->used += padding + bytes;
     arena->used += padding + bytes;
@@ -150,7 +154,7 @@ extern "C" int nq_leash_arena_rewind(nq_leash_arena *arena, nq_leash_mark mark) 
     auto *target = static_cast<Chunk *>(mark.chunk);
     bool found = false;
     for (auto *chunk = arena->head; chunk; chunk = chunk->previous) if (chunk == target) { found = true; break; }
-    if (!found || mark.used > target->capacity) return -1;
+    if (!found || mark.used > target->used) return -1;
     while (arena->head != target) {
         auto *old = arena->head;
         if(old==&arena->inlineChunk)return -1;
@@ -252,6 +256,10 @@ extern "C" int nq_leash_async_read(int fd, std::uint64_t offset, void *buffer, s
     result = -1;
     errno = ENOTSUP;
 #else
+    if (offset > static_cast<std::uint64_t>(std::numeric_limits<off_t>::max())) {
+        if (callback) callback(EOVERFLOW, 0, context);
+        return EOVERFLOW;
+    }
     result = pread(fd, buffer, bytes, static_cast<off_t>(offset));
 #endif
     const int status = result < 0 ? errno : 0;

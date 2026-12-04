@@ -711,6 +711,7 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
 
 bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
     std::unordered_map<std::string,const NirFunction*> functions;
+    functions.reserve(program.functions.size());
     for(const auto& fn:program.functions) functions.emplace(fn.name,&fn);
     auto verify=[&](const NirFunction& fn) {
         const std::size_t invalid=fn.code.size();
@@ -721,6 +722,7 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
         // full root graph is still used at call boundaries below.
         std::vector<std::size_t> directStackRoot(fn.nextReg,invalid);
         std::unordered_map<std::string,std::size_t> localRoot;
+        localRoot.reserve(fn.code.size());
         auto root=[&](Reg r)->std::size_t { return r<stackRoot.size()?stackRoot[r]:invalid; };
         auto directRoot=[&](Reg r)->std::size_t { return r<directStackRoot.size()?directStackRoot[r]:invalid; };
         auto propagate=[&](const NirInstruction& in) {
@@ -741,6 +743,10 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
             else if(in.op==NirOp::Load) {
                 auto it=localRoot.find(in.text);
                 if(it!=localRoot.end()) value=it->second;
+                // Reloading a stack-backed pointer does not make it owned by
+                // the local register. Preserve direct provenance so returning
+                // the reloaded value is rejected as an escape.
+                if(it!=localRoot.end()) directValue=it->second;
             }
             stackRoot[*in.dest]=value;
             directStackRoot[*in.dest]=directValue;

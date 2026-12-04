@@ -95,5 +95,20 @@ int main() {
     assert(!LeashVerifier{}.validate(escaped,escapedDiagnostics));
     assert(escapedDiagnostics.hasErrors());
 
+    NirProgram reloadedEscape;
+    reloadedEscape.entry.name="entry";
+    reloadedEscape.entry.nextReg=2;
+    reloadedEscape.entry.registerTypes.assign(2,type(TypeKind::Pointer));
+    reloadedEscape.entry.code.push_back(allocation);
+    reloadedEscape.entry.code.push_back(bind);
+    reloadedEscape.entry.code.push_back(reload);
+    NirInstruction returned;
+    returned.op=NirOp::Return;
+    returned.args={1};
+    reloadedEscape.entry.code.push_back(returned);
+    Diagnostics reloadedDiagnostics;
+    assert(!LeashVerifier{}.validate(reloadedEscape,reloadedDiagnostics));
+    assert(reloadedDiagnostics.hasErrors());
+
     std::cout << "Leash scope and ownership verification passed\n";
 }
