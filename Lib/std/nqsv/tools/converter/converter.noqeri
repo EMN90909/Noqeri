@@ -35,6 +35,8 @@ export function nqsv_convert_profile(data: []u8, source_sep: u8, target_sep: u8,
    while j<width { starts[j]=ps[j] ends[j]=pe[j] flags[j]=pf[j] j=j+1 as usize }
    limit=width
    if compact && rows>0 as usize { limit=nqsv_suffix_width(data,slice(starts),slice(ends),slice(flags),slice(ps),slice(pe),slice(pf),width) }
+   // Explicit Boolean columns remain visible in compact output.
+   if compact && limit<bool_column { limit=bool_column }
    j=0 as usize
    while j<width { ps[j]=starts[j] pe[j]=ends[j] pf[j]=flags[j] j=j+1 as usize }
    rows=rows+1 as usize

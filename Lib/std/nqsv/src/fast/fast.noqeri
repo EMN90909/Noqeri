@@ -31,6 +31,7 @@ export function nqsv_ascii_count(data: []u8, sep: u8, inherit: bool): isize {
   let b: u8=data[i]
   if b==34 as u8 || b>=128 as u8 || b==13 as u8 { return -4 as isize }
   if b==10 as u8 {
+   if cells>1024 as isize { return -2 as isize }
    if !nonempty || cells>width || (cells!=width && (!inherit || rows==0 as isize)) { return -1 as isize }
    rows=rows+1 as isize
    cells=0 as isize
@@ -50,7 +51,8 @@ export function nqsv_ascii_count(data: []u8, sep: u8, inherit: bool): isize {
   i=i+1 as usize
  }
  if size>0 as usize && data[size-1 as usize]!=10 as u8 {
-  if !nonempty || cells>width || (cells!=width && (!inherit || rows==0 as isize)) { return -1 as isize }
+  if cells>1024 as isize { return -2 as isize }
+   if !nonempty || cells>width || (cells!=width && (!inherit || rows==0 as isize)) { return -1 as isize }
   rows=rows+1 as isize
  }
  return rows

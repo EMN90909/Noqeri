@@ -46,4 +46,5 @@ jobs:
           cmp examples/nqsv/compact.nqsv /tmp/compact.nqsv
           python3 benchmarks/nqsv_cli.py "$BIN" --repeats 3
       - name: Native AOT parser benchmark
+        if: ${{ always() }}
         run: python3 benchmarks/nqsv_batch.py ./build-nqsv/noqeri benchmarks/nqsv_batch.noqeri
