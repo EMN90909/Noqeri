@@ -168,4 +168,69 @@ bool Validator::validate(const ComputeKernel& k,std::string& e)const{
     }
     return true;
 }
+bool CpuExecutor::execute(const ComputeKernel& k,const HostInputs& inputs,HostTensor& output,std::string& error)const{
+    if(!Validator{}.validate(k,error))return false;
+    if(k.device!=Device::CPU||k.instructions.empty()){error="CPU executor requires a nonempty CPU kernel";return false;}
+    if(inputs.size()!=k.values.size()){error="CPU kernel input count mismatch";return false;}
+    try{
+        HostInputs values;
+        std::unordered_map<std::uint32_t,ComputeValue> types;
+        for(const auto& v:k.values){
+            if(!isFloating(v.precision)){error="CPU reference executor supports floating precision only";return false;}
+            std::size_t n=0;
+            if(!elementCount(v.shape,n)){error="CPU input shape overflow";return false;}
+            auto it=inputs.find(v.id);
+            if(it==inputs.end()||it->second.size()!=n){error="CPU tensor length mismatch";return false;}
+            HostTensor converted;converted.reserve(n);
+            for(double x:it->second)converted.push_back(roundToPrecision(x,v.precision));
+            values.emplace(v.id,std::move(converted));types.emplace(v.id,v);
+        }
+        for(const auto& inst:k.instructions){
+            if(!isFloating(inst.precision)){error="CPU reference executor supports floating precision only";return false;}
+            std::size_t n=0;
+            if(!elementCount(inst.shape,n)){error="CPU result shape overflow";return false;}
+            HostTensor result(n);
+            const auto operand=[&](std::size_t i)->const HostTensor&{return values.at(inst.operands[i]);};
+            auto round=[&](double x){return roundToPrecision(x,inst.precision);};
+            switch(inst.op){
+                case ComputeOp::Constant:
+                    std::fill(result.begin(),result.end(),round(inst.constant));break;
+                case ComputeOp::Convert:
+                    for(std::size_t i=0;i<n;++i)result[i]=round(operand(0)[i]);break;
+                case ComputeOp::Add:case ComputeOp::Multiply:case ComputeOp::Fma:
+                    for(std::size_t i=0;i<n;++i){
+                        const double a=operand(0)[i],b=operand(1)[i];
+                        double x=0;
+                        if(inst.op==ComputeOp::Fma){
+                            x=inst.precision==Precision::F32?
+                                static_cast<double>(std::fma(static_cast<float>(a),static_cast<float>(b),static_cast<float>(operand(2)[i]))):
+                                std::fma(a,b,operand(2)[i]);
+                        }else if(inst.op==ComputeOp::Add)x=a+b;
+                        else x=a*b;
+                        result[i]=round(x);
+                    }
+                    break;
+                case ComputeOp::ReduceAdd:{
+                    const auto& shape=types.at(inst.operands[0]).shape;
+                    std::size_t stride=1;
+                    for(std::size_t j=inst.axis+1;j<shape.size();++j)stride*=shape[j];
+                    const auto axisLength=shape[inst.axis];
+                    for(std::size_t i=0;i<n;++i){
+                        const auto base=(i/stride)*axisLength*stride+i%stride;
+                        double acc=0;
+                        for(std::size_t a=0;a<axisLength;++a)acc=round(acc+operand(0)[base+a*stride]);
+                        result[i]=acc;
+                    }
+                    break;
+                }
+                default:error="operation has no CPU execution contract";return false;
+            }
+            values.emplace(inst.result,std::move(result));
+            types.emplace(inst.result,ComputeValue{inst.result,inst.precision,inst.shape});
+        }
+        output=std::move(values.at(k.instructions.back().result));
+        return true;
+    }catch(const std::exception&){error="CPU kernel allocation or execution failed";return false;}
+}
+
 }

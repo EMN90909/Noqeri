@@ -22,26 +22,41 @@ using namespace noe;
 
 namespace {
 std::string nativeTarget() {
-#if defined(_WIN32)
-#if defined(_M_ARM64)
-    return "aarch64-pc-windows-msvc";
-#elif defined(_M_IX86)
-    return "i686-pc-windows-msvc";
+#if defined(_M_ARM64)||defined(__aarch64__)
+    const std::string arch="aarch64";
+#elif defined(_M_ARM)||defined(__arm__)
+    const std::string arch="armv7";
+#elif defined(_M_IX86)||defined(__i386__)
+    const std::string arch="i686";
+#elif defined(_M_X64)||defined(__x86_64__)
+    const std::string arch="x86_64";
+#elif defined(__riscv) && __riscv_xlen == 64
+    const std::string arch="riscv64";
 #else
-    return "x86_64-pc-windows-msvc";
+    return NOQERI_DEFAULT_TARGET;
 #endif
-#elif defined(__APPLE__) && defined(__aarch64__)
-    return "aarch64-apple-darwin";
-#elif defined(__APPLE__) && defined(__x86_64__)
-    return "x86_64-apple-darwin";
-#elif defined(__aarch64__)
-    return "aarch64-unknown-linux-gnu";
+#if defined(__MINGW32__)
+    return arch+"-w64-windows-gnu";
+#elif defined(_WIN32)
+    return arch+"-pc-windows-msvc";
+#elif defined(__ANDROID__)
+    return arch+"-linux-android";
+#elif defined(__APPLE__)
+    return arch+"-apple-darwin";
+#elif defined(__FreeBSD__)
+    return arch+"-unknown-freebsd";
+#elif defined(__OpenBSD__)
+    return arch+"-unknown-openbsd";
+#elif defined(__NetBSD__)
+    return arch+"-unknown-netbsd";
+#elif defined(__linux__)
+#if defined(__arm__) && !defined(__ARM_PCS_VFP)
+    return arch+"-unknown-linux-gnueabi";
 #elif defined(__arm__)
-    return "armv7-unknown-linux-gnueabihf";
-#elif defined(__x86_64__)
-    return "x86_64-unknown-linux-gnu";
-#elif defined(__i386__)
-    return "i686-unknown-linux-gnu";
+    return arch+"-unknown-linux-gnueabihf";
+#else
+    return arch+"-unknown-linux-gnu";
+#endif
 #else
     return NOQERI_DEFAULT_TARGET;
 #endif
@@ -998,6 +1013,7 @@ int main(int argc, char** argv) {
             const auto tempC = output.parent_path() / ("." + output.stem().string() + ".c-compat-tmp.c");
             Diagnostics d;
             if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d)) { d.print(path.string()); return 1; }
+            if(!appendEmbeddedAssets(tempC,options.embeddedAssets,d)){std::error_code ec;std::filesystem::remove(tempC,ec);d.print(path.string());return 1;}
             const std::string optLevel = options.optimization == OptimizationLevel::O0 ? "-O0" :
                 options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
                 options.optimization == OptimizationLevel::Os ? "-Os" : options.optimization == OptimizationLevel::Oz ? "-Oz" : "-O1";
@@ -1007,6 +1023,13 @@ int main(int argc, char** argv) {
             if (output.extension()==".s") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-S"); }
             else if (output.extension()==".o") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-c"); }
             if (options.staticLink && output.extension()!=".s" && output.extension()!=".o") compileArgs.emplace_back("-static");
+            if(!options.embeddedAssets.empty()&&output.extension()!=".s"&&output.extension()!=".o"){
+#if defined(__APPLE__)
+                compileArgs.emplace_back("-Wl,-u,_nq_embedded_asset_lookup");
+#elif !defined(_WIN32)
+                compileArgs.emplace_back("-Wl,--undefined=nq_embedded_asset_lookup");
+#endif
+            }
             compileArgs.push_back(std::filesystem::absolute(tempC).string());
             compileArgs.emplace_back("-o"); compileArgs.push_back(std::filesystem::absolute(output).string());
             const auto process=ProcessRunner{}.run(compilerTool,compileArgs,d);

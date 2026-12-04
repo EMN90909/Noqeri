@@ -2,6 +2,7 @@
 #include "direct_llvm.hpp"
 #include "loan_checker.hpp"
 #include "targets.hpp"
+#include "noqeri/compute_features.hpp"
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -131,22 +132,38 @@ std::optional<std::filesystem::path> sdkLibrary(const std::string& name) {
     }
     return std::nullopt;
 }
-bool appendEmbeddedAssets(const std::filesystem::path& source,
+bool appendEmbeddedAssetsImpl(const std::filesystem::path& source,
                           const std::vector<std::filesystem::path>& assets,
                           Diagnostics& d) {
     if(assets.empty())return true;
+    std::unordered_set<std::string> names;
+    for(const auto& asset:assets){
+        const auto name=asset.filename().u8string();
+        if(name.empty()||!names.insert(name).second){
+            d.error("NQR-L5302",{},"duplicate or empty embedded asset basename: "+name,"use distinct asset filenames");
+            return false;
+        }
+    }
+    std::vector<std::uint64_t> sizes;
     std::ofstream out(source,std::ios::binary|std::ios::app);
     if(!out){d.error("NQR-L5300",{},"cannot append embedded assets to generated source","choose a writable build output directory");return false;}
-    out<<"\n#include <stddef.h>\n#include <stdint.h>\n#if defined(__GNUC__) || defined(__clang__)\n#define NQ_EMBED_USED __attribute__((used,retain))\n#elif defined(_MSC_VER)\n#define NQ_EMBED_USED __declspec(selectany)\n#else\n#define NQ_EMBED_USED\n#endif\n";
-    out<<"struct nq_embedded_asset_record { const char* name; const unsigned char* data; size_t size; };\n";
+    out<<"\n#include <stddef.h>\n#include <stdint.h>\n"
+        <<"#if defined(__ELF__) && defined(__has_attribute)\n"
+        <<"#if __has_attribute(retain)\n#define NQ_EMBED_USED __attribute__((used,retain))\n#endif\n#endif\n"
+        <<"#ifndef NQ_EMBED_USED\n#if defined(__GNUC__) || defined(__clang__)\n#define NQ_EMBED_USED __attribute__((used))\n#else\n#define NQ_EMBED_USED\n#endif\n#endif\n"
+        <<"#if defined(_MSC_VER)\n#if defined(_M_IX86)\n#pragma comment(linker, \"/include:_nq_embedded_asset_lookup\")\n#else\n#pragma comment(linker, \"/include:nq_embedded_asset_lookup\")\n#endif\n#endif\n"
+        <<"struct nq_embedded_asset_record { const char* name; const unsigned char* data; size_t size; };\n"
+        <<"#ifdef __cplusplus\nextern \"C\" {\n#endif\n";
     for(std::size_t index=0;index<assets.size();++index){
         std::ifstream in(assets[index],std::ios::binary|std::ios::ate);
         if(!in){d.error("NQR-L5301",{},"embedded asset cannot be opened: "+assets[index].string(),"provide a readable .nqnx or model asset path");return false;}
         const auto end=in.tellg();
         if(end<0||static_cast<std::uint64_t>(end)>256u*1024u*1024u){d.error("NQR-L5302",{},"embedded asset exceeds the 256 MiB compiler limit: "+assets[index].string(),"use an external model file or split the asset");return false;}
+        sizes.push_back(static_cast<std::uint64_t>(end));
         in.seekg(0);
         out<<"NQ_EMBED_USED const unsigned char nq_embedded_asset_"<<index<<"[] = {\n";
         std::uint64_t offset=0; unsigned char byte=0;
+        if(end==0)out<<"0";
         while(in.read(reinterpret_cast<char*>(&byte),1)){
             if((offset++%16u)==0)out<<"  ";
             out<<"0x"<<std::hex<<std::setw(2)<<std::setfill('0')<<static_cast<unsigned>(byte)<<std::dec;
@@ -154,16 +171,28 @@ bool appendEmbeddedAssets(const std::filesystem::path& source,
             if((offset%16u)==0)out<<"\n";
         }
         out<<"\n};\nNQ_EMBED_USED const size_t nq_embedded_asset_"<<index<<"_size = "<<static_cast<std::uint64_t>(end)<<";\n";
-        if(!in.eof()){d.error("NQR-L5303",{},"failed while reading embedded asset: "+assets[index].string());return false;}
+        if(!in.eof()||offset!=sizes.back()){d.error("NQR-L5303",{},"failed while reading embedded asset: "+assets[index].string());return false;}
     }
     out<<"NQ_EMBED_USED const struct nq_embedded_asset_record nq_embedded_assets[] = {\n";
-    for(std::size_t index=0;index<assets.size();++index)
-        out<<"  { \""<<assets[index].filename().string()<<"\", nq_embedded_asset_"<<index<<", nq_embedded_asset_"<<index<<"_size },\n";
+    for(std::size_t index=0;index<assets.size();++index){
+        out<<"  { \"";
+        // Fixed-width octal escapes preserve arbitrary UTF-8 filename bytes,
+        // including quotes, backslashes and adjacent hexadecimal digits.
+        for(unsigned char ch:assets[index].filename().u8string())
+            out<<"\\"<<std::oct<<std::setw(3)<<std::setfill('0')<<static_cast<unsigned>(ch)<<std::dec;
+        out<<"\", nq_embedded_asset_"<<index<<", "<<sizes[index]<<" },\n";
+    }
     out<<"};\nNQ_EMBED_USED const size_t nq_embedded_asset_count = "<<assets.size()<<";\n"
-        <<"const struct nq_embedded_asset_record* nq_embedded_asset_lookup(const char* name) {\n"
-        <<"  for(size_t i=0;i<nq_embedded_asset_count;++i) { const char* a=nq_embedded_assets[i].name; const char* b=name; while(*a&&*b&&*a==*b){++a;++b;} if(!*a&&!*b) return &nq_embedded_assets[i]; } return (const struct nq_embedded_asset_record*)0;\n}\n";
+        <<"NQ_EMBED_USED const struct nq_embedded_asset_record* nq_embedded_asset_lookup(const char* name) {\n"
+        <<"  if(!name) return (const struct nq_embedded_asset_record*)0;\n"
+        <<"  for(size_t i=0;i<nq_embedded_asset_count;++i) { const char* a=nq_embedded_assets[i].name; const char* b=name; while(*a&&*b&&*a==*b){++a;++b;} if(!*a&&!*b) return &nq_embedded_assets[i]; } return (const struct nq_embedded_asset_record*)0;\n}\n"
+        <<"#ifdef __cplusplus\n}\n#endif\n";
     return out.good();
 }
+}
+bool appendEmbeddedAssets(const std::filesystem::path& source,
+                          const std::vector<std::filesystem::path>& assets,Diagnostics& d){
+    return appendEmbeddedAssetsImpl(source,assets,d);
 }
 const char* isaName(Isa isa) { switch (isa) { case Isa::SSE42:return "sse4.2"; case Isa::AVX2:return "avx2"; case Isa::AVX512:return "avx512"; case Isa::NEON:return "neon"; case Isa::CUDA:return "cuda"; default:return "generic"; } }
 std::optional<Isa> parseIsa(const std::string& n) {
@@ -179,43 +208,12 @@ bool hostSupportsIsa(Isa isa) {
     if (isa==Isa::Generic) return true;
     if (const char* overrideValue=std::getenv("NOQERI_ASSUME_ISA");
         overrideValue&&std::string(overrideValue)=="1") return true;
+    const auto features=compute::detail::cpuFeatures();
     switch (isa) {
-        case Isa::SSE42:
-#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
-#if defined(__GNUC__) || defined(__clang__)
-            return __builtin_cpu_supports("sse4.2") != 0;
-#else
-            return false;
-#endif
-#else
-            return false;
-#endif
-        case Isa::AVX2:
-#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
-#if defined(__GNUC__) || defined(__clang__)
-            return __builtin_cpu_supports("avx2") != 0;
-#else
-            return false;
-#endif
-#else
-            return false;
-#endif
-        case Isa::AVX512:
-#if defined(__x86_64__) || defined(__i386__) || defined(_M_X64) || defined(_M_IX86)
-#if defined(__GNUC__) || defined(__clang__)
-            return __builtin_cpu_supports("avx512f") != 0;
-#else
-            return false;
-#endif
-#else
-            return false;
-#endif
-        case Isa::NEON:
-#if defined(__aarch64__) || defined(__ARM_NEON) || defined(__ARM_NEON__ ) || defined(_M_ARM64)
-            return true;
-#else
-            return false;
-#endif
+        case Isa::SSE42:return (features&NQ_COMPUTE_SSE42)!=0;
+        case Isa::AVX2:return (features&NQ_COMPUTE_AVX2)!=0;
+        case Isa::AVX512:return (features&NQ_COMPUTE_AVX512F)!=0;
+        case Isa::NEON:return (features&NQ_COMPUTE_NEON)!=0;
         case Isa::CUDA:
             return executableOnPath(configuredTool("NOQERI_CUDA","nvcc").c_str());
         case Isa::Generic:
@@ -911,13 +909,13 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
             }
             linkInputs.push_back(*path);
         }
-        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true);
+        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true,!options.embeddedAssets.empty());
         std::filesystem::remove(objectOutput,ec);
         if (!linked) return false;
     }
     return true;
 }
-bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint) const {
+bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets) const {
     if (objects.empty()) { d.error("NQR-L5301",{},"Loom requires at least one object file"); return false; }
     if(output.empty()) { d.error("NQR-L5300",{},"Loom output path is empty"); return false; }
     std::error_code mkdirError;
@@ -951,6 +949,13 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
     // Keep the generated entry ABI alive even when all useful work is hidden
     // behind package/helper sections. Runtime hooks remain reachable through
     // this entry, while ordinary unreferenced .ndl helpers stay collectible.
+    if(preserveAssets){
+#if defined(__APPLE__)
+        args.emplace_back("-Wl,-u,_nq_embedded_asset_lookup");
+#elif !defined(_WIN32)
+        args.emplace_back("-Wl,--undefined=nq_embedded_asset_lookup");
+#endif
+    }
     if(preserveEntrypoint) {
 #if !defined(_WIN32) && !defined(__APPLE__)
         args.emplace_back("-Wl,--undefined=noqeri_entry");

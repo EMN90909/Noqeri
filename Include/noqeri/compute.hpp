@@ -7,6 +7,7 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include <unordered_map>
 
 namespace noe::compute {
 enum class Precision { F64, F32, F16, BF16, F8E4M3, F8E5M2, I64, I32, I16, I8, I4 };
@@ -61,4 +62,13 @@ struct ComputeKernel {
 };
 bool elementCount(const std::vector<std::size_t>& shape, std::size_t& count);
 class Validator { public: bool validate(const ComputeKernel& kernel, std::string& error) const; };
+// Reference CPU execution for validated floating-point kernels. Host buffers
+// are row-major, owned by the caller; results are committed only on success.
+// Integer kernels require a separate exact-integer storage contract.
+using HostTensor = std::vector<double>;
+using HostInputs = std::unordered_map<std::uint32_t, HostTensor>;
+class CpuExecutor {
+public:
+    bool execute(const ComputeKernel&,const HostInputs&,HostTensor&,std::string&) const;
+};
 } // namespace noe::compute

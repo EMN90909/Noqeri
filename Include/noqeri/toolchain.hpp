@@ -111,13 +111,16 @@ public:
     bool emit(const NirProgram& program, const std::filesystem::path& output,
               const ToolchainOptions& options, Diagnostics& diagnostics) const;
 };
+// Append Loom's generated asset data and lookup ABI to portable C source.
+bool appendEmbeddedAssets(const std::filesystem::path& source,
+                          const std::vector<std::filesystem::path>& assets,Diagnostics& diagnostics);
 class LoomLinker {
 public:
     bool link(const std::vector<std::filesystem::path>& objects,
               const std::filesystem::path& output, bool staticLink,
               Diagnostics& diagnostics, bool thinLto=false,
               const std::filesystem::path& thinLtoCacheDir={},
-              bool preserveEntrypoint=false) const;
+              bool preserveEntrypoint=false,bool preserveAssets=false) const;
 };
 
 } // namespace noe
