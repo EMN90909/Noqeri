@@ -1,7 +1,7 @@
 name: Native NQSV qualification
 on:
   push:
-    paths: ['Lib/std/nqsv/**','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
+    paths: ['Lib/std/nqsv/**','Include/noqeri/nqsv_native.hpp','Include/noqeri/nqsv_materialize.hpp','Tools/nqsv/native_main.cpp','tests/cpp/nqsv_materialize_test.cpp','tests/cpp/nqsv_native_accel.cpp','CMakeLists.txt','Compiler/toolchain.cpp','Compiler/portable_c_backend.cpp','Tools/nqsv/aot.noqeri','tests/cpp/nqsv_aot_abi_test.cpp','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','tests/nqsv_fast.noqeri','benchmarks/nqsv_batch.noqeri','benchmarks/nqsv_batch.py','benchmarks/nqsv_compare/**','tests/nqsv_typed_aot.noqeri','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,3 +26,101 @@ jobs:
           "$BIN" check /tmp/nqsv.nqsv
           printf 'a b\n1\n' > /tmp/bad.nqsv
           if "$BIN" check /tmp/bad.nqsv; then exit 1; fi
+          "$BIN" check tests/nqsv_regressions.noqeri
+          test "$("$BIN" run tests/nqsv_regressions.noqeri -O0)" = 0
+          printf '@schema id:u8 name:str\n1 Alice\n' > /tmp/typed.nqsv
+          "$BIN" check /tmp/typed.nqsv
+          printf '@schema id:u8\n256\n' > /tmp/typed-bad.nqsv
+          if "$BIN" check /tmp/typed-bad.nqsv; then exit 1; fi
+          "$BIN" check tests/nqsv_fast.noqeri
+          "$BIN" run tests/nqsv_fast.noqeri -O0 | tee /tmp/fast-result
+          test "$(cat /tmp/fast-result)" = 0
+          "$BIN" check tests/nqsv_compact.noqeri
+          "$BIN" run tests/nqsv_compact.noqeri -O0 | tee /tmp/compact-result
+          test "$(cat /tmp/compact-result)" = 0
+          "$BIN" check examples/nqsv/compact.nqsv
+          "$BIN" check examples/nqsv/expanded.csv
+          "$BIN" nqsv-convert nqsv csv examples/nqsv/compact.nqsv /tmp/expanded.csv --bool-column=3
+          cmp examples/nqsv/expanded.csv /tmp/expanded.csv
+          "$BIN" nqsv-convert csv nqsv /tmp/expanded.csv /tmp/compact.nqsv --bool-column=3 --compact
+          cmp examples/nqsv/compact.nqsv /tmp/compact.nqsv
+          python3 benchmarks/nqsv_cli.py "$BIN" --repeats 3
+      - name: Native SIMD, mapping and parallel qualification
+        if: ${{ always() }}
+        run: |
+          c++ -std=c++17 -O3 -pthread -DNQSV_USE_COMPUTE=1 -IInclude tests/cpp/nqsv_native_accel.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-native-accel
+          /tmp/nqsv-native-accel /tmp/nqsv-million.nqsv
+          ./build-nqsv/noqeri check /tmp/nqsv-million.nqsv --json
+          clang++ -std=c++17 -O3 -flto=thin -fuse-ld=lld -static -pthread -DNQSV_USE_COMPUTE=1 -IInclude Tools/nqsv/native_main.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-static
+          file /tmp/nqsv-static
+          stat -c 'NQSV_BINARY_BYTES=%s' /tmp/nqsv-static
+          /tmp/nqsv-static check /tmp/nqsv-million.nqsv
+          /tmp/nqsv-static check examples/nqsv/expanded.csv
+          clang++ -std=c++17 -O2 -pthread -DNQSV_USE_COMPUTE=1 -IInclude tests/cpp/nqsv_materialize_test.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-materialize
+          /tmp/nqsv-materialize
+          /tmp/nqsv-static checksum /tmp/nqsv-million.nqsv
+          /tmp/nqsv-static convert nqsv csv examples/nqsv/compact.nqsv /tmp/native-expanded.csv --bool-column=3
+          cmp /tmp/native-expanded.csv examples/nqsv/expanded.csv
+      - name: Native AOT parser benchmark
+        if: ${{ always() }}
+        run: python3 benchmarks/nqsv_batch.py ./build-nqsv/noqeri benchmarks/nqsv_batch.noqeri
+      - name: Safe extended LLVM AOT
+        if: ${{ always() }}
+        run: |
+          ./build-nqsv/noqeri check tests/nqsv_typed_aot.noqeri --safe
+          ./build-nqsv/noqeri build-exe tests/nqsv_typed_aot.noqeri /tmp/nqsv-typed-aot --safe -O3 --backend=llvm --thinlto --static --target native
+          /tmp/nqsv-typed-aot | tee /tmp/nqsv-typed-result
+          test "$(cat /tmp/nqsv-typed-result)" = 0
+          file /tmp/nqsv-typed-aot
+          stat -c 'NQSV_TYPED_AOT_BYTES=%s' /tmp/nqsv-typed-aot
+      - name: Link actual Noqeri AOT parser into single executable
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          NOQERI_EXTERNAL_MAIN=1 ./build-nqsv/noqeri build Tools/nqsv/aot.noqeri /tmp/nqsv-kernel.o --safe -O3 --backend=llvm --thinlto --target native
+          clang++ -O3 -flto=thin -fuse-ld=lld -static tests/cpp/nqsv_aot_abi_test.cpp /tmp/nqsv-kernel.o -o /tmp/nqsv-aot-test
+          /tmp/nqsv-aot-test
+          clang++ -std=c++17 -O3 -flto=thin -fuse-ld=lld -static -pthread -DNQSV_USE_COMPUTE=1 -DNQSV_LINK_AOT=1 -IInclude Tools/nqsv/native_main.cpp Runtime/native/compute_runtime.cpp /tmp/nqsv-kernel.o -o /tmp/nqsv-hybrid-aot
+          /tmp/nqsv-hybrid-aot check-aot examples/nqsv/compact.nqsv
+          /tmp/nqsv-hybrid-aot check-aot examples/nqsv/expanded.csv
+          file /tmp/nqsv-hybrid-aot
+          stat -c 'NQSV_HYBRID_AOT_BYTES=%s' /tmp/nqsv-hybrid-aot
+  architecture:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build static host validator and test actual architecture
+        run: |
+          set -euo pipefail
+          uname -m
+          clang++ -std=c++17 -O3 -flto=thin -fuse-ld=lld -static -pthread -DNQSV_USE_COMPUTE=1 -IInclude Tools/nqsv/native_main.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-static
+          file /tmp/nqsv-static
+          stat -c 'NQSV_BINARY_BYTES=%s' /tmp/nqsv-static
+          cp /tmp/nqsv-static /tmp/nqsv-stripped
+          strip /tmp/nqsv-stripped
+          stat -c 'NQSV_STRIPPED_BYTES=%s' /tmp/nqsv-stripped
+          clang++ -std=c++17 -O3 -pthread -DNQSV_USE_COMPUTE=1 -IInclude tests/cpp/nqsv_native_accel.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-test
+          /tmp/nqsv-test /tmp/nqsv-million.nqsv
+          /tmp/nqsv-static check /tmp/nqsv-million.nqsv
+          /tmp/nqsv-static checksum /tmp/nqsv-million.nqsv
+          clang++ -std=c++17 -O2 -pthread -DNQSV_USE_COMPUTE=1 -IInclude tests/cpp/nqsv_materialize_test.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-materialize
+          /tmp/nqsv-materialize
+  comparative:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install pyarrow==19.0.1 duckdb==1.2.2
+      - name: Build identical-workload competitors
+        run: |
+          clang++ -std=c++17 -O3 -flto=thin -fuse-ld=lld -static -pthread -DNQSV_USE_COMPUTE=1 -IInclude Tools/nqsv/native_main.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-static
+          cargo build --release --manifest-path benchmarks/nqsv_compare/rust/Cargo.toml
+      - run: python3 benchmarks/nqsv_compare/compare.py --nqsv /tmp/nqsv-static --rust benchmarks/nqsv_compare/rust/target/release/nqsv-csv-comparison --rows 1000000 --repeats 5 | tee /tmp/nqsv-comparison.jsonl

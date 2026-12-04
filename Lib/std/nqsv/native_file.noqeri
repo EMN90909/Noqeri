@@ -1,19 +1,21 @@
-// SPDX-License-Identifier: 0BSD
+// SPDX-License-Identifier: Apache-2.0
 module nqsv.native_file
 import "../file.noqeri"
 import "bindings/noqeri/nqsv.noqeri"
-export function nqsv_validate_path(path: string): isize {
+export function nqsv_validate_path(path: string, sep: u8): isize {
  let data: [u8; 1048576]
  let size: isize=readText(path,slice(data))
  if size<0 as isize { return size }
- return nqsv_check(slice(data,size as usize))
+ if sep!=32 as u8 { return nqsv_check_delimited(slice(data,size as usize),sep) }
+ return nqsv_check_auto(slice(data,size as usize))
 }
-export function nqsv_convert_path(input: string, output: string, source_sep: u8, target_sep: u8): isize {
+export function nqsv_convert_path(input: string, output: string, source_sep: u8, target_sep: u8, bool_column: usize, compact: bool): isize {
  let data: [u8; 1048576]
  let destination: [u8; 2097152]
  let size: isize=readText(input,slice(data))
  if size<0 as isize { return size }
- let converted: isize=nqsv_convert(slice(data,size as usize),source_sep,target_sep,slice(destination))
+ if source_sep==32 as u8 && nqsv_is_extended(slice(data,size as usize)) { return -3 as isize }
+ let converted: isize=nqsv_convert_profile(slice(data,size as usize),source_sep,target_sep,bool_column,compact,slice(destination))
  if converted<0 as isize { return converted }
  return writeText(output,slice(destination,converted as usize))
 }

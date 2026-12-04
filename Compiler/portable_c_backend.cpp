@@ -1600,6 +1600,30 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     out<<"static uint64_t nq_entry(void);\n";
     for(const auto& fn:program.functions)
         if(!fn.isExtern&&!emitFunction(out,fn,symbols,diagnostics,symbols.at(fn.name)))return false;
+    // Explicit NQSV byte-slice ABI. Only exact checked export signatures
+    // are eligible; arbitrary internal function addresses are not exported.
+    for(const auto& fn:program.functions){
+        if(fn.isExtern||!fn.isExport)continue;
+        auto name=fn.name;
+        const auto etch=name.find("__etch_");
+        if(etch!=std::string::npos)name.resize(etch);
+        const bool check=name=="nqsv_aot_validate";
+        const bool convert=name=="nqsv_aot_convert";
+        if(!check&&!convert)continue;
+        auto bytes=[](const Type& t){return t.kind==TypeKind::Slice&&t.element&&t.element->kind==TypeKind::U8;};
+        const auto& p=fn.paramTypes;
+        const bool valid=fn.resultType.kind==TypeKind::Isize&&p.size()==(check?2u:6u)&&bytes(p[0])&&p[1].kind==TypeKind::U8&&
+            (check||(p[2].kind==TypeKind::U8&&p[3].kind==TypeKind::Usize&&p[4].kind==TypeKind::Bool&&bytes(p[5])));
+        if(!valid){diagnostics.error("NQR-C8212",{},"invalid NQSV AOT byte-slice export signature");return false;}
+        if(check)out<<"int64_t nqsv_aot_validate_bytes(const uint8_t* data,size_t len,uint8_t sep){"
+            <<"if((len&&!data)||len>INT64_MAX)return -1; uint64_t s[2]={(uint64_t)(uintptr_t)data,(uint64_t)len};"
+            <<"return (int64_t)"<<symbols.at(fn.name)<<"((uint64_t)(uintptr_t)s,sep);}\n";
+        else out<<"int64_t nqsv_aot_convert_bytes(const uint8_t* data,size_t len,uint8_t from,uint8_t to,size_t col,uint8_t compact,uint8_t* dst,size_t cap){"
+            <<"if((len&&!data)||(cap&&!dst)||len>INT64_MAX||cap>INT64_MAX||compact>1)return -1;"
+            <<"uintptr_t a=(uintptr_t)data,b=(uintptr_t)dst;if(len>UINTPTR_MAX-a||cap>UINTPTR_MAX-b||(len&&cap&&a<b+cap&&b<a+len))return -1;"
+            <<"uint64_t s[2]={(uint64_t)a,(uint64_t)len},t[2]={(uint64_t)b,(uint64_t)cap};"
+            <<"return (int64_t)"<<symbols.at(fn.name)<<"((uint64_t)(uintptr_t)s,from,to,col,compact,(uint64_t)(uintptr_t)t);}\n";
+    }
     if(!emitFunction(out,program.entry,symbols,diagnostics,"nq_entry"))return false;
     out<<"typedef struct nq_abi_view { uint32_t v; uint32_t s; void* ctx; int32_t (*w)(void*,const char*,size_t); } nq_abi_view;\n"
        <<"int64_t noqeri_entry(void* abi_ptr){\n"

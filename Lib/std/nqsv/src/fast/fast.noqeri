@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: Apache-2.0
+module nqsv.fast
+import "../schema/schema.noqeri"
+// Common ASCII records need no field spans, decoding, or UTF-8 pre-pass.
+// -4 means restart with the full reference parser; -1 malformed; -2 capacity.
+export function nqsv_ascii_count(data: []u8, sep: u8, inherit: bool): isize {
+ if sep!=32 as u8 && sep!=44 as u8 && sep!=9 as u8 { return -4 as isize }
+ let size: usize=len(data)
+ if size==0 as usize { return -1 as isize }
+ // Header uses the existing duplicate-name checker, once per file.
+ let i: usize=0 as usize
+ while i<size && data[i]!=10 as u8 {
+  let b: u8=data[i]
+  if b==34 as u8 || b>=128 as u8 || b==13 as u8 { return -4 as isize }
+  i=i+1 as usize
+ }
+ let starts: [usize; 1024]
+ let ends: [usize; 1024]
+ let flags: [u8; 1024]
+ let width: isize=nqsv_scan(data,0 as usize,i,sep,true,sep!=32 as u8,slice(starts),slice(ends),slice(flags))
+ if width<0 as isize { return width }
+ if !nqsv_header_valid(data,slice(starts),slice(ends),slice(flags),width as usize) { return -1 as isize }
+ if i==size { return 0 as isize }
+ i=i+1 as usize
+ let rows: isize=0 as isize
+ let cells: isize=0 as isize
+ let in_field: bool=false
+ let nonempty: bool=false
+ if sep!=32 as u8 { cells=1 as isize }
+ while i<size {
+  let b: u8=data[i]
+  if b==34 as u8 || b>=128 as u8 || b==13 as u8 { return -4 as isize }
+  if b==10 as u8 {
+   if cells>1024 as isize { return -2 as isize }
+   if !nonempty || cells>width || (cells!=width && (!inherit || rows==0 as isize)) { return -1 as isize }
+   rows=rows+1 as isize
+   cells=0 as isize
+   if sep!=32 as u8 { cells=1 as isize }
+   in_field=false
+   nonempty=false
+  } else if sep==32 as u8 {
+   if b==sep { in_field=false }
+   else {
+    if !in_field { cells=cells+1 as isize in_field=true }
+    nonempty=true
+   }
+  } else {
+   nonempty=true
+   if b==sep { cells=cells+1 as isize }
+  }
+  i=i+1 as usize
+ }
+ if size>0 as usize && data[size-1 as usize]!=10 as u8 {
+  if cells>1024 as isize { return -2 as isize }
+   if !nonempty || cells>width || (cells!=width && (!inherit || rows==0 as isize)) { return -1 as isize }
+  rows=rows+1 as isize
+ }
+ return rows
+}

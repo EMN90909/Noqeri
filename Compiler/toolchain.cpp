@@ -940,7 +940,9 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
 #else
     args.emplace_back("-Wl,--gc-sections");
 #endif
-    const auto fallback=thinLto?configuredTool("NOQERI_LLVM",configuredTool("CXX","c++").c_str()):configuredTool("CXX","c++");
+    // Unified AOT emits LLVM bitcode with clang by default. Do not hand that
+    // bitcode to a GCC driver unless the user explicitly selected GCC.
+    const auto fallback=thinLto?configuredTool("NOQERI_LLVM","clang++"):configuredTool("CXX","c++");
     const auto linker=configuredTool("NOQERI_LINKER",fallback.c_str());
     if(thinLto) {
         args.emplace_back(clangLike(linker)?"-flto=thin":"-flto");

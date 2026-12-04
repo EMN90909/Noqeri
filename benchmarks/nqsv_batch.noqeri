@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+import "../Lib/std/nqsv/src/fast/fast.noqeri"
+import "../Lib/std/nqsv/src/streaming/streaming.noqeri"
+function nqsv_bench_reference(data: []u8): isize { let types: [u8; 1] return nqsv_validate(data,32 as u8,10 as u8,true,true,false,false,true,0 as usize,slice(types,0 as usize)) }
+function nqsv_bench_fast(data: []u8): isize { return nqsv_ascii_count(data,32 as u8,true) }
+function measure(): int {
+ let data: [u8; 65536]
+ let header: [u8; 4]=[97 as u8,32 as u8,98 as u8,10 as u8]
+ let i: usize=0 as usize
+ while i<4 as usize { data[i]=header[i] i=i+1 as usize }
+ while i<65536 as usize {
+  data[i]=49 as u8 data[i+1 as usize]=32 as u8 data[i+2 as usize]=50 as u8 data[i+3 as usize]=10 as u8
+  i=i+4 as usize
+ }
+ let count: int=0
+ let j: int=0
+ while j<20 { count=count+nqsv_bench_fast(slice(data)) as int j=j+1 }
+ return count
+}
+print(measure())

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: Apache-2.0
+import "../Lib/std/nqsv.noqeri"
+function compact_regressions(): int {
+ let source: [u8; 65]=[105 as u8,100 as u8,32 as u8,110 as u8,97 as u8,109 as u8,101 as u8,32 as u8,97 as u8,99 as u8,116 as u8,105 as u8,118 as u8,101 as u8,32 as u8,99 as u8,111 as u8,117 as u8,110 as u8,116 as u8,114 as u8,121 as u8,10 as u8,49 as u8,32 as u8,74 as u8,97 as u8,109 as u8,101 as u8,115 as u8,32 as u8,49 as u8,32 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8,10 as u8,50 as u8,32 as u8,74 as u8,111 as u8,104 as u8,110 as u8,32 as u8,49 as u8,10 as u8,51 as u8,32 as u8,77 as u8,97 as u8,114 as u8,121 as u8,32 as u8,48 as u8,10 as u8,52 as u8,32 as u8,74 as u8,97 as u8,110 as u8,101 as u8,32 as u8,49 as u8]
+ let csv: [u8; 96]=[105 as u8,100 as u8,44 as u8,110 as u8,97 as u8,109 as u8,101 as u8,44 as u8,97 as u8,99 as u8,116 as u8,105 as u8,118 as u8,101 as u8,44 as u8,99 as u8,111 as u8,117 as u8,110 as u8,116 as u8,114 as u8,121 as u8,10 as u8,49 as u8,44 as u8,74 as u8,97 as u8,109 as u8,101 as u8,115 as u8,44 as u8,116 as u8,114 as u8,117 as u8,101 as u8,44 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8,10 as u8,50 as u8,44 as u8,74 as u8,111 as u8,104 as u8,110 as u8,44 as u8,116 as u8,114 as u8,117 as u8,101 as u8,44 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8,10 as u8,51 as u8,44 as u8,77 as u8,97 as u8,114 as u8,121 as u8,44 as u8,102 as u8,97 as u8,108 as u8,115 as u8,101 as u8,44 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8,10 as u8,52 as u8,44 as u8,74 as u8,97 as u8,110 as u8,101 as u8,44 as u8,116 as u8,114 as u8,117 as u8,101 as u8,44 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8]
+ let bad: [u8; 47]=[105 as u8,100 as u8,32 as u8,110 as u8,97 as u8,109 as u8,101 as u8,32 as u8,97 as u8,99 as u8,116 as u8,105 as u8,118 as u8,101 as u8,32 as u8,99 as u8,111 as u8,117 as u8,110 as u8,116 as u8,114 as u8,121 as u8,10 as u8,49 as u8,32 as u8,74 as u8,97 as u8,109 as u8,101 as u8,115 as u8,32 as u8,49 as u8,10 as u8,50 as u8,32 as u8,74 as u8,111 as u8,104 as u8,110 as u8,32 as u8,49 as u8,32 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8]
+ let invalid: [u8; 38]=[105 as u8,100 as u8,32 as u8,110 as u8,97 as u8,109 as u8,101 as u8,32 as u8,97 as u8,99 as u8,116 as u8,105 as u8,118 as u8,101 as u8,32 as u8,99 as u8,111 as u8,117 as u8,110 as u8,116 as u8,114 as u8,121 as u8,10 as u8,49 as u8,32 as u8,74 as u8,97 as u8,109 as u8,101 as u8,115 as u8,32 as u8,50 as u8,32 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8]
+ let ragged: [u8; 35]=[105 as u8,100 as u8,44 as u8,110 as u8,97 as u8,109 as u8,101 as u8,44 as u8,97 as u8,99 as u8,116 as u8,105 as u8,118 as u8,101 as u8,44 as u8,99 as u8,111 as u8,117 as u8,110 as u8,116 as u8,114 as u8,121 as u8,10 as u8,49 as u8,44 as u8,74 as u8,97 as u8,109 as u8,101 as u8,115 as u8,44 as u8,116 as u8,114 as u8,117 as u8,101 as u8]
+ let reset: [u8; 29]=[105 as u8,100 as u8,32 as u8,99 as u8,111 as u8,117 as u8,110 as u8,116 as u8,114 as u8,121 as u8,10 as u8,49 as u8,32 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8,10 as u8,50 as u8,32 as u8,85 as u8,103 as u8,97 as u8,110 as u8,100 as u8,97 as u8,10 as u8,51 as u8]
+ let expanded: [u8; 36]=[105 as u8,100 as u8,44 as u8,99 as u8,111 as u8,117 as u8,110 as u8,116 as u8,114 as u8,121 as u8,10 as u8,49 as u8,44 as u8,75 as u8,101 as u8,110 as u8,121 as u8,97 as u8,10 as u8,50 as u8,44 as u8,85 as u8,103 as u8,97 as u8,110 as u8,100 as u8,97 as u8,10 as u8,51 as u8,44 as u8,85 as u8,103 as u8,97 as u8,110 as u8,100 as u8,97 as u8]
+ let out: [u8; 512]
+ if nqsv_check_auto(slice(source))!=4 as isize { return 1 }
+ if nqsv_check_delimited(slice(csv),44 as u8)!=4 as isize { return 2 }
+ let n: isize=nqsv_convert_profile(slice(source),32 as u8,44 as u8,3 as usize,false,slice(out))
+ if n!=len(csv) as isize { return 3 }
+ let i: usize=0 as usize
+ while i<len(csv) { if out[i]!=csv[i] { return 4 } i=i+1 as usize }
+ n=nqsv_convert_profile(slice(csv),44 as u8,32 as u8,3 as usize,true,slice(out))
+ if n!=len(source) as isize { return 5 }
+ i=0 as usize
+ while i<len(source) { if out[i]!=source[i] { return 6 } i=i+1 as usize }
+ if nqsv_check_auto(slice(bad))>=0 as isize { return 7 }
+ if nqsv_convert_profile(slice(invalid),32 as u8,44 as u8,3 as usize,false,slice(out))>=0 as isize { return 8 }
+ if nqsv_check_delimited(slice(ragged),44 as u8)>=0 as isize { return 9 }
+ n=nqsv_convert(slice(reset),32 as u8,44 as u8,slice(out))
+ if n!=len(expanded) as isize { return 10 }
+ i=0 as usize
+ while i<len(expanded) { if out[i]!=expanded[i] { return 11 } i=i+1 as usize }
+ return 0
+}
+print(compact_regressions())

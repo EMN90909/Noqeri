@@ -33,7 +33,7 @@ export function nqsv_record_end(data: []u8, start: usize, boundary: u8): usize {
  return i
 }
 export function nqsv_scan(data: []u8, start: usize, end: usize, sep: u8, quotes: bool, empty: bool, starts: []usize, ends: []usize, flags: []u8): isize {
- if start > end || end > len(data) { return -1 as isize }
+ if start > end || end > len(data) || sep==0 as u8 || sep>=128 as u8 || sep==10 as u8 || sep==13 as u8 || sep==34 as u8 { return -1 as isize }
  let i: usize = start
  let count: usize = 0 as usize
  if sep == 32 as u8 { while i < end && data[i] == sep { i = i+1 as usize } }
