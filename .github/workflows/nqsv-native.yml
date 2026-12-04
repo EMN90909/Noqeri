@@ -51,6 +51,11 @@ jobs:
           c++ -std=c++17 -O3 -pthread -DNQSV_USE_COMPUTE=1 -IInclude tests/cpp/nqsv_native_accel.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-native-accel
           /tmp/nqsv-native-accel /tmp/nqsv-million.nqsv
           ./build-nqsv/noqeri check /tmp/nqsv-million.nqsv --json
+          clang++ -std=c++17 -O3 -flto=thin -fuse-ld=lld -static -pthread -DNQSV_USE_COMPUTE=1 -IInclude Tools/nqsv/native_main.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-static
+          file /tmp/nqsv-static
+          stat -c 'NQSV_BINARY_BYTES=%s' /tmp/nqsv-static
+          /tmp/nqsv-static check /tmp/nqsv-million.nqsv
+          /tmp/nqsv-static check examples/nqsv/expanded.csv
       - name: Native AOT parser benchmark
         if: ${{ always() }}
         run: python3 benchmarks/nqsv_batch.py ./build-nqsv/noqeri benchmarks/nqsv_batch.noqeri

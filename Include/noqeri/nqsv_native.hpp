@@ -155,7 +155,7 @@ public:
  ~Mapping(){if(ptr)UnmapViewOfFile(ptr);if(map)CloseHandle(map);if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);}
 #else
  int fd=-1;void* ptr=MAP_FAILED;size_t length=0;
- explicit Mapping(const std::filesystem::path& path){fd=open(path.c_str(),O_RDONLY);if(fd<0)return;struct stat st{};if(fstat(fd,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<0||static_cast<uint64_t>(st.st_size)>SIZE_MAX)return;length=static_cast<size_t>(st.st_size);if(!length){ok=true;return;}ptr=mmap(nullptr,length,PROT_READ,MAP_PRIVATE,fd,0);if(ptr==MAP_FAILED)return;bytes=View(static_cast<const char*>(ptr),length);ok=true;}
+ explicit Mapping(const std::filesystem::path& path){fd=open(path.c_str(),O_RDONLY|O_NONBLOCK);if(fd<0)return;struct stat st{};if(fstat(fd,&st)!=0||!S_ISREG(st.st_mode)||st.st_size<0||static_cast<uint64_t>(st.st_size)>SIZE_MAX)return;length=static_cast<size_t>(st.st_size);if(!length){ok=true;return;}ptr=mmap(nullptr,length,PROT_READ,MAP_PRIVATE,fd,0);if(ptr==MAP_FAILED)return;bytes=View(static_cast<const char*>(ptr),length);ok=true;}
  ~Mapping(){if(ptr!=MAP_FAILED)munmap(ptr,length);if(fd>=0)close(fd);}
 #endif
  bool ok=false;
