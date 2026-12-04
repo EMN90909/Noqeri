@@ -5,13 +5,13 @@ compiler=str(pathlib.Path(sys.argv[1]).resolve())
 source=pathlib.Path(sys.argv[2]).resolve()
 text=source.read_text()
 with tempfile.TemporaryDirectory() as td:
-    for mode,fn in (("reference","nqsv_check_reference"),("fast","nqsv_check_auto")):
+    for mode,fn in (("reference","nqsv_bench_reference"),("fast","nqsv_bench_fast")):
         # Keep imports resolvable from the source directory.
         p=source.with_name("."+mode+"_nqsv_perf.noqeri")
-        p.write_text(text.replace("nqsv_check_auto(slice(data))",fn+"(slice(data))"))
+        p.write_text(text.replace("nqsv_bench_fast(slice(data))",fn+"(slice(data))"))
         try:
             exe=str(pathlib.Path(td)/mode)
-            subprocess.run([compiler,"build-exe",str(p),exe,"-O3"],check=True,timeout=180)
+            subprocess.run([compiler,"build-exe",str(p),exe,"-O3","--backend=llvm","--thinlto","--static","--target","native"],check=True,timeout=180)
             expected=327660
             assert subprocess.check_output([exe],text=True).strip()==str(expected)
             times=[]

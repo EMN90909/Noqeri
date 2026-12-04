@@ -26,3 +26,6 @@ The automatic check accepts missing trailing cells after a complete first row; C
 The ASCII validation fast path counts fields and rows without materializing data-row spans; quoted, non-ASCII and CR-containing files restart on the reference path. Native AOT benchmarks compare identical 327,660-row workloads and report executable sizes; compilation is excluded, process startup is included.
 
 Compact conversion with an explicitly selected Boolean column retains that column in every row (the omitted suffix begins after it).
+
+## Native acceleration
+The compiler CLI validates ordinary NQSV/CSV/TSV directly using a mapped immutable file and runtime ISA dispatch (AVX2, AVX512BW with OS checks, AArch64 NEON, scalar fallback). Large inputs use the existing Compute worker pool for independent row-width validation; no row materialization or input-sized heap allocation. Borrowed field spans are internal and mapping-scoped; escaped quotes require decoding. Extended schema validation and conversion still use the bounded Noqeri reference CLI. Concurrent mutation/truncation of mapped input is unsupported. This C++ bootstrap ABI is not a claim of Leash checking of C++ or full direct LLVM lowering. The separate pure Noqeri AOT benchmark uses the compiler LLVM toolchain, Etch specialization and static Loom link.

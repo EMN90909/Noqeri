@@ -69,6 +69,8 @@ target_include_directories(noqeri_compute_runtime PUBLIC
  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(noqeri_compute_runtime PUBLIC cxx_std_17)
 target_link_libraries(noqeri_compute_runtime PUBLIC Threads::Threads)
+target_link_libraries(noqeri PRIVATE noqeri_compute_runtime)
+target_compile_definitions(noqeri PRIVATE NQSV_USE_COMPUTE=1)
 
 # M0 is the stable, dependency-free C boundary for generated C11 output and
 # embedders. Keep shared and static artifacts separate so applications can

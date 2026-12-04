@@ -2,6 +2,7 @@
 #include "shader_backend.hpp"
 #include "noqeri/compute_lowering.hpp"
 #include "noqeri/gpu_backend.hpp"
+#include "noqeri/nqsv_native.hpp"
 #include <iomanip>
 #include <locale>
 #include <cmath>
@@ -498,6 +499,16 @@ int main(int argc, char** argv) {
         const bool converting=cmd=="nqsv-convert";
         if((converting && argc<6) || (!converting && argc<3) || (cmd=="nqsv-check" && argc!=3)) {
             std::cerr<<"usage: noqeri nqsv-check FILE | noqeri nqsv-convert FROM TO INPUT OUTPUT\n"; return 2;
+        }
+        if (!converting) {
+            const unsigned char sep=dataExtension==".csv"?44:dataExtension==".tsv"?9:32;
+            const auto fast=nqsv::validate_path(argv[2],sep);
+            if(fast.status!=-4) {
+                if(jsonCheck) std::cout<<"{\"schema\":1,\"ok\":"<<(fast.status==0?"true":"false")<<",\"diagnostics\":[],\"rows\":"<<fast.rows<<",\"isa\":\""<<fast.isa<<"\"}\n";
+                else if(fast.status==0) std::cout<<"NQSV validation succeeded (rows="<<fast.rows<<", isa="<<fast.isa<<")\n";
+                else std::cerr<<"NQR-NQSV: validation or mapping failed ("<<fast.status<<")\n";
+                return fast.status==0?0:1;
+            }
         }
         const char* root=std::getenv("NOQERI_STDLIB_ROOT");
         const auto module=(root && *root ? std::filesystem::path(root) : std::filesystem::path("Lib")) / "std/nqsv/native_file.noqeri";
