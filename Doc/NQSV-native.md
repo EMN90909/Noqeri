@@ -35,3 +35,5 @@ The host validator now supports typed strings, booleans, bounded integers, finit
 
 ## Comparative performance qualification
 The comparison harness parses the same one-million-row ASCII string dataset as CSV, or equivalent compact NQSV, and checks both row count and aggregate decoded field byte length. Rust csv, Arrow CSV, DuckDB and Python csv participate. Each reported trial includes a fresh process, parsing, field consumption and I/O; threads and actual input sizes are reported. This is not a general parser speed ranking. ARM64 and x86-64 runner jobs also build, execute and measure stripped/static binaries independently.
+
+The explicit native byte-slice ABI exports `nqsv_aot_validate_bytes` and `nqsv_aot_convert_bytes` from safe-mode checked Noqeri code built through LLVM/Etch. The host's optional `check-aot` command runs the compiled Noqeri parser in the same static executable; no interpreter or subprocess. The conversion export uses caller-owned nonoverlapping buffers. Extended float support and streaming file conversion remain available via the native host, not the pure Noqeri AOT exports. C++/OS boundary safety is not proven by Leash.

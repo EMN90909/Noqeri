@@ -1,7 +1,7 @@
 name: Native NQSV qualification
 on:
   push:
-    paths: ['Lib/std/nqsv/**','Include/noqeri/nqsv_native.hpp','Include/noqeri/nqsv_materialize.hpp','Tools/nqsv/native_main.cpp','tests/cpp/nqsv_materialize_test.cpp','tests/cpp/nqsv_native_accel.cpp','CMakeLists.txt','Compiler/toolchain.cpp','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','tests/nqsv_fast.noqeri','benchmarks/nqsv_batch.noqeri','benchmarks/nqsv_batch.py','benchmarks/nqsv_compare/**','tests/nqsv_typed_aot.noqeri','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
+    paths: ['Lib/std/nqsv/**','Include/noqeri/nqsv_native.hpp','Include/noqeri/nqsv_materialize.hpp','Tools/nqsv/native_main.cpp','tests/cpp/nqsv_materialize_test.cpp','tests/cpp/nqsv_native_accel.cpp','CMakeLists.txt','Compiler/toolchain.cpp','Compiler/portable_c_backend.cpp','Tools/nqsv/aot.noqeri','tests/cpp/nqsv_aot_abi_test.cpp','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','tests/nqsv_fast.noqeri','benchmarks/nqsv_batch.noqeri','benchmarks/nqsv_batch.py','benchmarks/nqsv_compare/**','tests/nqsv_typed_aot.noqeri','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -73,6 +73,18 @@ jobs:
           test "$(cat /tmp/nqsv-typed-result)" = 0
           file /tmp/nqsv-typed-aot
           stat -c 'NQSV_TYPED_AOT_BYTES=%s' /tmp/nqsv-typed-aot
+      - name: Link actual Noqeri AOT parser into single executable
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          NOQERI_EXTERNAL_MAIN=1 ./build-nqsv/noqeri build Tools/nqsv/aot.noqeri /tmp/nqsv-kernel.o --safe -O3 --backend=llvm --thinlto --target native
+          clang++ -O3 -flto=thin -fuse-ld=lld -static tests/cpp/nqsv_aot_abi_test.cpp /tmp/nqsv-kernel.o -o /tmp/nqsv-aot-test
+          /tmp/nqsv-aot-test
+          clang++ -std=c++17 -O3 -flto=thin -fuse-ld=lld -static -pthread -DNQSV_USE_COMPUTE=1 -DNQSV_LINK_AOT=1 -IInclude Tools/nqsv/native_main.cpp Runtime/native/compute_runtime.cpp /tmp/nqsv-kernel.o -o /tmp/nqsv-hybrid-aot
+          /tmp/nqsv-hybrid-aot check-aot examples/nqsv/compact.nqsv
+          /tmp/nqsv-hybrid-aot check-aot examples/nqsv/expanded.csv
+          file /tmp/nqsv-hybrid-aot
+          stat -c 'NQSV_HYBRID_AOT_BYTES=%s' /tmp/nqsv-hybrid-aot
   architecture:
     strategy:
       fail-fast: false

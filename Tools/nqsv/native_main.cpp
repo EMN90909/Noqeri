@@ -1,8 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "noqeri/nqsv_materialize.hpp"
 #include <iostream>
+#if defined(NQSV_LINK_AOT)
+extern "C" int64_t nqsv_aot_validate_bytes(const uint8_t*,size_t,uint8_t);
+#endif
 int main(int argc,char** argv){
  try{
+#if defined(NQSV_LINK_AOT)
+ if(argc==3&&std::string_view(argv[1])=="check-aot"){
+  std::filesystem::path path(argv[2]);auto ext=path.extension();unsigned char sep=ext==".csv"?',':ext==".tsv"?'\t':' ';
+  noe::nqsv::Mapping mapping(path);if(!mapping.ok)return 1;
+  auto result=nqsv_aot_validate_bytes(reinterpret_cast<const uint8_t*>(mapping.bytes.data()),mapping.bytes.size(),sep);
+  if(result<0){std::cerr<<"AOT validation failed: "<<result<<"\n";return 1;}std::cout<<"rows="<<result<<" backend=noqeri-aot\n";return 0;
+ }
+#endif
  if(argc>=3&&(std::string_view(argv[1])=="check"||std::string_view(argv[1])=="checksum")){
   const std::filesystem::path path(argv[2]);auto ext=path.extension();const unsigned char sep=ext==".csv"?',':ext==".tsv"?'\t':' ';
   if(std::string_view(argv[1])=="checksum"){if(argc!=3&&!(argc==4&&std::string_view(argv[3])=="--serial"))return 2;auto s=noe::nqsv::checksum_path(path,sep,argc==3);if(s.status)return 1;std::cout<<s.rows<<" "<<s.bytes<<"\n";return 0;}

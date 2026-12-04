@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: Apache-2.0
+module nqsv.aot
+import "../../Lib/std/nqsv/tools/validator/validator.noqeri"
+import "../../Lib/std/nqsv/tools/converter/converter.noqeri"
+export function nqsv_aot_validate(data: []u8, sep: u8): isize {
+ if sep==32 as u8 { return nqsv_check_auto(data) }
+ return nqsv_check_delimited(data,sep)
+}
+export function nqsv_aot_convert(data: []u8, from: u8, to: u8, col: usize, compact: bool, output: []u8): isize {
+ if from==32 as u8 && nqsv_is_extended(data) { return -3 as isize }
+ return nqsv_convert_profile(data,from,to,col,compact,output)
+}
