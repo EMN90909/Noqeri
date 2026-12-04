@@ -112,7 +112,7 @@ export function nqsv_extended_integer(data: []u8,a: usize,b: usize,out: *i64): b
   i=i+1 as usize
  }
  if neg { n=0 as i64-n }
- out[0 as usize]=n
+ unsafe { out[0 as usize]=n }
  return true
 }
 function nqsv_ext_range(n: i64,kind: int): bool {
@@ -156,12 +156,12 @@ function nqsv_ext_value(data: []u8,a: usize,b: usize,kind: int,nullable: bool,ou
   return 2
  }
  if kind==8 {
-  if word==18 || (b-a==1 as usize && data[a]==49 as u8) { out[0 as usize]=1 as i64 return 2 }
-  if word==19 || (b-a==1 as usize && data[a]==48 as u8) { out[0 as usize]=0 as i64 return 2 }
+  if word==18 || (b-a==1 as usize && data[a]==49 as u8) { unsafe { out[0 as usize]=1 as i64 } return 2 }
+  if word==19 || (b-a==1 as usize && data[a]==48 as u8) { unsafe { out[0 as usize]=0 as i64 } return 2 }
   return 0
  }
  if kind>=9 && kind<=14 {
-  if nqsv_extended_integer(data,a,b,out) && nqsv_ext_range(out[0 as usize],kind) { return 1 }
+  if nqsv_extended_integer(data,a,b,out) { let value: i64=0 as i64 unsafe { value=out[0 as usize] } if nqsv_ext_range(value,kind) { return 1 } }
   return 0
  }
  // Floating-point materialization is not implemented in this native entry point.

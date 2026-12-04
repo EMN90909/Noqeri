@@ -48,9 +48,9 @@ export function nqsv_validate(data: []u8, sep: u8, boundary: u8, quotes: bool, i
 }
 export function nqsv_stream_byte(buffer: []u8, used: usize, value: u8, boundary: u8, next: *usize): isize {
  if next==null || used>len(buffer) { return -1 as isize }
- if value==boundary { next[0 as usize]=used return 1 as isize }
+ if value==boundary { unsafe { next[0 as usize]=used } return 1 as isize }
  if used==len(buffer) { return -2 as isize }
  buffer[used]=value
- next[0 as usize]=used+1 as usize
+ unsafe { next[0 as usize]=used+1 as usize }
  return 0 as isize
 }
