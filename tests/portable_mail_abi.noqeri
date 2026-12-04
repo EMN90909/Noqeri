@@ -1,0 +1,16 @@
+// Native mailer provider registration: checked portable-C emission only.
+extern function noemailerNetConnect(host: *u8, n: usize, port: u32, timeout: int): isize
+extern function noemailerNetClose(handle: usize): int
+extern function noemailerQueueOpen(path: *u8, n: usize): isize
+extern function noemailerQueueClose(handle: usize): int
+extern function noemailerServiceRun(): int
+
+function probe(data: []u8): int {
+    if len(data) == 0 as usize { return -1 }
+    let h: isize = noemailerNetConnect(&data[0 as usize],len(data),465 as u32,1000)
+    if h >= 0 as isize { noemailerNetClose(h as usize) }
+    let q: isize = noemailerQueueOpen(&data[0 as usize],len(data))
+    if q >= 0 as isize { noemailerQueueClose(q as usize) }
+    return 0
+}
+print(0)

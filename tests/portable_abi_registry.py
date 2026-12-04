@@ -56,6 +56,10 @@ def main() -> int:
             assert "(...);" not in text
             compile_c(generated, temp / f"{fixture}.o")
 
+        mail = temp / "mail.c"
+        run(str(compiler), "emit-c", str(ROOT / "tests" / "portable_mail_abi.noqeri"), str(mail), "-O0")
+        compile_c(mail, temp / "mail.o")
+
         ai = temp / "ai.c"
         run(
             str(compiler),
