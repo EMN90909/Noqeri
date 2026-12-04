@@ -1,0 +1,16 @@
+module noqeri.std.mail_delivery
+// Experimental Linux native C ABI. Link the matching native SDK archives.
+// Raw pointers remain caller-owned. Do not pass queue handles across close.
+extern function nq_mail_retry_delay(base: u64, maximum: u64, attempt: u32): u64
+extern function nq_mail_rsa_sha256_sign(key: *u8, keySize: usize, data: *u8, dataSize: usize, signature: *u8, capacity: usize): i64
+extern function nq_mail_rsa_sha256_verify(key: *u8, keySize: usize, data: *u8, dataSize: usize, signature: *u8, size: usize): int
+extern function nq_mail_queue_open(path: *u8): usize
+extern function nq_mail_queue_close(handle: usize): void
+extern function nq_mail_queue_enqueue(handle: usize, id: *u8, payload: *u8, size: usize, due: i64): int
+extern function nq_mail_queue_claim(handle: usize, token: *u8, now: i64, id: *u8, capacity: usize): int
+extern function nq_mail_queue_read(handle: usize, id: *u8, token: *u8, output: *u8, capacity: usize): i64
+extern function nq_mail_queue_finish(handle: usize, id: *u8, token: *u8, outcome: int, nextDue: i64): int
+extern function nq_mail_queue_recover(handle: usize): int
+export function mail_retry_delay(base: u64, maximum: u64, attempt: u32): u64 {
+    return nq_mail_retry_delay(base, maximum, attempt)
+}

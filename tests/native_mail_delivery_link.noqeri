@@ -1,0 +1,7 @@
+extern function nq_mail_retry_delay(base: u64, maximum: u64, attempt: u32): u64
+let delay: u64 = nq_mail_retry_delay(100 as u64, 1000 as u64, 4 as u32)
+if delay == 1000 as u64 {
+    print("NATIVE_MAIL_DELIVERY_LINK_OK")
+} else {
+    print("NATIVE_MAIL_DELIVERY_LINK_FAILED")
+}
