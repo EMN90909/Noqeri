@@ -96,6 +96,8 @@ inline bool field(View row,size_t& i,unsigned char sep,Skip skip,Field& out){
 inline std::string decode(Field f){if(!f.escaped)return std::string(f.bytes);std::string s;s.reserve(f.bytes.size());for(size_t i=0;i<f.bytes.size();++i){s+=f.bytes[i];if(f.bytes[i]=='"')++i;}return s;}
 // Callback is invoked for each cell, with a view valid while row storage lives.
 template<class Emit> inline int scan_row(View row,unsigned char sep,Skip skip,Emit emit){
+ // Short records cannot fill even one AVX2 vector. Avoid ISA call overhead.
+ if(row.size()<32)skip=scalar;
  size_t i=0;int count=0;if(row.empty())return -1;
  if(sep==' ')while(i<row.size()&&row[i]==' ')++i;
  if(i==row.size())return -1;

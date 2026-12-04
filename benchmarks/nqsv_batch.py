@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as td:
         p.write_text(text.replace("nqsv_bench_fast(slice(data))",fn+"(slice(data))"))
         try:
             exe=str(pathlib.Path(td)/mode)
-            subprocess.run([compiler,"build-exe",str(p),exe,"-O3","--backend=llvm","--thinlto","--static","--target","native"],check=True,timeout=180)
+            subprocess.run([compiler,"build-exe",str(p),exe,"-O3","--safe","--backend=llvm","--thinlto","--static","--target","native"],check=True,timeout=180)
             expected=327660
             assert subprocess.check_output([exe],text=True).strip()==str(expected)
             times=[]

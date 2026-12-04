@@ -1,7 +1,7 @@
 name: Native NQSV qualification
 on:
   push:
-    paths: ['Lib/std/nqsv/**','Include/noqeri/nqsv_native.hpp','tests/cpp/nqsv_native_accel.cpp','CMakeLists.txt','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','tests/nqsv_fast.noqeri','benchmarks/nqsv_batch.noqeri','benchmarks/nqsv_batch.py','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
+    paths: ['Lib/std/nqsv/**','Include/noqeri/nqsv_native.hpp','tests/cpp/nqsv_native_accel.cpp','CMakeLists.txt','Compiler/toolchain.cpp','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','tests/nqsv_fast.noqeri','benchmarks/nqsv_batch.noqeri','benchmarks/nqsv_batch.py','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
