@@ -104,18 +104,16 @@ The bundled app uses a C++17 bootstrap renderer, not typed-NIR web code generati
 
 ## A first look
 
+Start with the basics:
+
 ```noqeri
-function add(a: int, b: int): int {
-    return a + b
-}
+let name = "Noqeri"
 
-let language = "Noqeri"
-
-if language == "Noqeri" {
-    print("Hello from Noqeri")
-    print(add(10, 20))
-}
+print("Hello from Noqeri!")
+print(10 + 20)
 ```
+
+That's it: create a value with `let`, then use `print()` to show something. No function declarations or extra conditions needed for your first program.
 
 Local values can infer their types, semicolons are optional, and `if` / `while` conditions do not require parentheses. Functions, fixed-size arrays, slices, records, generics and imports are part of the language surface. See the [language reference](Doc/LANGUAGE_REFERENCE.md) and the checked-in [hello-world example](examples/hello.noqeri).
 
