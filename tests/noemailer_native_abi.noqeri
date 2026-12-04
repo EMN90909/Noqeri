@@ -1,0 +1,6 @@
+// Compile to an object only; the package supplies the external library.
+extern function noemailerSmtpNativeVersion(): int
+extern function noemailerNetClose(handle: usize): void
+let version: int = noemailerSmtpNativeVersion()
+if version == 1 { print("SMTP_ABI_OK") }
+noemailerNetClose(0 as usize)

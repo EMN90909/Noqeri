@@ -625,6 +625,14 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
         {"websocketSendText",nullptr,nullptr,true,nullptr,{}},
         {"websocketReceiveText",nullptr,nullptr,true,nullptr,{}},
         {"websocketClose",nullptr,nullptr,true,nullptr,{}},
+        {"noemailerNetConnect","intptr_t noemailerNetConnect(const uint8_t*,size_t,unsigned,int);",nullptr,false,"(uint64_t)(int64_t)",{"(const uint8_t*)(uintptr_t)","","(unsigned)","(int)"},"noemailer_native"},
+        {"noemailerNetStartTLS","int noemailerNetStartTLS(uintptr_t,const uint8_t*,size_t);",nullptr,false,"(uint64_t)(int64_t)",{"","(const uint8_t*)(uintptr_t)",""},"noemailer_native"},
+        {"noemailerNetRead","ptrdiff_t noemailerNetRead(uintptr_t,uint8_t*,size_t);",nullptr,false,"(uint64_t)(int64_t)",{"","(uint8_t*)(uintptr_t)",""},"noemailer_native"},
+        {"noemailerNetWrite","ptrdiff_t noemailerNetWrite(uintptr_t,uint8_t*,size_t);",nullptr,false,"(uint64_t)(int64_t)",{"","(uint8_t*)(uintptr_t)",""},"noemailer_native"},
+        {"noemailerNetVerified","int noemailerNetVerified(uintptr_t);",nullptr,false,"(uint64_t)(int64_t)",{},"noemailer_native"},
+        {"noemailerNetClose","void noemailerNetClose(uintptr_t);",nullptr,false,nullptr,{},"noemailer_native"},
+        {"noemailerSmtpNativeVersion","int noemailerSmtpNativeVersion(void);",nullptr,false,"(uint64_t)(int64_t)",{},"noemailer_native"},
+        {"noemailerSmtpSubmit","int noemailerSmtpSubmit(const uint8_t*,size_t,unsigned,int,int,const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t,const uint8_t*,size_t);",nullptr,false,"(uint64_t)(int64_t)",{"(const uint8_t*)(uintptr_t)","","(unsigned)","(int)","(int)","(const uint8_t*)(uintptr_t)","","(const uint8_t*)(uintptr_t)","","(const uint8_t*)(uintptr_t)","","(const uint8_t*)(uintptr_t)","","(const uint8_t*)(uintptr_t)",""},"noemailer_native"},
         {"nq_ai_gemm","int64_t nq_ai_gemm(const nq_ai_gemm_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_gemm_request*)(uintptr_t)"},"noqeri_ai"},
         {"nq_ai_softmax","int64_t nq_ai_softmax(const nq_ai_softmax_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_softmax_request*)(uintptr_t)"},"noqeri_ai"},
         {"nq_ai_sgd","int64_t nq_ai_sgd(const nq_ai_sgd_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_sgd_request*)(uintptr_t)"},"noqeri_ai"},
@@ -1408,7 +1416,8 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 out<<");\n";
             }else{
                 const auto* provider=nativeAbiProvider(in.text);
-                out<<" "<<dst<<"=";
+                const bool voidProvider=provider&&provider->declaration&&std::string(provider->declaration).rfind("void ",0)==0;
+                if(voidProvider)out<<" ";else out<<" "<<dst<<"=";
                 if(provider&&provider->resultCast)out<<provider->resultCast;
                 out<<symbols.at(in.text)<<"(";
                 for(std::size_t i=0;i<in.args.size();++i){
@@ -1418,6 +1427,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                     out<<args(in,i);
                 }
                 out<<");\n";
+                if(voidProvider&&in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
             }
             break;
         case NirOp::Jump:out<<" goto L"<<in.target<<";\n";break;
