@@ -28,7 +28,7 @@ double quantizeNormalized(double value, Precision format);
 
 class PackedInt4 {
 public:
-    explicit PackedInt4(std::size_t count=0):count_(count),bytes_((count+1)/2,0){}
+    explicit PackedInt4(std::size_t count=0):count_(count),bytes_(count/2+count%2,0){}
     std::size_t size() const { return count_; }
     std::int8_t get(std::size_t index) const;
     void set(std::size_t index, std::int8_t value);
@@ -59,5 +59,6 @@ struct ComputeKernel {
     std::string name; Device device=Device::CPU; std::vector<ComputeValue> values;
     std::vector<ComputeInstruction> instructions; std::size_t workgroupSize=1;
 };
+bool elementCount(const std::vector<std::size_t>& shape, std::size_t& count);
 class Validator { public: bool validate(const ComputeKernel& kernel, std::string& error) const; };
 } // namespace noe::compute

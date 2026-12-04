@@ -5,52 +5,167 @@
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
-#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
-#include <intrin.h>
-#elif defined(__x86_64__)
-#include <cpuid.h>
-#endif
+#include "noqeri/compute_features.hpp"
 namespace noe::compute {
 namespace {
-std::uint32_t fbits(float v){std::uint32_t b;std::memcpy(&b,&v,4);return b;}
-float fvalue(std::uint32_t b){float v;std::memcpy(&v,&b,4);return v;}
-std::uint32_t rshift(std::uint32_t v,unsigned n){if(!n)return v;auto q=v>>n,r=v&((1u<<n)-1),h=1u<<(n-1);return q+(r>h||(r==h&&(q&1)));}
-std::uint16_t halfEncode(float v){auto b=fbits(v),s=(b>>16)&0x8000u,e=(b>>23)&255u,m=b&0x7fffffu;if(e==255)return s|(m?0x7e00u:0x7c00u);int x=int(e)-127+15;if(x>=31)return s|0x7bffu;if(x<=0){if(x<-10)return s;return s|rshift((1u<<23)|m,unsigned(14-x));}auto hm=rshift(m,13);if(hm==1024){hm=0;++x;}if(x>=31)return s|0x7bffu;return s|(unsigned(x)<<10)|hm;}
-float halfDecode(std::uint16_t h){auto s=std::uint32_t(h&0x8000u)<<16,e=(h>>10)&31u,m=h&1023u,b=0u;if(!e){if(!m)b=s;else{int x=-14;while(!(m&1024u)){m<<=1;--x;}b=s|(unsigned(x+127)<<23)|((m&1023u)<<13);}}else if(e==31)b=s|0x7f800000u|(m<<13);else b=s|((e+112u)<<23)|(m<<13);return fvalue(b);}
-std::uint8_t f8encode(double v,bool e5){auto s=std::signbit(v)?128u:0u;int mb=e5?2:3,maxe=(1<<(e5?5:4))-1;if(std::isnan(v))return s|(maxe<<mb)|(e5?1:7);if(std::isinf(v))return s|(e5?0x7c:0x7e);if(v==0)return s;int bias=e5?15:7;double a=std::fabs(v);int ex=int(std::floor(std::log2(a))),q=ex+bias;if(q>=maxe)q=maxe-1;if(q<=0){auto m=unsigned(std::llround(a/std::ldexp(1.0,1-bias-mb)));return s|std::min(m,1u<<mb);}auto m=unsigned(std::llround((a/std::ldexp(1.0,ex)-1)*(1u<<mb)));if(m==(1u<<mb)){m=0;++q;}if(q>=maxe)q=maxe-1;return s|(unsigned(q)<<mb)|m;}
-double f8decode(std::uint8_t b,bool e5){int mb=e5?2:3,bias=e5?15:7,maxe=(1<<(e5?5:4))-1,e=(b>>mb)&maxe,m=b&((1<<mb)-1);double v;if(!e)v=std::ldexp(double(m),1-bias-mb);else if(e==maxe&&e5){if(m)return std::numeric_limits<double>::quiet_NaN();return b&128?-INFINITY:INFINITY;}else if(e==maxe&&!e5&&m==7)return std::numeric_limits<double>::quiet_NaN();else v=std::ldexp(1.0+double(m)/(1<<mb),e-bias);return b&128?-v:v;}
+// Round a nonnegative, bounded significand to nearest, ties to even.
+unsigned nearestEven(double x) {
+    const double f = std::floor(x);
+    const auto q = static_cast<unsigned>(f);
+    const double r = x - f;
+    return q + (r > 0.5 || (r == 0.5 && (q & 1u)));
+}
+// Encode directly from binary64: no intermediate binary32 double rounding.
+// Finite overflow saturates; infinities are preserved where representable.
+unsigned encodeBinary(double v, int eb, int mb, int bias, bool finiteOnly) {
+    const unsigned sign = std::signbit(v) ? 1u << (eb + mb) : 0u;
+    const unsigned allExp = (1u << eb) - 1;
+    const unsigned unit = 1u << mb;
+    const unsigned maxCode = finiteOnly ? (allExp << mb) | (unit - 2) :
+                                         ((allExp - 1) << mb) | (unit - 1);
+    if (std::isnan(v)) return sign | (allExp << mb) | (finiteOnly ? unit - 1 : unit / 2);
+    if (std::isinf(v)) return sign | (finiteOnly ? maxCode : allExp << mb);
+    const double a = std::fabs(v);
+    if (a == 0) return sign;
+    int exponent = 0;
+    const double fraction = std::frexp(a, &exponent);
+    const int field = exponent - 1 + bias;
+    if (field <= 0) {
+        return sign | nearestEven(std::ldexp(a, bias + mb - 1));
+    }
+    if (field > static_cast<int>(allExp)) return sign | maxCode;
+    const unsigned mantissa = nearestEven(std::ldexp(fraction, mb + 1));
+    const unsigned code = (static_cast<unsigned>(field) << mb) + mantissa - unit;
+    return sign | std::min(code, maxCode);
+}
+double decodeBinary(unsigned code, int eb, int mb, int bias, bool finiteOnly) {
+    const unsigned allExp = (1u << eb) - 1;
+    const unsigned unit = 1u << mb;
+    const unsigned exponent = (code >> mb) & allExp;
+    const unsigned mantissa = code & (unit - 1);
+    const bool negative = (code & (1u << (eb + mb))) != 0;
+    double v;
+    if (exponent == allExp && (finiteOnly ? mantissa == unit - 1 : mantissa != 0))
+        v = std::numeric_limits<double>::quiet_NaN();
+    else if (exponent == allExp && !finiteOnly)
+        v = std::numeric_limits<double>::infinity();
+    else if (exponent == 0)
+        v = std::ldexp(static_cast<double>(mantissa), 1 - bias - mb);
+    else
+        v = std::ldexp(static_cast<double>(unit + mantissa), static_cast<int>(exponent) - bias - mb);
+    return negative ? -v : v;
+}
+bool validPrecision(Precision p) {
+    return p >= Precision::F64 && p <= Precision::I4;
+}
 }
 const char* precisionName(Precision p){switch(p){case Precision::F64:return"f64";case Precision::F32:return"f32";case Precision::F16:return"f16";case Precision::BF16:return"bf16";case Precision::F8E4M3:return"f8e4m3";case Precision::F8E5M2:return"f8e5m2";case Precision::I64:return"i64";case Precision::I32:return"i32";case Precision::I16:return"i16";case Precision::I8:return"i8";case Precision::I4:return"i4";}return"unknown";}
 std::size_t storageBytes(Precision p){return p==Precision::I4||p==Precision::I8||p==Precision::F8E4M3||p==Precision::F8E5M2?1:p==Precision::F16||p==Precision::BF16||p==Precision::I16?2:p==Precision::F32||p==Precision::I32?4:8;}
 bool isFloating(Precision p){return p<=Precision::F8E5M2;} bool isSigned(Precision p){return isFloating(p)||p>=Precision::I64;}
-std::uint16_t encodeF16(double v){return halfEncode(float(v));} double decodeF16(std::uint16_t v){return halfDecode(v);}
-std::uint16_t encodeBF16(double v){return std::uint16_t(rshift(fbits(float(v)),16));} double decodeBF16(std::uint16_t v){return fvalue(std::uint32_t(v)<<16);}
-std::uint8_t encodeFP8(double v,Precision p){return f8encode(v,p==Precision::F8E5M2);} double decodeFP8(std::uint8_t v,Precision p){return f8decode(v,p==Precision::F8E5M2);}
-std::int64_t convertInteger(double v,Precision p){if(p==Precision::I64)return std::llround(v);int bits=p==Precision::I4?4:p==Precision::I8?8:p==Precision::I16?16:32;auto lo=-(1ll<<(bits-1)),hi=(1ll<<(bits-1))-1;return std::max(lo,std::min(hi,std::llround(v)));}
+std::uint16_t encodeF16(double v){return static_cast<std::uint16_t>(encodeBinary(v,5,10,15,false));}
+double decodeF16(std::uint16_t v){return decodeBinary(v,5,10,15,false);}
+std::uint16_t encodeBF16(double v){return static_cast<std::uint16_t>(encodeBinary(v,8,7,127,false));}
+double decodeBF16(std::uint16_t v){return decodeBinary(v,8,7,127,false);}
+std::uint8_t encodeFP8(double v,Precision p){
+    if(p==Precision::F8E4M3)return static_cast<std::uint8_t>(encodeBinary(v,4,3,7,true));
+    if(p==Precision::F8E5M2)return static_cast<std::uint8_t>(encodeBinary(v,5,2,15,false));
+    throw std::invalid_argument("expected FP8 precision");
+}
+double decodeFP8(std::uint8_t v,Precision p){
+    if(p==Precision::F8E4M3)return decodeBinary(v,4,3,7,true);
+    if(p==Precision::F8E5M2)return decodeBinary(v,5,2,15,false);
+    throw std::invalid_argument("expected FP8 precision");
+}
+std::int64_t convertInteger(double v,Precision p){
+    int bits;
+    switch(p){case Precision::I4:bits=4;break;case Precision::I8:bits=8;break;
+        case Precision::I16:bits=16;break;case Precision::I32:bits=32;break;
+        case Precision::I64:bits=64;break;default:throw std::invalid_argument("expected integer precision");}
+    const auto lo=bits==64?std::numeric_limits<std::int64_t>::min():-(std::int64_t{1}<<(bits-1));
+    const auto hi=bits==64?std::numeric_limits<std::int64_t>::max():(std::int64_t{1}<<(bits-1))-1;
+    if(std::isnan(v))return 0;
+    const double rounded=std::round(v);
+    const double upper=std::ldexp(1.0,bits-1);
+    if(rounded>=upper)return hi;
+    if(rounded<=-upper)return lo;
+    return static_cast<std::int64_t>(rounded);
+}
 double quantizeNormalized(double v,Precision p){double scale=p==Precision::I4?7:p==Precision::I8?127:p==Precision::I16?32767:p==Precision::I32?2147483647:1;return std::round(std::max(-1.0,std::min(1.0,v))*scale)/scale;}
 double roundToPrecision(double v,Precision p){if(p==Precision::F64)return v;if(p==Precision::F32)return float(v);if(p==Precision::F16)return decodeF16(encodeF16(v));if(p==Precision::BF16)return decodeBF16(encodeBF16(v));if(p==Precision::F8E4M3||p==Precision::F8E5M2)return decodeFP8(encodeFP8(v,p),p);return double(convertInteger(v,p));}
 std::uint8_t packInt4(std::int8_t v){int x=std::max(-8,std::min(7,int(v)));return std::uint8_t(x<0?x+16:x);} std::int8_t unpackInt4(std::uint8_t b,bool high){int x=(b>>(high?4:0))&15;return std::int8_t((x&8)?x-16:x);}
 std::int8_t PackedInt4::get(std::size_t i)const{if(i>=count_)throw std::out_of_range("packed int4 index");return unpackInt4(bytes_[i/2],i&1);} void PackedInt4::set(std::size_t i,std::int8_t v){if(i>=count_)throw std::out_of_range("packed int4 index");auto n=packInt4(v);if(i&1)bytes_[i/2]=std::uint8_t((bytes_[i/2]&15)|(n<<4));else bytes_[i/2]=std::uint8_t((bytes_[i/2]&240)|n);}
-HardwareCapabilities detectHardware(){HardwareCapabilities h;
-#if defined(_M_X64)||defined(_M_IX86)||defined(__x86_64__)||defined(__i386__)
- h.architecture="x86_64";unsigned a=0,b=0,c=0,d=0;bool osx=false,avx=false;
-#if defined(_MSC_VER)
- int r[4];__cpuidex(r,1,0);a=r[0];b=r[1];c=unsigned(r[2]);d=unsigned(r[3]);
+HardwareCapabilities detectHardware(){
+    HardwareCapabilities h;
+    const auto m=detail::cpuFeatures();
+    h.sse42=(m&NQ_COMPUTE_SSE42)!=0;h.avx2=(m&NQ_COMPUTE_AVX2)!=0;
+    h.avx512f=(m&NQ_COMPUTE_AVX512F)!=0;h.fma=(m&NQ_COMPUTE_FMA)!=0;
+    h.f16c=(m&NQ_COMPUTE_F16C)!=0;h.neon=(m&NQ_COMPUTE_NEON)!=0;
+    h.sve=(m&NQ_COMPUTE_SVE)!=0;
+#if defined(_M_X64)||defined(__x86_64__)
+    h.architecture="x86_64";
+#elif defined(_M_IX86)||defined(__i386__)
+    h.architecture="x86";
+#elif defined(_M_ARM64)||defined(__aarch64__)
+    h.architecture="aarch64";
+#elif defined(_M_ARM)||defined(__arm__)
+    h.architecture="arm";
 #else
- __get_cpuid(1,&a,&b,&c,&d);
+    h.architecture="unknown";
 #endif
- h.sse42=c&(1u<<20);osx=c&(1u<<27);avx=osx&&(c&(1u<<28));
-#if defined(_MSC_VER)
- if(osx)avx=avx&&((_xgetbv(0)&6)==6);if(avx){int r[4];__cpuidex(r,7,0);b=unsigned(r[1]);h.avx2=b&(1u<<5);h.avx512f=(b&(1u<<16))&&((_xgetbv(0)&0xe6)==0xe6);}
-#else
- if(avx){unsigned x=0,y=0;__asm__ volatile("xgetbv":"=a"(x),"=d"(y):"c"(0));auto z=(std::uint64_t(y)<<32)|x;if(z&6){__get_cpuid_count(7,0,&a,&b,&c,&d);h.avx2=b&(1u<<5);h.avx512f=(b&(1u<<16))&&((z&0xe6)==0xe6);}}
-#endif
- h.fma=avx&&(c&(1u<<12));h.f16c=avx&&(c&(1u<<29));
-#elif defined(__aarch64__)||defined(__arm__)
- h.architecture=sizeof(void*)==8?"aarch64":"arm";h.neon=true;
-#else
- h.architecture="unknown";
-#endif
- h.description=std::string("arch=")+h.architecture;return h;}
-bool Validator::validate(const ComputeKernel& k,std::string& e)const{if(k.name.empty()){e="compute kernel has no name";return false;}if(!k.workgroupSize||k.workgroupSize>1024){e="compute workgroup size is outside 1..1024";return false;}std::unordered_map<std::uint32_t,ComputeValue> v;for(auto x:k.values){if(!x.id||!v.emplace(x.id,x).second){e="duplicate or zero compute value id";return false;}if(x.shape.empty()){e="compute value has no shape";return false;}for(auto d:x.shape)if(!d){e="compute value has zero dimension";return false;}}for(auto i:k.instructions){if(!i.result||v.count(i.result)){e="duplicate or zero compute instruction result id";return false;}auto ar=i.op==ComputeOp::Fma?3:i.op==ComputeOp::Convert?1:(i.op==ComputeOp::Add||i.op==ComputeOp::Multiply?2:0);if(ar&&i.operands.size()!=ar){e="compute instruction has wrong arity";return false;}for(auto id:i.operands)if(!v.count(id)){e="compute instruction uses value before definition";return false;}if(i.op==ComputeOp::Add||i.op==ComputeOp::Multiply||i.op==ComputeOp::Fma){auto&q=v.at(i.operands[0]);if(i.precision!=q.precision||i.shape!=q.shape){e="arithmetic result type does not match operand";return false;}for(auto id:i.operands)if(v.at(id).precision!=i.precision||v.at(id).shape!=i.shape){e="arithmetic operands are incompatible";return false;}}if(i.op==ComputeOp::ReduceAdd&&(i.operands.size()!=1||i.axis>=i.shape.size())){e="reduction axis is out of range";return false;}v.emplace(i.result,ComputeValue{i.result,i.precision,i.shape});}return true;}
+    h.description=std::string("arch=")+h.architecture;return h;
+}
+bool elementCount(const std::vector<std::size_t>& shape,std::size_t& count){
+    if(shape.empty())return false;
+    count=1;
+    for(auto d:shape){
+        if(!d||count>std::numeric_limits<std::size_t>::max()/d)return false;
+        count*=d;
+    }
+    return true;
+}
+bool Validator::validate(const ComputeKernel& k,std::string& e)const{
+    e.clear();
+    auto reject=[&](const char* msg){e=msg;return false;};
+    if(k.name.empty())return reject("compute kernel has no name");
+    if(!k.workgroupSize||k.workgroupSize>1024)return reject("compute workgroup size is outside 1..1024");
+    auto validValue=[](Precision p,const std::vector<std::size_t>& shape){
+        std::size_t n=0;
+        return validPrecision(p)&&elementCount(shape,n)&&
+            (p==Precision::I4||n<=std::numeric_limits<std::size_t>::max()/storageBytes(p));
+    };
+    std::unordered_map<std::uint32_t,ComputeValue> v;
+    for(const auto& x:k.values){
+        if(!x.id||!v.emplace(x.id,x).second)return reject("duplicate or zero compute value id");
+        if(!validValue(x.precision,x.shape))return reject("invalid compute value precision or shape");
+    }
+    for(const auto& i:k.instructions){
+        if(!i.result||v.count(i.result))return reject("duplicate or zero compute instruction result id");
+        if(!validValue(i.precision,i.shape))return reject("invalid compute instruction precision or shape");
+        std::size_t arity=0;
+        switch(i.op){
+            case ComputeOp::Constant:break;
+            case ComputeOp::Convert:case ComputeOp::ReduceAdd:arity=1;break;
+            case ComputeOp::Add:case ComputeOp::Multiply:arity=2;break;
+            case ComputeOp::Fma:arity=3;break;
+            default:return reject("operation lacks a validated memory/control contract");
+        }
+        if(i.operands.size()!=arity)return reject("compute instruction has wrong arity");
+        for(auto id:i.operands)if(!v.count(id))return reject("compute instruction uses value before definition");
+        if(i.op==ComputeOp::Add||i.op==ComputeOp::Multiply||i.op==ComputeOp::Fma){
+            for(auto id:i.operands)if(v.at(id).precision!=i.precision||v.at(id).shape!=i.shape)
+                return reject("arithmetic operands are incompatible");
+        }else if(i.op==ComputeOp::Convert){
+            if(v.at(i.operands[0]).shape!=i.shape)return reject("conversion changes tensor shape");
+        }else if(i.op==ComputeOp::ReduceAdd){
+            const auto& source=v.at(i.operands[0]);
+            if(i.axis>=source.shape.size())return reject("reduction axis is out of range");
+            auto expected=source.shape;
+            expected.erase(expected.begin()+static_cast<std::ptrdiff_t>(i.axis));
+            if(expected.empty())expected.push_back(1);
+            if(source.precision!=i.precision||expected!=i.shape)return reject("reduction result type or shape mismatch");
+        }
+        v.emplace(i.result,ComputeValue{i.result,i.precision,i.shape});
+    }
+    return true;
+}
 }
