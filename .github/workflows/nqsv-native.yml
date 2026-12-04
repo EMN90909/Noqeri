@@ -1,7 +1,7 @@
 name: Native NQSV qualification
 on:
   push:
-    paths: ['Lib/std/nqsv/**','Include/noqeri/nqsv_native.hpp','tests/cpp/nqsv_native_accel.cpp','CMakeLists.txt','Compiler/toolchain.cpp','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','tests/nqsv_fast.noqeri','benchmarks/nqsv_batch.noqeri','benchmarks/nqsv_batch.py','tests/nqsv_typed_aot.noqeri','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
+    paths: ['Lib/std/nqsv/**','Include/noqeri/nqsv_native.hpp','Include/noqeri/nqsv_materialize.hpp','Tools/nqsv/native_main.cpp','tests/cpp/nqsv_materialize_test.cpp','tests/cpp/nqsv_native_accel.cpp','CMakeLists.txt','Compiler/toolchain.cpp','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','tests/nqsv_fast.noqeri','benchmarks/nqsv_batch.noqeri','benchmarks/nqsv_batch.py','tests/nqsv_typed_aot.noqeri','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -56,6 +56,11 @@ jobs:
           stat -c 'NQSV_BINARY_BYTES=%s' /tmp/nqsv-static
           /tmp/nqsv-static check /tmp/nqsv-million.nqsv
           /tmp/nqsv-static check examples/nqsv/expanded.csv
+          clang++ -std=c++17 -O2 -pthread -DNQSV_USE_COMPUTE=1 -IInclude tests/cpp/nqsv_materialize_test.cpp Runtime/native/compute_runtime.cpp -o /tmp/nqsv-materialize
+          /tmp/nqsv-materialize
+          /tmp/nqsv-static checksum /tmp/nqsv-million.nqsv
+          /tmp/nqsv-static convert nqsv csv examples/nqsv/compact.nqsv /tmp/native-expanded.csv --bool-column=3
+          cmp /tmp/native-expanded.csv examples/nqsv/expanded.csv
       - name: Native AOT parser benchmark
         if: ${{ always() }}
         run: python3 benchmarks/nqsv_batch.py ./build-nqsv/noqeri benchmarks/nqsv_batch.noqeri

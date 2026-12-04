@@ -2,7 +2,7 @@
 #include "shader_backend.hpp"
 #include "noqeri/compute_lowering.hpp"
 #include "noqeri/gpu_backend.hpp"
-#include "noqeri/nqsv_native.hpp"
+#include "noqeri/nqsv_materialize.hpp"
 #include <iomanip>
 #include <locale>
 #include <cmath>
@@ -502,7 +502,7 @@ int main(int argc, char** argv) {
         }
         if (!converting) {
             const unsigned char sep=dataExtension==".csv"?44:dataExtension==".tsv"?9:32;
-            const auto fast=nqsv::validate_path(argv[2],sep);
+            const auto fast=nqsv::validate_any_path(argv[2],sep);
             if(fast.status!=-4) {
                 if(jsonCheck) std::cout<<"{\"schema\":1,\"ok\":"<<(fast.status==0?"true":"false")<<",\"diagnostics\":[],\"rows\":"<<fast.rows<<",\"isa\":\""<<fast.isa<<"\"}\n";
                 else if(fast.status==0) std::cout<<"NQSV validation succeeded (rows="<<fast.rows<<", isa="<<fast.isa<<")\n";
@@ -510,12 +510,6 @@ int main(int argc, char** argv) {
                 return fast.status==0?0:1;
             }
         }
-        const char* root=std::getenv("NOQERI_STDLIB_ROOT");
-        const auto module=(root && *root ? std::filesystem::path(root) : std::filesystem::path("Lib")) / "std/nqsv/native_file.noqeri";
-        if(!std::filesystem::is_regular_file(module)) { std::cerr<<"NQR-NQSV: native library missing\n"; return 1; }
-        auto compiled=compileFile(module);
-        if(compiled.diagnostics.hasErrors()) { compiled.diagnostics.print(module.string()); return 1; }
-        std::vector<NirValue> args;
         if(converting) {
             const auto sep=[](const std::string& format)->std::int64_t {
                 if(format=="nqsv")return 32; if(format=="csv")return 44; if(format=="tsv")return 9; return 0;
@@ -538,15 +532,12 @@ int main(int argc, char** argv) {
                 }
                 std::cerr<<"NQR-NQSV: invalid or duplicate option: "<<flag<<"\n"; return 2;
             }
-            args={std::string(argv[4]),std::string(argv[5]),from,to,booleanColumn,compact};
-        } else {
-            const std::int64_t sep=dataExtension==".csv"?44:dataExtension==".tsv"?9:32;
-            args={std::string(argv[2]),sep};
+            const int status=nqsv::convert_path(argv[4],argv[5],static_cast<unsigned char>(from),static_cast<unsigned char>(to),static_cast<size_t>(booleanColumn),compact);
+            if(status)std::cerr<<"NQR-NQSV: conversion failed ("<<status<<")\n";else std::cout<<"NQSV conversion succeeded\n";
+            return status?1:0;
         }
-        const int status=Interpreter{}.runNamedInt(compiled.nir,converting?"nqsv_convert_path":"nqsv_validate_path",args);
-        if(jsonCheck) std::cout<<"{\"schema\":1,\"ok\":"<<(status==0?"true":"false")<<",\"diagnostics\":[]}\n";
-        else if(status==0) std::cout<<"NQSV "<<(converting?"conversion":"validation")<<" succeeded\n";
-        return status;
+        return 1;
+
     }
     if (cmd == "--version" || cmd == "version") {
         std::cout << "noqeri " << NOQERI_COMPILER_VERSION << "\nlanguage=" << NOQERI_LANGUAGE_VERSION
