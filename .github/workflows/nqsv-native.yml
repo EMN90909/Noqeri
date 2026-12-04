@@ -1,7 +1,7 @@
 name: Native NQSV qualification
 on:
   push:
-    paths: ['Lib/std/nqsv/**','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
+    paths: ['Lib/std/nqsv/**','Lib/std/nqsv.noqeri','tests/nqsv_native.noqeri','tests/nqsv_extended.noqeri','tests/nqsv_regressions.noqeri','tests/nqsv_compact.noqeri','examples/nqsv/**','benchmarks/nqsv_cli.py','Compiler/bootstrap/cli_host.cpp','Compiler/bootstrap/interpreter_host.cpp','Include/noqeri/runtime.hpp','.github/workflows/nqsv-native.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,4 +32,12 @@ jobs:
           "$BIN" check /tmp/typed.nqsv
           printf '@schema id:u8\n256\n' > /tmp/typed-bad.nqsv
           if "$BIN" check /tmp/typed-bad.nqsv; then exit 1; fi
+          "$BIN" check tests/nqsv_compact.noqeri
+          test "$("$BIN" run tests/nqsv_compact.noqeri -O0)" = 0
+          "$BIN" check examples/nqsv/compact.nqsv
+          "$BIN" check examples/nqsv/expanded.csv
+          "$BIN" nqsv-convert nqsv csv examples/nqsv/compact.nqsv /tmp/expanded.csv --bool-column=3
+          cmp examples/nqsv/expanded.csv /tmp/expanded.csv
+          "$BIN" nqsv-convert csv nqsv /tmp/expanded.csv /tmp/compact.nqsv --bool-column=3 --compact
+          cmp examples/nqsv/compact.nqsv /tmp/compact.nqsv
           python3 benchmarks/nqsv_cli.py "$BIN" --repeats 3

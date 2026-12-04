@@ -1,16 +1,22 @@
-// SPDX-License-Identifier: 0BSD
+// SPDX-License-Identifier: Apache-2.0
 module nqsv.converter
 import "../../src/encoder/encoder.noqeri"
 import "../../src/streaming/streaming.noqeri"
-export function nqsv_convert(data: []u8, source_sep: u8, target_sep: u8, output: []u8): isize {
- if !nqsv_utf8_valid(data) || !nqsv_separator_valid(source_sep,10 as u8) || !nqsv_separator_valid(target_sep,10 as u8) { return -1 as isize }
+// bool_column is one-based; zero preserves all lexical values. Compact output
+// omits only a suffix equal to the preceding complete source row.
+export function nqsv_convert_profile(data: []u8, source_sep: u8, target_sep: u8, bool_column: usize, compact: bool, output: []u8): isize {
+ if !nqsv_utf8_valid(data) || !nqsv_separator_valid(source_sep,10 as u8) || !nqsv_separator_valid(target_sep,10 as u8) || (compact && target_sep!=32 as u8) { return -1 as isize }
  let starts: [usize; 1024]
  let ends: [usize; 1024]
  let flags: [u8; 1024]
+ let ps: [usize; 1024]
+ let pe: [usize; 1024]
+ let pf: [u8; 1024]
  let field: [u8; 65536]
  let start: usize=0 as usize
  let used: usize=0 as usize
  let width: usize=0 as usize
+ let rows: usize=0 as usize
  while start<len(data) {
   let end: usize=nqsv_record_end(data,start,10 as u8)
   let stop: usize=end
@@ -18,16 +24,46 @@ export function nqsv_convert(data: []u8, source_sep: u8, target_sep: u8, output:
   if stop==start { return -1 as isize }
   let count: isize=nqsv_scan(data,start,stop,source_sep,true,source_sep!=32 as u8,slice(starts),slice(ends),slice(flags))
   if count<0 as isize { return count }
-  if width==0 as usize {
+  let limit: usize=count as usize
+  let header: bool=width==0 as usize
+  if header {
    width=count as usize
-   if !nqsv_header_valid(data,slice(starts),slice(ends),slice(flags),width) { return -1 as isize }
-  } else if count as usize!=width { return -1 as isize }
+   if bool_column>width || !nqsv_header_valid(data,slice(starts),slice(ends),slice(flags),width) { return -1 as isize }
+  } else {
+   if !nqsv_width_valid(count as usize,width,source_sep==32 as u8,rows>0 as usize) { return -1 as isize }
+   let j: usize=count as usize
+   while j<width { starts[j]=ps[j] ends[j]=pe[j] flags[j]=pf[j] j=j+1 as usize }
+   limit=width
+   if compact && rows>0 as usize { limit=nqsv_suffix_width(data,slice(starts),slice(ends),slice(flags),slice(ps),slice(pe),slice(pf),width) }
+   j=0 as usize
+   while j<width { ps[j]=starts[j] pe[j]=ends[j] pf[j]=flags[j] j=j+1 as usize }
+   rows=rows+1 as usize
+  }
   if start>0 as usize { if used>=len(output) { return -2 as isize } output[used]=10 as u8 used=used+1 as usize }
   let i: usize=0 as usize
-  while i<width {
+  // Validate even inherited/omitted Boolean cells before emitting.
+  if !header && bool_column>0 as usize {
+   let b: usize=bool_column-1 as usize
+   if flags[b]!=0 as u8 || !nqsv_type_valid(data,starts[b],ends[b],false,2 as u8,source_sep==32 as u8,false) { return -1 as isize }
+  }
+  while i<limit {
    if i>0 as usize { if used>=len(output) { return -2 as isize } output[used]=target_sep used=used+1 as usize }
    let size: isize=nqsv_decode_field(data,starts[i],ends[i],flags[i]==1 as u8,slice(field))
    if size<0 as isize { return size }
+   if !header && bool_column==i+1 as usize {
+    let truth: bool=field[0 as usize]==49 as u8 || field[0 as usize]==116 as u8
+    if target_sep==32 as u8 {
+     size=1 as isize
+     field[0 as usize]=48 as u8
+     if truth { field[0 as usize]=49 as u8 }
+    } else if truth {
+     size=4 as isize
+     field[0 as usize]=116 as u8 field[1 as usize]=114 as u8 field[2 as usize]=117 as u8 field[3 as usize]=101 as u8
+    } else {
+     size=5 as isize
+     field[0 as usize]=102 as u8 field[1 as usize]=97 as u8 field[2 as usize]=108 as u8 field[3 as usize]=115 as u8 field[4 as usize]=101 as u8
+    }
+   }
    let status: isize=nqsv_encode_field(slice(field),size as usize,target_sep,10 as u8,true,false,output,used)
    if status<0 as isize { return status }
    used=status as usize
@@ -38,4 +74,7 @@ export function nqsv_convert(data: []u8, source_sep: u8, target_sep: u8, output:
  }
  if width==0 as usize { return -1 as isize }
  return used as isize
+}
+export function nqsv_convert(data: []u8, source_sep: u8, target_sep: u8, output: []u8): isize {
+ return nqsv_convert_profile(data,source_sep,target_sep,0 as usize,false,output)
 }

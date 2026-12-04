@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: 0BSD
+// SPDX-License-Identifier: Apache-2.0
 module nqsv.validator
 import "../../src/streaming/streaming.noqeri"
 import "../../src/extended/extended.noqeri"
@@ -17,5 +17,35 @@ export function nqsv_is_extended(data: []u8): bool {
 }
 export function nqsv_check_auto(data: []u8): isize {
  if nqsv_is_extended(data) { return nqsv_extended_validate(data) }
- return nqsv_check(data)
+ let types: [u8; 1]
+ return nqsv_validate(data,32 as u8,10 as u8,true,true,false,false,true,0 as usize,slice(types,0 as usize))
+}
+// Delimited CSV/TSV are rectangular; empty cells are explicit strings.
+export function nqsv_check_delimited(data: []u8, sep: u8): isize {
+ if !nqsv_utf8_valid(data) || (sep!=44 as u8 && sep!=9 as u8) { return -1 as isize }
+ let starts: [usize; 1024]
+ let ends: [usize; 1024]
+ let flags: [u8; 1024]
+ let start: usize=0 as usize
+ let width: usize=0 as usize
+ let rows: usize=0 as usize
+ while start<len(data) {
+  let end: usize=nqsv_record_end(data,start,10 as u8)
+  let stop: usize=end
+  if end<len(data) && stop>start && data[stop-1 as usize]==13 as u8 { stop=stop-1 as usize }
+  if stop==start { return -1 as isize }
+  let n: isize=nqsv_scan(data,start,stop,sep,true,true,slice(starts),slice(ends),slice(flags))
+  if n<0 as isize { return n }
+  if width==0 as usize {
+   width=n as usize
+   if !nqsv_header_valid(data,slice(starts),slice(ends),slice(flags),width) { return -1 as isize }
+  } else {
+   if n as usize!=width { return -1 as isize }
+   rows=rows+1 as usize
+  }
+  if end==len(data) { break }
+  start=end+1 as usize
+ }
+ if width==0 as usize { return -1 as isize }
+ return rows as isize
 }
