@@ -1,6 +1,7 @@
 #include "noqeri/compute.hpp"
 #include "noqeri/compute_runtime.h"
 #include "noqeri/gpu_backend.hpp"
+#include "noqeri/compute_lowering.hpp"
 #include <cmath>
 #include <atomic>
 #include <limits>
@@ -66,6 +67,21 @@ int main(){using namespace noe::compute;
  reduce.instructions[0].axis=0;reduce.instructions[0].shape={3};
  expect(CpuExecutor{}.execute(reduce,{{1,{1,2,3,4,5,6}}},result,error)&&result==HostTensor({5,7,9}),"CPU column reduction");
  inputs[1].pop_back();expect(!CpuExecutor{}.execute(k,inputs,result,error)&&result==HostTensor({5,7,9}),"CPU failure does not modify result");
+ noe::NirFunction scalar;scalar.name="affine";scalar.params={"a","b"};
+ noe::Type floating;floating.kind=noe::TypeKind::Float;
+ scalar.paramTypes={floating,floating};scalar.resultType=floating;
+ noe::NirInstruction loadA;loadA.op=noe::NirOp::Load;loadA.dest=0;loadA.type=floating;loadA.text="a";
+ auto loadB=loadA;loadB.dest=1;loadB.text="b";
+ noe::NirInstruction add;add.op=noe::NirOp::Binary;add.dest=2;add.type=floating;add.args={0,1};add.text="+";
+ noe::NirInstruction constant;constant.op=noe::NirOp::Const;constant.dest=3;constant.type=floating;constant.literal=2.0;
+ auto mul=add;mul.dest=4;mul.text="*";mul.args={2,3};
+ noe::NirInstruction ret;ret.op=noe::NirOp::Return;ret.args={4};
+ scalar.code={loadA,loadB,add,constant,mul,ret};
+ ComputeKernel lifted;
+ expect(lowerElementwise(scalar,{2},Precision::F64,lifted,error),"typed NIR elementwise lowering");
+ expect(CpuExecutor{}.execute(lifted,{{1,{1,2}},{2,{3,4}}},result,error)&&result==HostTensor({8,12}),"lifted source CPU execution");
+ expect(lowerElementwise(scalar,{2},Precision::F32,lifted,error)&&noe::spark::Backend{}.emit(lifted,noe::spark::Target::WGSL,wgsl,error)&&wgsl.find("2.000000000e+00")!=std::string::npos,"lifted WGSL constant and output conversion");
+ scalar.code[2].op=noe::NirOp::Call;expect(!lowerElementwise(scalar,{2},Precision::F64,lifted,error),"effectful source rejected");
  const auto cap=detectHardware();const auto mask=nq_compute_cpu_features();
  expect(cap.avx2==bool(mask&NQ_COMPUTE_AVX2)&&cap.fma==bool(mask&NQ_COMPUTE_FMA)&&cap.neon==bool(mask&NQ_COMPUTE_NEON),"shared CPU detection");
  Boundary boundary{std::numeric_limits<size_t>::max()-101,std::numeric_limits<size_t>::max()};

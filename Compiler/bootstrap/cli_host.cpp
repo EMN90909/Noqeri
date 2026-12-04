@@ -1,5 +1,10 @@
 #include "noe.hpp"
 #include "shader_backend.hpp"
+#include "noqeri/compute_lowering.hpp"
+#include "noqeri/gpu_backend.hpp"
+#include <iomanip>
+#include <locale>
+#include <cmath>
 #include <algorithm>
 #include <cstdlib>
 #if !defined(_WIN32)
@@ -69,6 +74,8 @@ void usage() {
               << "  lex <file>                        print lexer tokens\n"
               << "  check [file] [-O...] [--json]     show beginner hints or machine-readable errors\n"
               << "  nir [file] [-O...]                lower module graph to typed NIR\n"
+              << "  compute-wgsl <file> <function> <elements> <out.wgsl>  lift pure float code to Spark f32\n"
+              << "  compute-run <file> <function> <elements> <input-csv>...  execute reference f64 kernel\n"
               << "  run [file] [-O...]                execute through reference runtime\n"
               << "  build [file] [assembly] [-O...]   emit target assembly\n"
               << "  build-exe [file] [output] [-O...] compile a host executable via C\n"
@@ -889,6 +896,50 @@ int main(int argc, char** argv) {
             }
             std::cout << "check succeeded: " << path << " modules=" << (compilation.modules ? compilation.modules->modules().size() : 1) << " target=" << options.target << "\n";
             return 0;
+        }
+        if(cmd=="compute-wgsl"||cmd=="compute-run"){
+            if(argc<5){std::cerr<<"compute requires source, function and positive element count\n";return 2;}
+            const std::string requested(argv[3]),countText(argv[4]);
+            if(countText.empty()||countText.find_first_not_of("0123456789")!=std::string::npos){std::cerr<<"invalid compute element count\n";return 2;}
+            const auto count64=std::stoull(countText);
+            if(!count64||count64>std::numeric_limits<std::size_t>::max()){std::cerr<<"compute element count out of range\n";return 2;}
+            const auto count=static_cast<std::size_t>(count64);
+            const auto fn=std::find_if(compilation.nir.functions.begin(),compilation.nir.functions.end(),[&](const NirFunction& f){return f.name==requested;});
+            if(fn==compilation.nir.functions.end()){std::cerr<<"compute function not found: "<<requested<<"\n";return 2;}
+            compute::ComputeKernel kernel;std::string error;
+            if(!compute::lowerElementwise(*fn,{count},cmd=="compute-wgsl"?compute::Precision::F32:compute::Precision::F64,kernel,error)){
+                std::cerr<<"compute lowering failed: "<<error<<"\n";return 1;
+            }
+            if(cmd=="compute-wgsl"){
+                if(argc!=6||std::filesystem::path(argv[5]).extension()!=".wgsl"){std::cerr<<"compute-wgsl requires exactly one .wgsl output\n";return 2;}
+                kernel.device=compute::Device::WebGPU;
+                std::string shader;
+                if(!spark::Backend{}.emit(kernel,spark::Target::WGSL,shader,error)){std::cerr<<error<<"\n";return 1;}
+                std::ofstream out(argv[5],std::ios::binary);
+                out<<shader;out.close();
+                if(!out){std::cerr<<"cannot write Compute WGSL output\n";return 1;}
+                std::cout<<"entry=nq_kernel_"<<kernel.name<<" elements="<<count<<" workgroup="<<kernel.workgroupSize<<" inputs="<<kernel.values.size()<<"\n";
+                return 0;
+            }
+            if(static_cast<std::size_t>(argc-5)!=kernel.values.size()){std::cerr<<"compute-run requires one CSV tensor per float parameter\n";return 2;}
+            compute::HostInputs inputs;
+            for(std::size_t p=0;p<kernel.values.size();++p){
+                std::istringstream csv(argv[5+p]);std::string token;
+                compute::HostTensor data;
+                while(std::getline(csv,token,',')){
+                    std::size_t consumed=0;const double v=std::stod(token,&consumed);
+                    if(consumed!=token.size()||data.size()==count){std::cerr<<"invalid compute input tensor\n";return 2;}
+                    data.push_back(v);
+                }
+                if(data.size()!=count||std::string(argv[5+p]).back()==','){std::cerr<<"compute input length mismatch\n";return 2;}
+                inputs.emplace(kernel.values[p].id,std::move(data));
+            }
+            compute::HostTensor result;
+            if(!compute::CpuExecutor{}.execute(kernel,inputs,result,error)){std::cerr<<error<<"\n";return 1;}
+            std::cout.imbue(std::locale::classic());
+            std::cout<<std::setprecision(std::numeric_limits<double>::max_digits10);
+            for(std::size_t i=0;i<result.size();++i)std::cout<<(i?",":"")<<result[i];
+            std::cout<<"\n";return 0;
         }
         if (cmd == "nir") { std::cout << printNir(compilation.nir); return 0; }
         if (cmd == "run") return Interpreter{}.run(compilation.nir);

@@ -1,0 +1,5 @@
+module tests.compute_elementwise
+
+export function affine(a: float, b: float): float {
+    return (a + b) * 2.0
+}
