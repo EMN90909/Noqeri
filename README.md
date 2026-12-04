@@ -180,7 +180,7 @@ name = demo
 version = "0.1.0"
 ```
 
-NQON is a separate text data format, **not** the compiled bytecode format. Read [NQON's specification](Doc/NQON.md), the [NQNX binary layout](Doc/NQNX.md), or [Getting started](Doc/GETTING_STARTED.md). The local [§11 benchmark gate](Doc/BENCHMARK_GATE.md) performs the required five-run median check without GitHub Actions.
+NQON is a separate text data format, **not** the compiled bytecode format. Read [NQON's specification](Doc/NQON.md), [NQONL streaming records](Doc/NQONL.md), the [NQNX binary layout](Doc/NQNX.md), or [Getting started](Doc/GETTING_STARTED.md). The local [§11 benchmark gate](Doc/BENCHMARK_GATE.md) performs the required five-run median check without GitHub Actions.
 
 ## Web, database, WebSocket and AI hardening
 

@@ -131,3 +131,5 @@ packages {
 ```
 
 `noqeri.lock` remains the authoritative exact dependency and integrity record. During the 0.7 migration, legacy `project.noqeri` manifests remain readable so existing projects do not break abruptly.
+
+For record streams and JSONL interchange, see [NQONL](NQONL.md).

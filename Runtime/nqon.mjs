@@ -58,6 +58,13 @@ class NqonParser {
     return value
   }
 
+  parseSingleValue() {
+    const value = this.parseValue()
+    this.skipTrivia()
+    if (!this.eof()) this.fail('unexpected trailing input')
+    return value
+  }
+
   parseEntries(stopChar) {
     const out = Object.create(null)
     for (;;) {
@@ -236,4 +243,9 @@ export function stringifyNqon(value) {
   if (!isPlainObject(value)) throw new TypeError('an NQON document must be an object')
   const text = objectText(value, 0, false)
   return text ? text + '\n' : ''
+}
+
+export function parseNqonValue(text, options = {}) {
+  if (typeof text !== 'string') throw new TypeError('parseNqonValue expects text')
+  return new NqonParser(text, options.source || '<nqon>').parseSingleValue()
 }

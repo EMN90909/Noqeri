@@ -1,0 +1,27 @@
+name: NQONL qualification
+on:
+  push:
+    paths:
+      - 'Runtime/nqon*.mjs'
+      - 'Tools/nqonl.mjs'
+      - 'tests/nqonl.test.mjs'
+      - '.github/workflows/nqonl.yml'
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test tests/nqonl.test.mjs
+      - run: |
+          printf '%s\n' '{"id":1,"text":"hello world"}' '[1,true,null]' > input.jsonl
+          node Tools/nqonl.mjs from-jsonl input.jsonl > output.nqonl
+          node Tools/nqonl.mjs check output.nqonl
+          node Tools/nqonl.mjs to-jsonl output.nqonl > roundtrip.jsonl
+          diff input.jsonl roundtrip.jsonl
