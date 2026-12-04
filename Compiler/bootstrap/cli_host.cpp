@@ -35,6 +35,7 @@ std::string nativeTarget() {
 #else
     return NOQERI_DEFAULT_TARGET;
 #endif
+#if defined(_M_ARM64)||defined(__aarch64__)||defined(_M_ARM)||defined(__arm__)||defined(_M_IX86)||defined(__i386__)||defined(_M_X64)||defined(__x86_64__)||(defined(__riscv) && __riscv_xlen == 64)
 #if defined(__MINGW32__)
     return arch+"-w64-windows-gnu";
 #elif defined(_WIN32)
@@ -59,6 +60,7 @@ std::string nativeTarget() {
 #endif
 #else
     return NOQERI_DEFAULT_TARGET;
+#endif
 #endif
 }
 void usage() {

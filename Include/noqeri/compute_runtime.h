@@ -15,6 +15,11 @@ typedef struct nq_compute_event nq_compute_event;
 nq_compute_event *nq_compute_event_create(void);
 void nq_compute_event_signal(nq_compute_event *event);
 int nq_compute_event_wait(nq_compute_event *event,uint64_t timeout_ns);
+/* Retain an already-owned event before passing it to another thread.
+ * Every retained reference must be released by destroy. Callers must own a
+ * reference throughout wait/signal; retaining an expired pointer is invalid.
+ */
+int nq_compute_event_retain(nq_compute_event *event);
 void nq_compute_event_destroy(nq_compute_event *event);
 uint64_t nq_compute_monotonic_ns(void);
 #ifdef __cplusplus

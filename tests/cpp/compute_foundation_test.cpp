@@ -5,6 +5,7 @@
 #include <atomic>
 #include <limits>
 #include <stdexcept>
+#include <thread>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -15,6 +16,11 @@ static void checkRange(size_t b,size_t e,void* p){
  auto& r=*static_cast<Boundary*>(p);
  if(b<r.begin||e>r.end||b>=e)r.invalid.store(true);
  else r.total.fetch_add(e-b);
+}
+static void nestedRange(size_t b,size_t e,void* context){
+ auto* count=static_cast<std::atomic<size_t>*>(context);
+ auto add=[](size_t first,size_t last,void* ctx){static_cast<std::atomic<size_t>*>(ctx)->fetch_add(last-first);};
+ if(nq_compute_parallel_for(b,e,1,add,count)!=0)throw std::runtime_error("nested parallel");
 }
 int main(){using namespace noe::compute;
  expect(std::string(precisionName(Precision::BF16))=="bf16","precision name");
@@ -65,6 +71,12 @@ int main(){using namespace noe::compute;
  Boundary boundary{std::numeric_limits<size_t>::max()-101,std::numeric_limits<size_t>::max()};
  expect(nq_compute_parallel_for(boundary.begin,boundary.end,3,checkRange,&boundary)==0&&boundary.total.load()==101&&!boundary.invalid.load(),"parallel SIZE_MAX boundary");
  expect(nq_compute_parallel_for(0,1,1,[](size_t,size_t,void*){throw std::runtime_error("callback");},nullptr)==-2,"callback failure contained");
- std::vector<int> values(10000);expect(nq_compute_parallel_for(0,values.size(),127,addRange,&values)==0,"parallel for");for(int v:values)expect(v==1,"parallel result");void* memory=nq_compute_aligned_alloc(64,4096);expect(memory&&reinterpret_cast<uintptr_t>(memory)%64==0,"aligned allocation");nq_compute_aligned_free(memory);auto* event=nq_compute_event_create();expect(event!=nullptr,"event create");expect(nq_compute_event_wait(event,0)==1,"event timeout");nq_compute_event_signal(event);expect(nq_compute_event_wait(event,1000000)==0,"event signal");nq_compute_event_destroy(event);expect(nq_compute_monotonic_ns()!=0,"monotonic clock");
+ std::atomic<size_t> nested{0};
+ for(int i=0;i<5;++i)expect(nq_compute_parallel_for(0,100,9,nestedRange,&nested)==0,"persistent nested parallel execution");
+ expect(nested.load()==500,"nested parallel exact coverage");
+ std::vector<int> values(10000);expect(nq_compute_parallel_for(0,values.size(),127,addRange,&values)==0,"parallel for");for(int v:values)expect(v==1,"parallel result");void* memory=nq_compute_aligned_alloc(64,4096);expect(memory&&reinterpret_cast<uintptr_t>(memory)%64==0,"aligned allocation");nq_compute_aligned_free(memory);auto* event=nq_compute_event_create();expect(event!=nullptr,"event create");expect(nq_compute_event_wait(event,0)==1,"event timeout");nq_compute_event_signal(event);expect(nq_compute_event_wait(event,1000000)==0,"event signal");nq_compute_event_destroy(event);
+ auto* shared=nq_compute_event_create();expect(shared&&nq_compute_event_retain(shared)==0,"retain event");
+ if(shared){std::thread signaler([shared]{nq_compute_event_signal(shared);nq_compute_event_destroy(shared);});expect(nq_compute_event_wait(shared,UINT64_MAX)==0,"retained asynchronous event");signaler.join();nq_compute_event_destroy(shared);}
+ expect(nq_compute_monotonic_ns()!=0,"monotonic clock");
  if(failures){std::cerr<<failures<<" compute checks failed\n";return 1;}std::cout<<"compute foundation: PASS features="<<nq_compute_cpu_features()<<"\n";return 0;
 }

@@ -66,9 +66,7 @@ target_include_directories(noqeri_compute_runtime PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>
  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(noqeri_compute_runtime PUBLIC cxx_std_17)
-if(UNIX AND NOT APPLE)
- target_link_libraries(noqeri_compute_runtime PUBLIC Threads::Threads)
-endif()
+target_link_libraries(noqeri_compute_runtime PUBLIC Threads::Threads)
 
 # M0 is the stable, dependency-free C boundary for generated C11 output and
 # embedders. Keep shared and static artifacts separate so applications can
@@ -183,7 +181,7 @@ install(FILES
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Compiler/bootstrap)
 install(FILES LICENSES.md LICENSES/Apache-2.0.txt
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/licenses)
-install(FILES Include/noqeri/compute.hpp Include/noqeri/compute_runtime.h Include/noqeri/compute_features.hpp Include/noqeri/gpu_backend.hpp
+install(FILES Include/noqeri/compute.hpp Include/noqeri/compute_runtime.h Include/noqeri/compute_features.hpp Include/noqeri/gpu_backend.hpp Include/noqeri/embedded_assets.h
  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/noqeri)
 # Optional native SQL drivers. NoeSQL is separately built from EMN90909/NoeSQL;
 # unavailable adapters fail explicitly (no engine or file format fallback).
@@ -528,7 +526,7 @@ if(NOQERI_GRAPHICS_PORTABLE_BUILD)
    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
  endif()
- install(TARGETS noqeri_owned_collections ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+ install(TARGETS noqeri_owned_collections noqeri_leash_runtime noqeri_compute_runtime ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
  install(DIRECTORY Include/noqeri/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/noqeri
   FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
  foreach(component IN ITEMS Lib Modules Objects Database Runtime Parser)
@@ -614,7 +612,7 @@ if(BUILD_TESTING)
   ${NOQERI_FRONTEND_SOURCES}
   Compiler/portable_c_backend.cpp
   Compiler/native_backend.cpp)
- target_include_directories(noqeri-nodule-archive-test PRIVATE Include/noqeri Compiler/bootstrap)
+ target_include_directories(noqeri-nodule-archive-test PRIVATE Include Include/noqeri Compiler/bootstrap)
  target_compile_features(noqeri-nodule-archive-test PRIVATE cxx_std_17)
  noqeri_apply_warnings(noqeri-nodule-archive-test)
  add_test(NAME noqeri-nodule-archive COMMAND noqeri-nodule-archive-test)

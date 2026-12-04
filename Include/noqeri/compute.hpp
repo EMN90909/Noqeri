@@ -1,7 +1,5 @@
 #pragma once
 
-#include "diagnostics.hpp"
-#include "types.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <limits>
