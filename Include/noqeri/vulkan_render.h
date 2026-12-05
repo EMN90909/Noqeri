@@ -20,6 +20,9 @@ int64_t nq_vk_compute_vec4(int64_t handle,uint64_t shader_path,const double* inp
 uint64_t nq_vk_clock_ns(void);
 /* Optional SDL2 Vulkan presentation, call on the window-owning main thread. */
 int64_t nq_vk_window_open(uint64_t w,uint64_t h,uint64_t cap,uint64_t vertex,uint64_t fragment_a,uint64_t fragment_b,uint64_t title);
+/* Persistent allocated Vulkan memory (excludes driver and swapchain allocations). */
+int64_t nq_vk_memory_bytes(int64_t handle);
+int64_t nq_vk_texture_uploads(int64_t handle);
 #ifdef __cplusplus
 }
 #endif

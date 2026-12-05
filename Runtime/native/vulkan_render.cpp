@@ -19,8 +19,8 @@
 
 namespace {
 template<class T> T vkinfo(VkStructureType type) { T t{}; t.sType=type; return t; }
-struct Buffer { VkBuffer handle=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE; void* map=nullptr; };
-struct Image { VkImage handle=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE; VkImageView view=VK_NULL_HANDLE; };
+struct Buffer { VkBuffer handle=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE; void* map=nullptr; VkDeviceSize bytes=0; };
+struct Image { VkImage handle=VK_NULL_HANDLE; VkDeviceMemory memory=VK_NULL_HANDLE; VkImageView view=VK_NULL_HANDLE; VkDeviceSize bytes=0; };
 struct Render {
     VkInstance instance=VK_NULL_HANDLE;
     VkPhysicalDevice physical=VK_NULL_HANDLE;
@@ -33,6 +33,8 @@ struct Render {
     uint32_t instanceCap=0;
     Image texture;
     uint32_t tw=0,th=0;
+    bool textureReady=false;
+    uint64_t textureUploads=0;
     VkDescriptorSetLayout textureLayout=VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool=VK_NULL_HANDLE;
     VkDescriptorSet descriptor=VK_NULL_HANDLE;
@@ -106,6 +108,7 @@ struct Render {
         auto ai=vkinfo<VkMemoryAllocateInfo>(VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO);
         ai.allocationSize=req.size;ai.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         if(ai.memoryTypeIndex==UINT32_MAX||vkAllocateMemory(device,&ai,nullptr,&b.memory)!=VK_SUCCESS)return false;
+        b.bytes=req.size;
         return vkBindBufferMemory(device,b.handle,b.memory,0)==VK_SUCCESS&&vkMapMemory(device,b.memory,0,bytes,0,&b.map)==VK_SUCCESS;
     }
     bool image(Image& i,VkFormat format,VkImageUsageFlags usage,VkImageAspectFlags aspect,uint32_t iw=0,uint32_t ih=0){
@@ -118,6 +121,7 @@ struct Render {
         ai.allocationSize=req.size;ai.memoryTypeIndex=memoryType(req.memoryTypeBits,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         if(ai.memoryTypeIndex==UINT32_MAX)ai.memoryTypeIndex=memoryType(req.memoryTypeBits,0);
         if(ai.memoryTypeIndex==UINT32_MAX||vkAllocateMemory(device,&ai,nullptr,&i.memory)!=VK_SUCCESS||vkBindImageMemory(device,i.handle,i.memory,0)!=VK_SUCCESS)return false;
+        i.bytes=req.size;
         auto vi=vkinfo<VkImageViewCreateInfo>(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO);
         vi.image=i.handle;vi.viewType=VK_IMAGE_VIEW_TYPE_2D;vi.format=format;vi.subresourceRange={aspect,0,1,0,1};
         return vkCreateImageView(device,&vi,nullptr,&i.view)==VK_SUCCESS;
@@ -318,10 +322,17 @@ struct Render {
             auto* data=static_cast<float*>(instances.map);
             for(uint64_t i=0;i<uint64_t(instanceCount)*4;i++){if(!std::isfinite(offsets[i])||std::abs(offsets[i])>1e12)return -1;data[i]=static_cast<float>(offsets[i]);}
         }
+        bool uploadNeeded=false;
         if(tw){
             if(!tex)return -1;
             auto* rgba=static_cast<uint8_t*>(upload.map);
-            for(uint64_t i=0;i<uint64_t(tw)*th;i++){uint32_t c=tex[i];rgba[4*i]=uint8_t(c>>16);rgba[4*i+1]=uint8_t(c>>8);rgba[4*i+2]=uint8_t(c);rgba[4*i+3]=uint8_t(c>>24);}
+            uploadNeeded=!textureReady;
+            for(uint64_t i=0;i<uint64_t(tw)*th;i++){
+                uint32_t c=tex[i];uint8_t r=uint8_t(c>>16),g=uint8_t(c>>8),b=uint8_t(c),a=uint8_t(c>>24);
+                if(!uploadNeeded&&(rgba[4*i]!=r||rgba[4*i+1]!=g||rgba[4*i+2]!=b||rgba[4*i+3]!=a))uploadNeeded=true;
+                rgba[4*i]=r;rgba[4*i+1]=g;rgba[4*i+2]=b;rgba[4*i+3]=a;
+            }
+            if(uploadNeeded)textureReady=false;
         }
 #ifdef NOQERI_VULKAN_WINDOW
         uint32_t swapIndex=0;
@@ -338,7 +349,7 @@ struct Render {
         if(vkResetFences(device,1,&fence)!=VK_SUCCESS||vkResetCommandBuffer(cmd,0)!=VK_SUCCESS){failed=true;return -4;}
         auto begin=vkinfo<VkCommandBufferBeginInfo>(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO);begin.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if(vkBeginCommandBuffer(cmd,&begin)!=VK_SUCCESS){failed=true;return -4;}
-        if(tw){
+        if(uploadNeeded){
             auto b=vkinfo<VkImageMemoryBarrier>(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER);
             b.oldLayout=VK_IMAGE_LAYOUT_UNDEFINED;b.newLayout=VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;b.srcQueueFamilyIndex=b.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;b.image=texture.handle;b.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};b.dstAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT;
             vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&b);
@@ -393,6 +404,7 @@ struct Render {
             if(status!=VK_SUCCESS){failed=true;return -4;}
         }
 #endif
+        if(uploadNeeded){textureReady=true;++textureUploads;}
         const auto* rgba=static_cast<const uint8_t*>(readback.map);
         for(uint64_t i=0;i<uint64_t(width)*height;i++)pixels[i]=(uint32_t(rgba[4*i+3])<<24)|(uint32_t(rgba[4*i])<<16)|(uint32_t(rgba[4*i+1])<<8)|rgba[4*i+2];
         return 0;
@@ -542,4 +554,14 @@ extern "C" int64_t nq_vk_window_open(uint64_t w,uint64_t h,uint64_t cap,uint64_t
         std::lock_guard<std::mutex> lock(guard);if(nextId==INT64_MAX)return -3;
         auto id=nextId++;renders.emplace(id,std::move(r));return id;
     }catch(...){return -3;}
+}
+
+extern "C" int64_t nq_vk_memory_bytes(int64_t id){
+    std::lock_guard<std::mutex> lock(guard);auto it=renders.find(id);if(it==renders.end())return -1;
+    const auto& r=*it->second;
+    return int64_t(r.vertices.bytes+r.readback.bytes+r.upload.bytes+r.instances.bytes+r.color.bytes+r.depth.bytes+r.texture.bytes);
+}
+extern "C" int64_t nq_vk_texture_uploads(int64_t id){
+    std::lock_guard<std::mutex> lock(guard);auto it=renders.find(id);if(it==renders.end()||!it->second->tw)return -1;
+    return int64_t(it->second->textureUploads);
 }

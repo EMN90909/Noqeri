@@ -108,7 +108,7 @@ struct Device {
         cmd->CopyTextureRegion(&dst,0,0,0,&src,nullptr);b.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_SOURCE;b.Transition.StateAfter=D3D12_RESOURCE_STATE_RENDER_TARGET;cmd->ResourceBarrier(1,&b);
         if(FAILED(cmd->Close())){failed=true;return -4;}ID3D12CommandList* lists[]={cmd.Get()};queue->ExecuteCommandLists(1,lists);
         if(!wait()){failed=true;return -4;}
-        D3D12_RANGE range{0,SIZE_T(footprint.Footprint.RowPitch)*h};ptr=nullptr;
+        D3D12_RANGE range{SIZE_T(footprint.Offset),SIZE_T(footprint.Offset)+SIZE_T(footprint.Footprint.RowPitch)*(h-1)+SIZE_T(w)*4};ptr=nullptr;
         if(FAILED(readback->Map(0,&range,&ptr)))return -3;
         auto* rgba=static_cast<const uint8_t*>(ptr)+footprint.Offset;
         for(UINT y=0;y<h;y++)for(UINT x=0;x<w;x++){auto* p=rgba+uint64_t(y)*footprint.Footprint.RowPitch+4*x;pixels[uint64_t(y)*w+x]=(uint32_t(p[3])<<24)|(uint32_t(p[0])<<16)|(uint32_t(p[1])<<8)|p[2];}
