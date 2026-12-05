@@ -664,6 +664,16 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
         {"nq_vk_close","int64_t nq_vk_close(int64_t);","noqeri/vulkan_render.h",false,"(uint64_t)(int64_t)",{},"noqeri_vulkan_render"},
         {"nq_swarm_dispatch","int64_t nq_swarm_dispatch(uint64_t,uint64_t,uint64_t,void*);","noqeri/compute_runtime.h",false,"(uint64_t)(int64_t)",{"","","","(void*)(uintptr_t)"},"noqeri_compute_runtime"},
         {"nq_swarm_thread_token","uint64_t nq_swarm_thread_token(void);","noqeri/compute_runtime.h",false,nullptr,{},"noqeri_compute_runtime"},
+        {"nq_compute_cpu_features","nq_compute_feature_mask nq_compute_cpu_features(void);","noqeri/compute_runtime.h",false,"(uint64_t)",{},"noqeri_compute_runtime"},
+        {"nq_compute_aligned_alloc","void* nq_compute_aligned_alloc(size_t,size_t);","noqeri/compute_runtime.h",false,"(uint64_t)(uintptr_t)",{"(size_t)","(size_t)"},"noqeri_compute_runtime"},
+        {"nq_compute_aligned_free","void nq_compute_aligned_free(void*);","noqeri/compute_runtime.h",false,nullptr,{"(void*)(uintptr_t)"},"noqeri_compute_runtime"},
+        {"nq_compute_monotonic_ns","uint64_t nq_compute_monotonic_ns(void);","noqeri/compute_runtime.h",false,"(uint64_t)",{},"noqeri_compute_runtime"},
+        {"nq_leash_arena_create","nq_leash_arena* nq_leash_arena_create(size_t);","noqeri/leash_runtime.h",false,"(uint64_t)(uintptr_t)",{"(size_t)"},"noqeri_leash_runtime"},
+        {"nq_leash_arena_alloc","void* nq_leash_arena_alloc(nq_leash_arena*,size_t,size_t);","noqeri/leash_runtime.h",false,"(uint64_t)(uintptr_t)",{"(nq_leash_arena*)(uintptr_t)","(size_t)","(size_t)"},"noqeri_leash_runtime"},
+        {"nq_leash_arena_reset","void nq_leash_arena_reset(nq_leash_arena*);","noqeri/leash_runtime.h",false,nullptr,{"(nq_leash_arena*)(uintptr_t)"},"noqeri_leash_runtime"},
+        {"nq_leash_arena_destroy","void nq_leash_arena_destroy(nq_leash_arena*);","noqeri/leash_runtime.h",false,nullptr,{"(nq_leash_arena*)(uintptr_t)"},"noqeri_leash_runtime"},
+        {"nq_leash_arena_used","size_t nq_leash_arena_used(const nq_leash_arena*);","noqeri/leash_runtime.h",false,"(uint64_t)",{"(const nq_leash_arena*)(uintptr_t)"},"noqeri_leash_runtime"},
+        {"nq_leash_pin_current_thread","int nq_leash_pin_current_thread(unsigned);","noqeri/leash_runtime.h",false,"(uint64_t)(int64_t)",{"(unsigned)"},"noqeri_leash_runtime"},
         {"nq_host_read_bytes","int64_t nq_host_read_bytes(uint64_t,void*,uint64_t);",nullptr,false,"(uint64_t)(int64_t)",{"","(void*)(uintptr_t)",""},nullptr},
         {"nq_host_replace_bytes","int64_t nq_host_replace_bytes(uint64_t,uint64_t,const void*,uint64_t);",nullptr,false,"(uint64_t)(int64_t)",{"","","(const void*)(uintptr_t)",""},nullptr},
         {"nq_collection_new","int64_t nq_collection_new(int64_t);",nullptr,false,"(uint64_t)(int64_t)",{},"noqeri_owned_collections"},
@@ -1442,8 +1452,13 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 out<<");\n";
             }else{
                 const auto* provider=nativeAbiProvider(in.text);
-                out<<" "<<dst<<"=";
-                if(provider&&provider->resultCast)out<<provider->resultCast;
+                const bool voidNative=provider&&provider->declaration&&
+                    std::string(provider->declaration).rfind("void ",0)==0;
+                out<<" ";
+                if(!voidNative){
+                    out<<dst<<"=";
+                    if(provider&&provider->resultCast)out<<provider->resultCast;
+                }
                 out<<symbols.at(in.text)<<"(";
                 for(std::size_t i=0;i<in.args.size();++i){
                     if(i)out<<",";
@@ -1452,6 +1467,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                     out<<args(in,i);
                 }
                 out<<");\n";
+                if(voidNative&&in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
             }
             break;
         case NirOp::Jump:out<<" goto L"<<in.target<<";\n";break;

@@ -1,0 +1,47 @@
+extern function nq_compute_cpu_features(): u64
+extern function nq_compute_monotonic_ns(): u64
+extern function nq_leash_arena_create(region_bytes: usize): *u8
+extern function nq_leash_arena_alloc(arena: *u8, bytes: usize, alignment: usize): *u8
+extern function nq_leash_arena_used(arena: *u8): usize
+extern function nq_leash_arena_reset(arena: *u8): void
+extern function nq_leash_arena_destroy(arena: *u8): void
+
+record LowLevelStats {
+    features: u64
+    used: usize
+    elapsed_ns: u64
+}
+
+function run_low_level_kernel(out: *LowLevelStats): bool {
+    if out == null { return false }
+    let t0: u64 = nq_compute_monotonic_ns()
+    let features: u64 = nq_compute_cpu_features()
+    let arena: *u8 = nq_leash_arena_create(4096 as usize)
+    if arena == null { return false }
+    let buf: *u8 = nq_leash_arena_alloc(arena, 128 as usize, 64 as usize)
+    if buf == null {
+        nq_leash_arena_destroy(arena)
+        return false
+    }
+    unsafe {
+        buf[0] = 42 as u8
+        intrinsic("x86.pause")
+        intrinsic("compiler.fence")
+        asm("nop")
+    }
+    let used: usize = nq_leash_arena_used(arena)
+    nq_leash_arena_reset(arena)
+    nq_leash_arena_destroy(arena)
+    let t1: u64 = nq_compute_monotonic_ns()
+    out.features = features
+    out.used = used
+    out.elapsed_ns = t1 - t0
+    return true
+}
+
+let stats: LowLevelStats
+if run_low_level_kernel(&stats) && stats.used >= 128 as usize {
+    print(1)
+} else {
+    print(0)
+}
