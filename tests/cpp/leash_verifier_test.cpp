@@ -110,5 +110,53 @@ int main() {
     assert(!LeashVerifier{}.validate(reloadedEscape,reloadedDiagnostics));
     assert(reloadedDiagnostics.hasErrors());
 
+    // Negative: zero-sized StackAlloc must fail (NQR-L5401)
+    NirProgram zeroAlloc;
+    zeroAlloc.entry.name="entry";
+    zeroAlloc.entry.nextReg=1;
+    zeroAlloc.entry.registerTypes.assign(1,type(TypeKind::Pointer));
+    NirInstruction zero;
+    zero.op=NirOp::StackAlloc;
+    zero.dest=0;
+    zero.width=0;
+    zeroAlloc.entry.code.push_back(zero);
+    Diagnostics zeroDiag;
+    assert(!LeashVerifier{}.validate(zeroAlloc,zeroDiag));
+    assert(zeroDiag.hasErrors());
+
+    // Negative: PtrOffset derived from StackAlloc escaping via Return must fail (NQR-L5402)
+    NirProgram offsetEscape;
+    offsetEscape.entry.name="entry";
+    offsetEscape.entry.resultType=type(TypeKind::Pointer);
+    offsetEscape.entry.nextReg=2;
+    offsetEscape.entry.registerTypes.assign(2,type(TypeKind::Pointer));
+    offsetEscape.entry.code.push_back(allocation);
+    NirInstruction ptrOffset;
+    ptrOffset.op=NirOp::PtrOffset;
+    ptrOffset.dest=1;
+    ptrOffset.args={0};
+    ptrOffset.target=4;
+    ptrOffset.width=4;
+    offsetEscape.entry.code.push_back(ptrOffset);
+    offsetEscape.entry.code.push_back(returned);
+    Diagnostics offsetDiag;
+    assert(!LeashVerifier{}.validate(offsetEscape,offsetDiag));
+    assert(offsetDiag.hasErrors());
+
+    // Positive: returning an owned by-value Record backed by StackAlloc is valid (fb4f866)
+    NirProgram recordReturn;
+    recordReturn.entry.name="entry";
+    recordReturn.entry.resultType=type(TypeKind::Record);
+    recordReturn.entry.nextReg=1;
+    recordReturn.entry.registerTypes.assign(1,type(TypeKind::Pointer));
+    recordReturn.entry.code.push_back(allocation);
+    NirInstruction retRec;
+    retRec.op=NirOp::Return;
+    retRec.args={0};
+    recordReturn.entry.code.push_back(retRec);
+    Diagnostics recDiag;
+    assert(LeashVerifier{}.validate(recordReturn,recDiag));
+    assert(!recDiag.hasErrors());
+
     std::cout << "Leash scope and ownership verification passed\n";
 }

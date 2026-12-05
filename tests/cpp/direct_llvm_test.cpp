@@ -30,5 +30,10 @@ int main(int argc,char** argv){
     expect(ir.find("alloca i8, i64 16")!=std::string::npos);
     expect(ir.find("inttoptr i64")!=std::string::npos);
     expect(ir.find("load i64, ptr")!=std::string::npos);
+    // Pointer registers must remain MayAlias (no speculative !alias.scope on memory ops)
+    const auto storeMemPos=ir.find("store i64 %t");
+    expect(storeMemPos!=std::string::npos);
+    const auto storeMemLineEnd=ir.find('\n',storeMemPos);
+    expect(ir.substr(storeMemPos,storeMemLineEnd-storeMemPos).find("!alias.scope")==std::string::npos);
     std::cout<<"direct LLVM scalar emitter tests passed\n";
 }
