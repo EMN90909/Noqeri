@@ -48,6 +48,10 @@ struct NirFunction {
     Reg nextReg=0;
     bool isExtern=false;
     bool isExport=false;
+    bool isNoAlloc=false;
+    bool isNoBlock=false;
+    std::string sectionName;
+    std::string abiName;
 };
 struct NirProgram { NirFunction entry; std::vector<NirFunction> functions; std::vector<compute::ComputeKernel> computeKernels; };
 std::string printNir(const NirProgram& program);

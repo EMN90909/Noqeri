@@ -381,6 +381,34 @@ StmtPtr Parser::statement(){
         body->isUnsafe=true;
         return body;
     }
+    if(check(TokenKind::Identifier)&&peek().lexeme=="comptime"&&nextKind(1)==TokenKind::LBrace){
+        Token start=advance();
+        consume(TokenKind::LBrace,"expected '{' after comptime");
+        auto b=std::make_shared<BlockStmt>();
+        b->span=start.span;
+        while(!check(TokenKind::RBrace)&&!check(TokenKind::Eof)){
+            if(check(TokenKind::Identifier)&&peek().lexeme=="assert"){
+                Token atok=advance();
+                consume(TokenKind::LParen,"expected '(' after assert");
+                auto ca=std::make_shared<ComptimeAssertStmt>();
+                ca->span=atok.span;
+                ca->condition=expression();
+                if(match({TokenKind::Comma})){
+                    const Token& msg=consume(TokenKind::String,"expected assertion message string");
+                    ca->message=decodeStringLiteral(msg.lexeme);
+                }
+                consume(TokenKind::RParen,"expected ')' after comptime assert");
+                match({TokenKind::Semicolon});
+                b->statements.push_back(ca);
+            }else{
+                diagnostics_.error("NQR-P2042",peek().span,"comptime block currently supports 'assert(condition)' statements");
+                synchronize();
+                break;
+            }
+        }
+        consume(TokenKind::RBrace,"expected '}' after comptime block");
+        return b;
+    }
     if(match({TokenKind::LBrace}))return block();
     return expressionStatement();
 }
@@ -672,7 +700,22 @@ ExprPtr Parser::cast(){auto e=call();while(match({TokenKind::As})){auto c=std::m
 ExprPtr Parser::call(){
     auto e=primary();
     for(;;){
-        if(match({TokenKind::LParen})){auto c=std::make_shared<CallExpr>();c->callee=e;c->span=previous().span;if(!check(TokenKind::RParen))do{c->args.push_back(expression());}while(match({TokenKind::Comma}));consume(TokenKind::RParen,"expected ')' after arguments");e=c;continue;}
+        if(match({TokenKind::LParen})){
+            auto c=std::make_shared<CallExpr>();c->callee=e;c->span=previous().span;
+            auto isAsmCallee=[&](){auto n=std::dynamic_pointer_cast<NameExpr>(e);return n&&n->name=="asm";};
+            if(!check(TokenKind::RParen))do{
+                if(isAsmCallee()&&check(TokenKind::Identifier)&&peek().lexeme=="effects"&&
+                   current_+1<tokens_.size()&&tokens_[current_+1].kind==TokenKind::Colon){
+                    advance();advance(); // effects :
+                    consume(TokenKind::Dot,"expected '.' before asm effect mode (.none, .memory, .volatile, .all)");
+                    const Token& mode=consumeName("expected asm effect mode");
+                    c->builtinText=mode.lexeme;
+                }else{
+                    c->args.push_back(expression());
+                }
+            }while(match({TokenKind::Comma}));
+            consume(TokenKind::RParen,"expected ')' after arguments");e=c;continue;
+        }
         if(match({TokenKind::LBracket})){auto x=std::make_shared<IndexExpr>();x->object=e;x->index=expression();x->span=previous().span;consume(TokenKind::RBracket,"expected ']' after index");e=x;continue;}
         if(match({TokenKind::Dot})){const auto& m=consumeName("expected field name after '.'");auto x=std::make_shared<MemberExpr>();x->object=e;x->member=m.lexeme;x->span=m.span;e=x;continue;}
         if(match({TokenKind::Question})){

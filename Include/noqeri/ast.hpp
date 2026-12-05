@@ -61,6 +61,7 @@ struct CallExpr final : Expr {
     bool rawSliceSource=false;
     std::string builtinText;
     bool growableListMethod=false;
+    bool volatileAccess=false;
     Type builtinResultType{};
 };
 struct CastExpr final : Expr { ExprPtr value; std::string typeName; bool rawPointerConversion=false; };
@@ -105,6 +106,7 @@ struct BlockStmt final : Stmt { std::vector<StmtPtr> statements; bool isUnsafe=f
 struct IfStmt final : Stmt { ExprPtr condition; StmtPtr thenBranch; StmtPtr elseBranch; };
 struct WhileStmt final : Stmt { ExprPtr condition; StmtPtr body; };
 struct DeferStmt final : Stmt { StmtPtr action; };
+struct ComptimeAssertStmt final : Stmt { ExprPtr condition; std::string message; };
 struct BreakStmt final : Stmt {};
 struct ContinueStmt final : Stmt {};
 struct ReturnStmt final : Stmt { ExprPtr value; };

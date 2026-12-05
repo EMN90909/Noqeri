@@ -166,6 +166,7 @@ StmtPtr cloneStmt(const StmtPtr& s){
     if(auto x=std::dynamic_pointer_cast<IfStmt>(s)){auto n=std::make_shared<IfStmt>(*x);n->condition=cloneExpr(x->condition);n->thenBranch=cloneStmt(x->thenBranch);n->elseBranch=cloneStmt(x->elseBranch);return n;}
     if(auto x=std::dynamic_pointer_cast<WhileStmt>(s)){auto n=std::make_shared<WhileStmt>(*x);n->condition=cloneExpr(x->condition);n->body=cloneStmt(x->body);return n;}
     if(auto x=std::dynamic_pointer_cast<DeferStmt>(s)){auto n=std::make_shared<DeferStmt>(*x);n->action=cloneStmt(x->action);return n;}
+    if(auto x=std::dynamic_pointer_cast<ComptimeAssertStmt>(s)){auto n=std::make_shared<ComptimeAssertStmt>(*x);n->condition=cloneExpr(x->condition);return n;}
     if(auto x=std::dynamic_pointer_cast<BreakStmt>(s))return std::make_shared<BreakStmt>(*x);
     if(auto x=std::dynamic_pointer_cast<ContinueStmt>(s))return std::make_shared<ContinueStmt>(*x);
     if(auto x=std::dynamic_pointer_cast<ReturnStmt>(s)){auto n=std::make_shared<ReturnStmt>(*x);n->value=cloneExpr(x->value);return n;}

@@ -139,6 +139,9 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
         else if (std::string(argv[i]) == "--thinlto") options.thinLto = true;
         else if (std::string(argv[i]) == "--static") options.staticLink = true;
         else if (std::string(argv[i]) == "--dynamic") options.staticLink = false;
+        else if (std::string(argv[i]) == "--freestanding") options.freestanding = true;
+        else if (std::string(argv[i]).rfind("--linker-script=", 0) == 0) options.linkerScript = std::string(argv[i]).substr(16);
+        else if (std::string(argv[i]) == "--linker-script" && i + 1 < argc) options.linkerScript = argv[++i];
         else if (std::string(argv[i]).rfind("--libc=", 0) == 0) {
             const auto libc = std::string(argv[i]).substr(7);
 #if defined(_WIN32)
@@ -1119,7 +1122,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             Diagnostics d;
-            if (!PortableCBackend{}.emitSource(compilation.nir,output,d)) {
+            if (!PortableCBackend{}.emitSource(compilation.nir,output,d,options.freestanding)) {
                 d.print(path.string());return 1;
             }
             std::cout << "emitted portable C11 from typed Noqeri NIR: " << output
@@ -1162,7 +1165,9 @@ int main(int argc, char** argv) {
                 toolchain.isa=*isa; toolchain.optimization=options.optimization;
                 toolchain.directLlvm=backendMode=="llvm-direct";
                 toolchain.thinLto=options.thinLto; toolchain.staticLink=options.staticLink;
-                toolchain.release=options.release; toolchain.embeddedAssets=options.embeddedAssets;
+                toolchain.release=options.release; toolchain.freestanding=options.freestanding;
+                toolchain.linkerScript=options.linkerScript;
+                toolchain.embeddedAssets=options.embeddedAssets;
                 std::vector<EtchInstance> etch;
                 if (!EtchSpecializer{}.specialize(compilation.nir,*isa,&etch,d)) {
                     d.print(path.string()); return 1;
@@ -1184,7 +1189,7 @@ int main(int argc, char** argv) {
             if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
             const auto tempC = output.parent_path() / ("." + output.stem().string() + ".c-compat-tmp.c");
             Diagnostics d;
-            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d)) { d.print(path.string()); return 1; }
+            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding)) { d.print(path.string()); return 1; }
             if(!appendEmbeddedAssets(tempC,options.embeddedAssets,d)){std::error_code ec;std::filesystem::remove(tempC,ec);d.print(path.string());return 1;}
             const std::string optLevel = options.optimization == OptimizationLevel::O0 ? "-O0" :
                 options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
@@ -1192,19 +1197,40 @@ int main(int argc, char** argv) {
             const char* configuredCompiler=std::getenv("NOQERI_C_COMPILER");
             const char* libcEnv=std::getenv("NOQERI_LIBC");
             const bool isExe = output.extension()!=".s" && output.extension()!=".o";
-            const bool useMusl = isExe && options.staticLink && !(configuredCompiler&&*configuredCompiler) &&
+            const auto requiredLibs = isExe ? PortableCBackend::requiredLibraries(compilation.nir) : std::vector<std::string>{};
+            const bool useMusl = isExe && options.staticLink && requiredLibs.empty() && !options.freestanding && !(configuredCompiler&&*configuredCompiler) &&
                 (!libcEnv||std::string(libcEnv)!="glibc") &&
                 ProcessRunner{}.run("sh",{"-c","command -v musl-gcc >/dev/null 2>&1"},d).exitCode==0;
             const std::string compilerTool=(configuredCompiler&&*configuredCompiler)?configuredCompiler:(useMusl?"musl-gcc":"gcc");
             std::vector<std::string> compileArgs{optLevel,"-fno-strict-aliasing","-fwrapv","-fno-math-errno",
                 "-ffunction-sections","-fdata-sections","-g0","-fno-unwind-tables","-fno-asynchronous-unwind-tables"};
+            const auto exeDir = std::filesystem::absolute(argv[0]).parent_path();
+            if (std::filesystem::is_regular_file(exeDir / "../Include/noqeri/version.hpp")) {
+                compileArgs.emplace_back("-I"); compileArgs.push_back((exeDir / "../Include").string());
+            } else if (std::filesystem::is_regular_file("Include/noqeri/version.hpp")) {
+                compileArgs.emplace_back("-I"); compileArgs.push_back(std::filesystem::absolute("Include").string());
+            }
+            if (options.freestanding) {
+                compileArgs.emplace_back("-ffreestanding");
+                compileArgs.emplace_back("-fno-stack-protector");
+#if defined(__x86_64__) || defined(_M_X64)
+                compileArgs.emplace_back("-mno-red-zone");
+#endif
+            }
             if (options.optimization==OptimizationLevel::O2||options.optimization==OptimizationLevel::O3||
                 options.optimization==OptimizationLevel::Os||options.optimization==OptimizationLevel::Oz)
                 compileArgs.emplace_back("-fomit-frame-pointer");
             if (output.extension()==".s") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-S"); }
             else if (output.extension()==".o") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-c"); }
             if (isExe) {
-                if (options.staticLink) compileArgs.emplace_back("-static");
+                if (options.freestanding) {
+                    compileArgs.emplace_back("-nostdlib");
+                    compileArgs.emplace_back("-static");
+#if !defined(__APPLE__) && !defined(_WIN32)
+                    compileArgs.emplace_back("-Wl,-e,noqeri_entry");
+                    if (!options.linkerScript.empty()) compileArgs.emplace_back("-Wl,-T," + options.linkerScript.string());
+#endif
+                } else if (options.staticLink) compileArgs.emplace_back("-static");
 #if defined(__APPLE__)
                 compileArgs.emplace_back("-Wl,-dead_strip");
 #elif !defined(_WIN32)
@@ -1221,6 +1247,14 @@ int main(int argc, char** argv) {
 #endif
             }
             compileArgs.push_back(std::filesystem::absolute(tempC).string());
+            for (const auto& lib : requiredLibs) {
+                const auto candidateA = exeDir / ("lib" + lib + ".a");
+                const auto candidateLib = exeDir / "../lib" / ("lib" + lib + ".a");
+                if (std::filesystem::is_regular_file(candidateA)) compileArgs.push_back(candidateA.string());
+                else if (std::filesystem::is_regular_file(candidateLib)) compileArgs.push_back(candidateLib.string());
+                else compileArgs.push_back("-l" + lib);
+            }
+            if (!requiredLibs.empty()) compileArgs.emplace_back("-lstdc++");
             compileArgs.emplace_back("-o"); compileArgs.push_back(std::filesystem::absolute(output).string());
             const auto process=ProcessRunner{}.run(compilerTool,compileArgs,d);
             const int ret=process.launched?process.exitCode:-1;

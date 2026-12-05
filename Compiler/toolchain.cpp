@@ -770,7 +770,7 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
             if(!in.dest||*in.dest>=stackRoot.size()) return;
             std::size_t value=invalid;
             std::size_t directValue=invalid;
-            if(in.op==NirOp::StackAlloc) {
+            if(in.op==NirOp::StackAlloc||in.op==NirOp::AddressOf) {
                 value=static_cast<std::size_t>(std::distance(fn.code.data(),&in));
                 directValue=value;
             }
@@ -801,6 +801,10 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
                     retKind=fn.registerTypes[in.args.front()].kind;
                 if(retKind==TypeKind::Pointer||retKind==TypeKind::Slice||retKind==TypeKind::Unknown)
                     d.error("NQR-L5402",{},"cannot return a pointer or slice backed by function-local storage","return owned data or borrow storage supplied by the caller");
+            }
+            if(in.op==NirOp::StoreMemory&&in.args.size()==2&&directRoot(in.args[1])!=invalid&&root(in.args[0])==invalid) {
+                d.error("NQR-L5404",{},"cannot store pointer derived from function-local storage into external/caller memory",
+                        "copy owned data or allocate in a caller-provided arena instead");
             }
             if(in.op==NirOp::Store && !in.args.empty()) localRoot[in.text]=root(in.args.front());
             if(in.op==NirOp::Call) {
@@ -877,7 +881,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         stream<<ir;stream.close();
         if(!stream){d.error("NQR-K5205",{},"cannot write direct LLVM input");return false;}
     }else {
-        if(!PortableCBackend{}.emitSource(program,c,d))return false;
+        if(!PortableCBackend{}.emitSource(program,c,d,options.freestanding))return false;
         if(!appendEmbeddedAssets(c,options.embeddedAssets,d))return false;
     }
     const auto optFlag=[&]() {
@@ -902,6 +906,13 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
             args.emplace_back("-I");
             args.push_back(include->string());
         }
+    }
+    if(options.freestanding && !cuda){
+        args.emplace_back("-ffreestanding");
+        args.emplace_back("-fno-stack-protector");
+#if defined(__x86_64__) || defined(_M_X64)
+        args.emplace_back("-mno-red-zone");
+#endif
     }
     if (options.isa==Isa::SSE2) args.emplace_back("-msse2");
     else if (options.isa==Isa::SSE42) args.emplace_back("-msse4.2");
@@ -965,14 +976,18 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     const char* libcEnv=std::getenv("NOQERI_LIBC");
     const bool preferMusl=options.staticLink&&!cuda&&!options.thinLto&&requiredLibs.empty()&&
         !std::getenv("NOQERI_LINKER")&&(!libcEnv||std::string(libcEnv)!="glibc")&&executableOnPath("musl-gcc");
-    const bool singleStepLink=executable&&!cuda&&!options.thinLto&&options.embeddedAssets.empty()&&requiredLibs.empty()&&!preferMusl;
+    const bool singleStepLink=executable&&!cuda&&!options.thinLto&&options.embeddedAssets.empty()&&requiredLibs.empty()&&!preferMusl&&!options.freestanding;
     const auto objectOutput=output.string()+".loom.o";
     if (extension==".ll") { args.emplace_back("-S");args.emplace_back("-emit-llvm"); }
     else if (extension==".s") {
+        if(!options.directLlvm) args.emplace_back("-DNOQERI_NO_MAIN");
         args.emplace_back("-S");
         if (!cuda && !options.thinLto && clangLike(compiler)) args.emplace_back("-fno-addrsig");
     }
-    else if (extension==".o") args.emplace_back("-c");
+    else if (extension==".o") {
+        if(!options.directLlvm) args.emplace_back("-DNOQERI_NO_MAIN");
+        args.emplace_back("-c");
+    }
     else if (!singleStepLink) {
         // Emit an object first. Loom owns the final link when runtime libs,
         // ThinLTO, musl static linking, or embedded assets are attached.
@@ -1021,20 +1036,27 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
             }
             linkInputs.push_back(*path);
         }
-        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true,!options.embeddedAssets.empty());
+        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true,!options.embeddedAssets.empty(),options.freestanding,options.linkerScript);
         std::filesystem::remove(objectOutput,ec);
         if (!linked) return false;
     }
     return true;
 }
-bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets) const {
+bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets,bool freestanding,const std::filesystem::path& linkerScript) const {
     if (objects.empty()) { d.error("NQR-L5301",{},"Loom requires at least one object file"); return false; }
     if(output.empty()) { d.error("NQR-L5300",{},"Loom output path is empty"); return false; }
     std::error_code mkdirError;
     if(!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path(),mkdirError);
     if(mkdirError) { d.error("NQR-L5300",{},"cannot create Loom output directory: "+mkdirError.message()); return false; }
     std::vector<std::string> args;
-    if(staticLink)args.emplace_back("-static");
+    if(freestanding) {
+        args.emplace_back("-nostdlib");
+        args.emplace_back("-static");
+#if !defined(__APPLE__) && !defined(_WIN32)
+        args.emplace_back("-Wl,-e,noqeri_entry");
+        if(!linkerScript.empty()) args.emplace_back("-Wl,-T," + linkerScript.string());
+#endif
+    } else if(staticLink) args.emplace_back("-static");
 #if defined(__APPLE__)
     args.emplace_back("-Wl,-dead_strip");
 #elif defined(_WIN32)

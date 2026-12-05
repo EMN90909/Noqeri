@@ -85,6 +85,55 @@ static void* nq_abi_ctx = NULL;
 static int32_t (*nq_abi_write)(void*, const char*, size_t) = NULL;
 )C";
 
+const char* runtimeFreestandingPrelude=R"C(
+/* Freestanding C11 machine-code bridge. Generated from typed Noqeri NIR. */
+#define NOQERI_FREESTANDING 1
+#include <stdint.h>
+#include <stddef.h>
+#include <limits.h>
+#include <stdalign.h>
+
+#if defined(__GNUC__) || defined(__clang__)
+#define NQ_COLD_NORETURN __attribute__((cold, noreturn))
+#define NQ_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#else
+#define NQ_COLD_NORETURN
+#define NQ_UNLIKELY(x) (x)
+#endif
+
+static void* nq_abi_ctx = NULL;
+static int32_t (*nq_abi_write)(void*, const char*, size_t) = NULL;
+)C";
+
+const char* runtimeFreestandingCore=R"C(
+NQ_COLD_NORETURN static void nq_trap(void){
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_trap();
+#else
+    for(;;){}
+#endif
+}
+NQ_COLD_NORETURN static void nq_bounds_trap(uint64_t index, uint64_t length){
+    (void)index; (void)length;
+    nq_trap();
+}
+static inline uint64_t nq_narrow(uint64_t n,unsigned width,int is_signed){
+    if(width>=64)return n;
+    uint64_t mask=(UINT64_C(1)<<width)-UINT64_C(1);
+    n &= mask;
+    if(is_signed&&(n&(UINT64_C(1)<<(width-1))))n|=~mask;
+    return n;
+}
+static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainder){
+    if(NQ_UNLIKELY(b==0))nq_trap();
+    if(is_unsigned)return remainder?a%b:a/b;
+    int64_t x=(int64_t)a,y=(int64_t)b;
+    if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_trap();
+    return (uint64_t)(remainder?x%y:x/y);
+}
+static inline void nq_print(uint64_t bits,int kind){(void)bits;(void)kind;}
+)C";
+
 const char* runtimeNetPrelude=R"C(
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -705,6 +754,11 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
         {"nq_value_set_size","int64_t nq_value_set_size(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{},"noqeri_owned_collections"},
         {"nq_value_set_close","int64_t nq_value_set_close(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{},"noqeri_owned_collections"},
         {"nq_os_framebuffer_memory","uint32_t* nq_os_framebuffer_memory(void);","noqeri/graphics_fastpath.h",false,"(uint64_t)(uintptr_t)",{},"noqeri_graphics_fastpath"},
+        {"nq_os_renderer_present","int nq_os_renderer_present(const uint32_t*, size_t, uint32_t, uint32_t);",nullptr,false,"(uint64_t)(int64_t)",{"(const uint32_t*)(uintptr_t)","(size_t)","(uint32_t)","(uint32_t)"},nullptr},
+        {"nq_os_renderer_pump","int nq_os_renderer_pump(uint32_t);",nullptr,false,"(uint64_t)(int64_t)",{"(uint32_t)"},nullptr},
+        {"nq_os_renderer_close","int nq_os_renderer_close(void);",nullptr,false,"(uint64_t)(int64_t)",{},nullptr},
+        {"nq_os_renderer_set_scale_mode","int nq_os_renderer_set_scale_mode(int);",nullptr,false,"(uint64_t)(int64_t)",{"(int)"},nullptr},
+        {"nq_gpu_mock_registers","volatile uint32_t* nq_gpu_mock_registers(void);",nullptr,false,"(uint64_t)(uintptr_t)",{},nullptr},
         {"nq_graphics_clear_argb32","int nq_graphics_clear_argb32(uint32_t*,size_t,uint32_t);","noqeri/graphics_fastpath.h",false,"(uint64_t)(int64_t)",{"(uint32_t*)(uintptr_t)"},"noqeri_graphics_fastpath"},
         {"nq_graphics_clear_rows_argb32","int nq_graphics_clear_rows_argb32(uint32_t*,size_t,size_t,size_t,size_t,uint32_t);","noqeri/graphics_fastpath.h",false,"(uint64_t)(int64_t)",{"(uint32_t*)(uintptr_t)"},"noqeri_graphics_fastpath"}
     };
@@ -871,7 +925,19 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             case NirOp::AtomicFence:
                 return true;
             case NirOp::Intrinsic:
-                return in.text=="x86.pause"||in.text=="x86.rdtsc"||in.text=="x86.halt"||in.text=="compiler.fence";
+                return in.text=="x86.pause"||in.text=="x86.rdtsc"||in.text=="x86.rdtscp"||
+                       in.text=="x86.halt"||in.text=="x86.nop"||in.text=="x86.cli"||in.text=="x86.sti"||
+                       in.text=="x86.ud2"||in.text=="x86.wbinvd"||in.text=="x86.invlpg"||in.text=="x86.clflush"||
+                       in.text=="x86.cpuid_eax"||in.text=="x86.cpuid_ebx"||in.text=="x86.cpuid_ecx"||in.text=="x86.cpuid_edx"||
+                       in.text=="x86.in8"||in.text=="x86.in16"||in.text=="x86.in32"||
+                       in.text=="x86.out8"||in.text=="x86.out16"||in.text=="x86.out32"||
+                       in.text=="x86.read_cr0"||in.text=="x86.read_cr2"||in.text=="x86.read_cr3"||
+                       in.text=="x86.write_cr3"||in.text=="x86.read_cr4"||in.text=="x86.rdmsr"||in.text=="x86.wrmsr"||
+                       in.text=="compiler.fence"||in.text=="cpu.mfence"||in.text=="cpu.lfence"||in.text=="cpu.sfence"||
+                       in.text=="cpu.prefetch"||in.text=="cpu.popcnt"||in.text=="cpu.clz"||in.text=="cpu.ctz"||
+                       in.text=="cpu.bswap32"||in.text=="cpu.bswap64"||in.text=="cpu.rotl64"||in.text=="cpu.rotr64"||
+                       in.text=="arm.wfi"||in.text=="arm.wfe"||in.text=="arm.sev"||
+                       in.text=="arm.dmb"||in.text=="arm.dsb"||in.text=="arm.isb"||in.text=="arm.yield";
             case NirOp::InlineAsm:
                 return !in.text.empty()&&in.text.find('\n')==std::string::npos&&in.text.find('\r')==std::string::npos&&in.text.find(':')==std::string::npos&&in.text.find('.')!=0;
             case NirOp::Try:
@@ -1284,7 +1350,11 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
         for(Reg a:in.args)if(a<regUsed.size())regUsed[a]=true;
     }
 
-    out<<"static uint64_t "<<symbol<<"(";
+    if(!fn.sectionName.empty()){
+        out<<"#if defined(__GNUC__) || defined(__clang__)\n__attribute__((section("<<quote(fn.sectionName)<<")))\n#endif\n";
+    }
+    if(!fn.isExport)out<<"static ";
+    out<<"uint64_t "<<symbol<<"(";
     if(fn.params.empty())out<<"void";
     for(std::size_t i=0;i<fn.params.size();++i){
         if(i)out<<", ";
@@ -1567,18 +1637,85 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             if(in.text=="x86.pause"){
                 out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"pause\");\n#endif\n";
                 if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
-            }else if(in.text=="x86.rdtsc"){
-                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint32_t _lo=0,_hi=0; __asm__ __volatile__(\"rdtsc\":\"=a\"(_lo),\"=d\"(_hi)); "<<(in.dest?(dst+"=((uint64_t)_hi<<32)|_lo;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.nop"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"nop\");\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.rdtsc"||in.text=="x86.rdtscp"){
+                const char* insn=in.text=="x86.rdtscp"?"rdtscp":"rdtsc";
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint32_t _lo=0,_hi=0; __asm__ __volatile__(\""<<insn<<"\":\"=a\"(_lo),\"=d\"(_hi)"<<(in.text=="x86.rdtscp"?":\"rcx\"":"")<<"); "<<(in.dest?(dst+"=((uint64_t)_hi<<32)|_lo;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.cpuid_eax"||in.text=="x86.cpuid_ebx"||in.text=="x86.cpuid_ecx"||in.text=="x86.cpuid_edx"){
+                const char* pick=in.text=="x86.cpuid_eax"?"_a":(in.text=="x86.cpuid_ebx"?"_b":(in.text=="x86.cpuid_ecx"?"_c":"_d"));
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint32_t _a=(uint32_t)"<<lhs<<",_b=0,_c=(uint32_t)"<<rhs<<",_d=0; __asm__ __volatile__(\"cpuid\":\"=a\"(_a),\"=b\"(_b),\"=c\"(_c),\"=d\"(_d):\"a\"(_a),\"c\"(_c)); "<<(in.dest?(dst+"=(uint64_t)"+pick+";"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
             }else if(in.text=="x86.halt"){
                 out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"hlt\");\n#endif\n";
                 if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.cli"||in.text=="x86.sti"||in.text=="x86.ud2"||in.text=="x86.wbinvd"){
+                const char* insn=in.text=="x86.cli"?"cli":(in.text=="x86.sti"?"sti":(in.text=="x86.ud2"?"ud2":"wbinvd"));
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\""<<insn<<"\" ::: \"memory\");\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.invlpg"||in.text=="x86.clflush"){
+                const char* insn=in.text=="x86.invlpg"?"invlpg (%0)":"clflush (%0)";
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\""<<insn<<"\" : : \"r\"((const void*)(uintptr_t)"<<lhs<<") : \"memory\");\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.in8"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint8_t _v=0; __asm__ __volatile__(\"inb %w1, %0\":\"=a\"(_v):\"Nd\"((uint16_t)"<<lhs<<")); "<<(in.dest?(dst+"=(uint64_t)_v;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.in16"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint16_t _v=0; __asm__ __volatile__(\"inw %w1, %0\":\"=a\"(_v):\"Nd\"((uint16_t)"<<lhs<<")); "<<(in.dest?(dst+"=(uint64_t)_v;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.in32"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint32_t _v=0; __asm__ __volatile__(\"inl %w1, %0\":\"=a\"(_v):\"Nd\"((uint16_t)"<<lhs<<")); "<<(in.dest?(dst+"=(uint64_t)_v;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.out8"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"outb %0, %w1\"::\"a\"((uint8_t)"<<rhs<<"),\"Nd\"((uint16_t)"<<lhs<<"));\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.out16"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"outw %0, %w1\"::\"a\"((uint16_t)"<<rhs<<"),\"Nd\"((uint16_t)"<<lhs<<"));\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.out32"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"outl %0, %w1\"::\"a\"((uint32_t)"<<rhs<<"),\"Nd\"((uint16_t)"<<lhs<<"));\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.read_cr0"||in.text=="x86.read_cr2"||in.text=="x86.read_cr3"||in.text=="x86.read_cr4"){
+                const char* cr=in.text=="x86.read_cr0"?"cr0":(in.text=="x86.read_cr2"?"cr2":(in.text=="x86.read_cr3"?"cr3":"cr4"));
+                out<<"#if defined(__x86_64__)\n { uint64_t _v=0; __asm__ __volatile__(\"mov %%"<<cr<<", %0\":\"=r\"(_v)); "<<(in.dest?(dst+"=_v;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.write_cr3"){
+                out<<"#if defined(__x86_64__)\n __asm__ __volatile__(\"mov %0, %%cr3\"::\"r\"((uint64_t)"<<lhs<<"):\"memory\");\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.rdmsr"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint32_t _lo=0,_hi=0; __asm__ __volatile__(\"rdmsr\":\"=a\"(_lo),\"=d\"(_hi):\"c\"((uint32_t)"<<lhs<<")); "<<(in.dest?(dst+"=((uint64_t)_hi<<32)|_lo;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.wrmsr"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint64_t _v="<<rhs<<"; __asm__ __volatile__(\"wrmsr\"::\"c\"((uint32_t)"<<lhs<<"),\"a\"((uint32_t)_v),\"d\"((uint32_t)(_v>>32)):\"memory\"); }\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
             }else if(in.text=="compiler.fence"){
-                out<<" __atomic_thread_fence(__ATOMIC_SEQ_CST);\n";
+                out<<" __atomic_signal_fence(__ATOMIC_SEQ_CST);\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="cpu.mfence"||in.text=="cpu.lfence"||in.text=="cpu.sfence"){
+                const char* insn=in.text=="cpu.mfence"?"mfence":(in.text=="cpu.lfence"?"lfence":"sfence");
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\""<<insn<<"\" ::: \"memory\");\n#else\n __atomic_thread_fence(__ATOMIC_SEQ_CST);\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="cpu.prefetch"){
+                out<<"#if defined(__GNUC__) || defined(__clang__)\n __builtin_prefetch((const void*)(uintptr_t)"<<lhs<<", 0, 3);\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="cpu.popcnt"){
+                out<<"#if defined(__GNUC__) || defined(__clang__)\n "<<dst<<"=(uint64_t)__builtin_popcountll((unsigned long long)"<<lhs<<");\n#else\n { uint64_t _x="<<lhs<<",_c=0; while(_x){_x&=_x-1;++_c;} "<<dst<<"=_c; }\n#endif\n";
+            }else if(in.text=="cpu.clz"){
+                out<<"#if defined(__GNUC__) || defined(__clang__)\n { uint64_t _x="<<lhs<<"; "<<dst<<"=_x?(uint64_t)__builtin_clzll((unsigned long long)_x):UINT64_C(64); }\n#else\n { uint64_t _x="<<lhs<<",_c=0; if(!_x)_c=64; else while(!(_x&(UINT64_C(1)<<63))){_x<<=1;++_c;} "<<dst<<"=_c; }\n#endif\n";
+            }else if(in.text=="cpu.ctz"){
+                out<<"#if defined(__GNUC__) || defined(__clang__)\n { uint64_t _x="<<lhs<<"; "<<dst<<"=_x?(uint64_t)__builtin_ctzll((unsigned long long)_x):UINT64_C(64); }\n#else\n { uint64_t _x="<<lhs<<",_c=0; if(!_x)_c=64; else while(!(_x&1)){_x>>=1;++_c;} "<<dst<<"=_c; }\n#endif\n";
+            }else if(in.text=="cpu.bswap32"){
+                out<<"#if defined(__GNUC__) || defined(__clang__)\n "<<dst<<"=(uint64_t)__builtin_bswap32((uint32_t)"<<lhs<<");\n#else\n { uint32_t _x=(uint32_t)"<<lhs<<"; "<<dst<<"=(uint64_t)(((_x&0xFFu)<<24)|((_x&0xFF00u)<<8)|((_x&0xFF0000u)>>8)|((_x&0xFF000000u)>>24)); }\n#endif\n";
+            }else if(in.text=="cpu.bswap64"){
+                out<<"#if defined(__GNUC__) || defined(__clang__)\n "<<dst<<"=(uint64_t)__builtin_bswap64((uint64_t)"<<lhs<<");\n#else\n { uint64_t _x="<<lhs<<"; "<<dst<<"=((_x&0xFFULL)<<56)|((_x&0xFF00ULL)<<40)|((_x&0xFF0000ULL)<<24)|((_x&0xFF000000ULL)<<8)|((_x&0xFF00000000ULL)>>8)|((_x&0xFF0000000000ULL)>>24)|((_x&0xFF000000000000ULL)>>40)|((_x&0xFF00000000000000ULL)>>56); }\n#endif\n";
+            }else if(in.text=="cpu.rotl64"){
+                out<<" { uint64_t _x="<<lhs<<"; unsigned _s=(unsigned)("<<rhs<<"&63u); "<<dst<<"=_s?((_x<<_s)|(_x>>(64-_s))):_x; }\n";
+            }else if(in.text=="cpu.rotr64"){
+                out<<" { uint64_t _x="<<lhs<<"; unsigned _s=(unsigned)("<<rhs<<"&63u); "<<dst<<"=_s?((_x>>_s)|(_x<<(64-_s))):_x; }\n";
+            }else if(in.text.rfind("arm.",0)==0){
+                const char* insn=in.text=="arm.wfi"?"wfi":(in.text=="arm.wfe"?"wfe":(in.text=="arm.sev"?"sev":(in.text=="arm.dmb"?"dmb ish":(in.text=="arm.dsb"?"dsb ish":(in.text=="arm.isb"?"isb":"yield")))));
+                out<<"#if defined(__aarch64__)\n __asm__ __volatile__(\""<<insn<<"\" ::: \"memory\");\n#endif\n";
                 if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
             }
             break;
         case NirOp::InlineAsm:
-            out<<" __asm__ __volatile__("<<quote(in.text)<<");\n";
+            if(in.isVolatile) out<<" __asm__ __volatile__("<<quote(in.text)<<" ::: \"memory\");\n";
+            else out<<" __asm__ __volatile__("<<quote(in.text)<<");\n";
             if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
             break;
         default:break;
@@ -1594,7 +1731,7 @@ std::vector<std::string> PortableCBackend::requiredLibraries(const NirProgram& p
 }
 
 bool PortableCBackend::emitSource(const NirProgram& program,
-    const std::filesystem::path& output,Diagnostics& diagnostics) const{
+    const std::filesystem::path& output,Diagnostics& diagnostics,bool freestanding) const{
     if(!program.entry.partitions.empty()){
         diagnostics.error("NQR-PGAS301",{},"portable C backend does not yet lower @partition arrays to remote addresses; refusing local execution",
             "select a distributed backend or remove the @partition attribute");
@@ -1611,6 +1748,16 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     };
     collectCalls(program.entry);
     for(const auto& f:program.functions)collectCalls(f);
+    if(freestanding){
+        for(const auto& c:calledFunctions){
+            if(isListRuntimeCall(c)||c.rfind("http",0)==0||c.rfind("websocket",0)==0||c=="clockMillis"||c=="platform"||
+               c=="nq_host_read_bytes"||c=="nq_host_replace_bytes"){
+                diagnostics.error("NQR-C8220",{},"freestanding target cannot call hosted runtime service '"+c+"'",
+                    "remove hosted allocations/IO or target a hosted environment");
+                return false;
+            }
+        }
+    }
     std::unordered_map<std::string,std::string> symbols;
     for(std::size_t i=0;i<program.functions.size();++i){
         const auto& fn=program.functions[i];
@@ -1627,7 +1774,7 @@ bool PortableCBackend::emitSource(const NirProgram& program,
                 return false;
             }
         }
-        const std::string symbol=fn.isExtern?fn.name:("nq_fn_"+std::to_string(i));
+        const std::string symbol=(fn.isExtern||fn.isExport)?fn.name:("nq_fn_"+std::to_string(i));
         if(!symbols.emplace(fn.name,symbol).second){
             diagnostics.error("NQR-C8207",{},"duplicate function symbol in portable native output");return false;
         }
@@ -1643,9 +1790,13 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     scanNet(program.entry);
     if(!needsNetRuntime)for(const auto& f:program.functions){scanNet(f);if(needsNetRuntime)break;}
     std::ostringstream out;
-    out<<runtimePrelude<<"\n";
-    if(needsNetRuntime)out<<runtimeNetPrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket<<"\n";
-    out<<runtimeCore<<"\n";
+    if(freestanding){
+        out<<runtimeFreestandingPrelude<<"\n"<<runtimeFreestandingCore<<"\n";
+    }else{
+        out<<runtimePrelude<<"\n";
+        if(needsNetRuntime)out<<runtimeNetPrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket<<"\n";
+        out<<runtimeCore<<"\n";
+    }
     std::unordered_set<std::string> emittedIncludes;
     for(const auto& fn:program.functions){
         if(!fn.isExtern)continue;
@@ -1658,7 +1809,8 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     }
     for(const auto& fn:program.functions){
         if(fn.isExtern)continue;
-        out<<"static uint64_t "<<symbols.at(fn.name)<<"(";
+        if(!fn.isExport)out<<"static ";
+        out<<"uint64_t "<<symbols.at(fn.name)<<"(";
         if(fn.params.empty())out<<"void";
         for(std::size_t i=0;i<fn.params.size();++i){
             if(i)out<<", ";
@@ -1727,7 +1879,7 @@ int64_t nq_host_replace_bytes(uint64_t path,uint64_t temp,const void* data,uint6
        <<"    }\n"
        <<"    return (int64_t)nq_entry();\n"
        <<"}\n"
-       <<"#ifndef NOQERI_NO_MAIN\n"
+       <<"#if !defined(NOQERI_NO_MAIN) && !defined(NOQERI_FREESTANDING)\n"
        <<"int main(void){return (int)noqeri_entry(NULL);}\n"
        <<"#endif\n";
     auto parent=output.parent_path();if(parent.empty())parent=".";

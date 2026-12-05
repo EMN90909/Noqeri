@@ -493,6 +493,12 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
     if(std::dynamic_pointer_cast<RecordStmt>(stmt)||std::dynamic_pointer_cast<ImportStmt>(stmt)||std::dynamic_pointer_cast<ModuleStmt>(stmt))return;
     if(auto s=std::dynamic_pointer_cast<LetStmt>(stmt)){
         if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(s->initializer)){
+            if(!insideFunction_){
+                diagnostics_.error("NQR-T3096",lambda->span,
+                    "a lambda must be inside a function or used as map_into/filter_into's callback",
+                    "first-class escaping closures and indirect calls are not implemented");
+                return;
+            }
             if(s->annotation)
                 diagnostics_.error("NQR-T3114",s->span,
                     "local expression closures infer their call signature and cannot use a value annotation",
@@ -634,6 +640,74 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
     if(auto s=std::dynamic_pointer_cast<ExprStmt>(stmt)){checkExpr(s->expr);return;}
     if(auto s=std::dynamic_pointer_cast<BlockStmt>(stmt)){pushScope();for(const auto&x:s->statements)checkStmt(x);popScope();return;}
     if(auto s=std::dynamic_pointer_cast<DeferStmt>(stmt)){checkStmt(s->action);return;}
+    if(auto s=std::dynamic_pointer_cast<ComptimeAssertStmt>(stmt)){
+        Type condType=checkExpr(s->condition);
+        if(condType.kind!=TypeKind::Bool&&condType.kind!=TypeKind::Unknown){
+            diagnostics_.error("NQR-T3135",s->span,"comptime assert condition must evaluate to bool, found "+condType.name());
+            return;
+        }
+        std::function<std::optional<std::int64_t>(const ExprPtr&)> evalInt;
+        std::function<std::optional<bool>(const ExprPtr&)> evalBool;
+        evalInt=[&](const ExprPtr& ex)->std::optional<std::int64_t>{
+            if(!ex)return std::nullopt;
+            if(auto l=std::dynamic_pointer_cast<LiteralExpr>(ex)){if(auto n=std::get_if<std::int64_t>(&l->value))return *n;return std::nullopt;}
+            if(auto c=std::dynamic_pointer_cast<CastExpr>(ex))return evalInt(c->value);
+            if(auto u=std::dynamic_pointer_cast<UnaryExpr>(ex)){
+                auto v=evalInt(u->operand);if(!v)return std::nullopt;
+                if(u->op==TokenKind::Minus)return -*v;
+                if(u->op==TokenKind::Plus)return *v;
+                if(u->op==TokenKind::Tilde)return ~*v;
+                return std::nullopt;
+            }
+            if(auto call=std::dynamic_pointer_cast<CallExpr>(ex)){
+                const auto cname=calleeName(call->callee);
+                if(cname=="sizeof"||cname=="sizeOf"||cname=="alignof"||cname=="alignOf")return static_cast<std::int64_t>(call->builtinCount);
+                return std::nullopt;
+            }
+            if(auto b=std::dynamic_pointer_cast<BinaryExpr>(ex)){
+                auto l=evalInt(b->left),r=evalInt(b->right);if(!l||!r)return std::nullopt;
+                switch(b->op){
+                    case TokenKind::Plus:return *l+*r;case TokenKind::Minus:return *l-*r;
+                    case TokenKind::Star:return *l**r;
+                    case TokenKind::Slash:return *r!=0?std::optional<std::int64_t>(*l/ *r):std::nullopt;
+                    case TokenKind::Percent:return *r!=0?std::optional<std::int64_t>(*l%*r):std::nullopt;
+                    case TokenKind::Ampersand:return *l&*r;case TokenKind::Pipe:return *l|*r;case TokenKind::Caret:return *l^*r;
+                    case TokenKind::ShiftLeft:return (*r>=0&&*r<64)?std::optional<std::int64_t>(*l<<*r):std::nullopt;
+                    case TokenKind::ShiftRight:return (*r>=0&&*r<64)?std::optional<std::int64_t>(*l>>*r):std::nullopt;
+                    default:return std::nullopt;
+                }
+            }
+            return std::nullopt;
+        };
+        evalBool=[&](const ExprPtr& ex)->std::optional<bool>{
+            if(!ex)return std::nullopt;
+            if(auto l=std::dynamic_pointer_cast<LiteralExpr>(ex)){if(auto bv=std::get_if<bool>(&l->value))return *bv;return std::nullopt;}
+            if(auto u=std::dynamic_pointer_cast<UnaryExpr>(ex)){if(u->op==TokenKind::Bang){auto v=evalBool(u->operand);return v?std::optional<bool>(!*v):std::nullopt;}return std::nullopt;}
+            if(auto b=std::dynamic_pointer_cast<BinaryExpr>(ex)){
+                if(b->op==TokenKind::AndAnd){auto l=evalBool(b->left),r=evalBool(b->right);return (l&&r)?std::optional<bool>(*l&&*r):std::nullopt;}
+                if(b->op==TokenKind::OrOr){auto l=evalBool(b->left),r=evalBool(b->right);return (l&&r)?std::optional<bool>(*l||*r):std::nullopt;}
+                auto li=evalInt(b->left),ri=evalInt(b->right);
+                if(li&&ri){
+                    switch(b->op){
+                        case TokenKind::EqualEqual:return *li==*ri;case TokenKind::BangEqual:return *li!=*ri;
+                        case TokenKind::Less:return *li<*ri;case TokenKind::LessEqual:return *li<=*ri;
+                        case TokenKind::Greater:return *li>*ri;case TokenKind::GreaterEqual:return *li>=*ri;
+                        default:return std::nullopt;
+                    }
+                }
+                auto lb=evalBool(b->left),rb=evalBool(b->right);
+                if(lb&&rb){
+                    if(b->op==TokenKind::EqualEqual)return *lb==*rb;
+                    if(b->op==TokenKind::BangEqual)return *lb!=*rb;
+                }
+            }
+            return std::nullopt;
+        };
+        auto val=evalBool(s->condition);
+        if(!val) diagnostics_.error("NQR-T3135",s->span,"comptime assert condition must be a compile-time constant expression");
+        else if(!*val) diagnostics_.error("NQR-T3135",s->span,s->message.empty()?"compile-time assertion failed":("compile-time assertion failed: "+s->message));
+        return;
+    }
     if(auto s=std::dynamic_pointer_cast<IfStmt>(stmt)){Type c=checkExpr(s->condition);if(c.kind!=TypeKind::Bool&&c.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3004",s->condition->span,"if condition must be bool, found "+c.name());checkStmt(s->thenBranch);if(s->elseBranch)checkStmt(s->elseBranch);return;}
     if(auto s=std::dynamic_pointer_cast<WhileStmt>(stmt)){Type c=checkExpr(s->condition);if(c.kind!=TypeKind::Bool&&c.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3004",s->condition->span,"while condition must be bool, found "+c.name());++loopDepth_;checkStmt(s->body);--loopDepth_;return;}
     if(auto s=std::dynamic_pointer_cast<BreakStmt>(stmt)){if(loopDepth_==0)diagnostics_.error("NOE-T3057",s->span,"break is only valid inside a loop");return;}
@@ -875,6 +949,16 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             bool lvalue=std::dynamic_pointer_cast<NameExpr>(e->operand)||std::dynamic_pointer_cast<MemberExpr>(e->operand)||std::dynamic_pointer_cast<IndexExpr>(e->operand);
             if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e->operand))lvalue=u->op==TokenKind::Star;
             if(!lvalue)diagnostics_.error("NOE-T3022",e->span,"address-of requires an addressable value");
+            if(auto mem=std::dynamic_pointer_cast<MemberExpr>(e->operand)){
+                if(mem->bitWidth>0){
+                    diagnostics_.error("NQR-T3133",e->span,"cannot take address or reference of sub-byte bitfield member '"+mem->member+"'","read or write the bitfield by value instead");
+                }else{
+                    const std::size_t align=mem->fieldType.alignment();
+                    if(align>1&&(mem->offset%align)!=0){
+                        diagnostics_.error("NQR-T3134",e->span,"cannot create aligned reference to unaligned @packed field '"+mem->member+"'","copy the field by value before taking a reference");
+                    }
+                }
+            }
             if(e->isMutableAddress){
                 if(auto n=std::dynamic_pointer_cast<NameExpr>(e->operand);n&&isConstSymbol(n->name))
                     diagnostics_.error("NOE-T3014",e->span,"cannot take '&mut' of const '"+n->name+"'");
@@ -1262,10 +1346,42 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         }
         if(name=="atomic.fence"||name=="atomicFence"){if(!e->args.empty())diagnostics_.error("NOE-T3050",e->span,"atomic fence takes no arguments");return simple(TypeKind::Void);}
         if(name=="asm"){
-            if(e->args.size()!=1||!literalString(e->args[0]))diagnostics_.error("NOE-T3051",e->span,"asm expects one string literal instruction");else e->builtinText=*literalString(e->args[0]);return simple(TypeKind::Void);
+            if(e->args.size()!=1||!literalString(e->args[0]))diagnostics_.error("NOE-T3051",e->span,"asm expects one string literal instruction");
+            else{
+                const std::string eff=e->builtinText;
+                if(!eff.empty()&&eff!="none"&&eff!="memory"&&eff!="volatile"&&eff!="all")
+                    diagnostics_.error("NQR-T3136",e->span,"unknown asm effects mode '."+eff+"'","use .none, .memory, .volatile, or .all");
+                e->builtinText=*literalString(e->args[0]);
+                e->volatileAccess=(eff!="none");
+            }
+            return simple(TypeKind::Void);
         }
         if(name=="intrinsic"){
-            if(e->args.empty()||!literalString(e->args[0])){diagnostics_.error("NOE-T3052",e->span,"intrinsic expects a string literal intrinsic name");return simple(TypeKind::Unknown);}e->builtinText=*literalString(e->args[0]);for(std::size_t i=1;i<e->args.size();++i)checkExpr(e->args[i]);if(e->builtinText=="x86.rdtsc")return simple(TypeKind::U64);if(e->builtinText=="x86.pause"||e->builtinText=="x86.halt"||e->builtinText=="compiler.fence")return simple(TypeKind::Void);diagnostics_.error("NOE-T3053",e->span,"unknown intrinsic '"+e->builtinText+"'");return simple(TypeKind::Unknown);
+            if(e->args.empty()||!literalString(e->args[0])){diagnostics_.error("NOE-T3052",e->span,"intrinsic expects a string literal intrinsic name");return simple(TypeKind::Unknown);}
+            const std::string id=*literalString(e->args[0]);
+            e->builtinText=id;
+            std::vector<Type> argTypes;
+            for(std::size_t i=1;i<e->args.size();++i)argTypes.push_back(checkExpr(e->args[i]));
+            auto expectArgs=[&](std::size_t n){if(argTypes.size()!=n)diagnostics_.error("NOE-T3012",e->span,"wrong argument count for intrinsic '"+id+"'");};
+            if(id=="x86.rdtsc"||id=="x86.rdtscp"||id=="x86.read_cr0"||id=="x86.read_cr2"||id=="x86.read_cr3"||id=="x86.read_cr4"){expectArgs(0);return simple(TypeKind::U64);}
+            if(id=="x86.rdmsr"){expectArgs(1);return simple(TypeKind::U64);}
+            if(id=="x86.wrmsr"){expectArgs(2);return simple(TypeKind::Void);}
+            if(id=="x86.write_cr3"){expectArgs(1);return simple(TypeKind::Void);}
+            if(id=="x86.cpuid_eax"||id=="x86.cpuid_ebx"||id=="x86.cpuid_ecx"||id=="x86.cpuid_edx"){expectArgs(2);return simple(TypeKind::U32);}
+            if(id=="x86.in8"){expectArgs(1);return simple(TypeKind::U8);}
+            if(id=="x86.in16"){expectArgs(1);return simple(TypeKind::U16);}
+            if(id=="x86.in32"){expectArgs(1);return simple(TypeKind::U32);}
+            if(id=="x86.out8"||id=="x86.out16"||id=="x86.out32"){expectArgs(2);return simple(TypeKind::Void);}
+            if(id=="x86.invlpg"||id=="x86.clflush"||id=="cpu.prefetch"){expectArgs(1);return simple(TypeKind::Void);}
+            if(id=="cpu.popcnt"||id=="cpu.clz"||id=="cpu.ctz"||id=="cpu.bswap64"){expectArgs(1);return simple(TypeKind::U64);}
+            if(id=="cpu.bswap32"){expectArgs(1);return simple(TypeKind::U32);}
+            if(id=="cpu.rotl64"||id=="cpu.rotr64"){expectArgs(2);return simple(TypeKind::U64);}
+            if(id=="x86.pause"||id=="x86.halt"||id=="x86.nop"||id=="x86.cli"||id=="x86.sti"||id=="x86.ud2"||id=="x86.wbinvd"||
+               id=="compiler.fence"||id=="cpu.mfence"||id=="cpu.lfence"||id=="cpu.sfence"||
+               id=="arm.wfi"||id=="arm.wfe"||id=="arm.sev"||id=="arm.dmb"||id=="arm.dsb"||id=="arm.isb"||id=="arm.yield"){
+                expectArgs(0);return simple(TypeKind::Void);
+            }
+            diagnostics_.error("NOE-T3053",e->span,"unknown intrinsic '"+e->builtinText+"'");return simple(TypeKind::Unknown);
         }
         auto it=functions_.find(name);if(it==functions_.end()){diagnostics_.error("NOE-T3011",e->span,"unknown function '"+name+"'");return simple(TypeKind::Unknown);}const auto&sig=it->second;if(name!="print"&&e->args.size()!=sig.params.size())diagnostics_.error("NOE-T3012",e->span,"wrong argument count for '"+name+"'");
         std::unordered_map<std::string,Type> bindings;

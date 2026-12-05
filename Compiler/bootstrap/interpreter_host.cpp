@@ -380,7 +380,56 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
             case NirOp::AtomicExchange:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],address,i.width);auto old=rawLoad(address,i.width,true);rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[1]))),true);regs[*i.dest]=static_cast<std::int64_t>(old);break;}
             case NirOp::AtomicCompareExchange:{std::lock_guard<std::mutex> lock(atomicMutex);auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));checkPointerProvenance(i.args[0],address,i.width);auto old=rawLoad(address,i.width,true);auto expected=static_cast<std::uint64_t>(asInt(get(i.args[1])));if(old==expected)rawStore(address,i.width,static_cast<std::uint64_t>(asInt(get(i.args[2]))),true);regs[*i.dest]=static_cast<std::int64_t>(old);break;}
             case NirOp::AtomicFence:std::atomic_thread_fence(std::memory_order_seq_cst);if(i.dest)regs[*i.dest]=std::monostate{};break;
-            case NirOp::Intrinsic:{if(i.text=="x86.rdtsc"){auto now=std::chrono::high_resolution_clock::now().time_since_epoch().count();regs[*i.dest]=static_cast<std::int64_t>(now);}else if(i.text=="compiler.fence")std::atomic_signal_fence(std::memory_order_seq_cst);else if(i.text=="x86.pause"){}else if(i.text=="x86.halt")throw std::runtime_error("x86.halt is not executable in the reference interpreter");else throw std::runtime_error("unknown intrinsic "+i.text);if(i.dest&&i.text!="x86.rdtsc")regs[*i.dest]=std::monostate{};break;}
+            case NirOp::Intrinsic:{
+                if(i.text=="x86.rdtsc"||i.text=="x86.rdtscp"){
+                    auto now=std::chrono::high_resolution_clock::now().time_since_epoch().count();
+                    regs[*i.dest]=static_cast<std::int64_t>(now);
+                }else if(i.text=="compiler.fence"||i.text=="cpu.mfence"||i.text=="cpu.lfence"||i.text=="cpu.sfence"||
+                         i.text=="arm.dmb"||i.text=="arm.dsb"||i.text=="arm.isb"){
+                    std::atomic_thread_fence(std::memory_order_seq_cst);
+                    if(i.dest)regs[*i.dest]=std::monostate{};
+                }else if(i.text=="x86.pause"||i.text=="x86.nop"||i.text=="cpu.prefetch"||i.text=="arm.yield"||i.text=="arm.sev"){
+                    if(i.dest)regs[*i.dest]=std::monostate{};
+                }else if(i.text=="cpu.popcnt"){
+                    std::uint64_t v=static_cast<std::uint64_t>(asInt(get(i.args[0])));
+                    std::uint64_t cnt=0; while(v){v&=(v-1);++cnt;}
+                    regs[*i.dest]=static_cast<std::int64_t>(cnt);
+                }else if(i.text=="cpu.clz"){
+                    std::uint64_t v=static_cast<std::uint64_t>(asInt(get(i.args[0])));
+                    std::uint64_t cnt=0; if(v==0)cnt=64; else while((v&(1ULL<<63))==0){v<<=1;++cnt;}
+                    regs[*i.dest]=static_cast<std::int64_t>(cnt);
+                }else if(i.text=="cpu.ctz"){
+                    std::uint64_t v=static_cast<std::uint64_t>(asInt(get(i.args[0])));
+                    std::uint64_t cnt=0; if(v==0)cnt=64; else while((v&1ULL)==0){v>>=1;++cnt;}
+                    regs[*i.dest]=static_cast<std::int64_t>(cnt);
+                }else if(i.text=="cpu.bswap32"){
+                    std::uint32_t v=static_cast<std::uint32_t>(asInt(get(i.args[0])));
+                    std::uint32_t r=((v&0xFFu)<<24)|((v&0xFF00u)<<8)|((v&0xFF0000u)>>8)|((v&0xFF000000u)>>24);
+                    regs[*i.dest]=static_cast<std::int64_t>(r);
+                }else if(i.text=="cpu.bswap64"){
+                    std::uint64_t v=static_cast<std::uint64_t>(asInt(get(i.args[0])));
+                    std::uint64_t r=((v&0xFFULL)<<56)|((v&0xFF00ULL)<<40)|((v&0xFF0000ULL)<<24)|((v&0xFF000000ULL)<<8)|
+                                    ((v&0xFF00000000ULL)>>8)|((v&0xFF0000000000ULL)>>24)|((v&0xFF000000000000ULL)>>40)|((v&0xFF00000000000000ULL)>>56);
+                    regs[*i.dest]=static_cast<std::int64_t>(r);
+                }else if(i.text=="cpu.rotl64"){
+                    std::uint64_t v=static_cast<std::uint64_t>(asInt(get(i.args[0])));
+                    unsigned s=static_cast<unsigned>(asInt(get(i.args[1])))&63u;
+                    regs[*i.dest]=static_cast<std::int64_t>(s?(v<<s)|(v>>(64-s)):v);
+                }else if(i.text=="cpu.rotr64"){
+                    std::uint64_t v=static_cast<std::uint64_t>(asInt(get(i.args[0])));
+                    unsigned s=static_cast<unsigned>(asInt(get(i.args[1])))&63u;
+                    regs[*i.dest]=static_cast<std::int64_t>(s?(v>>s)|(v<<(64-s)):v);
+                }else if(i.text=="x86.cpuid_eax"||i.text=="x86.cpuid_ebx"||i.text=="x86.cpuid_ecx"||i.text=="x86.cpuid_edx"){
+                    regs[*i.dest]=std::int64_t{0};
+                }else if(i.text=="x86.halt"||i.text=="x86.cli"||i.text=="x86.sti"||i.text=="x86.ud2"||
+                         i.text=="x86.wbinvd"||i.text=="x86.invlpg"||i.text=="x86.clflush"||
+                         i.text.rfind("x86.in",0)==0||i.text.rfind("x86.out",0)==0||
+                         i.text.rfind("x86.read_cr",0)==0||i.text=="x86.write_cr3"||
+                         i.text=="x86.rdmsr"||i.text=="x86.wrmsr"||i.text=="arm.wfi"||i.text=="arm.wfe"){
+                    throw std::runtime_error(i.text+" is a privileged/hardware intrinsic not executable in the reference interpreter");
+                }else throw std::runtime_error("unknown intrinsic "+i.text);
+                break;
+            }
             case NirOp::InlineAsm:if(i.dest)regs[*i.dest]=std::monostate{};break;
             case NirOp::Try:{auto value=asInt(get(i.args[0]));if(value<0)return NirValue(value);regs[*i.dest]=value;break;}
             case NirOp::Throw:{auto code=asInt(get(i.args[0]));return NirValue(code<0?code:-(code+1));}

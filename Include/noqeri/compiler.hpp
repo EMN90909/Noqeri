@@ -55,6 +55,8 @@ struct CompileOptions {
     bool staticLink=false;
     bool allowUnsafe=true;
     bool release=false;
+    bool freestanding=false;
+    std::filesystem::path linkerScript;
     std::vector<std::filesystem::path> embeddedAssets;
 };
 struct CompileResult { Program ast; NirProgram nir; Diagnostics diagnostics; std::shared_ptr<ModuleGraph> modules; };

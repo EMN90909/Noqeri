@@ -611,7 +611,9 @@ bool emitFunction(std::ostream&out,const NirFunction&fn,const std::unordered_map
     }
     if(fn.params.size()>6){diagnostics.error("NQR-N5004",{},"Noqeri x86-64 calling convention currently supports at most 6 parameters");return false;}
     std::string symbol=fn.isExport?safe(fn.name):internalSymbol(fn.name);
-    if(fn.isExport)out<<"\n.global "<<symbol<<"\n";
+    if(!fn.sectionName.empty())out<<"\n.section "<<fn.sectionName<<",\"ax\",@progbits\n";
+    else out<<"\n.text\n";
+    if(fn.isExport)out<<".global "<<symbol<<"\n";
     std::vector<std::size_t> spillOffsets(fn.nextReg,0);
     std::size_t frameSlots=0;
     auto assignSpillSlot=[&](Reg r)->std::size_t{
@@ -2570,7 +2572,45 @@ bool emitFunction(std::ostream&out,const NirFunction&fn,const std::unordered_map
         case NirOp::AtomicExchange:if(i.dest&&i.args.size()==2){load(i.args[0],"rax");load(i.args[1],"r10");emitExchangeWidth(out,i.width);store(*i.dest,"rax");}break;
         case NirOp::AtomicCompareExchange:if(i.dest&&i.args.size()==3){load(i.args[0],"r10");load(i.args[1],"rax");load(i.args[2],"rcx");emitCompareExchangeWidth(out,i.width);store(*i.dest,"rax");}break;
         case NirOp::AtomicFence:out<<"    mfence\n";break;
-        case NirOp::Intrinsic:{if(i.text=="x86.pause")out<<"    pause\n    xor eax, eax\n";else if(i.text=="x86.rdtsc")out<<"    rdtsc\n    shl rdx, 32\n    or rax, rdx\n";else if(i.text=="x86.halt")out<<"    hlt\n    xor eax, eax\n";else if(i.text=="compiler.fence")out<<"    mfence\n    xor eax, eax\n";else{diagnostics.error("NQR-N5020",{},"unsupported native intrinsic '"+i.text+"'");return false;}if(i.dest)store(*i.dest,"rax");break;}
+        case NirOp::Intrinsic:{
+            if(i.text=="x86.pause")out<<"    pause\n    xor eax, eax\n";
+            else if(i.text=="x86.nop")out<<"    nop\n    xor eax, eax\n";
+            else if(i.text=="x86.rdtsc")out<<"    rdtsc\n    shl rdx, 32\n    or rax, rdx\n";
+            else if(i.text=="x86.rdtscp")out<<"    rdtscp\n    shl rdx, 32\n    or rax, rdx\n";
+            else if(i.text=="x86.halt")out<<"    hlt\n    xor eax, eax\n";
+            else if(i.text=="x86.cli")out<<"    cli\n    xor eax, eax\n";
+            else if(i.text=="x86.sti")out<<"    sti\n    xor eax, eax\n";
+            else if(i.text=="x86.ud2")out<<"    ud2\n    xor eax, eax\n";
+            else if(i.text=="x86.wbinvd")out<<"    wbinvd\n    xor eax, eax\n";
+            else if(i.text=="x86.invlpg"&&!i.args.empty()){load(i.args[0],"rax");out<<"    invlpg [rax]\n    xor eax, eax\n";}
+            else if(i.text=="x86.clflush"&&!i.args.empty()){load(i.args[0],"rax");out<<"    clflush [rax]\n    xor eax, eax\n";}
+            else if(i.text=="cpu.prefetch"&&!i.args.empty()){load(i.args[0],"rax");out<<"    prefetcht0 [rax]\n    xor eax, eax\n";}
+            else if(i.text=="compiler.fence"||i.text=="cpu.mfence")out<<"    mfence\n    xor eax, eax\n";
+            else if(i.text=="cpu.lfence")out<<"    lfence\n    xor eax, eax\n";
+            else if(i.text=="cpu.sfence")out<<"    sfence\n    xor eax, eax\n";
+            else if(i.text=="cpu.popcnt"&&!i.args.empty()){load(i.args[0],"rcx");out<<"    popcnt rax, rcx\n";}
+            else if(i.text=="cpu.clz"&&!i.args.empty()){load(i.args[0],"rcx");out<<"    lzcnt rax, rcx\n";}
+            else if(i.text=="cpu.ctz"&&!i.args.empty()){load(i.args[0],"rcx");out<<"    tzcnt rax, rcx\n";}
+            else if(i.text=="cpu.bswap32"&&!i.args.empty()){load(i.args[0],"rax");out<<"    bswap eax\n";}
+            else if(i.text=="cpu.bswap64"&&!i.args.empty()){load(i.args[0],"rax");out<<"    bswap rax\n";}
+            else if(i.text=="cpu.rotl64"&&i.args.size()>=2){load(i.args[0],"rax");load(i.args[1],"rcx");out<<"    rol rax, cl\n";}
+            else if(i.text=="cpu.rotr64"&&i.args.size()>=2){load(i.args[0],"rax");load(i.args[1],"rcx");out<<"    ror rax, cl\n";}
+            else if(i.text=="x86.in8"&&!i.args.empty()){load(i.args[0],"rdx");out<<"    xor eax, eax\n    in al, dx\n";}
+            else if(i.text=="x86.in16"&&!i.args.empty()){load(i.args[0],"rdx");out<<"    xor eax, eax\n    in ax, dx\n";}
+            else if(i.text=="x86.in32"&&!i.args.empty()){load(i.args[0],"rdx");out<<"    in eax, dx\n";}
+            else if(i.text=="x86.out8"&&i.args.size()>=2){load(i.args[0],"rdx");load(i.args[1],"rax");out<<"    out dx, al\n    xor eax, eax\n";}
+            else if(i.text=="x86.out16"&&i.args.size()>=2){load(i.args[0],"rdx");load(i.args[1],"rax");out<<"    out dx, ax\n    xor eax, eax\n";}
+            else if(i.text=="x86.out32"&&i.args.size()>=2){load(i.args[0],"rdx");load(i.args[1],"rax");out<<"    out dx, eax\n    xor eax, eax\n";}
+            else if(i.text=="x86.read_cr0")out<<"    mov rax, cr0\n";
+            else if(i.text=="x86.read_cr2")out<<"    mov rax, cr2\n";
+            else if(i.text=="x86.read_cr3")out<<"    mov rax, cr3\n";
+            else if(i.text=="x86.write_cr3"&&!i.args.empty()){load(i.args[0],"rax");out<<"    mov cr3, rax\n    xor eax, eax\n";}
+            else if(i.text=="x86.read_cr4")out<<"    mov rax, cr4\n";
+            else if(i.text=="x86.rdmsr"&&!i.args.empty()){load(i.args[0],"rcx");out<<"    rdmsr\n    shl rdx, 32\n    or rax, rdx\n";}
+            else if(i.text=="x86.wrmsr"&&i.args.size()>=2){load(i.args[0],"rcx");load(i.args[1],"rax");out<<"    mov rdx, rax\n    shr rdx, 32\n    wrmsr\n    xor eax, eax\n";}
+            else{diagnostics.error("NQR-N5020",{},"unsupported native intrinsic '"+i.text+"'");return false;}
+            if(i.dest)store(*i.dest,"rax");break;
+        }
         case NirOp::InlineAsm:if(!safeInlineAsm(i.text)){diagnostics.error("NQR-N5021",{},"inline asm must be one instruction and may not contain labels or assembler directives");return false;}out<<"    "<<i.text<<"\n";if(i.dest){out<<"    xor eax, eax\n";store(*i.dest,"rax");}break;
         case NirOp::Try:if(i.dest&&!i.args.empty()){load(i.args[0],"rax");auto ok=localLabel(fn,pc,"try_ok");out<<"    test rax, rax\n    jns "<<ok<<"\n";restoreSaved();out<<"    leave\n    ret\n"<<ok<<":\n";store(*i.dest,"rax");}break;
         case NirOp::Throw:if(!i.args.empty()){load(i.args[0],"rax");auto encoded=localLabel(fn,pc,"throw_encoded");out<<"    test rax, rax\n    js "<<encoded<<"\n    neg rax\n    sub rax, 1\n"<<encoded<<":\n";restoreSaved();out<<"    leave\n    ret\n";}break;

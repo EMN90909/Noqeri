@@ -20,7 +20,7 @@ class NativeBackend { public: bool emitAssembly(const NirProgram& program,const 
 class PortableCBackend {
 public:
     bool emitSource(const NirProgram& program,const std::filesystem::path& output,
-                    Diagnostics& diagnostics) const;
+                    Diagnostics& diagnostics, bool freestanding=false) const;
     static std::vector<std::string> requiredLibraries(const NirProgram& program);
 };
 class AssemblerDriver { public: bool assemble(const std::filesystem::path& assembly,const std::filesystem::path& output,const TargetTriple& target,Diagnostics& diagnostics) const; };

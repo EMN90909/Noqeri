@@ -31,6 +31,8 @@ struct ToolchainOptions {
     bool emitLlvmIr=false;
     bool directLlvm=false;
     bool release=false;
+    bool freestanding=false;
+    std::filesystem::path linkerScript;
     std::vector<std::filesystem::path> embeddedAssets;
 };
 struct ToolchainReport {
@@ -120,7 +122,8 @@ public:
               const std::filesystem::path& output, bool staticLink,
               Diagnostics& diagnostics, bool thinLto=false,
               const std::filesystem::path& thinLtoCacheDir={},
-              bool preserveEntrypoint=false,bool preserveAssets=false) const;
+              bool preserveEntrypoint=false,bool preserveAssets=false,
+              bool freestanding=false,const std::filesystem::path& linkerScript={}) const;
 };
 
 } // namespace noe

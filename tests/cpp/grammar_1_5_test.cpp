@@ -430,6 +430,130 @@ record Point { x: int, y: int })";
             return fail("formatter_readable_tokens", "readable missing function/record/let=\n" + rd1);
     }
 
+    // 12. Expanded processor/instruction control, asm effects, and comptime assertions
+    {
+        const std::string src = R"(
+@align(64)
+struct CacheLine { data: [64]u8 }
+comptime {
+    assert(sizeof(CacheLine) == 64)
+    assert(alignof(CacheLine) == 64)
+}
+@section(".text.boot")
+@noalloc
+@noblock
+export fn probe(x: u64): u64 {
+    unsafe {
+        asm("nop", effects: .none)
+        asm("nop", effects: .memory)
+        intrinsic("compiler.fence")
+        intrinsic("cpu.mfence")
+        intrinsic("cpu.lfence")
+        intrinsic("cpu.sfence")
+        intrinsic("x86.pause")
+        intrinsic("x86.nop")
+        p := intrinsic("cpu.popcnt", x)
+        z := intrinsic("cpu.clz", x)
+        t := intrinsic("cpu.ctz", x)
+        b32 := intrinsic("cpu.bswap32", 0x12345678 as u32) as u64
+        b64 := intrinsic("cpu.bswap64", x)
+        rl := intrinsic("cpu.rotl64", x, 4 as u32)
+        rr := intrinsic("cpu.rotr64", x, 4 as u32)
+        return p + z + t + (b32 & (0xFF as u64)) + (b64 & (0xFF as u64)) + (rl & (0xFF as u64)) + (rr & (0xFF as u64))
+    }
+}
+fn main(): int {
+    return probe(0x0102030405060708 as u64) as int
+}
+)";
+        // popcnt=13, clz=7, ctz=3, b32&0xFF=0x12(18), b64&0xFF=0x01(1), rl&0xFF=0x80(128), rr&0xFF=0x70(112) => 282
+        const auto v = evalChecked("processor_intrinsics", src, &ok);
+        if (!ok || v != 282) return fail("processor_intrinsics", "expected 282, got " + std::to_string(v));
+        if (!checkNativeAndCEmit("processor_intrinsics", src)) return 1;
+
+        // Privileged bare-metal x86 intrinsics must emit cleanly to C11 and Native x86-64
+        const std::string bareMetal = R"(
+@abi("C")
+@section(".text.kernel")
+@noalloc
+@noblock
+export fn bare_ops(port: u16, addr: *u8): u64 {
+    unsafe {
+        intrinsic("x86.cli")
+        intrinsic("x86.out8", port, 0xAA as u8)
+        _v := intrinsic("x86.in8", port)
+        cr3 := intrinsic("x86.read_cr3")
+        intrinsic("x86.write_cr3", cr3)
+        intrinsic("x86.invlpg", addr)
+        intrinsic("x86.clflush", addr)
+        intrinsic("cpu.prefetch", addr)
+        intrinsic("x86.sti")
+        return cr3
+    }
+}
+)";
+        if (!checkNativeAndCEmit("bare_metal_privileged", bareMetal)) return 1;
+
+        // Freestanding C11 emit succeeds for bare-metal and rejects hosted allocations
+        auto compBare = noe::compileSource(bareMetal);
+        if (compBare.diagnostics.hasErrors()) return fail("freestanding_compile", "unexpected compile error");
+        const auto fsPath = std::filesystem::temp_directory_path() / "noqeri_g15_freestanding.c";
+        if (!noe::PortableCBackend{}.emitSource(compBare.nir, fsPath, compBare.diagnostics, true))
+            return fail("freestanding_emit", "freestanding C11 emit failed");
+        std::error_code ec;
+        std::filesystem::remove(fsPath, ec);
+
+        auto compHosted = noe::compileSource(R"(
+fn main(): int {
+    nums := [1, 2]
+    nums.append(3)
+    return nums.length() as int
+}
+)");
+        if (noe::PortableCBackend{}.emitSource(compHosted.nir, fsPath, compHosted.diagnostics, true))
+            return fail("freestanding_rejects_hosted", "expected freestanding emit to reject growable list");
+        std::filesystem::remove(fsPath, ec);
+    }
+
+    // 13. Additional Static Safety Checks (comptime assert, @bits/@packed refs, StoreMemory escape)
+    {
+        auto rComptime = noe::compileSource(R"(
+struct S { a: u8 }
+comptime { assert(sizeof(S) == 99) }
+)");
+        if (!hasDiag(rComptime, "NQR-T3135")) return fail("neg_comptime_assert", "expected NQR-T3135");
+
+        auto rBitRef = noe::compileSource(R"(
+@bits(u16, order: lsb0)
+struct H { a: u4, b: u12 }
+fn main(): int {
+    let h: H
+    p := &h.a
+    return 0
+}
+)");
+        if (!hasDiag(rBitRef, "NQR-T3133")) return fail("neg_bitfield_ref", "expected NQR-T3133");
+
+        auto rPackedRef = noe::compileSource(R"(
+@packed
+struct P { tag: u8, val: u64 }
+fn main(): int {
+    let p: P
+    q := &p.val
+    return 0
+}
+)");
+        if (!hasDiag(rPackedRef, "NQR-T3134")) return fail("neg_packed_ref", "expected NQR-T3134");
+
+        auto rAsmEff = noe::compileSource(R"(
+fn main(): int {
+    unsafe { asm("nop", effects: .bogus) }
+    return 0
+}
+)");
+        if (!hasDiag(rAsmEff, "NQR-T3136")) return fail("neg_asm_effect", "expected NQR-T3136");
+    }
+
     std::cout << "grammar_1_5_test: all assertions passed\n";
     return 0;
 }

@@ -24,6 +24,7 @@ int TestRunner::runDirectory(const std::filesystem::path& dir,bool checked) cons
             !isRuntimeTrap &&
             (name.find("invalid") != std::string::npos ||
              name.find("bad") != std::string::npos ||
+             name.find("use_after_") != std::string::npos ||
              name == "beginner_growable_fixed_array.noqeri");
         const bool isCheckOnly =
             name == "native_mailbox_link.noqeri" ||

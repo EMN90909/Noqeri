@@ -1,5 +1,6 @@
 #include "noe.hpp"
 #include "abi.h"
+#include "compute_features.hpp"
 #include <chrono>
 #include <thread>
 #include <iostream>
@@ -469,6 +470,49 @@ std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& n
     if (name == "intToString") {
         if (args.empty()) return std::nullopt;
         return NirValue(std::to_string(getI64(args[0])));
+    }
+    if (name == "nq_compute_monotonic_ns") {
+        const auto now = std::chrono::steady_clock::now().time_since_epoch();
+        return NirValue(static_cast<std::int64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()));
+    }
+    if (name == "nq_compute_cpu_features") {
+        return NirValue(static_cast<std::int64_t>(compute::detail::cpuFeatures()));
+    }
+    struct InterpArena { std::size_t capacity=0; std::size_t used=0; std::vector<std::unique_ptr<std::uint8_t[]>> blocks; };
+    static std::unordered_map<std::int64_t, InterpArena> interpArenas;
+    static std::int64_t nextArenaHandle = 0x400000;
+    if (name == "nq_leash_arena_create") {
+        const std::size_t cap = args.empty() ? 4096 : static_cast<std::size_t>(getI64(args[0]));
+        const std::int64_t h = nextArenaHandle++;
+        interpArenas[h] = InterpArena{cap ? cap : 4096, 0, {}};
+        return NirValue(h);
+    }
+    if (name == "nq_leash_arena_alloc") {
+        if (args.size() < 3) return NirValue(std::int64_t{0});
+        auto it = interpArenas.find(getI64(args[0]));
+        if (it == interpArenas.end()) return NirValue(std::int64_t{0});
+        const std::size_t bytes = static_cast<std::size_t>(getI64(args[1]));
+        const std::size_t align = std::max<std::size_t>(1, static_cast<std::size_t>(getI64(args[2])));
+        auto block = std::make_unique<std::uint8_t[]>(bytes + align);
+        std::uintptr_t raw = reinterpret_cast<std::uintptr_t>(block.get());
+        std::uintptr_t aligned = (raw + align - 1) & ~(align - 1);
+        it->second.used += bytes;
+        it->second.blocks.push_back(std::move(block));
+        return NirValue(static_cast<std::int64_t>(aligned));
+    }
+    if (name == "nq_leash_arena_used") {
+        auto it = args.empty() ? interpArenas.end() : interpArenas.find(getI64(args[0]));
+        return NirValue(static_cast<std::int64_t>(it == interpArenas.end() ? 0 : it->second.used));
+    }
+    if (name == "nq_leash_arena_reset") {
+        auto it = args.empty() ? interpArenas.end() : interpArenas.find(getI64(args[0]));
+        if (it != interpArenas.end()) { it->second.used = 0; it->second.blocks.clear(); }
+        return NirValue(std::monostate{});
+    }
+    if (name == "nq_leash_arena_destroy") {
+        if (!args.empty()) interpArenas.erase(getI64(args[0]));
+        return NirValue(std::monostate{});
     }
 
     for(size_t i=0;i<abi->service_count;++i){const auto& service=abi->services[i];if(service.name&&service.invoke&&name==service.name){std::vector<noqeri_abi_value> converted;converted.reserve(args.size());for(const auto& value:args)converted.push_back(toAbi(value));noqeri_abi_value result{};noqeri_abi_error abiError{};int32_t status=service.invoke(service.context?service.context:abi->context,converted.data(),converted.size(),&result,&abiError);if(status!=0){error=abiError.message?abiError.message:"Noqeri ABI service failed";return std::nullopt;}return fromAbi(result);}}

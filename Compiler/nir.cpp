@@ -63,7 +63,7 @@ NirProgram Lowerer::lower(const Program&program){
             loopDeferredBoundaries_.clear();
             bindingScopes_.clear();
             pushBindings();
-            NirFunction nf;nf.name=f->name;nf.genericParams=f->genericParams;nf.isExtern=f->isExtern||f->isForward;nf.isExport=f->isExport;for(const auto&p:f->params)nf.params.push_back(p.name);
+            NirFunction nf;nf.name=f->name;nf.genericParams=f->genericParams;nf.isExtern=f->isExtern||f->isForward;nf.isExport=f->isExport;nf.isNoAlloc=f->isNoAlloc;nf.isNoBlock=f->isNoBlock;nf.sectionName=f->sectionName.value_or("");nf.abiName=f->abiName.value_or("");for(const auto&p:f->params)nf.params.push_back(p.name);
             if(!f->isExtern&&!f->isForward){
                 // Parameter names are part of the function ABI and are also
                 // the names used by the NIR type analysis. Locals receive
@@ -852,7 +852,7 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
         if(name=="atomic.exchange"||name=="atomicExchange")return atomic(NirOp::AtomicExchange);
         if(name=="atomic.compareExchange"||name=="atomicCompareExchange")return atomic(NirOp::AtomicCompareExchange);
         if(name=="atomic.fence"||name=="atomicFence")return atomic(NirOp::AtomicFence);
-        if(name=="asm"){NirInstruction i;i.op=NirOp::InlineAsm;i.dest=fn.nextReg++;i.text=e->builtinText;emit(fn,i);return*i.dest;}
+        if(name=="asm"){NirInstruction i;i.op=NirOp::InlineAsm;i.dest=fn.nextReg++;i.text=e->builtinText;i.isVolatile=e->volatileAccess;emit(fn,i);return*i.dest;}
         if(name=="intrinsic"){NirInstruction i;i.op=NirOp::Intrinsic;i.dest=fn.nextReg++;i.text=e->builtinText;for(std::size_t a=1;a<e->args.size();++a)i.args.push_back(lowerExpr(fn,e->args[a]));emit(fn,i);return*i.dest;}
         NirInstruction i;i.op=NirOp::Call;i.dest=fn.nextReg++;i.text=name.empty()?"<call>":name;
         i.type=e->builtinResultType;

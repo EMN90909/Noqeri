@@ -65,7 +65,20 @@ void NirAnalyzer::analyze(const Program&program,NirProgram&nir)const{
             case NirOp::SliceData:if(!in.args.empty()){auto s=regType(fn,in.args[0]);t.kind=TypeKind::Pointer;if(s.kind==TypeKind::Slice&&s.element)t.pointee=s.element;}break;
             case NirOp::SliceLen:t=simple(TypeKind::Usize);break;
             case NirOp::AtomicLoad:case NirOp::AtomicExchange:case NirOp::AtomicCompareExchange:if(in.type.kind!=TypeKind::Unknown)t=in.type;else if(!in.args.empty()){auto p=regType(fn,in.args[0]);if(p.kind==TypeKind::Pointer&&p.pointee)t=*p.pointee;}break;
-            case NirOp::Intrinsic:if(in.text=="x86.rdtsc")t=simple(TypeKind::U64);else t=simple(TypeKind::Void);break;
+            case NirOp::Intrinsic:{
+                if(in.text=="x86.rdtsc"||in.text=="x86.rdtscp"||in.text=="x86.read_cr0"||
+                   in.text=="x86.read_cr2"||in.text=="x86.read_cr3"||in.text=="x86.read_cr4"||
+                   in.text=="x86.rdmsr"||in.text=="cpu.popcnt"||in.text=="cpu.clz"||
+                   in.text=="cpu.ctz"||in.text=="cpu.bswap64"||in.text=="cpu.rotl64"||in.text=="cpu.rotr64")
+                    t=simple(TypeKind::U64);
+                else if(in.text=="x86.cpuid_eax"||in.text=="x86.cpuid_ebx"||in.text=="x86.cpuid_ecx"||
+                        in.text=="x86.cpuid_edx"||in.text=="x86.in32"||in.text=="cpu.bswap32")
+                    t=simple(TypeKind::U32);
+                else if(in.text=="x86.in16") t=simple(TypeKind::U16);
+                else if(in.text=="x86.in8") t=simple(TypeKind::U8);
+                else t=simple(TypeKind::Void);
+                break;
+            }
             case NirOp::Try:if(!in.args.empty())t=regType(fn,in.args[0]);break;
             case NirOp::CheckNonNull:case NirOp::CheckBounds:case NirOp::AtomicStore:case NirOp::AtomicFence:case NirOp::InlineAsm:case NirOp::StoreMemory:case NirOp::Jump:case NirOp::JumpIfFalse:case NirOp::Return:case NirOp::Throw:case NirOp::Nop:t=simple(TypeKind::Void);break;
         }in.type=t;if(in.dest){ensureReg(fn,*in.dest);fn.registerTypes[*in.dest]=t;}}
