@@ -1354,6 +1354,66 @@ bool eliminateGuardedBounds(NirFunction& fn,const Graph& g){
                 }
             }
         }
+        if(limit==constants.end()&&scale==1&&offset==0&&loads.count(check.args[0])){
+            const auto idxName=loads.find(check.args[0]);
+            const auto idxDef=g.definitions.find(check.args[0]);
+            if(idxDef!=g.definitions.end()&&idxDef->second<pc&&
+               fn.code[idxDef->second].op==NirOp::Load&&!fn.code[idxDef->second].isVolatile&&
+               (unsignedType(checkedKind)||(signedIndexType(checkedKind)&&isNonNegativeVar(idxName->second)))){
+                auto resolveBound=[&](Reg bReg,std::string& outVar,bool& isSliceLen,std::size_t& outDefPc)->bool{
+                    auto d=g.definitions.find(bReg);
+                    if(d==g.definitions.end()||d->second>=pc)return false;
+                    const auto& bin=fn.code[d->second];
+                    if(bin.op==NirOp::SliceLen&&bin.args.size()==1){
+                        auto sl=loads.find(bin.args[0]);
+                        auto sd=g.definitions.find(bin.args[0]);
+                        if(sl!=loads.end()&&sd!=g.definitions.end()&&sd->second<d->second&&
+                           fn.code[sd->second].op==NirOp::Load&&!fn.code[sd->second].isVolatile&&
+                           !addressTakenVars.count(sl->second)){
+                            outVar=sl->second;isSliceLen=true;outDefPc=sd->second;return true;
+                        }
+                    }else if(bin.op==NirOp::Load&&!bin.isVolatile&&!addressTakenVars.count(bin.text)){
+                        outVar=bin.text;isSliceLen=false;outDefPc=d->second;return true;
+                    }
+                    return false;
+                };
+                std::string checkBoundVar;bool checkIsSlice=false;std::size_t checkBoundDefPc=0;
+                const bool hasBound=resolveBound(check.args[1],checkBoundVar,checkIsSlice,checkBoundDefPc);
+                for(std::size_t guardPc=0;guardPc<pc;++guardPc){
+                    const auto& branch=fn.code[guardPc];
+                    if(branch.op!=NirOp::JumpIfFalse||branch.args.size()!=1||
+                       branch.target<=pc||guardPc+1>=fn.code.size())continue;
+                    auto def=g.definitions.find(branch.args[0]);
+                    if(def==g.definitions.end()||def->second>=guardPc)continue;
+                    const auto& comparison=fn.code[def->second];
+                    if(comparison.op!=NirOp::Binary||comparison.text!="<"||comparison.args.size()!=2)continue;
+                    const auto cmpIdx=loads.find(comparison.args[0]);
+                    const auto cmpSrc=g.definitions.find(comparison.args[0]);
+                    if(cmpIdx==loads.end()||cmpIdx->second!=idxName->second||
+                       cmpSrc==g.definitions.end()||cmpSrc->second>=guardPc||
+                       fn.code[cmpSrc->second].op!=NirOp::Load||fn.code[cmpSrc->second].isVolatile)continue;
+                    if(operandType(fn,comparison.args[0])!=checkedKind)continue;
+                    bool sameBound=(comparison.args[1]==check.args[1]);
+                    std::size_t boundMinPc=checkBoundDefPc;
+                    const std::string& boundVar=checkBoundVar;
+                    if(!sameBound&&hasBound){
+                        std::string gVar;bool gIsSlice=false;std::size_t gDefPc=0;
+                        if(resolveBound(comparison.args[1],gVar,gIsSlice,gDefPc)&&
+                           gIsSlice==checkIsSlice&&gVar==checkBoundVar){
+                            sameBound=true;
+                            boundMinPc=std::min(boundMinPc,gDefPc);
+                        }
+                    }
+                    if(!sameBound)continue;
+                    if(!g.dominates[g.owner[pc]][g.owner[guardPc+1]]||
+                       bypassesGuard(guardPc,pc,idxName->second))continue;
+                    if(invalidated(idxName->second,std::min(cmpSrc->second,idxDef->second),pc))continue;
+                    if(!boundVar.empty()&&(bypassesGuard(guardPc,pc,boundVar)||invalidated(boundVar,boundMinPc,pc)))continue;
+                    check.op=NirOp::Nop;check.args.clear();changed=true;break;
+                }
+                if(check.op==NirOp::Nop)continue;
+            }
+        }
         auto indexName=loads.find(baseIndex);
         if(indexName==loads.end()||limit==constants.end()||
            limit->second<=offset||scale<=0)continue;

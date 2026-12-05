@@ -61,5 +61,38 @@ int main() {
     Diagnostics listDiagnostics;
     assert(SendSyncChecker{}.check(listProgram,listDiagnostics,false));
     assert(!listDiagnostics.hasErrors());
+
+    // Structural inference: a Record with owned scalar/array fields is both Send and Sync
+    // without explicit trait annotations; a Record containing a list<u64> is Send (thread_spawn)
+    // but NOT Sync (thread_share); a Record containing a borrowed slice []u8 is neither.
+    auto safePayload=std::make_shared<RecordStmt>();safePayload->name="SafePayload";
+    safePayload->fields={{"id","u64"},{"bytes","[u8; 4]"}};
+    auto listPayload=std::make_shared<RecordStmt>();listPayload->name="ListPayload";
+    listPayload->fields={{"items","list"}};
+    auto slicePayload=std::make_shared<RecordStmt>();slicePayload->name="SlicePayload";
+    slicePayload->fields={{"view","[]u8"}};
+
+    Program structuralProgram;
+    structuralProgram.statements={safePayload,listPayload,slicePayload};
+    Type tSafe;tSafe.kind=TypeKind::Record;tSafe.recordName="SafePayload";
+    Type tList;tList.kind=TypeKind::Record;tList.recordName="ListPayload";
+    Type tSlice;tSlice.kind=TypeKind::Record;tSlice.recordName="SlicePayload";
+    const auto safeTraits=SendSyncChecker{}.infer(structuralProgram,tSafe);
+    const auto listTraits=SendSyncChecker{}.infer(structuralProgram,tList);
+    const auto sliceTraits=SendSyncChecker{}.infer(structuralProgram,tSlice);
+    assert(safeTraits.send && safeTraits.sync);
+    assert(listTraits.send && !listTraits.sync);
+    assert(!sliceTraits.send && !sliceTraits.sync);
+
+    auto shareFn=std::make_shared<FunctionStmt>();shareFn->name="share";shareFn->body=std::make_shared<BlockStmt>();
+    auto lp=std::make_shared<LetStmt>();lp->name="lp";lp->annotation="ListPayload";
+    lp->initializer=std::make_shared<LiteralExpr>();
+    shareFn->body->statements.push_back(lp);
+    shareFn->body->statements.push_back(expression(call("thread.share",{name("lp")})));
+    Program badShareProgram;badShareProgram.statements={listPayload,shareFn};
+    Diagnostics badShareDiag;
+    assert(!SendSyncChecker{}.check(badShareProgram,badShareDiag,false));
+    assert(badShareDiag.hasErrors());
+
     std::cout << "Send/Sync thread-boundary checks passed\n";
 }

@@ -494,13 +494,16 @@ private:
         if (auto call=std::dynamic_pointer_cast<CallExpr>(expression)) {
             const auto name=threadCalleeName(call->callee);
             for (const auto& argument:call->args) expression_(argument);
-            if (name=="threadSpawn"||name=="thread_spawn"||name=="threadDetach"||name=="thread_detach") {
+            if (name=="threadSpawn"||name=="thread_spawn"||name=="thread.spawn"||
+                name=="threadDetach"||name=="thread_detach"||name=="thread.detach"||
+                name=="taskSpawn"||name=="task.spawn"||
+                name=="swarmDispatch"||name=="swarm.dispatch"||name=="nq_swarm_dispatch") {
                 if(externs_.count(name)&&!allowUnsafe_&&!unsafeDepth_)
                     diagnostics_.error("NQR-R4301",call->span,
                         "raw thread entry/context transfer requires an explicit unsafe block",
                         "use a checked task API with Send/Sync values, or isolate the raw thread ABI call in unsafe { ... }");
                 checkBoundary(*call,"Send",false);
-            } else if (name=="threadShare"||name=="thread_share")
+            } else if (name=="threadShare"||name=="thread_share"||name=="thread.share")
                 checkBoundary(*call,"Sync",true);
             auto it=returns_.find(name);return it==returns_.end()?Type{}:it->second;
         }
