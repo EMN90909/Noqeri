@@ -652,6 +652,8 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
         {"nq_ai_model_generate","int64_t nq_ai_model_generate(const nq_ai_model_generate_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_model_generate_request*)(uintptr_t)"},"noqeri_ai"},
         {"nq_ai_model_release","int64_t nq_ai_model_release(uint64_t);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{},"noqeri_ai"},
         {"nq_ai_matrix_execute","int64_t nq_ai_matrix_execute(const nq_ai_matrix_request*);","noqeri/ai_matrix_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_matrix_request*)(uintptr_t)"},"noqeri_ai"},
+        {"nq_vk_texture_open","int64_t nq_vk_texture_open(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);","noqeri/vulkan_render.h",false,"(uint64_t)(int64_t)",{},"noqeri_vulkan_render"},
+        {"nq_vk_texture_draw","int64_t nq_vk_texture_draw(int64_t,const double*,uint64_t,const uint32_t*,uint64_t,uint32_t*,uint64_t);","noqeri/vulkan_render.h",false,"(uint64_t)(int64_t)",{"","(const double*)(uintptr_t)","","(const uint32_t*)(uintptr_t)","","(uint32_t*)(uintptr_t)",""},"noqeri_vulkan_render"},
         {"nq_vk_open","int64_t nq_vk_open(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);","noqeri/vulkan_render.h",false,"(uint64_t)(int64_t)",{},"noqeri_vulkan_render"},
         {"nq_vk_draw","int64_t nq_vk_draw(int64_t,const double*,uint64_t,uint64_t,uint32_t*,uint64_t);","noqeri/vulkan_render.h",false,"(uint64_t)(int64_t)",{"","(const double*)(uintptr_t)","","","(uint32_t*)(uintptr_t)",""},"noqeri_vulkan_render"},
         {"nq_vk_device_type","int64_t nq_vk_device_type(int64_t);","noqeri/vulkan_render.h",false,"(uint64_t)(int64_t)",{},"noqeri_vulkan_render"},

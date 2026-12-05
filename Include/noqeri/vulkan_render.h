@@ -11,6 +11,8 @@ int64_t nq_vk_open(uint64_t width,uint64_t height,uint64_t max_vertices,uint64_t
 int64_t nq_vk_draw(int64_t handle,const double* clip_xyzw,uint64_t vertices,uint64_t split,uint32_t* pixels,uint64_t capacity);
 int64_t nq_vk_device_type(int64_t handle);
 int64_t nq_vk_close(int64_t handle);
+int64_t nq_vk_texture_open(uint64_t width,uint64_t height,uint64_t max_vertices,uint64_t tw,uint64_t th,uint64_t vertex_path,uint64_t fragment_path);
+int64_t nq_vk_texture_draw(int64_t handle,const double* clip_uv,uint64_t vertices,const uint32_t* texture,uint64_t texture_capacity,uint32_t* pixels,uint64_t capacity);
 #ifdef __cplusplus
 }
 #endif

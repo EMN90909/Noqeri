@@ -456,7 +456,9 @@ bool ShaderBackend::emitWgsl(const Program& program,
                  "shader source must contain exactly one exported pure shade function");
         shader=fn.get();
     }
-    const auto args=stage=="fragment"?std::size_t{2}:std::size_t{1};
+    const bool uvVertex=shader&&stage=="vertex"&&shader->params.size()==2;
+    const bool uvFragment=shader&&stage=="fragment"&&shader->params.size()==1;
+    const auto args=(stage=="fragment"&&!uvFragment)||uvVertex?std::size_t{2}:std::size_t{1};
     if(!shader||!shader->returnType||shader->params.size()!=args||!shader->body)
         return shaderError(diagnostics,{},
             "expected export function shade(value: u32|float): u32|float "
@@ -473,15 +475,19 @@ bool ShaderBackend::emitWgsl(const Program& program,
        *shader->params[0].annotation!="vec4"))
         return shaderError(diagnostics,shader->params[0].span,
             "vertex shader input must be vec4 clip-space positions");
-    if(stage=="fragment"&&*resultType==Scalar::Vec4) {
+    if(uvVertex&&(!shader->params[1].annotation||*shader->params[1].annotation!="vec2"))
+        return shaderError(diagnostics,shader->span,"UV vertex shader second parameter must be vec2");
+    if(uvFragment&&(*resultType!=Scalar::Vec4||!shader->params[0].annotation||*shader->params[0].annotation!="vec2"))
+        return shaderError(diagnostics,shader->span,"UV fragment shader requires shade(uv: vec2): vec4");
+    if(stage=="fragment"&&*resultType==Scalar::Vec4&&!uvFragment) {
         for(const auto& p:shader->params)
             if(!p.annotation||*p.annotation!="float")
                 return shaderError(diagnostics,p.span,"RGBA fragment shaders require x: float, y: float");
     }
     ShaderEmitter emitter(diagnostics,*resultType,stage);
     for(std::size_t i=0;i<shader->params.size();++i) {
-        const Scalar paramType=(stage=="fragment"&&*resultType==Scalar::Vec4)?
-            Scalar::F32:*resultType;
+        const Scalar paramType=uvFragment||(uvVertex&&i==1)?Scalar::Vec2:
+            (stage=="fragment"&&*resultType==Scalar::Vec4)?Scalar::F32:*resultType;
         if(!emitter.parameter(shader->params[i],i,paramType))return false;
     }
     bool returns=false;
@@ -507,6 +513,13 @@ bool ShaderBackend::emitWgsl(const Program& program,
             <<"  if (i >= arrayLength(&input_pixels) || i >= arrayLength(&output_pixels)) { return; }\n"
             <<"  output_pixels[i] = noqeri_shade(input_pixels[i]);\n"
             <<"}\n";
+    }else if(uvVertex){
+        wgsl<<"struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, };\n"
+            <<"@vertex fn main(@location(0) position: vec4<f32>, @location(1) uv: vec2<f32>) -> VertexOut {\n"
+            <<"  return VertexOut(noqeri_shade(position, uv), uv);\n}\n";
+    }else if(uvFragment){
+        wgsl<<"@fragment fn main(@location(0) uv: vec2<f32>) -> @location(0) vec4<f32> {\n"
+            <<"  return clamp(noqeri_shade(uv), vec4<f32>(0.0), vec4<f32>(1.0));\n}\n";
     }else if(stage=="vertex"){
         wgsl<<"@vertex\n"
             <<"fn main(@location(0) position: vec4<f32>) -> @builtin(position) vec4<f32> {\n"
