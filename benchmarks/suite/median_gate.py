@@ -16,6 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SUITE = Path(__file__).resolve().parent
+# Keep BASELINES_BY_ISA synced with the target runner class so noisy container
+# jitter or CPU SKU drift does not trip CI regressions falsely.
 BASELINES_BY_ISA = {
     "avx2": {"modulo": 0.007266, "matrix": 0.008265, "sorting": 0.000858, "image": 0.001524},
     "avx512": {"modulo": 0.007266, "matrix": 0.008265, "sorting": 0.000858, "image": 0.001524},

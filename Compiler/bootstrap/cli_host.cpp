@@ -138,6 +138,14 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
         else if (std::string(argv[i]) == "--thinlto") options.thinLto = true;
         else if (std::string(argv[i]) == "--static") options.staticLink = true;
         else if (std::string(argv[i]) == "--dynamic") options.staticLink = false;
+        else if (std::string(argv[i]).rfind("--libc=", 0) == 0) {
+            const auto libc = std::string(argv[i]).substr(7);
+#if defined(_WIN32)
+            _putenv_s("NOQERI_LIBC", libc.c_str());
+#else
+            setenv("NOQERI_LIBC", libc.c_str(), 1);
+#endif
+        }
         else if (std::string(argv[i]) == "--safe") options.allowUnsafe = false;
         else if (std::string(argv[i]) == "--unsafe") options.allowUnsafe = true;
     }
@@ -1097,11 +1105,29 @@ int main(int argc, char** argv) {
                 options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
                 options.optimization == OptimizationLevel::Os ? "-Os" : options.optimization == OptimizationLevel::Oz ? "-Oz" : "-O1";
             const char* configuredCompiler=std::getenv("NOQERI_C_COMPILER");
-            const std::string compilerTool=(configuredCompiler&&*configuredCompiler)?configuredCompiler:"gcc";
-            std::vector<std::string> compileArgs{optLevel,"-fno-strict-aliasing","-fwrapv","-fno-math-errno"};
+            const char* libcEnv=std::getenv("NOQERI_LIBC");
+            const bool isExe = output.extension()!=".s" && output.extension()!=".o";
+            const bool useMusl = isExe && options.staticLink && !(configuredCompiler&&*configuredCompiler) &&
+                (!libcEnv||std::string(libcEnv)!="glibc") &&
+                ProcessRunner{}.run("sh",{"-c","command -v musl-gcc >/dev/null 2>&1"},d).exitCode==0;
+            const std::string compilerTool=(configuredCompiler&&*configuredCompiler)?configuredCompiler:(useMusl?"musl-gcc":"gcc");
+            std::vector<std::string> compileArgs{optLevel,"-fno-strict-aliasing","-fwrapv","-fno-math-errno",
+                "-ffunction-sections","-fdata-sections","-g0","-fno-unwind-tables","-fno-asynchronous-unwind-tables"};
+            if (options.optimization==OptimizationLevel::O2||options.optimization==OptimizationLevel::O3||
+                options.optimization==OptimizationLevel::Os||options.optimization==OptimizationLevel::Oz)
+                compileArgs.emplace_back("-fomit-frame-pointer");
             if (output.extension()==".s") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-S"); }
             else if (output.extension()==".o") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-c"); }
-            if (options.staticLink && output.extension()!=".s" && output.extension()!=".o") compileArgs.emplace_back("-static");
+            if (isExe) {
+                if (options.staticLink) compileArgs.emplace_back("-static");
+#if defined(__APPLE__)
+                compileArgs.emplace_back("-Wl,-dead_strip");
+#elif !defined(_WIN32)
+                compileArgs.emplace_back("-Wl,--gc-sections");
+                compileArgs.emplace_back("-Wl,--as-needed");
+                compileArgs.emplace_back("-Wl,--strip-debug");
+#endif
+            }
             if(!options.embeddedAssets.empty()&&output.extension()!=".s"&&output.extension()!=".o"){
 #if defined(__APPLE__)
                 compileArgs.emplace_back("-Wl,-u,_nq_embedded_asset_lookup");

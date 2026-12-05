@@ -36,6 +36,17 @@ public:
             out_<<"!91 = distinct !{!\"noqeri.leash.register-domain\"}\n";
             for(std::size_t r=0;r<metadataRegs_;++r)
                 out_<<"!"<<(100+r*2)<<" = distinct !{!91, !\"register-"<<r<<"\"}\n";
+            for(std::size_t r=0;r<metadataRegs_;++r){
+                if(!metadataEligible_[r])continue;
+                out_<<"!"<<(10000+r*2)<<" = !{!"<<(100+r*2)<<"}\n";
+                std::ostringstream noalias;
+                bool first=true;
+                for(std::size_t other=0;other<metadataRegs_;++other)if(other!=r&&metadataEligible_[other]){
+                    if(!first)noalias<<", ";
+                    noalias<<"!"<<(100+other*2);first=false;
+                }
+                if(!first)out_<<"!"<<(10001+r*2)<<" = !{"<<noalias.str()<<"}\n";
+            }
         }
         ir=out_.str();return true;
     }
@@ -60,13 +71,13 @@ private:
         // views, overlapping offsets, loop-carried storage and foreign calls
         // never receive this metadata; those paths must remain MayAlias.
         if(r>=metadataRegs_||r>=metadataEligible_.size()||!metadataEligible_[r])return {};
-        std::ostringstream noalias;
-        bool first=true;
+        bool hasNoalias=false;
         for(std::size_t other=0;other<metadataRegs_;++other)if(other!=r&&metadataEligible_[other]){
-            if(!first)noalias<<", ";
-            noalias<<"!"<<(100+other*2);first=false;
+            hasNoalias=true;break;
         }
-        return " !alias.scope !{"+std::string("!")+std::to_string(100+r*2)+"} !noalias !{"+noalias.str()+"}";
+        std::string out=", !alias.scope !"+std::to_string(10000+r*2);
+        if(hasNoalias) out+=", !noalias !"+std::to_string(10001+r*2);
+        return out;
     }
     std::string read(Reg r) {
         auto valid=temp();out_<<"  "<<valid<<" = load i1, ptr "<<slot(r)<<"_ok\n";

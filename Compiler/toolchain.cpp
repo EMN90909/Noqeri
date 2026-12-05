@@ -778,8 +778,13 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
         for(const auto& in:fn.code) {
             if(in.op==NirOp::StackAlloc&&in.width==0)
                 d.error("NQR-L5401",{},"Leash rejected a zero-sized stack allocation","use a non-empty value or remove the allocation");
-            if(in.op==NirOp::Return&&!in.args.empty()&&directRoot(in.args.front())!=invalid)
-                d.error("NQR-L5402",{},"cannot return a pointer or slice backed by function-local storage","return owned data or borrow storage supplied by the caller");
+            if(in.op==NirOp::Return&&!in.args.empty()&&directRoot(in.args.front())!=invalid) {
+                TypeKind retKind=fn.resultType.kind;
+                if(retKind==TypeKind::Unknown&&in.args.front()<fn.registerTypes.size())
+                    retKind=fn.registerTypes[in.args.front()].kind;
+                if(retKind==TypeKind::Pointer||retKind==TypeKind::Slice||retKind==TypeKind::Unknown)
+                    d.error("NQR-L5402",{},"cannot return a pointer or slice backed by function-local storage","return owned data or borrow storage supplied by the caller");
+            }
             if(in.op==NirOp::Store && !in.args.empty()) localRoot[in.text]=root(in.args.front());
             if(in.op==NirOp::Call) {
                 const auto callee=functions.find(in.text);
@@ -931,12 +936,19 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     // function/data object so unused .ndl helpers disappear as well.
     if(!cuda){
         args.emplace_back("-ffunction-sections");args.emplace_back("-fdata-sections");
-        if(!options.thinLto){args.emplace_back("-g0");args.emplace_back("-fno-asynchronous-unwind-tables");}
+        args.emplace_back("-fno-unwind-tables");args.emplace_back("-fno-asynchronous-unwind-tables");
+        if(options.optimization==OptimizationLevel::O2||options.optimization==OptimizationLevel::O3||
+           options.optimization==OptimizationLevel::Os||options.optimization==OptimizationLevel::Oz)
+            args.emplace_back("-fomit-frame-pointer");
+        if(!options.thinLto)args.emplace_back("-g0");
     }
     const auto extension=output.extension().string();
     const bool executable=extension!=".ll"&&extension!=".s"&&extension!=".o";
     const auto requiredLibs=executable?PortableCBackend::requiredLibraries(program):std::vector<std::string>{};
-    const bool singleStepLink=executable&&!cuda&&!options.thinLto&&options.embeddedAssets.empty()&&requiredLibs.empty();
+    const char* libcEnv=std::getenv("NOQERI_LIBC");
+    const bool preferMusl=options.staticLink&&!cuda&&!options.thinLto&&requiredLibs.empty()&&
+        !std::getenv("NOQERI_LINKER")&&(!libcEnv||std::string(libcEnv)!="glibc")&&executableOnPath("musl-gcc");
+    const bool singleStepLink=executable&&!cuda&&!options.thinLto&&options.embeddedAssets.empty()&&requiredLibs.empty()&&!preferMusl;
     const auto objectOutput=output.string()+".loom.o";
     if (extension==".ll") { args.emplace_back("-S");args.emplace_back("-emit-llvm"); }
     else if (extension==".s") {
@@ -946,14 +958,17 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     else if (extension==".o") args.emplace_back("-c");
     else if (!singleStepLink) {
         // Emit an object first. Loom owns the final link when runtime libs,
-        // ThinLTO, or embedded assets are attached.
+        // ThinLTO, musl static linking, or embedded assets are attached.
         args.emplace_back("-c");
     } else {
         if (options.staticLink) args.emplace_back("-static");
 #if defined(__APPLE__)
         args.emplace_back("-Wl,-dead_strip");
 #elif !defined(_WIN32)
+        if (clangLike(compiler)&&!options.staticLink&&executableOnPath("ld.lld")) args.emplace_back("-fuse-ld=lld");
         args.emplace_back("-Wl,--gc-sections");
+        args.emplace_back("-Wl,--as-needed");
+        args.emplace_back("-Wl,--strip-debug");
         args.emplace_back("-Wl,--undefined=noqeri_entry");
 #endif
     }
@@ -1010,8 +1025,14 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
     // Link-time dead-code elimination is selected by the platform linker.
 #else
     args.emplace_back("-Wl,--gc-sections");
+    args.emplace_back("-Wl,--as-needed");
+    args.emplace_back("-Wl,--strip-debug");
 #endif
-    const auto fallback=thinLto?configuredTool("NOQERI_LLVM",configuredTool("CXX","c++").c_str()):configuredTool("CXX","c++");
+    const bool hasStaticArchive=std::any_of(objects.begin(),objects.end(),[](const auto& p){return p.extension()==".a";});
+    const char* libcEnv=std::getenv("NOQERI_LIBC");
+    const bool useMusl=staticLink&&!thinLto&&!hasStaticArchive&&!std::getenv("NOQERI_LINKER")&&
+        (!libcEnv||std::string(libcEnv)!="glibc")&&executableOnPath("musl-gcc");
+    const auto fallback=useMusl?std::string("musl-gcc"):(thinLto?configuredTool("NOQERI_LLVM","clang"):configuredTool("CXX","c++"));
     const auto linker=configuredTool("NOQERI_LINKER",fallback.c_str());
     if(thinLto) {
         args.emplace_back(clangLike(linker)?"-flto=thin":"-flto");

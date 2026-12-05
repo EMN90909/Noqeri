@@ -27,7 +27,7 @@ int main() {
     noqeri_nodule::NdlManifest manifest;
     manifest.name = "demo/mathpkg";
     manifest.version = "1.2.0";
-    manifest.languageVersion = "0.1.5.1";
+    manifest.languageVersion = "0.1.5.5";
     manifest.abiVersion = 2;
     manifest.entry = "src/main.noqeri";
     manifest.exports = {"src/main.noqeri", "src/helper.noqeri"};
@@ -312,11 +312,11 @@ int main() {
 
     // 10. Version conflict in transitive .ndl DAG MUST fail with diagnostic
     {
-        noqeri_nodule::NdlManifest mS1{"demo/shared", "1.0.0", "0.1.5.1", 2, "src/s.noqeri", {}, {}};
-        noqeri_nodule::NdlManifest mS2{"demo/shared", "2.0.0", "0.1.5.1", 2, "src/s.noqeri", {}, {}};
-        noqeri_nodule::NdlManifest mLeft{"demo/left", "1.0.0", "0.1.5.1", 2, "src/l.noqeri", {}, {{"demo/shared", "1.0.0", ""}}};
-        noqeri_nodule::NdlManifest mRight{"demo/right", "1.0.0", "0.1.5.1", 2, "src/r.noqeri", {}, {{"demo/shared", "2.0.0", ""}}};
-        noqeri_nodule::NdlManifest mRoot{"demo/root", "1.0.0", "0.1.5.1", 2, "src/root.noqeri", {}, {{"demo/left", "1.0.0", ""}, {"demo/right", "1.0.0", ""}}};
+        noqeri_nodule::NdlManifest mS1{"demo/shared", "1.0.0", "0.1.5.5", 2, "src/s.noqeri", {}, {}};
+        noqeri_nodule::NdlManifest mS2{"demo/shared", "2.0.0", "0.1.5.5", 2, "src/s.noqeri", {}, {}};
+        noqeri_nodule::NdlManifest mLeft{"demo/left", "1.0.0", "0.1.5.5", 2, "src/l.noqeri", {}, {{"demo/shared", "1.0.0", ""}}};
+        noqeri_nodule::NdlManifest mRight{"demo/right", "1.0.0", "0.1.5.5", 2, "src/r.noqeri", {}, {{"demo/shared", "2.0.0", ""}}};
+        noqeri_nodule::NdlManifest mRoot{"demo/root", "1.0.0", "0.1.5.5", 2, "src/root.noqeri", {}, {{"demo/left", "1.0.0", ""}, {"demo/right", "1.0.0", ""}}};
 
         noe::ModuleGraph confGraph;
         confGraph.addNdlOverlayBuffer("v/demo-shared-1.0.0.ndl",

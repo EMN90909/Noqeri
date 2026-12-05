@@ -860,6 +860,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 return in.dest.has_value()&&in.args.size()==3&&(in.width==1||in.width==2||in.width==4||in.width==8);
             case NirOp::AtomicFence:
                 return true;
+            case NirOp::Intrinsic:
+                return in.text=="x86.pause"||in.text=="x86.rdtsc"||in.text=="x86.halt"||in.text=="compiler.fence";
+            case NirOp::InlineAsm:
+                return !in.text.empty()&&in.text.find('\n')==std::string::npos&&in.text.find('\r')==std::string::npos&&in.text.find(':')==std::string::npos&&in.text.find('.')!=0;
             case NirOp::Try:
                 return in.dest.has_value()&&in.args.size()==1;
             case NirOp::Throw:
@@ -1543,6 +1547,24 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
         case NirOp::AtomicFence:
             out<<" __atomic_thread_fence(__ATOMIC_SEQ_CST);\n";
             break;
+        case NirOp::Intrinsic:
+            if(in.text=="x86.pause"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"pause\");\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="x86.rdtsc"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n { uint32_t _lo=0,_hi=0; __asm__ __volatile__(\"rdtsc\":\"=a\"(_lo),\"=d\"(_hi)); "<<(in.dest?(dst+"=((uint64_t)_hi<<32)|_lo;"):"")<<" }\n#else\n"<<(in.dest?(" "+dst+"=UINT64_C(0);\n"):"")<<"#endif\n";
+            }else if(in.text=="x86.halt"){
+                out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"hlt\");\n#endif\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }else if(in.text=="compiler.fence"){
+                out<<" __atomic_thread_fence(__ATOMIC_SEQ_CST);\n";
+                if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            }
+            break;
+        case NirOp::InlineAsm:
+            out<<" __asm__ __volatile__("<<quote(in.text)<<");\n";
+            if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
+            break;
         default:break;
         }
     }
@@ -1567,10 +1589,16 @@ bool PortableCBackend::emitSource(const NirProgram& program,
             "select a distributed backend or remove the @partition attribute");
         return false;
     }
+    std::unordered_set<std::string> calledFunctions;
+    auto collectCalls=[&](const NirFunction& f){
+        for(const auto& ins:f.code)if(ins.op==NirOp::Call)calledFunctions.insert(ins.text);
+    };
+    collectCalls(program.entry);
+    for(const auto& f:program.functions)collectCalls(f);
     std::unordered_map<std::string,std::string> symbols;
     for(std::size_t i=0;i<program.functions.size();++i){
         const auto& fn=program.functions[i];
-        if(fn.isExtern&&!nativeExternalSupported(fn.name)){
+        if(fn.isExtern&&!nativeExternalSupported(fn.name)&&calledFunctions.count(fn.name)){
             diagnostics.error("NQR-C8201",{},"portable C backend has no native ABI provider for external Noqeri function '"+fn.name+"'");
             return false;
         }

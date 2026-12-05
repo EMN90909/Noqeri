@@ -404,6 +404,11 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 | **ARM SVE / SVE2** (`sve`, `sve2`) | ARM64 | 128–2048-bit (scalable) | Vector-length agnostic or fixed-width SIMD on newer ARM cores. |
 | **RISC-V RVV** (`rvv`) | RISC-V | Scalable vector length | Vector extensions for RISC-V hardware. |
 
+> **Practical ISA & CI Gate Notes:**
+> - **Runtime dispatch vs. compile-time ISA flag:** Compiling a binary with `-mavx2 -mfma` or `-march=rv64gcv` still targets that feature set for the compiled code. If you ship a prebuilt binary to a host with only `sse2` or plain `armv8-a+simd`, `hostSupportsIsa` selects the right kernel at runtime when multiple versions or dispatchers exist, whereas a single ISA-flagged binary still requires a matching CPU.
+> - **Keeping `BASELINES_BY_ISA` synced with host drift:** `benchmarks/suite/median_gate.py` checks against recorded per-ISA baselines (`BASELINES_BY_ISA`); keep those baselines matched to the runner class so noisy container jitter does not trip CI.
+> - **Static `musl` / 384 KB RSS floor:** Using `build-exe` (or `--static` / `--libc=musl` on Linux with `musl-gcc`), combined with `-ffunction-sections -fdata-sections -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -Wl,--gc-sections -Wl,--as-needed -Wl,--strip-debug`, drops standalone compute peak RSS from `512 KB` (glibc) down to **`384 KB`** (matching Zig `ReleaseFast`).
+
 <details>
 <summary>Full v0.1.5.5 per-workload breakdown & historical v0.1.5.1–v0.1.5.5 links</summary>
 
