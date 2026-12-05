@@ -410,6 +410,10 @@ StmtPtr Parser::deferStatement(){
     }else{
         auto es=std::make_shared<ExprStmt>();
         es->expr=expression();
+        if(!std::dynamic_pointer_cast<CallExpr>(es->expr)){
+            diagnostics_.error("NQR-P2045",es->expr->span,"defer requires a call or a block","write defer cleanup() or defer { ... }");
+            throw ParseError("parse");
+        }
         es->span=es->expr->span;
         match({TokenKind::Semicolon});
         s->action=es;
@@ -572,13 +576,18 @@ StmtPtr Parser::continueStatement(){Token start=previous();match({TokenKind::Sem
 StmtPtr Parser::returnStatement(){Token start=previous();auto s=std::make_shared<ReturnStmt>();s->span=start.span;if(!check(TokenKind::Semicolon)&&!check(TokenKind::RBrace)&&!check(TokenKind::Eof))s->value=expression();match({TokenKind::Semicolon});return s;}
 StmtPtr Parser::throwStatement(){Token start=previous();auto s=std::make_shared<ThrowStmt>();s->span=start.span;s->value=expression();match({TokenKind::Semicolon});return s;}
 std::shared_ptr<BlockStmt> Parser::block(){auto b=std::make_shared<BlockStmt>();b->span=previous().span;while(!check(TokenKind::RBrace)&&!check(TokenKind::Eof)){try{b->statements.push_back(declaration());}catch(const ParseError&){synchronize();}}consume(TokenKind::RBrace,"expected '}' after block");return b;}
-StmtPtr Parser::expressionStatement(){auto s=std::make_shared<ExprStmt>();s->expr=expression();s->span=s->expr->span;match({TokenKind::Semicolon});return s;}
+StmtPtr Parser::expressionStatement(){auto s=std::make_shared<ExprStmt>();s->expr=assignment();s->span=s->expr->span;match({TokenKind::Semicolon});return s;}
 
-ExprPtr Parser::expression(){return assignment();}
+// Assignment is a statement-level construct; expressions cannot mutate places.
+ExprPtr Parser::expression(){return conditional();}
 ExprPtr Parser::assignment(){
     auto left=conditional();
     if(match({TokenKind::Equal})){
-        Token eq=previous();auto value=assignment();
+        Token eq=previous();auto value=expression();
+        if(check(TokenKind::Equal)){
+            diagnostics_.error("NQR-P2044",peek().span,"chained assignment is not allowed","write separate assignment statements");
+            throw ParseError("parse");
+        }
         bool valid=std::dynamic_pointer_cast<NameExpr>(left)||std::dynamic_pointer_cast<IndexExpr>(left)||std::dynamic_pointer_cast<MemberExpr>(left);
         if(auto u=std::dynamic_pointer_cast<UnaryExpr>(left))valid=u->op==TokenKind::Star;
         if(!valid){diagnostics_.error("NOE-P2004",eq.span,"invalid assignment target");return left;}

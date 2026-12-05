@@ -868,6 +868,7 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             e->tryOkOffset=ok->offset;
             e->tryValueOffset=value->offset;
             e->tryValueWidth=value->size;
+            e->memoryType=payload;
             return payload;
         }
         if(e->op==TokenKind::Try){if(!insideFunction_)diagnostics_.error("NOE-T3036",e->span,"try is only valid inside a function");if(!t.isInteger()&&t.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3037",e->span,"try expects an integer status value");if(!currentReturn_.isInteger()&&currentReturn_.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3038",e->span,"try propagation requires an integer-returning function");return t;}

@@ -9,38 +9,226 @@
     "alignOf": "alignof"
   },
   "operators": {
-    ":=": { "kind": "declare", "redeclare": false },
-    "=": { "kind": "assign", "is_expression": false },
-    "?": { "kind": "propagate", "cleanup": true },
-    "??": { "kind": "coalesce", "short_circuit": true },
-    "..": { "kind": "range_half_open" },
-    "..=": { "kind": "range_inclusive" },
-    "|": { "kind": "bitwise_or" },
-    "^": { "kind": "bitwise_xor" },
-    "&": { "kind": "bitwise_and_or_address" },
-    "<<": { "kind": "shift_left" },
-    ">>": { "kind": "shift_right" },
-    "~": { "kind": "bitwise_not" }
+    ":=": {
+      "kind": "declare",
+      "redeclare": false
+    },
+    "=": {
+      "kind": "assign",
+      "is_expression": false
+    },
+    "?": {
+      "kind": "propagate",
+      "cleanup": "qualified subset only",
+      "status": "partial"
+    },
+    "??": {
+      "kind": "coalesce",
+      "short_circuit": true
+    },
+    "..": {
+      "kind": "range_half_open"
+    },
+    "..=": {
+      "kind": "range_inclusive"
+    },
+    "|": {
+      "kind": "bitwise_or"
+    },
+    "^": {
+      "kind": "bitwise_xor"
+    },
+    "&": {
+      "kind": "bitwise_and_or_address"
+    },
+    "<<": {
+      "kind": "shift_left"
+    },
+    ">>": {
+      "kind": "shift_right"
+    },
+    "~": {
+      "kind": "bitwise_not"
+    }
   },
   "types": {
-    "integers": ["int", "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize", "u1..u63", "i1..i63"],
-    "references": ["&T", "&mut T", "*T", "*volatile T"],
-    "collections": ["[N]T", "[T; N]", "[]T", "[]mut T", "list<T>"]
+    "integers": [
+      "int",
+      "i8",
+      "i16",
+      "i32",
+      "i64",
+      "isize",
+      "u8",
+      "u16",
+      "u32",
+      "u64",
+      "usize",
+      "u1..u63",
+      "i1..i63"
+    ],
+    "references": [
+      "&T",
+      "&mut T",
+      "*T",
+      "*volatile T"
+    ],
+    "collections": [
+      "[N]T",
+      "[T; N]",
+      "[]T",
+      "[]mut T",
+      "list<T>"
+    ]
   },
-  "attributes": ["@partition", "@noalloc", "@noblock", "@abi", "@section", "@align", "@packed", "@bits"],
-  "effects": ["alloc", "block", "io", "unsafe"],
+  "attributes": [
+    "@partition",
+    "@noalloc",
+    "@noblock",
+    "@abi",
+    "@section",
+    "@align",
+    "@packed",
+    "@bits"
+  ],
+  "effects": [
+    "alloc",
+    "block",
+    "io",
+    "unsafe"
+  ],
   "capabilities": {
-    "fn_struct_aliases": { "status": "stable", "edition": "1.5" },
-    "walrus_declare": { "status": "stable", "edition": "1.5" },
-    "prefix_fixed_array": { "status": "stable", "edition": "1.5" },
-    "repeat_array_literal": { "status": "stable", "edition": "1.5" },
-    "loop_and_range_for": { "status": "stable", "edition": "1.5" },
-    "conditional_if_then_else": { "status": "stable", "edition": "1.5" },
-    "defer_cleanup": { "status": "stable", "edition": "1.5" },
-    "comprehensions": { "status": "stable", "edition": "1.5" },
-    "bitwise_operators": { "status": "stable", "edition": "1.5" },
-    "wrapping_saturating": { "status": "stable", "edition": "1.5" },
-    "bit_layout": { "status": "stable", "edition": "1.5" },
-    "noalloc_noblock": { "status": "stable", "edition": "1.5" }
+    "fn_struct_aliases": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "walrus_declare": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "prefix_fixed_array": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "repeat_array_literal": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "loop_and_range_for": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "conditional_if_then_else": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "defer_cleanup": {
+      "status": "partial",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "comprehensions": {
+      "status": "partial",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "bitwise_operators": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "wrapping_saturating": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "bit_layout": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    },
+    "noalloc_noblock": {
+      "status": "preview",
+      "edition": "1.5",
+      "frontends": [
+        "stage-0"
+      ],
+      "stage2": "unqualified",
+      "test_ids": [
+        "noqeri-grammar-1-5"
+      ]
+    }
   }
 }
