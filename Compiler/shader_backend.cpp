@@ -456,9 +456,11 @@ bool ShaderBackend::emitWgsl(const Program& program,
                  "shader source must contain exactly one exported pure shade function");
         shader=fn.get();
     }
-    const bool uvVertex=shader&&stage=="vertex"&&shader->params.size()==2;
+    const bool secondVertex=shader&&stage=="vertex"&&shader->params.size()==2;
+    const bool instanceVertex=secondVertex&&shader->params[1].annotation&&*shader->params[1].annotation=="vec4";
+    const bool uvVertex=secondVertex&&!instanceVertex;
     const bool uvFragment=shader&&stage=="fragment"&&shader->params.size()==1;
-    const auto args=(stage=="fragment"&&!uvFragment)||uvVertex?std::size_t{2}:std::size_t{1};
+    const auto args=(stage=="fragment"&&!uvFragment)||secondVertex?std::size_t{2}:std::size_t{1};
     if(!shader||!shader->returnType||shader->params.size()!=args||!shader->body)
         return shaderError(diagnostics,{},
             "expected export function shade(value: u32|float): u32|float "
@@ -513,6 +515,9 @@ bool ShaderBackend::emitWgsl(const Program& program,
             <<"  if (i >= arrayLength(&input_pixels) || i >= arrayLength(&output_pixels)) { return; }\n"
             <<"  output_pixels[i] = noqeri_shade(input_pixels[i]);\n"
             <<"}\n";
+    }else if(instanceVertex){
+        wgsl<<"@vertex fn main(@location(0) position: vec4<f32>, @location(1) offset: vec4<f32>) -> @builtin(position) vec4<f32> {\n"
+            <<"  return noqeri_shade(position, offset);\n}\n";
     }else if(uvVertex){
         wgsl<<"struct VertexOut { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, };\n"
             <<"@vertex fn main(@location(0) position: vec4<f32>, @location(1) uv: vec2<f32>) -> VertexOut {\n"
