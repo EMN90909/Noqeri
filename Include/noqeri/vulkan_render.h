@@ -15,6 +15,9 @@ int64_t nq_vk_texture_open(uint64_t width,uint64_t height,uint64_t max_vertices,
 int64_t nq_vk_texture_draw(int64_t handle,const double* clip_uv,uint64_t vertices,const uint32_t* texture,uint64_t texture_capacity,uint32_t* pixels,uint64_t capacity);
 int64_t nq_vk_instance_open(uint64_t w,uint64_t h,uint64_t max_vertices,uint64_t max_instances,uint64_t vertex_path,uint64_t fragment_path);
 int64_t nq_vk_instance_draw(int64_t handle,const double* clip,uint64_t vertices,const double* offsets,uint64_t instances,uint32_t* pixels,uint64_t capacity);
+/* Trusted vec4 compute SPIR-V, fixed workgroup size 64, storage bindings 0/1. */
+int64_t nq_vk_compute_vec4(int64_t handle,uint64_t shader_path,const double* input,uint64_t elements,double* output);
+uint64_t nq_vk_clock_ns(void);
 #ifdef __cplusplus
 }
 #endif
