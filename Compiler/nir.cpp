@@ -94,6 +94,27 @@ NirProgram Lowerer::lower(const Program&program){
 }
 void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
     if(auto s=std::dynamic_pointer_cast<DeferStmt>(stmt)){
+        if(auto action=std::dynamic_pointer_cast<ExprStmt>(s->action)){
+            if(auto original=std::dynamic_pointer_cast<CallExpr>(action->expr)){
+                // Capture ordinary direct-call arguments in source order at
+                // registration. Internal storage names cannot collide with
+                // source identifiers. Block defers remain late-evaluated.
+                if(std::dynamic_pointer_cast<NameExpr>(original->callee)&&
+                   !original->inlineClosureCall&&!original->inlineLambdaCollection){
+                    auto call=std::make_shared<CallExpr>(*original);
+                    for(auto& arg:call->args){
+                        const Reg value=lowerExpr(fn,arg);
+                        const std::string slot="$nq_defer_"+std::to_string(bindingSerial_++);
+                        NirInstruction save;save.op=NirOp::Store;save.text=slot;save.args={value};emit(fn,save);
+                        auto captured=std::make_shared<NameExpr>();captured->span=arg->span;captured->name=slot;
+                        arg=captured;
+                    }
+                    auto deferred=std::make_shared<ExprStmt>(*action);deferred->expr=call;
+                    deferredStatements_.push_back(deferred);
+                    return;
+                }
+            }
+        }
         if(s->action)deferredStatements_.push_back(s->action);
         return;
     }
@@ -420,13 +441,13 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             NirInstruction flagPtr;flagPtr.op=NirOp::PtrOffset;flagPtr.dest=fn.nextReg++;
             flagPtr.args={base};flagPtr.target=e->tryOkOffset;flagPtr.width=1;emit(fn,flagPtr);
             NirInstruction flag;flag.op=NirOp::LoadMemory;flag.dest=fn.nextReg++;
-            flag.args={*flagPtr.dest};flag.width=1;emit(fn,flag);
+            flag.args={*flagPtr.dest};flag.width=1;flag.type.kind=TypeKind::Bool;emit(fn,flag);
             NirInstruction bad;bad.op=NirOp::JumpIfFalse;bad.args={*flag.dest};
             const auto badIndex=fn.code.size();emit(fn,bad);
             NirInstruction valPtr;valPtr.op=NirOp::PtrOffset;valPtr.dest=fn.nextReg++;
             valPtr.args={base};valPtr.target=e->tryValueOffset;valPtr.width=1;emit(fn,valPtr);
             NirInstruction load;load.op=NirOp::LoadMemory;load.dest=fn.nextReg++;
-            load.args={*valPtr.dest};load.width=e->tryValueWidth;emit(fn,load);
+            load.args={*valPtr.dest};load.width=e->tryValueWidth;load.type=e->memoryType;emit(fn,load);
             NirInstruction skip;skip.op=NirOp::Jump;const auto skipIndex=fn.code.size();emit(fn,skip);
             fn.code[badIndex].target=fn.code.size();
             runDeferredStatements(fn,0);

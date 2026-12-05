@@ -408,6 +408,33 @@ fn main(): int {
         if (!hasDiag(r8, "NQR-T3014")) return fail("neg_mut_const", "expected NQR-T3014");
     }
 
+    // Registration-time argument capture; block defers observe the later value.
+    {
+        const std::string src=R"(
+fn put(log: &mut int, value: int): void { *log = *log * 10 + value }
+fn cleanup(log: &mut int): void {
+    x := 1
+    defer put(log, x)
+    defer { put(log, x) }
+    x = 2
+}
+fn main(): int {
+    log := 0
+    cleanup(&mut log)
+    return log
+}
+)";
+        const auto v=evalChecked("defer_registration_capture",src,&ok);
+        if(!ok||v!=21)return fail("defer_registration_capture","expected 21");
+        if(!checkNativeAndCEmit("defer_registration_capture",src))return 1;
+        for(const auto& bad: {std::string("fn main(): int { x := 0; return (x = 2) }"),
+                              std::string("fn main(): int { x := 0; y := 0; x = y = 2; return x }"),
+                              std::string("fn main(): int { x := 0; y := (x = 2); return y }"),
+                              std::string("fn main(): int { x := 0; defer x + 1; return x }")}){
+            if(!noe::compileSource(bad).diagnostics.hasErrors())return fail("statement_assignment","invalid expression/defer accepted");
+        }
+    }
+
     // 11. Formatter styles (Preserve, Compact, Readable) and idempotence
     {
         noe::Diagnostics d;
