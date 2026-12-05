@@ -22,6 +22,8 @@ int nq_compute_event_wait(nq_compute_event *event,uint64_t timeout_ns);
 int nq_compute_event_retain(nq_compute_event *event);
 void nq_compute_event_destroy(nq_compute_event *event);
 uint64_t nq_compute_monotonic_ns(void);
+/* Unique token for the lifetime of a participating native thread. */
+uint64_t nq_swarm_thread_token(void);
 #ifdef __cplusplus
 }
 #endif

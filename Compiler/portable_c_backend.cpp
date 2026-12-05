@@ -652,6 +652,10 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
         {"nq_ai_model_generate","int64_t nq_ai_model_generate(const nq_ai_model_generate_request*);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_model_generate_request*)(uintptr_t)"},"noqeri_ai"},
         {"nq_ai_model_release","int64_t nq_ai_model_release(uint64_t);","noqeri/ai_framework_c.h",false,"(uint64_t)(int64_t)",{},"noqeri_ai"},
         {"nq_ai_matrix_execute","int64_t nq_ai_matrix_execute(const nq_ai_matrix_request*);","noqeri/ai_matrix_c.h",false,"(uint64_t)(int64_t)",{"(const nq_ai_matrix_request*)(uintptr_t)"},"noqeri_ai"},
+        {"nq_swarm_dispatch","int64_t nq_swarm_dispatch(uint64_t,uint64_t,uint64_t,void*);","noqeri/compute_runtime.h",false,"(uint64_t)(int64_t)",{"","","","(void*)(uintptr_t)"},"noqeri_compute_runtime"},
+        {"nq_swarm_thread_token","uint64_t nq_swarm_thread_token(void);","noqeri/compute_runtime.h",false,nullptr,{},"noqeri_compute_runtime"},
+        {"nq_host_read_bytes","int64_t nq_host_read_bytes(uint64_t,void*,uint64_t);",nullptr,false,"(uint64_t)(int64_t)",{"","(void*)(uintptr_t)",""},nullptr},
+        {"nq_host_replace_bytes","int64_t nq_host_replace_bytes(uint64_t,uint64_t,const void*,uint64_t);",nullptr,false,"(uint64_t)(int64_t)",{"","","(const void*)(uintptr_t)",""},nullptr},
         {"nq_collection_new","int64_t nq_collection_new(int64_t);",nullptr,false,"(uint64_t)(int64_t)",{},"noqeri_owned_collections"},
         {"nq_collection_add","int64_t nq_collection_add(int64_t,int64_t,int64_t);",nullptr,false,"(uint64_t)(int64_t)",{},"noqeri_owned_collections"},
         {"nq_collection_get","int64_t nq_collection_get(int64_t,int64_t,int64_t*);",nullptr,false,"(uint64_t)(int64_t)",{"","","(int64_t*)(uintptr_t)"},"noqeri_owned_collections"},
@@ -1596,6 +1600,54 @@ bool PortableCBackend::emitSource(const NirProgram& program,
             out<<"uint64_t";
         }
         out<<");\n";
+    }
+    if(symbols.count("nq_swarm_dispatch")){
+        const auto worker=symbols.find("nq_swarm_worker");
+        const auto fit=std::find_if(program.functions.begin(),program.functions.end(),[](const NirFunction& f){return f.name=="nq_swarm_worker"&&!f.isExtern;});
+        if(worker==symbols.end()||fit==program.functions.end()||fit->params.size()!=3||
+            fit->paramTypes.size()!=3||fit->paramTypes[0].kind!=TypeKind::Usize||
+            fit->paramTypes[1].kind!=TypeKind::Usize||fit->paramTypes[2].kind!=TypeKind::Pointer||
+            fit->resultType.kind!=TypeKind::Void){
+            diagnostics.error("NQR-C8212",{},"Swarm dispatch requires function nq_swarm_worker(begin: usize,end: usize,context: *u8): void");
+            return false;
+        }
+        out<<"static void nq_swarm_callback(size_t b,size_t e,void* c){(void)"<<worker->second
+           <<"(b,e,(uint64_t)(uintptr_t)c);}\n"
+           <<"int64_t nq_swarm_dispatch(uint64_t b,uint64_t e,uint64_t g,void* c){"
+           <<"if(b>SIZE_MAX||e>SIZE_MAX||g>SIZE_MAX||!c)return -1;"
+           <<"return nq_compute_parallel_for((size_t)b,(size_t)e,(size_t)g,nq_swarm_callback,c);}\n";
+    }
+    if(symbols.count("nq_host_read_bytes")){
+        out<<R"C(
+int64_t nq_host_read_bytes(uint64_t path,void* data,uint64_t capacity){
+    if(!path||!data||capacity>SIZE_MAX||capacity>INT64_MAX)return -1;
+    FILE* file=fopen((const char*)(uintptr_t)path,"rb");
+    if(!file)return -2;
+    size_t n=fread(data,1,(size_t)capacity,file);
+    int ok=!ferror(file);
+    if(ok && n==(size_t)capacity){int extra=fgetc(file);if(extra!=EOF||ferror(file))ok=0;}
+    if(fclose(file)!=0)ok=0;
+    return ok?(int64_t)n:-3;
+}
+)C";
+    }
+    if(symbols.count("nq_host_replace_bytes")){
+        out<<R"C(
+int64_t nq_host_replace_bytes(uint64_t path,uint64_t temp,const void* data,uint64_t length){
+    if(!path||!temp||!data||length>SIZE_MAX||length>INT64_MAX)return -1;
+    const char* target=(const char*)(uintptr_t)path;
+    const char* staging=(const char*)(uintptr_t)temp;
+    if(strcmp(target,staging)==0)return -1;
+    FILE* file=fopen(staging,"wbx");
+    if(!file)return -2;
+    int ok=fwrite(data,1,(size_t)length,file)==(size_t)length;
+    if(fflush(file)!=0)ok=0;
+    if(fclose(file)!=0)ok=0;
+    if(!ok){remove(staging);return -3;}
+    if(rename(staging,target)!=0){remove(staging);return -4;}
+    return (int64_t)length;
+}
+)C";
     }
     out<<"static uint64_t nq_entry(void);\n";
     for(const auto& fn:program.functions)

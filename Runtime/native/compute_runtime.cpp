@@ -140,3 +140,5 @@ extern "C" void nq_compute_event_destroy(nq_compute_event *event){
     if(event&&event->references.fetch_sub(1)==1)delete event;
 }
 extern "C" uint64_t nq_compute_monotonic_ns(void){const auto now=std::chrono::steady_clock::now().time_since_epoch();return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count());}
+
+extern "C" uint64_t nq_swarm_thread_token(void){static std::atomic<uint64_t> next{1};thread_local const uint64_t token=next.fetch_add(1,std::memory_order_relaxed);return token;}
