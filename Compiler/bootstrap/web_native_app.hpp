@@ -563,12 +563,16 @@ struct AppRenderContext {
 std::string renderApp(const std::vector<Node>& nodes,const Project& p,
                       const AppRenderContext& ctx,
                       const std::map<std::string,std::string>& locals={},int depth=0,bool inForm=false,
-                      const std::vector<Node>* slotNodes=nullptr) {
+                      const std::vector<Node>* slotNodes=nullptr,const ComponentSlot* componentSlot=nullptr) {
     if (depth>32) throw std::runtime_error("component recursion limit");
     std::string result;
     for(const auto& n:nodes) {
         if(n.kind=="slot") {
-            if(!slotNodes)throw std::runtime_error("slot outside layout");
+            if(componentSlot) {
+                result+=renderApp(componentSlot->nodes,p,ctx,componentSlot->locals,depth+1,inForm,slotNodes,componentSlot->parent);
+                continue;
+            }
+            if(!slotNodes)throw std::runtime_error("slot outside component or layout");
             result+=renderApp(*slotNodes,p,ctx,locals,depth+1,inForm,nullptr);continue;
         }
         if (n.kind=="text") {
@@ -587,7 +591,9 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
             std::map<std::string,std::string> args;
             for(std::size_t i=0;i<n.args.size();++i)
                 args[it->second.params[i]]=evaluate(n.args[i],locals,p.globals);
-            result+=renderApp(it->second.children,p,ctx,args,depth+1,inForm,slotNodes);
+            validateComponentSlot(it->second,n);
+            const ComponentSlot frame{n.children,locals,componentSlot};
+            result+=renderApp(it->second.children,p,ctx,args,depth+1,inForm,slotNodes,&frame);
             continue;
         }
         if (!allowedTag(n.tag)) throw std::runtime_error("unsafe native element");
@@ -631,7 +637,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
         if(n.tag=="input"||n.tag=="img"||n.tag=="br"||n.tag=="hr") {
             if(!n.children.empty())throw std::runtime_error("void element has children");
         }else{
-            result+=renderApp(n.children,p,ctx,locals,depth+1,inForm||n.tag=="form",slotNodes);
+            result+=renderApp(n.children,p,ctx,locals,depth+1,inForm||n.tag=="form",slotNodes,componentSlot);
             result+="</"+n.tag+">";
         }
         if(n.eventName=="click")result+="</form>";

@@ -133,6 +133,10 @@ std::string clientNodes(const std::vector<Node>& nodes,const Project& project,
             out+="\"[json api]\"";
             continue;
         }
+        if(node.kind=="slot") {
+            out+="...__nq_slot";
+            continue;
+        }
         if(node.kind=="component") {
             std::string name=node.tag;
             if(!project.uiAlias.empty() &&
@@ -140,6 +144,10 @@ std::string clientNodes(const std::vector<Node>& nodes,const Project& project,
                 name=name.substr(project.uiAlias.size()+1);
             if(!project.components.count(name))
                 throw std::runtime_error("unknown client component: "+node.tag);
+            const auto& definition=project.components.at(name);
+            if(definition.params.size()!=node.args.size())
+                throw std::runtime_error("client component argument count mismatch: "+name);
+            validateComponentSlot(definition,node);
             // Client components expand as child arrays, preserving SSR DOM
             // without inserting an artificial wrapper element.
             out+="...__nq_component_"+name+"([";
@@ -147,7 +155,7 @@ std::string clientNodes(const std::vector<Node>& nodes,const Project& project,
                 if(i)out+=",";
                 out+=clientExpr(node.args[i],project,locals);
             }
-            out+="])";
+            out+="],"+clientNodes(node.children,project,locals,depth+1)+")";
             continue;
         }
         if(node.kind!="element"||!allowedTag(node.tag))
@@ -246,7 +254,7 @@ void buildClient(const fs::path& input,const fs::path& output,const char* execut
         js+="__nq_resources["+clientQuote(name)+"]={connected:false,data:null,error:null};\n";
     js+="let __nq_schedule=()=>{}, __nq_router=null;\n";
     for(const auto& [name,component]:project.components) {
-        js+="function __nq_component_"+name+"(__nq_args){";
+        js+="function __nq_component_"+name+"(__nq_args,__nq_slot){";
         js+="const __nq_locals=Object.create(null);";
         for(std::size_t i=0;i<component.params.size();++i)
             js+="__nq_locals["+clientQuote(component.params[i])+"]=__nq_args["+std::to_string(i)+"];";
