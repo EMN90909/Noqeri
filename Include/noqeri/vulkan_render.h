@@ -18,6 +18,8 @@ int64_t nq_vk_instance_draw(int64_t handle,const double* clip,uint64_t vertices,
 /* Trusted vec4 compute SPIR-V, fixed workgroup size 64, storage bindings 0/1. */
 int64_t nq_vk_compute_vec4(int64_t handle,uint64_t shader_path,const double* input,uint64_t elements,double* output);
 uint64_t nq_vk_clock_ns(void);
+/* Optional SDL2 Vulkan presentation, call on the window-owning main thread. */
+int64_t nq_vk_window_open(uint64_t w,uint64_t h,uint64_t cap,uint64_t vertex,uint64_t fragment_a,uint64_t fragment_b,uint64_t title);
 #ifdef __cplusplus
 }
 #endif
