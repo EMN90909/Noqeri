@@ -2660,7 +2660,7 @@ bool emitFunction(std::ostream&out,const NirFunction&fn,const std::unordered_map
         }break;
         case NirOp::Unary:if(i.dest&&!i.args.empty()){load(i.args[0],"rax");if(i.text=="-"){if(i.type.kind==TypeKind::Float){
             out<<"    mov r10, 0x8000000000000000\n    xor rax, r10\n";
-        }else{out<<"    neg rax\n";normalizeIntegerResult(out,i.type.kind);}}else if(i.text=="!")out<<"    test rax, rax\n    sete al\n    movzx rax, al\n";store(*i.dest,"rax");}break;
+        }else{out<<"    neg rax\n";normalizeIntegerResult(out,i.type.kind);}}else if(i.text=="~"){out<<"    not rax\n";normalizeIntegerResult(out,i.type.kind);}else if(i.text=="!")out<<"    test rax, rax\n    sete al\n    movzx rax, al\n";store(*i.dest,"rax");}break;
         case NirOp::Binary:{if(!i.dest||i.args.size()!=2)break;auto a=i.args[0]<l.regKinds.size()?l.regKinds[i.args[0]]:ValueKind::Unknown,b=i.args[1]<l.regKinds.size()?l.regKinds[i.args[1]]:ValueKind::Unknown;if(a==ValueKind::Float||b==ValueKind::Float){
             // Spill registers carry raw IEEE-754 bits. SSE2 is baseline for
             // the qualified x86-64 native-AOT target. No implicit float->int
@@ -2893,6 +2893,11 @@ bool emitFunction(std::ostream&out,const NirFunction&fn,const std::unordered_map
                 if(i.text=="+")out<<"    add rax, "<<rhs<<"\n";
                 else if(i.text=="-")out<<"    sub rax, "<<rhs<<"\n";
                 else if(i.text=="*")out<<"    imul rax, "<<rhs<<"\n";
+                else if(i.text=="&")out<<"    and rax, "<<rhs<<"\n";
+                else if(i.text=="|")out<<"    or rax, "<<rhs<<"\n";
+                else if(i.text=="^")out<<"    xor rax, "<<rhs<<"\n";
+                else if(i.text=="<<"){load(i.args[1],"rcx");out<<"    shl rax, cl\n";}
+                else if(i.text==">>"){load(i.args[1],"rcx");out<<(unsign?"    shr rax, cl\n":"    sar rax, cl\n");}
                 else if(i.text=="&&"||i.text=="||"){
                     load(i.args[1],"r10");
                     out<<"    test rax, rax\n    setne al\n"
@@ -2922,7 +2927,9 @@ bool emitFunction(std::ostream&out,const NirFunction&fn,const std::unordered_map
             }
             }
         if(i.text=="+"||i.text=="-"||i.text=="*"||
-           i.text=="/"||i.text=="%")
+           i.text=="/"||i.text=="%"||
+           i.text=="&"||i.text=="|"||i.text=="^"||
+           i.text=="<<"||i.text==">>")
             normalizeIntegerResult(out,i.type.kind);
         store(*i.dest,"rax");break;}
         case NirOp::Call:{if(i.text=="abi"||i.text=="host"){diagnostics.error("NQR-N5010",{},"generic named ABI dispatch is not yet lowered by native codegen");return false;}if(!avx2Loops.empty()&&!keepPerLoopVzeroupper)out<<"    vzeroupper\n";if(i.text=="textLength"){if(i.args.size()!=1){diagnostics.error("NQR-N5007",{},"native textLength accepts exactly one string");return false;}load(i.args[0],"rdi");out<<"    call noqeri_rt_text_length\n";if(i.dest)store(*i.dest,"rax");}else if(i.text=="print"){if(i.args.size()!=1){diagnostics.error("NQR-N5006",{},"native print accepts exactly one argument");return false;}Reg r=i.args[0];load(r,"rdi");auto k=r<l.regKinds.size()?l.regKinds[r]:ValueKind::Unknown;if(k==ValueKind::String)out<<"    call noqeri_rt_print_cstr\n";else if(k==ValueKind::Bool)out<<"    call noqeri_rt_print_bool\n";else if(k==ValueKind::Float)out<<"    call noqeri_rt_print_float\n";else out<<"    call noqeri_rt_print_int\n";if(i.dest){out<<"    xor eax, eax\n";store(*i.dest,"rax");}}else if(i.text=="clockMillis"){out<<"    call noqeri_rt_clock_millis\n";if(i.dest)store(*i.dest,"rax");}else if(i.text=="platform"){out<<"    call noqeri_rt_platform\n";if(i.dest)store(*i.dest,"rax");}else{if(i.args.size()>6){diagnostics.error("NQR-N5004",{},"native calls currently support at most 6 arguments");return false;}for(std::size_t a=0;a<i.args.size();++a)load(i.args[a],args[a]);out<<"    call "<<symbolForCall(symbols,i.text)<<"\n";if(i.dest)store(*i.dest,"rax");}break;}

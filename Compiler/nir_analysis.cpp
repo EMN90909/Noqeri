@@ -61,7 +61,7 @@ void NirAnalyzer::analyze(const Program&program,NirProgram&nir)const{
                 break;
             case NirOp::PtrOffset:if(!in.args.empty())t=regType(fn,in.args[0]);break;
             case NirOp::StackAlloc:t.kind=TypeKind::Pointer;t.pointee=std::make_shared<Type>(simple(TypeKind::U8));break;
-            case NirOp::MakeSlice:{t.kind=TypeKind::Slice;if(!in.args.empty()){auto p=regType(fn,in.args[0]);if(p.kind==TypeKind::Pointer&&p.pointee)t.element=p.pointee;}break;}
+            case NirOp::MakeSlice:{if(in.type.kind==TypeKind::Slice&&in.type.element){t=in.type;break;}t.kind=TypeKind::Slice;if(!in.args.empty()){auto p=regType(fn,in.args[0]);if(p.kind==TypeKind::Pointer&&p.pointee)t.element=p.pointee;}break;}
             case NirOp::SliceData:if(!in.args.empty()){auto s=regType(fn,in.args[0]);t.kind=TypeKind::Pointer;if(s.kind==TypeKind::Slice&&s.element)t.pointee=s.element;}break;
             case NirOp::SliceLen:t=simple(TypeKind::Usize);break;
             case NirOp::AtomicLoad:case NirOp::AtomicExchange:case NirOp::AtomicCompareExchange:if(in.type.kind!=TypeKind::Unknown)t=in.type;else if(!in.args.empty()){auto p=regType(fn,in.args[0]);if(p.kind==TypeKind::Pointer&&p.pointee)t=*p.pointee;}break;

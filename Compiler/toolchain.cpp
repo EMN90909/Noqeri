@@ -510,6 +510,17 @@ private:
         if (auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expression)) {
             for (const auto& field:record->fields) expression_(field.initializer);
         }
+        if (auto cond=std::dynamic_pointer_cast<ConditionalExpr>(expression)) {
+            expression_(cond->condition);
+            auto a=expression_(cond->thenExpr);
+            expression_(cond->elseExpr);
+            return a;
+        }
+        if (auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(expression)) {
+            expression_(comp->source);expression_(comp->filter);expression_(comp->body);
+            Type l;l.kind=TypeKind::List;l.element=std::make_shared<Type>(comp->elementType);
+            return l;
+        }
         return {};
     }
 
@@ -555,6 +566,8 @@ private:
         if(auto array=std::dynamic_pointer_cast<ArrayExpr>(value)) { for(const auto& item:array->elements)collectCaptures(item,parameter,captures);return; }
         if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(value)) { for(const auto& field:record->fields)collectCaptures(field.initializer,parameter,captures);return; }
         if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(value)) { for(const auto& part:interpolation->parts)collectCaptures(part,parameter,captures);return; }
+        if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(value)) { collectCaptures(cond->condition,parameter,captures);collectCaptures(cond->thenExpr,parameter,captures);collectCaptures(cond->elseExpr,parameter,captures);return; }
+        if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(value)) { collectCaptures(comp->source,parameter,captures);if(comp->varName!=parameter){collectCaptures(comp->filter,parameter,captures);collectCaptures(comp->body,parameter,captures);}return; }
         if(auto nested=std::dynamic_pointer_cast<LambdaExpr>(value)) { collectCaptures(nested->body,nested->parameter,captures); }
     }
 
@@ -564,6 +577,7 @@ private:
         if (auto expressionStatement=std::dynamic_pointer_cast<ExprStmt>(stmt)) { expression_(expressionStatement->expr); return; }
         if (auto result=std::dynamic_pointer_cast<ReturnStmt>(stmt)) { expression_(result->value); return; }
         if (auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt)) { expression_(thrown->value); return; }
+        if (auto def=std::dynamic_pointer_cast<DeferStmt>(stmt)) { statement(def->action); return; }
         if (auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)) {
             const auto saved=env_;if(block->isUnsafe)++unsafeDepth_;
             for (const auto& child:block->statements) statement(child);

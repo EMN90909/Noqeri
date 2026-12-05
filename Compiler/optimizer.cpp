@@ -120,6 +120,15 @@ std::optional<NirValue>fold(const std::string&op,const NirValue&a,const NirValue
             return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x % *y),operand));
         }
         if(op=="==")return NirValue(*x==*y);if(op=="!=")return NirValue(*x!=*y);if(op=="<")return NirValue(*x<*y);if(op=="<=")return NirValue(*x<=*y);if(op==">")return NirValue(*x>*y);if(op==">=")return NirValue(*x>=*y);
+        if(op=="&")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)&static_cast<std::uint64_t>(*y),operand));
+        if(op=="|")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)|static_cast<std::uint64_t>(*y),operand));
+        if(op=="^")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)^static_cast<std::uint64_t>(*y),operand));
+        if(op=="<<")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)<<(static_cast<std::uint64_t>(*y)&63ULL),operand));
+        if(op==">>"){
+            const auto sh=static_cast<unsigned>(static_cast<std::uint64_t>(*y)&63ULL);
+            const std::uint64_t bits=unsignedType(operand)?(static_cast<std::uint64_t>(*x)>>sh):static_cast<std::uint64_t>(*x>>sh);
+            return NirValue(typedArithmetic(bits,operand));
+        }
     }
     if(auto x=std::get_if<double>(&a))if(auto y=std::get_if<double>(&b)){if(op=="+")return NirValue(*x+*y);if(op=="-")return NirValue(*x-*y);if(op=="*")return NirValue(*x**y);if(op=="/"&&*y!=0)return NirValue(*x / *y);if(op=="==")return NirValue(*x==*y);if(op=="!=")return NirValue(*x!=*y);if(op=="<")return NirValue(*x<*y);if(op=="<=")return NirValue(*x<=*y);if(op==">")return NirValue(*x>*y);if(op==">=")return NirValue(*x>=*y);}
     if(auto x=std::get_if<std::string>(&a))if(auto y=std::get_if<std::string>(&b)){if(op=="+")return NirValue(*x+*y);if(op=="==")return NirValue(*x==*y);if(op=="!=")return NirValue(*x!=*y);}
@@ -145,6 +154,16 @@ bool constants(NirFunction&fn){
                 const auto srcKind=operandType(fn,i.args[0]);
                 if(auto res=foldCast(a->second,targetKind,srcKind)){
                     i.op=NirOp::Const;i.literal=*res;i.text.clear();i.args.clear();known[*i.dest]=*res;changed=true;continue;
+                }
+            }
+        }
+        if(i.op==NirOp::Unary&&i.dest&&i.args.size()==1){
+            auto a=known.find(i.args[0]);
+            if(a!=known.end()&&i.text=="~"){
+                if(auto v=std::get_if<std::int64_t>(&a->second)){
+                    const auto rk=i.type.kind!=TypeKind::Unknown?i.type.kind:operandType(fn,*i.dest);
+                    const auto val=typedArithmetic(~static_cast<std::uint64_t>(*v),rk);
+                    i.op=NirOp::Const;i.literal=NirValue(val);i.text.clear();i.args.clear();known[*i.dest]=i.literal;changed=true;continue;
                 }
             }
         }

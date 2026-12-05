@@ -52,6 +52,11 @@ bool keywordAt(const std::string&s,std::size_t i,const std::string&kw){return i+
 
 std::optional<std::pair<std::string,std::size_t>> parseTypeText(const std::string&s,std::size_t start){
     std::size_t p=start;skipSpace(s,p);if(p>=s.size())return std::nullopt;
+    if(s[p]=='&'){
+        ++p;skipSpace(s,p);std::string prefix="&";
+        if(keywordAt(s,p,"mut")){prefix+="mut ";p+=3;}
+        auto nested=parseTypeText(s,p);if(!nested)return std::nullopt;return std::make_pair(prefix+nested->first,nested->second);
+    }
     if(s[p]=='*'){
         ++p;skipSpace(s,p);std::string prefix="*";
         if(keywordAt(s,p,"volatile")){prefix+="volatile ";p+=8;}
@@ -60,7 +65,20 @@ std::optional<std::pair<std::string,std::size_t>> parseTypeText(const std::strin
     if(s[p]=='['){
         ++p;skipSpace(s,p);
         if(p<s.size()&&s[p]==']'){
-            ++p;auto nested=parseTypeText(s,p);if(!nested)return std::nullopt;return std::make_pair("[]"+nested->first,nested->second);
+            ++p;skipSpace(s,p);std::string prefix="[]";
+            if(keywordAt(s,p,"mut")){prefix+="mut ";p+=3;}
+            auto nested=parseTypeText(s,p);if(!nested)return std::nullopt;return std::make_pair(prefix+nested->first,nested->second);
+        }
+        // Try prefix [N]T when starting with digits
+        if(p<s.size()&&std::isdigit(static_cast<unsigned char>(s[p]))){
+            std::size_t n=p;
+            while(n<s.size()&&(std::isalnum(static_cast<unsigned char>(s[n]))||s[n]=='x'||s[n]=='X'))++n;
+            std::size_t after=n;skipSpace(s,after);
+            if(after<s.size()&&s[after]==']'){
+                auto count=s.substr(p,n-p);
+                auto nested=parseTypeText(s,after+1);
+                if(nested)return std::make_pair("["+nested->first+";"+count+"]",nested->second);
+            }
         }
         auto nested=parseTypeText(s,p);if(!nested)return std::nullopt;p=nested->second;skipSpace(s,p);if(p>=s.size()||s[p]!=';')return std::nullopt;++p;skipSpace(s,p);std::size_t n=p;while(p<s.size()&&(std::isalnum(static_cast<unsigned char>(s[p]))||s[p]=='x'||s[p]=='X'))++p;if(n==p)return std::nullopt;auto count=s.substr(n,p-n);skipSpace(s,p);if(p>=s.size()||s[p]!=']')return std::nullopt;++p;return std::make_pair("["+nested->first+";"+count+"]",p);
     }
@@ -77,7 +95,7 @@ void rewriteTypeApplications(std::string&source){
     std::vector<Replacement> replacements;bool inString=false,lineComment=false,blockComment=false,escape=false;
     for(std::size_t i=0;i<source.size();++i){char c=source[i],n=i+1<source.size()?source[i+1]:'\0';if(lineComment){if(c=='\n')lineComment=false;continue;}if(blockComment){if(c=='*'&&n=='/'){blockComment=false;++i;}continue;}if(inString){if(!escape&&c=='"')inString=false;escape=!escape&&c=='\\';if(c!='\\')escape=false;continue;}if(c=='"'){inString=true;continue;}if(c=='/'&&n=='/'){lineComment=true;++i;continue;}if(c=='/'&&n=='*'){blockComment=true;++i;continue;}
         std::size_t typeStart=std::string::npos;
-        if(c==':')typeStart=i+1;
+        if(c==':'&&n!='=')typeStart=i+1;
         else if(keywordAt(source,i,"as")){typeStart=i+2;i+=1;}
         if(typeStart==std::string::npos)continue;
         auto parsed=parseTypeText(source,typeStart);if(!parsed)continue;
@@ -90,7 +108,12 @@ void rewriteTypeApplications(std::string&source){
 void scanGenericDeclarations(const std::string&source,GenericSyntaxInfo&info){
     bool inString=false,lineComment=false,blockComment=false,escape=false;
     for(std::size_t i=0;i<source.size();++i){char c=source[i],n=i+1<source.size()?source[i+1]:'\0';if(lineComment){if(c=='\n')lineComment=false;continue;}if(blockComment){if(c=='*'&&n=='/'){blockComment=false;++i;}continue;}if(inString){if(!escape&&c=='"')inString=false;escape=!escape&&c=='\\';if(c!='\\')escape=false;continue;}if(c=='"'){inString=true;continue;}if(c=='/'&&n=='/'){lineComment=true;++i;continue;}if(c=='/'&&n=='*'){blockComment=true;++i;continue;}
-        bool isFunction=keywordAt(source,i,"function"),isRecord=keywordAt(source,i,"record");if(!isFunction&&!isRecord)continue;const std::string kw=isFunction?"function":"record";std::size_t p=i+kw.size();skipSpace(source,p);std::size_t ns=p;while(p<source.size()&&ident(source[p]))++p;if(p==ns)continue;auto name=source.substr(ns,p-ns);skipSpace(source,p);if(p>=source.size()||source[p]!='<')continue;std::size_t angleStart=p;int depth=0;std::size_t end=p;for(;end<source.size();++end){if(source[end]=='<')++depth;else if(source[end]=='>'&&--depth==0)break;}if(end>=source.size())continue;
+        const bool isFnKw=keywordAt(source,i,"function"),isFnAlias=keywordAt(source,i,"fn");
+        const bool isRecKw=keywordAt(source,i,"record"),isStructAlias=keywordAt(source,i,"struct");
+        const bool isFunction=isFnKw||isFnAlias,isRecord=isRecKw||isStructAlias;
+        if(!isFunction&&!isRecord)continue;
+        const std::string kw=isFnKw?"function":isFnAlias?"fn":isRecKw?"record":"struct";
+        std::size_t p=i+kw.size();skipSpace(source,p);std::size_t ns=p;while(p<source.size()&&ident(source[p]))++p;if(p==ns)continue;auto name=source.substr(ns,p-ns);skipSpace(source,p);if(p>=source.size()||source[p]!='<')continue;std::size_t angleStart=p;int depth=0;std::size_t end=p;for(;end<source.size();++end){if(source[end]=='<')++depth;else if(source[end]=='>'&&--depth==0)break;}if(end>=source.size())continue;
         std::vector<std::string> params;std::size_t seg=p+1;while(seg<end){std::size_t comma=seg,localDepth=0;for(;comma<end;++comma){if(source[comma]=='<')++localDepth;else if(source[comma]=='>')--localDepth;else if(source[comma]==','&&localDepth==0)break;}auto part=source.substr(seg,comma-seg);auto colon=part.find(':');auto gp=trim(part.substr(0,colon));if(!gp.empty())params.push_back(gp);if(isFunction&&colon!=std::string::npos){auto constraints=splitConstraints(part.substr(colon+1));if(!gp.empty()&&!constraints.empty())info.constraints[name][gp]=constraints;std::size_t blankStart=seg+colon;for(std::size_t x=blankStart;x<comma;++x)if(info.source[x]!='\n'&&info.source[x]!='\r')info.source[x]=' ';}seg=comma+1;}
         if(isRecord){info.recordParams[name]=params;for(std::size_t x=angleStart;x<=end;++x)if(info.source[x]!='\n'&&info.source[x]!='\r')info.source[x]=' ';}
         i=end;
@@ -103,7 +126,7 @@ ExprPtr cloneExpr(const ExprPtr& e){
     if(auto x=std::dynamic_pointer_cast<NameExpr>(e))return std::make_shared<NameExpr>(*x);
     if(auto x=std::dynamic_pointer_cast<UnaryExpr>(e)){auto n=std::make_shared<UnaryExpr>(*x);n->operand=cloneExpr(x->operand);return n;}
     if(auto x=std::dynamic_pointer_cast<BinaryExpr>(e)){auto n=std::make_shared<BinaryExpr>(*x);n->left=cloneExpr(x->left);n->right=cloneExpr(x->right);return n;}
-    if(auto x=std::dynamic_pointer_cast<CallExpr>(e)){auto n=std::make_shared<CallExpr>(*x);n->callee=cloneExpr(x->callee);n->args.clear();for(const auto&a:x->args)n->args.push_back(cloneExpr(a));return n;}
+    if(auto x=std::dynamic_pointer_cast<CallExpr>(e)){auto n=std::make_shared<CallExpr>(*x);n->callee=cloneExpr(x->callee);n->args.clear();for(const auto&a:x->args)n->args.push_back(cloneExpr(a));if(n->closureBody)n->closureBody=cloneExpr(x->closureBody);return n;}
     if(auto x=std::dynamic_pointer_cast<CastExpr>(e)){auto n=std::make_shared<CastExpr>(*x);n->value=cloneExpr(x->value);return n;}
     if(auto x=std::dynamic_pointer_cast<IndexExpr>(e)){auto n=std::make_shared<IndexExpr>(*x);n->object=cloneExpr(x->object);n->index=cloneExpr(x->index);return n;}
     if(auto x=std::dynamic_pointer_cast<MemberExpr>(e)){auto n=std::make_shared<MemberExpr>(*x);n->object=cloneExpr(x->object);return n;}
@@ -111,6 +134,16 @@ ExprPtr cloneExpr(const ExprPtr& e){
     if(auto x=std::dynamic_pointer_cast<AnonymousRecordExpr>(e)){
         auto n=std::make_shared<AnonymousRecordExpr>(*x);
         for(auto&field:n->fields)field.initializer=cloneExpr(field.initializer);
+        return n;
+    }
+    if(auto x=std::dynamic_pointer_cast<ConditionalExpr>(e)){
+        auto n=std::make_shared<ConditionalExpr>(*x);
+        n->condition=cloneExpr(x->condition);n->thenExpr=cloneExpr(x->thenExpr);n->elseExpr=cloneExpr(x->elseExpr);
+        return n;
+    }
+    if(auto x=std::dynamic_pointer_cast<ComprehensionExpr>(e)){
+        auto n=std::make_shared<ComprehensionExpr>(*x);
+        n->source=cloneExpr(x->source);n->filter=cloneExpr(x->filter);n->body=cloneExpr(x->body);
         return n;
     }
     if(auto x=std::dynamic_pointer_cast<InterpolatedStringExpr>(e)){
@@ -132,6 +165,9 @@ StmtPtr cloneStmt(const StmtPtr& s){
     if(auto x=std::dynamic_pointer_cast<BlockStmt>(s)){auto n=std::make_shared<BlockStmt>(*x);n->statements.clear();for(const auto&i:x->statements)n->statements.push_back(cloneStmt(i));return n;}
     if(auto x=std::dynamic_pointer_cast<IfStmt>(s)){auto n=std::make_shared<IfStmt>(*x);n->condition=cloneExpr(x->condition);n->thenBranch=cloneStmt(x->thenBranch);n->elseBranch=cloneStmt(x->elseBranch);return n;}
     if(auto x=std::dynamic_pointer_cast<WhileStmt>(s)){auto n=std::make_shared<WhileStmt>(*x);n->condition=cloneExpr(x->condition);n->body=cloneStmt(x->body);return n;}
+    if(auto x=std::dynamic_pointer_cast<DeferStmt>(s)){auto n=std::make_shared<DeferStmt>(*x);n->action=cloneStmt(x->action);return n;}
+    if(auto x=std::dynamic_pointer_cast<BreakStmt>(s))return std::make_shared<BreakStmt>(*x);
+    if(auto x=std::dynamic_pointer_cast<ContinueStmt>(s))return std::make_shared<ContinueStmt>(*x);
     if(auto x=std::dynamic_pointer_cast<ReturnStmt>(s)){auto n=std::make_shared<ReturnStmt>(*x);n->value=cloneExpr(x->value);return n;}
     if(auto x=std::dynamic_pointer_cast<ThrowStmt>(s)){auto n=std::make_shared<ThrowStmt>(*x);n->value=cloneExpr(x->value);return n;}
     if(auto x=std::dynamic_pointer_cast<RecordStmt>(s))return std::make_shared<RecordStmt>(*x);
@@ -144,17 +180,19 @@ void substituteExpr(const ExprPtr&e,const std::unordered_map<std::string,std::st
     if(!e)return;
     if(auto x=std::dynamic_pointer_cast<UnaryExpr>(e))substituteExpr(x->operand,b);
     else if(auto x=std::dynamic_pointer_cast<BinaryExpr>(e)){substituteExpr(x->left,b);substituteExpr(x->right,b);}
-    else if(auto x=std::dynamic_pointer_cast<CallExpr>(e)){substituteExpr(x->callee,b);for(auto&a:x->args)substituteExpr(a,b);}
+    else if(auto x=std::dynamic_pointer_cast<CallExpr>(e)){substituteExpr(x->callee,b);for(auto&a:x->args)substituteExpr(a,b);if(x->closureBody)substituteExpr(x->closureBody,b);}
     else if(auto x=std::dynamic_pointer_cast<CastExpr>(e)){x->typeName=substitute(x->typeName,b);substituteExpr(x->value,b);}
     else if(auto x=std::dynamic_pointer_cast<IndexExpr>(e)){substituteExpr(x->object,b);substituteExpr(x->index,b);}
     else if(auto x=std::dynamic_pointer_cast<MemberExpr>(e))substituteExpr(x->object,b);
     else if(auto x=std::dynamic_pointer_cast<ArrayExpr>(e)){for(auto&a:x->elements)substituteExpr(a,b);}
     else if(auto x=std::dynamic_pointer_cast<AnonymousRecordExpr>(e)){for(auto&f:x->fields)substituteExpr(f.initializer,b);}
+    else if(auto x=std::dynamic_pointer_cast<ConditionalExpr>(e)){substituteExpr(x->condition,b);substituteExpr(x->thenExpr,b);substituteExpr(x->elseExpr,b);}
+    else if(auto x=std::dynamic_pointer_cast<ComprehensionExpr>(e)){substituteExpr(x->source,b);substituteExpr(x->filter,b);substituteExpr(x->body,b);}
     else if(auto x=std::dynamic_pointer_cast<InterpolatedStringExpr>(e)){for(auto&p:x->parts)substituteExpr(p,b);}
     else if(auto x=std::dynamic_pointer_cast<LambdaExpr>(e))substituteExpr(x->body,b);
 }
-void substituteStmt(const StmtPtr&s,const std::unordered_map<std::string,std::string>&b){if(!s)return;if(auto x=std::dynamic_pointer_cast<ExprStmt>(s))substituteExpr(x->expr,b);else if(auto x=std::dynamic_pointer_cast<LetStmt>(s)){if(x->annotation)x->annotation=substitute(*x->annotation,b);substituteExpr(x->initializer,b);}else if(auto x=std::dynamic_pointer_cast<BlockStmt>(s)){for(auto&i:x->statements)substituteStmt(i,b);}else if(auto x=std::dynamic_pointer_cast<IfStmt>(s)){substituteExpr(x->condition,b);substituteStmt(x->thenBranch,b);substituteStmt(x->elseBranch,b);}else if(auto x=std::dynamic_pointer_cast<WhileStmt>(s)){substituteExpr(x->condition,b);substituteStmt(x->body,b);}else if(auto x=std::dynamic_pointer_cast<ReturnStmt>(s))substituteExpr(x->value,b);else if(auto x=std::dynamic_pointer_cast<ThrowStmt>(s))substituteExpr(x->value,b);}
-std::string elementType(const std::string&t){if(t.rfind("[]",0)==0)return t.substr(2);if(t.rfind("*volatile ",0)==0)return t.substr(10);if(t.rfind("*",0)==0)return t.substr(1);if(t.size()>3&&t.front()=='['){auto semi=t.rfind(';');if(semi!=std::string::npos)return t.substr(1,semi-1);}return"unknown";}
+void substituteStmt(const StmtPtr&s,const std::unordered_map<std::string,std::string>&b){if(!s)return;if(auto x=std::dynamic_pointer_cast<ExprStmt>(s))substituteExpr(x->expr,b);else if(auto x=std::dynamic_pointer_cast<LetStmt>(s)){if(x->annotation)x->annotation=substitute(*x->annotation,b);substituteExpr(x->initializer,b);}else if(auto x=std::dynamic_pointer_cast<BlockStmt>(s)){for(auto&i:x->statements)substituteStmt(i,b);}else if(auto x=std::dynamic_pointer_cast<IfStmt>(s)){substituteExpr(x->condition,b);substituteStmt(x->thenBranch,b);substituteStmt(x->elseBranch,b);}else if(auto x=std::dynamic_pointer_cast<WhileStmt>(s)){substituteExpr(x->condition,b);substituteStmt(x->body,b);}else if(auto x=std::dynamic_pointer_cast<DeferStmt>(s))substituteStmt(x->action,b);else if(auto x=std::dynamic_pointer_cast<ReturnStmt>(s))substituteExpr(x->value,b);else if(auto x=std::dynamic_pointer_cast<ThrowStmt>(s))substituteExpr(x->value,b);}
+std::string elementType(const std::string&t){if(t.rfind("[]mut ",0)==0)return t.substr(6);if(t.rfind("[]",0)==0)return t.substr(2);if(t.rfind("&mut ",0)==0)return t.substr(5);if(t.rfind("&",0)==0)return t.substr(1);if(t.rfind("*volatile ",0)==0)return t.substr(10);if(t.rfind("*",0)==0)return t.substr(1);if(t.size()>3&&t.front()=='['){auto semi=t.rfind(';');if(semi!=std::string::npos)return t.substr(1,semi-1);}return"unknown";}
 bool capability(const std::string&type,const std::string&c){const Type t=typeFromName(type);if(c=="Eq")return t.isEqualityComparable();if(c=="Ord")return t.isNumeric()||t.kind==TypeKind::String||t.kind==TypeKind::Bool;if(c=="Numeric")return t.isNumeric();if(c=="Integer")return t.isInteger();if(c=="Copy")return t.isCopy();return false;}
 
 class Monomorphizer {
@@ -187,7 +225,7 @@ private:
     using Env=std::unordered_map<std::string,std::string>;
 
     void ensureType(const std::string&type){
-        if(type.rfind("*volatile ",0)==0){ensureType(type.substr(10));return;}if(type.rfind("*",0)==0){ensureType(type.substr(1));return;}if(type.rfind("[]",0)==0){ensureType(type.substr(2));return;}if(type.size()>3&&type.front()=='['){auto semi=type.rfind(';');if(semi!=std::string::npos)ensureType(type.substr(1,semi-1));return;}
+        if(type.rfind("&mut ",0)==0){ensureType(type.substr(5));return;}if(type.rfind("&",0)==0){ensureType(type.substr(1));return;}if(type.rfind("*volatile ",0)==0){ensureType(type.substr(10));return;}if(type.rfind("*",0)==0){ensureType(type.substr(1));return;}if(type.rfind("[]mut ",0)==0){ensureType(type.substr(6));return;}if(type.rfind("[]",0)==0){ensureType(type.substr(2));return;}if(type.size()>3&&type.front()=='['){auto semi=type.rfind(';');if(semi!=std::string::npos)ensureType(type.substr(1,semi-1));return;}
         auto app=parseMangledGeneric(type);if(!app)return;for(const auto&arg:app->args)ensureType(arg);auto templ=recordTemplates_.find(app->base);if(templ==recordTemplates_.end())return;
         auto key=mangleGeneric(app->base,app->args);if(recordCache_.count(key))return;recordCache_.insert(key);
         auto source=templ->second;if(source->genericParams.size()!=app->args.size()){diagnostics_.error("NQR-G4010",source->span,"generic record '"+source->name+"' expects "+std::to_string(source->genericParams.size())+" type arguments, found "+std::to_string(app->args.size()));return;}
@@ -196,7 +234,7 @@ private:
     }
 
     std::string memberType(const std::string&raw,const std::string&member){
-        auto type=raw;if(type.rfind("*volatile ",0)==0)type=type.substr(10);else if(type.rfind("*",0)==0)type=type.substr(1);
+        auto type=raw;if(type.rfind("&mut ",0)==0)type=type.substr(5);else if(type.rfind("&",0)==0)type=type.substr(1);else if(type.rfind("*volatile ",0)==0)type=type.substr(10);else if(type.rfind("*",0)==0)type=type.substr(1);
         auto app=parseMangledGeneric(type);
         if(!app){
             auto rit=records_.find(type);
@@ -218,6 +256,20 @@ private:
             for(const auto&field:x->fields)infer(field.initializer,env);
             return"unknown";
         }
+        if(auto x=std::dynamic_pointer_cast<ConditionalExpr>(e)){
+            infer(x->condition,env);
+            auto a=infer(x->thenExpr,env);
+            auto b=infer(x->elseExpr,env);
+            return a!="unknown"?a:b;
+        }
+        if(auto x=std::dynamic_pointer_cast<ComprehensionExpr>(e)){
+            auto src=infer(x->source,env);
+            Env nested=env;
+            nested[x->varName]=elementType(src);
+            if(x->filter)infer(x->filter,nested);
+            auto outElem=x->body?infer(x->body,nested):nested[x->varName];
+            return mangleGeneric("list",{outElem});
+        }
         if(auto x=std::dynamic_pointer_cast<InterpolatedStringExpr>(e)){
             for(const auto&part:x->parts)infer(part,env);
             return"string";
@@ -237,9 +289,13 @@ private:
         // callsite arguments have established any generic pointee type.
         // It must not create a new unconstrained binding by itself.
         if(actual=="null"&&pattern.rfind("*",0)==0)return true;
-        for(const auto&gp:gps){if(pattern==gp){auto it=bindings.find(gp);if(it==bindings.end()){bindings[gp]=actual;return true;}return it->second==actual;}if(pattern=="*"+gp&&actual.rfind("*",0)==0)return bind(gp,elementType(actual),gps,bindings);if(pattern=="[]"+gp&&actual.rfind("[]",0)==0)return bind(gp,elementType(actual),gps,bindings);}
+        for(const auto&gp:gps){
+            if(pattern==gp){auto it=bindings.find(gp);if(it==bindings.end()){bindings[gp]=actual;return true;}return it->second==actual;}
+            if((pattern=="*"+gp&&actual.rfind("*",0)==0)||(pattern=="&"+gp&&actual.rfind("&",0)==0)||(pattern=="&mut "+gp&&actual.rfind("&mut ",0)==0))return bind(gp,elementType(actual),gps,bindings);
+            if((pattern=="[]"+gp||pattern=="[]mut "+gp)&&(actual.rfind("[]",0)==0))return bind(gp,elementType(actual),gps,bindings);
+        }
         auto p=parseMangledGeneric(pattern),a=parseMangledGeneric(actual);if(p||a){if(!p||!a||p->base!=a->base||p->args.size()!=a->args.size())return false;for(std::size_t i=0;i<p->args.size();++i)if(!bind(p->args[i],a->args[i],gps,bindings))return false;return true;}
-        if(pattern.rfind("*",0)==0&&actual.rfind("*",0)==0)return bind(elementType(pattern),elementType(actual),gps,bindings);
+        if((pattern.rfind("*",0)==0&&actual.rfind("*",0)==0)||(pattern.rfind("&",0)==0&&actual.rfind("&",0)==0))return bind(elementType(pattern),elementType(actual),gps,bindings);
         if(pattern.rfind("[]",0)==0&&actual.rfind("[]",0)==0)return bind(elementType(pattern),elementType(actual),gps,bindings);
         return pattern==actual||typeFromName(pattern).kind==TypeKind::Unknown;
     }
@@ -253,7 +309,7 @@ private:
             // generic calls such as iterator_from_slice<T>(..., slice(xs)).
             if(name=="slice"&&(args.size()==1||args.size()==2)){
                 const auto&source=args[0];
-                if(source.rfind("[]",0)==0||source.rfind("*",0)==0||
+                if(source.rfind("[]",0)==0||source.rfind("*",0)==0||source.rfind("&",0)==0||
                    (source.size()>2&&source.front()=='['&&source.back()==']'))
                     return"[]"+elementType(source);
             }
@@ -274,6 +330,7 @@ private:
         if(auto x=std::dynamic_pointer_cast<BlockStmt>(s)){Env nested=env;for(auto&i:x->statements)processStmt(i,nested);return;}
         if(auto x=std::dynamic_pointer_cast<IfStmt>(s)){infer(x->condition,env);Env a=env,b=env;processStmt(x->thenBranch,a);processStmt(x->elseBranch,b);return;}
         if(auto x=std::dynamic_pointer_cast<WhileStmt>(s)){infer(x->condition,env);Env nested=env;processStmt(x->body,nested);return;}
+        if(auto x=std::dynamic_pointer_cast<DeferStmt>(s)){Env nested=env;processStmt(x->action,nested);return;}
     }
 
     Program&program_;Diagnostics&diagnostics_;

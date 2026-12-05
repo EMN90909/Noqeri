@@ -100,6 +100,8 @@ private:
         } else if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr)) collectExpression(member->object);
         else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expr)) collectExpression(unary->operand);
         else if(auto cast=std::dynamic_pointer_cast<CastExpr>(expr)) collectExpression(cast->value);
+        else if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(expr)){collectExpression(cond->condition);collectExpression(cond->thenExpr);collectExpression(cond->elseExpr);}
+        else if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(expr)){collectExpression(comp->source);collectExpression(comp->filter);collectExpression(comp->body);}
         else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(expr))for(const auto& value:array->elements)collectExpression(value);
         else if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expr))for(const auto& field:record->fields)collectExpression(field.initializer);
         else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(expr))for(const auto& part:interpolation->parts)collectExpression(part);
@@ -119,7 +121,8 @@ private:
             collectExpression(branch->condition);collectStatement(branch->thenBranch);collectStatement(branch->elseBranch);
         } else if(auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)) {
             collectExpression(loop->condition);collectStatement(loop->body);
-        } else if(auto expr=std::dynamic_pointer_cast<ExprStmt>(stmt)) collectExpression(expr->expr);
+        } else if(auto def=std::dynamic_pointer_cast<DeferStmt>(stmt)) collectStatement(def->action);
+        else if(auto expr=std::dynamic_pointer_cast<ExprStmt>(stmt)) collectExpression(expr->expr);
         else if(auto ret=std::dynamic_pointer_cast<ReturnStmt>(stmt)) collectExpression(ret->value);
         else if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt)) collectExpression(thrown->value);
     }
@@ -214,6 +217,8 @@ private:
         else if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr))expression(member->object);
         else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expr))expression(unary->operand);
         else if(auto cast=std::dynamic_pointer_cast<CastExpr>(expr))expression(cast->value);
+        else if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(expr)){expression(cond->condition);auto before=flow_;expression(cond->thenExpr);auto thenFlow=flow_;flow_=before;expression(cond->elseExpr);flow_.merge(thenFlow);}
+        else if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(expr)){expression(comp->source);auto saved=names_;const auto id=identity(comp.get());names_[comp->varName]=id;auto before=flow_;expression(comp->filter);expression(comp->body);flow_.merge(before);flow_.leave(id);names_=std::move(saved);}
         else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(expr))for(const auto& value:array->elements)expression(value);
         else if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expr))for(const auto& field:record->fields)expression(field.initializer);
         else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(expr))for(const auto& part:interpolation->parts)expression(part);
@@ -270,7 +275,8 @@ private:
             report_=reporting;
             if(!converged&&report_)diagnostics_.error("NQR-A4203",loop->span,"borrow analysis exceeded its loop convergence limit","simplify view rebindings in this loop");
             flow_=head;expression(loop->condition);auto exit=flow_;loopPass(*loop);flow_.merge(exit);flow_.merge(head);
-        } else if(std::dynamic_pointer_cast<BreakStmt>(stmt)||std::dynamic_pointer_cast<ContinueStmt>(stmt))abruptExit();
+        } else if(auto def=std::dynamic_pointer_cast<DeferStmt>(stmt))scoped(def->action);
+        else if(std::dynamic_pointer_cast<BreakStmt>(stmt)||std::dynamic_pointer_cast<ContinueStmt>(stmt))abruptExit();
         else if(auto expr=std::dynamic_pointer_cast<ExprStmt>(stmt))expression(expr->expr);
         else if(auto ret=std::dynamic_pointer_cast<ReturnStmt>(stmt)){
             expression(ret->value);

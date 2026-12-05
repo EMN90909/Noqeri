@@ -1,6 +1,6 @@
-# noqeri 1.4 grammar
+# noqeri 1.5 grammar
 
-Noqeri deliberately keeps a familiar reading order while making low-level intent explicit. Semicolons are optional at statement boundaries, types follow names, casts use `as`, error propagation uses prefix `try`, and systems operations stay visible rather than being hidden behind compiler magic.
+Noqeri keeps a compact, readable syntax across everyday scripting, systems programming, and bare-metal targets while making low-level intent explicit. Semicolons are optional at statement boundaries, types follow names, casts use `as`, error propagation uses postfix `?` (and legacy prefix `try`), and unsafe operations remain explicitly scoped.
 
 ## Lexical layer
 
@@ -13,31 +13,33 @@ FLOAT          := DIGIT+ "." DIGIT+
 STRING         := '"' (ESCAPE | any-character-except-quote)* '"'
 LINE_COMMENT   := "//" characters-until-newline
 BLOCK_COMMENT  := "/*" characters-until-"*/" "*/"
+OP_1_5         := ":=" | ".." | "..=" | "^" | "~" | "<<" | ">>"
 ```
 
-Whitespace and comments may appear between tokens.
+Whitespace and comments may appear between tokens. `fn` is an alias for `function` and `struct` is an alias for `record`. Contextual keywords `for`, `in`, `loop`, `defer`, `then`, and `mut` retain contextual parsing compatibility.
 
 ## Program structure
 
 ```text
 program        := declaration* EOF
 
-declaration    := modifiers? functionDecl
+attribute      := "@" IDENT ("(" args? ")")?
+declaration    := attribute* modifiers? functionDecl
                 | moduleDecl
                 | importDecl
-                | recordDecl
-                | letDecl
+                | attribute* recordDecl
+                | attribute* letDecl
                 | statement
 
 modifiers      := ("export" | "extern")+
 moduleDecl     := "module" qualifiedName terminator?
-importDecl     := "import" importTarget terminator?
+importDecl     := "import" importTarget ("as" IDENT)? terminator?
 importTarget   := STRING
                 | "package" STRING
 qualifiedName  := IDENT ("." IDENT)*
 terminator     := ";"
 
-functionDecl   := "function" IDENT genericParams?
+functionDecl   := ("function" | "fn") IDENT genericParams?
                   "(" parameters? ")"
                   (":" type)?
                   (block | "=" expression terminator? | terminator?)
@@ -46,7 +48,7 @@ genericParams  := "<" IDENT ("," IDENT)* ">"
 parameters     := parameter ("," parameter)*
 parameter      := IDENT (":" type)?
 
-recordDecl     := "record" IDENT "{" recordField* "}" terminator?
+recordDecl     := ("record" | "struct") IDENT genericParams? "{" recordField* "}" terminator?
 recordField    := IDENT ":" type ("," | terminator)?
 ```
 
@@ -349,3 +351,27 @@ inlineFilter := "filter_into" "(" sliceExpr "," sliceExpr "," lambdaExpr ")"
 ```
 
 Lambda values cannot escape these two synchronous collection operations.
+
+## Edition 1.5 additions (Stage-0 & Portable C11/LLVM/Native)
+
+```ebnf
+walrusDecl     := IDENT (":" type)? ":=" expression terminator?
+loopStmt       := "loop" block
+rangeForStmt   := "for" IDENT "in" expression (".." | "..=") expression block
+deferStmt      := "defer" (block | expression terminator?)
+conditionalExp := "if" expression "then" expression "else" expression
+comprehension  := "[" IDENT "in" expression ("if" expression)? (":" expression)? "]"
+repeatArray    := "[" expression ";" INTEGER "]"
+prefixArray    := "[" INTEGER "]" type
+checkedRef     := "&" "mut"? type
+mutSlice       := "[]" "mut"? type
+bitWidthInt    := ("u" | "i") ("1".."64")
+bitOr          := bitXor ("|" bitXor)*
+bitXor         := bitAnd ("^" bitAnd)*
+bitAnd         := shift ("&" shift)*
+shift          := term (("<<" | ">>") term)*
+```
+
+* Attributes `@noalloc`, `@noblock`, `@abi("...")`, `@section("...")`, `@align(N)`, `@packed`, `@bits(TYPE, order: lsb0|msb0)` annotate declarations and are verified statically.
+* Built-in overflow-explicit intrinsics: `wrapping.add(a, b)`, `wrapping.sub(a, b)`, `wrapping.mul(a, b)`, `saturating.add(a, b)`, `saturating.sub(a, b)`, plus `sizeof(T)` / `alignof(T)`.
+

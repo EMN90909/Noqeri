@@ -18,7 +18,7 @@ std::string calleeName(const ExprPtr& expression){if(auto name=std::dynamic_poin
 std::optional<std::int64_t> literalInteger(const ExprPtr&expression){if(auto literal=std::dynamic_pointer_cast<LiteralExpr>(expression))if(auto value=std::get_if<std::int64_t>(&literal->value))return*value;if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expression)){auto value=literalInteger(unary->operand);if(!value)return std::nullopt;if(unary->op==TokenKind::Plus)return*value;if(unary->op==TokenKind::Minus)return-*value;}return std::nullopt;}
 bool nullExpression(const ExprPtr&expression){if(auto literal=std::dynamic_pointer_cast<LiteralExpr>(expression))return std::holds_alternative<std::monostate>(literal->value);if(auto cast=std::dynamic_pointer_cast<CastExpr>(expression))return nullExpression(cast->value);return false;}
 std::optional<std::size_t> fixedArrayCount(const std::optional<std::string>&annotation){if(!annotation||annotation->size()<4||annotation->front()!='['||annotation->rfind("[]",0)==0)return std::nullopt;auto semi=annotation->rfind(';');auto close=annotation->rfind(']');if(semi==std::string::npos||close==std::string::npos||semi>=close)return std::nullopt;try{return static_cast<std::size_t>(std::stoull(annotation->substr(semi+1,close-semi-1),nullptr,0));}catch(...){return std::nullopt;}}
-bool borrowType(const std::optional<std::string>&annotation){return annotation&&(annotation->rfind("*",0)==0||annotation->rfind("[]",0)==0);}
+bool borrowType(const std::optional<std::string>&annotation){return annotation&&(annotation->rfind("*",0)==0||annotation->rfind("&",0)==0||annotation->rfind("[]",0)==0);}
 
 struct FunctionSummary{
     std::unordered_set<std::size_t> returnParams;
@@ -48,6 +48,7 @@ private:
         if(auto n=std::dynamic_pointer_cast<NameExpr>(e)){auto it=aliases_.find(n->name);if(it!=aliases_.end())return it->second;return{};}
         if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e);u&&u->op==TokenKind::Ampersand)return sourceOrigins(u->operand);
         if(auto c=std::dynamic_pointer_cast<CastExpr>(e))return borrowOrigins(c->value);
+        if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(e)){auto o=borrowOrigins(cond->thenExpr);auto e2=borrowOrigins(cond->elseExpr);mergeOrigins(o,e2);return o;}
         if(auto m=std::dynamic_pointer_cast<MemberExpr>(e)){auto base=std::dynamic_pointer_cast<NameExpr>(m->object);if(base){auto it=aggregate_.find(base->name+"."+m->member);if(it!=aggregate_.end())return it->second;}return{};}
         if(auto call=std::dynamic_pointer_cast<CallExpr>(e)){
             const auto name=calleeName(call->callee);
@@ -62,7 +63,7 @@ private:
         auto it=known_.find(calleeName(call->callee));if(it==known_.end())return;
         for(auto index:it->second.escapeParams)if(index<call->args.size()){auto origins=borrowOrigins(call->args[index]);if(origins.empty())origins=sourceOrigins(call->args[index]);for(int origin:origins)if(origin>=0)summary_.escapeParams.insert(static_cast<std::size_t>(origin));}
     }
-    void expression(const ExprPtr&e){if(!e)return;if(auto call=std::dynamic_pointer_cast<CallExpr>(e)){observeCall(call);for(const auto&a:call->args)expression(a);return;}if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e)){expression(u->operand);return;}if(auto b=std::dynamic_pointer_cast<BinaryExpr>(e)){expression(b->left);expression(b->right);return;}if(auto c=std::dynamic_pointer_cast<CastExpr>(e)){expression(c->value);return;}if(auto i=std::dynamic_pointer_cast<IndexExpr>(e)){expression(i->object);expression(i->index);return;}if(auto m=std::dynamic_pointer_cast<MemberExpr>(e)){expression(m->object);return;}if(auto a=std::dynamic_pointer_cast<ArrayExpr>(e)){for(const auto&x:a->elements)expression(x);}}
+    void expression(const ExprPtr&e){if(!e)return;if(auto call=std::dynamic_pointer_cast<CallExpr>(e)){observeCall(call);for(const auto&a:call->args)expression(a);return;}if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e)){expression(u->operand);return;}if(auto b=std::dynamic_pointer_cast<BinaryExpr>(e)){expression(b->left);expression(b->right);return;}if(auto c=std::dynamic_pointer_cast<ConditionalExpr>(e)){expression(c->condition);expression(c->thenExpr);expression(c->elseExpr);return;}if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(e)){expression(comp->source);expression(comp->filter);expression(comp->body);return;}if(auto c=std::dynamic_pointer_cast<CastExpr>(e)){expression(c->value);return;}if(auto i=std::dynamic_pointer_cast<IndexExpr>(e)){expression(i->object);expression(i->index);return;}if(auto m=std::dynamic_pointer_cast<MemberExpr>(e)){expression(m->object);return;}if(auto a=std::dynamic_pointer_cast<ArrayExpr>(e)){for(const auto&x:a->elements)expression(x);}}
     void assign(const ExprPtr&target,const ExprPtr&value){
         auto origins=borrowOrigins(value);
         if(auto n=std::dynamic_pointer_cast<NameExpr>(target)){if(origins.empty())aliases_.erase(n->name);else aliases_[n->name]=std::move(origins);return;}
@@ -75,6 +76,7 @@ private:
         if(auto expr=std::dynamic_pointer_cast<ExprStmt>(s)){if(auto assignment=std::dynamic_pointer_cast<BinaryExpr>(expr->expr);assignment&&assignment->op==TokenKind::Equal){expression(assignment->right);assign(assignment->left,assignment->right);}else expression(expr->expr);return;}
         if(auto ret=std::dynamic_pointer_cast<ReturnStmt>(s)){expression(ret->value);auto origins=borrowOrigins(ret->value);if(auto n=std::dynamic_pointer_cast<NameExpr>(ret->value)){const std::string prefix=n->name+".";for(const auto&[key,fieldOrigins]:aggregate_)if(key.rfind(prefix,0)==0)mergeOrigins(origins,fieldOrigins);}for(int origin:origins)if(origin>=0)summary_.returnParams.insert(static_cast<std::size_t>(origin));return;}
         if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(s)){expression(thrown->value);return;}
+        if(auto def=std::dynamic_pointer_cast<DeferStmt>(s)){statement(def->action);return;}
         if(auto block=std::dynamic_pointer_cast<BlockStmt>(s)){for(const auto&child:block->statements)statement(child);return;}
         if(auto branch=std::dynamic_pointer_cast<IfStmt>(s)){expression(branch->condition);forEachBranch(branch->thenBranch);forEachBranch(branch->elseBranch);return;}
         if(auto loop=std::dynamic_pointer_cast<WhileStmt>(s)){expression(loop->condition);forEachBranch(loop->body);return;}
@@ -196,6 +198,8 @@ private:
         if(auto cast=std::dynamic_pointer_cast<CastExpr>(expr)){expression(cast->value);return;}
         if(auto call=std::dynamic_pointer_cast<CallExpr>(expr)){checkEscapingCall(call);expression(call->callee);for(const auto&arg:call->args)expression(arg);return;}
         if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(expr)){expression(binary->left);expression(binary->right);return;}
+        if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(expr)){expression(cond->condition);expression(cond->thenExpr);expression(cond->elseExpr);return;}
+        if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(expr)){expression(comp->source);expression(comp->filter);expression(comp->body);return;}
         if(auto array=std::dynamic_pointer_cast<ArrayExpr>(expr)){for(const auto&item:array->elements)expression(item);return;}
         if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expr)){for(const auto&field:record->fields)expression(field.initializer);return;}
         if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(expr)){for(const auto&part:interpolation->parts)expression(part);return;}
@@ -220,6 +224,7 @@ private:
         if(auto expr=std::dynamic_pointer_cast<ExprStmt>(stmt)){if(auto assignment=std::dynamic_pointer_cast<BinaryExpr>(expr->expr);assignment&&assignment->op==TokenKind::Equal){expression(assignment->right);if(auto target=std::dynamic_pointer_cast<NameExpr>(assignment->left)){assignBorrow(target->name,assignment->right);return;}if(auto member=std::dynamic_pointer_cast<MemberExpr>(assignment->left)){expression(member->object);assignAggregate(member,assignment->right);return;}}expression(expr->expr);return;}
         if(auto returned=std::dynamic_pointer_cast<ReturnStmt>(stmt)){checkReturn(returned);return;}
         if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt)){expression(thrown->value);return;}
+        if(auto def=std::dynamic_pointer_cast<DeferStmt>(stmt)){statement(def->action,depth);return;}
         if(auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)){const State base=state();for(const auto&child:block->statements)statement(child,depth+1);expireScope(depth+1);const State branchState=state();mergeFacts(base,branchState);return;}
         if(auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)){
             expression(branch->condition);const State base=state();
@@ -243,7 +248,7 @@ private:
 bool BorrowChecker::check(const Program&program,Diagnostics&diagnostics)const{
     const auto summaries=buildSummaries(program);
     std::function<bool(const std::string&,std::set<std::string>&)> carriesBorrow=[&](const std::string&raw,std::set<std::string>&visiting){
-        if(raw.rfind("[]",0)==0||raw.rfind("*",0)==0)return true;
+        if(raw.rfind("[]",0)==0||raw.rfind("*",0)==0||raw.rfind("&",0)==0)return true;
         const auto generic=raw.find('<');const auto name=raw.substr(0,generic);
         if(!visiting.insert(name).second)return false;
         bool result=false;
@@ -255,7 +260,7 @@ bool BorrowChecker::check(const Program&program,Diagnostics&diagnostics)const{
         visiting.erase(name);return result;
     };
     for(const auto&statement:program.statements){auto function=std::dynamic_pointer_cast<FunctionStmt>(statement);if(!function||function->isExtern||!function->body)continue;
-        bool returnsBorrowable=function->returnType&&(function->returnType->rfind("[]",0)==0||function->returnType->rfind("*",0)==0);
+        bool returnsBorrowable=function->returnType&&(function->returnType->rfind("[]",0)==0||function->returnType->rfind("*",0)==0||function->returnType->rfind("&",0)==0);
         if(function->returnType){std::set<std::string> visiting;returnsBorrowable=returnsBorrowable||carriesBorrow(*function->returnType,visiting);}
         LifetimeInspector inspector(diagnostics,returnsBorrowable,summaries);
         for(std::size_t i=0;i<function->params.size();++i)inspector.parameter(function->params[i],i);inspector.run(function->body);

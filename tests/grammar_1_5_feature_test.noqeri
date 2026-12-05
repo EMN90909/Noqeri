@@ -1,0 +1,33 @@
+@bits(u16, order: lsb0)
+struct Header {
+    version: u4
+    flags: u4
+    length: u8
+}
+
+@noalloc
+fn double_fast(x: int): int = x * 2
+
+fn check_checked_ref(val: &int): int = *val
+
+fn run_suite(): void {
+    nums := [1, 2, 3, 4]
+    filtered := [x in nums if x > 2: double_fast(x)]
+    acc := 0
+    for i in 0..len(filtered) {
+        acc = acc + filtered[i]
+    }
+    for j in 1..=3 {
+        acc = acc + j
+    }
+    w := wrapping.add(250 as u8, 10 as u8) as int
+    s := saturating.add(250 as u8, 20 as u8) as int
+    val := if acc > 10 then check_checked_ref(&acc) else 0
+    let h: Header
+    h.version = 1
+    h.flags = 2
+    h.length = 3
+    bits := (h.version as int) + (h.flags as int) * 16 + (h.length as int) * 256
+    print(val + w + s + bits)
+}
+run_suite()

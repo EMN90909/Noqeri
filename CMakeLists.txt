@@ -645,6 +645,16 @@ if(BUILD_TESTING)
  target_compile_features(noqeri-nodule-archive-test PRIVATE cxx_std_17)
  noqeri_apply_warnings(noqeri-nodule-archive-test)
  add_test(NAME noqeri-nodule-archive COMMAND noqeri-nodule-archive-test)
+ add_executable(noqeri-grammar-1-5-test
+  tests/cpp/grammar_1_5_test.cpp
+  ${NOQERI_FRONTEND_SOURCES}
+  Compiler/portable_c_backend.cpp
+  Compiler/native_backend.cpp
+  Compiler/bootstrap/formatter_host.cpp)
+ target_include_directories(noqeri-grammar-1-5-test PRIVATE Include Include/noqeri Compiler/bootstrap)
+ target_compile_features(noqeri-grammar-1-5-test PRIVATE cxx_std_17)
+ noqeri_apply_warnings(noqeri-grammar-1-5-test)
+ add_test(NAME noqeri-grammar-1-5 COMMAND noqeri-grammar-1-5-test)
  add_test(NAME noqeri-reject-incomplete-hex COMMAND noqeri check ${CMAKE_SOURCE_DIR}/tests/invalid_hex_literal.noqeri)
  set_tests_properties(noqeri-reject-incomplete-hex PROPERTIES WILL_FAIL TRUE)
  add_test(NAME noqeri-nqri-selftest COMMAND noqeri-nqri --selftest)

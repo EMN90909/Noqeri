@@ -36,6 +36,15 @@ std::optional<std::int64_t> literalInteger(const ExprPtr& expr){
     return std::nullopt;
 }
 bool literalFitsInteger(const Type& target,std::int64_t value){
+    if(target.bitWidth>0&&target.bitWidth<64){
+        const bool isSigned=(target.kind==TypeKind::I8||target.kind==TypeKind::I16||target.kind==TypeKind::I32||target.kind==TypeKind::I64);
+        if(isSigned){
+            const std::int64_t minVal=-(1LL<<(target.bitWidth-1));
+            const std::int64_t maxVal=(1LL<<(target.bitWidth-1))-1;
+            return value>=minVal&&value<=maxVal;
+        }
+        return value>=0&&static_cast<std::uint64_t>(value)<(1ULL<<target.bitWidth);
+    }
     switch(target.kind){
         case TypeKind::U8:return value>=0&&value<=std::numeric_limits<std::uint8_t>::max();
         case TypeKind::U16:return value>=0&&value<=std::numeric_limits<std::uint16_t>::max();
@@ -50,6 +59,10 @@ bool literalFitsInteger(const Type& target,std::int64_t value){
 }
 bool canAssignValue(const Type& target,const Type& value,const ExprPtr& expr){
     if(canAssign(target,value))return true;
+    if(target.kind==TypeKind::Pointer&&target.isReference&&!target.isMutableReference&&
+       value.kind==TypeKind::Pointer&&target.pointee&&value.pointee&&*target.pointee==*value.pointee){
+        if(auto u=std::dynamic_pointer_cast<UnaryExpr>(expr);u&&u->op==TokenKind::Ampersand)return true;
+    }
     if(target.isInteger()&&value.isInteger()){
         if(auto literal=literalInteger(expr))return literalFitsInteger(target,*literal);
     }
@@ -175,7 +188,10 @@ void TypeChecker::markMovedSymbol(const std::string&name){for(std::size_t i=scop
 
 Type TypeChecker::resolveType(const std::string& name,Span span){
     if(activeGenericParams_.count(name)){Type t;t.kind=TypeKind::Generic;t.genericName=name;return t;}
+    if(name.rfind("&mut ",0)==0){Type t;t.kind=TypeKind::Pointer;t.isReference=true;t.isMutableReference=true;t.pointee=std::make_shared<Type>(resolveType(name.substr(5),span));return t;}
+    if(name.rfind("&",0)==0){Type t;t.kind=TypeKind::Pointer;t.isReference=true;t.isMutableReference=false;t.pointee=std::make_shared<Type>(resolveType(name.substr(1),span));return t;}
     if(name.rfind("*",0)==0){std::string rest=name.substr(1);bool vol=false;if(rest.rfind("volatile ",0)==0){vol=true;rest=rest.substr(9);}Type t;t.kind=TypeKind::Pointer;t.isVolatile=vol;t.pointee=std::make_shared<Type>(resolveType(rest,span));return t;}
+    if(name.rfind("[]mut ",0)==0){Type t;t.kind=TypeKind::Slice;t.isMutableSlice=true;t.element=std::make_shared<Type>(resolveType(name.substr(6),span));return t;}
     if(name.rfind("[]",0)==0){Type t;t.kind=TypeKind::Slice;t.element=std::make_shared<Type>(resolveType(name.substr(2),span));return t;}
     if(name.size()>3&&name.front()=='['&&name.back()==']'){
         auto semi=name.rfind(';');
@@ -249,7 +265,41 @@ bool TypeChecker::check(const Program&program){
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt))records_[r->name]=RecordType{};
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt)){
         std::size_t offset=0,maxAlign=1;auto&rt=records_[r->name];
-        for(auto&field:r->fields){Type ft=resolveType(field.typeName,field.span);std::size_t size=ft.size(),align=ft.alignment();if(ft.kind==TypeKind::Record){auto nested=records_.find(ft.recordName);if(nested!=records_.end()){size=nested->second.size;align=nested->second.alignment;}}if(size==0){diagnostics_.error("NOE-T3020",field.span,"record field '"+field.name+"' has incomplete or zero-sized type '"+field.typeName+"'","use a pointer for recursive/forward record references");size=1;}offset=(offset+align-1)/align*align;field.offset=offset;field.size=size;offset+=size;maxAlign=std::max(maxAlign,align);rt.fields.push_back(field);}rt.alignment=maxAlign;rt.size=(offset+maxAlign-1)/maxAlign*maxAlign;r->size=rt.size;r->alignment=rt.alignment;
+        rt.explicitAlignment=r->explicitAlignment;rt.isPacked=r->isPacked;rt.bitOrder=r->bitOrder;
+        if(r->bitOrder){
+            std::size_t totalBits=0;
+            for(auto&field:r->fields){
+                Type ft=resolveType(field.typeName,field.span);
+                std::size_t bits=ft.bitWidth?ft.bitWidth:(ft.kind==TypeKind::Bool?1:ft.size()*8);
+                if(bits==0){diagnostics_.error("NOE-T3020",field.span,"bitfield '"+field.name+"' has zero bit width");bits=8;}
+                field.bitWidth=bits;
+                totalBits+=bits;
+            }
+            std::size_t unitBytes=(totalBits+7)/8;
+            if(unitBytes==0)unitBytes=1;
+            else if(unitBytes==3)unitBytes=4;
+            else if(unitBytes>4&&unitBytes<=8)unitBytes=8;
+            const bool msb=(*r->bitOrder=="msb0"||*r->bitOrder=="msb");
+            std::size_t bitCursor=0;
+            for(auto&field:r->fields){
+                field.bitUnitBytes=unitBytes;
+                field.offset=0;
+                field.size=unitBytes;
+                field.bitOffset=msb?(unitBytes*8-bitCursor-field.bitWidth):bitCursor;
+                bitCursor+=field.bitWidth;
+                rt.fields.push_back(field);
+            }
+            rt.alignment=r->isPacked?1:std::min<std::size_t>(8,std::max<std::size_t>(1,unitBytes));
+            if(r->explicitAlignment>0)rt.alignment=std::max(rt.alignment,r->explicitAlignment);
+            rt.size=(unitBytes+rt.alignment-1)/rt.alignment*rt.alignment;
+            r->size=rt.size;r->alignment=rt.alignment;
+        }else{
+            for(auto&field:r->fields){Type ft=resolveType(field.typeName,field.span);std::size_t size=ft.size(),align=r->isPacked?1:ft.alignment();if(ft.kind==TypeKind::Record){auto nested=records_.find(ft.recordName);if(nested!=records_.end()){size=nested->second.size;align=r->isPacked?1:nested->second.alignment;}}if(size==0){diagnostics_.error("NOE-T3020",field.span,"record field '"+field.name+"' has incomplete or zero-sized type '"+field.typeName+"'","use a pointer for recursive/forward record references");size=1;}offset=(offset+align-1)/align*align;field.offset=offset;field.size=size;offset+=size;maxAlign=std::max(maxAlign,align);rt.fields.push_back(field);}
+            if(r->explicitAlignment>0)maxAlign=std::max(maxAlign,r->explicitAlignment);
+            rt.alignment=r->isPacked?1:maxAlign;
+            if(r->explicitAlignment>0)rt.alignment=std::max(rt.alignment,r->explicitAlignment);
+            rt.size=(offset+rt.alignment-1)/rt.alignment*rt.alignment;r->size=rt.size;r->alignment=rt.alignment;
+        }
     }
 
     for(const auto&stmt:program.statements)if(auto fn=std::dynamic_pointer_cast<FunctionStmt>(stmt)){
@@ -260,7 +310,7 @@ bool TypeChecker::check(const Program&program){
         Type ret=fn->returnType?resolveType(*fn->returnType,fn->span):
             (fn->isExport||fn->isExtern||fn->isForward||!fn->genericParams.empty()?
              simple(TypeKind::Void):simple(TypeKind::Unknown));
-        FunctionType next{params,ret,fn->genericParams,fn->isExtern,fn->isExport,{},fn->isForward};
+        FunctionType next{params,ret,fn->genericParams,fn->isExtern,fn->isExport,{},fn->isForward,fn->isNoAlloc,fn->isNoBlock};
         auto existing=functions_.find(fn->name);
         if(existing==functions_.end())functions_[fn->name]=next;
         else{
@@ -289,6 +339,10 @@ bool TypeChecker::check(const Program&program){
             gatherExpr(binary->left);gatherExpr(binary->right);
         } else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expr)){
             gatherExpr(unary->operand);
+        } else if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(expr)){
+            gatherExpr(cond->condition);gatherExpr(cond->thenExpr);gatherExpr(cond->elseExpr);
+        } else if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(expr)){
+            gatherExpr(comp->source);gatherExpr(comp->filter);gatherExpr(comp->body);
         } else if(auto cast=std::dynamic_pointer_cast<CastExpr>(expr)){
             gatherExpr(cast->value);
         } else if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr)){
@@ -319,6 +373,8 @@ bool TypeChecker::check(const Program&program){
             gatherExpr(ret->value);
         }else if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(stmt)){
             gatherExpr(thrown->value);
+        }else if(auto def=std::dynamic_pointer_cast<DeferStmt>(stmt)){
+            gatherStmt(def->action);
         }else if(auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)){
             gatherExpr(branch->condition);gatherStmt(branch->thenBranch);gatherStmt(branch->elseBranch);
         }else if(auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)){
@@ -365,6 +421,71 @@ bool TypeChecker::check(const Program&program){
         }
     }
     for(const auto&stmt:program.statements)checkStmt(stmt);
+
+    // Enforce @noalloc and @noblock contracts transitively across the call graph.
+    std::unordered_map<std::string,std::vector<std::string>> callGraph;
+    std::unordered_set<std::string> allocatesDirect,blocksDirect;
+    for(const auto&stmt:program.statements){
+        auto fn=std::dynamic_pointer_cast<FunctionStmt>(stmt);
+        if(!fn||fn->isExtern||fn->isForward||!fn->body)continue;
+        std::function<void(const ExprPtr&)> scanExpr;
+        std::function<void(const StmtPtr&)> scanStmt;
+        scanExpr=[&](const ExprPtr& e){
+            if(!e)return;
+            if(auto c=std::dynamic_pointer_cast<ComprehensionExpr>(e)){allocatesDirect.insert(fn->name);scanExpr(c->source);scanExpr(c->filter);scanExpr(c->body);}
+            else if(auto c=std::dynamic_pointer_cast<ConditionalExpr>(e)){scanExpr(c->condition);scanExpr(c->thenExpr);scanExpr(c->elseExpr);}
+            else if(auto c=std::dynamic_pointer_cast<CallExpr>(e)){
+                const auto cname=calleeName(c->callee);
+                if(!cname.empty())callGraph[fn->name].push_back(cname);
+                if(c->growableListMethod&&(c->builtinText=="append"||c->builtinText=="push"||c->builtinText=="clone"))allocatesDirect.insert(fn->name);
+                if(c->builtinText=="clone_owned_list"||cname=="alloc"||cname=="allocate"||cname=="malloc"||cname=="realloc"||cname=="calloc")allocatesDirect.insert(fn->name);
+                if(cname=="sleep"||cname=="threadJoin"||cname=="thread_join"||cname=="mutexLock"||cname=="mutex_lock"||cname=="wait"||cname=="await")blocksDirect.insert(fn->name);
+                scanExpr(c->callee);for(const auto&a:c->args)scanExpr(a);
+            }
+            else if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e))scanExpr(u->operand);
+            else if(auto b=std::dynamic_pointer_cast<BinaryExpr>(e)){scanExpr(b->left);scanExpr(b->right);}
+            else if(auto k=std::dynamic_pointer_cast<CastExpr>(e))scanExpr(k->value);
+            else if(auto i=std::dynamic_pointer_cast<IndexExpr>(e)){scanExpr(i->object);scanExpr(i->index);}
+            else if(auto m=std::dynamic_pointer_cast<MemberExpr>(e))scanExpr(m->object);
+            else if(auto a=std::dynamic_pointer_cast<ArrayExpr>(e)){for(const auto&x:a->elements)scanExpr(x);}
+            else if(auto r=std::dynamic_pointer_cast<AnonymousRecordExpr>(e)){for(const auto&f:r->fields)scanExpr(f.initializer);}
+            else if(auto s=std::dynamic_pointer_cast<InterpolatedStringExpr>(e)){for(const auto&p:s->parts)scanExpr(p);}
+            else if(auto l=std::dynamic_pointer_cast<LambdaExpr>(e))scanExpr(l->body);
+        };
+        scanStmt=[&](const StmtPtr& st){
+            if(!st)return;
+            if(auto l=std::dynamic_pointer_cast<LetStmt>(st)){
+                if(l->inferredGrowableList||l->ownsListResult||(l->annotation&&l->annotation->rfind("list",0)==0))allocatesDirect.insert(fn->name);
+                scanExpr(l->initializer);
+            }else if(auto es=std::dynamic_pointer_cast<ExprStmt>(st))scanExpr(es->expr);
+            else if(auto rt=std::dynamic_pointer_cast<ReturnStmt>(st))scanExpr(rt->value);
+            else if(auto th=std::dynamic_pointer_cast<ThrowStmt>(st))scanExpr(th->value);
+            else if(auto df=std::dynamic_pointer_cast<DeferStmt>(st))scanStmt(df->action);
+            else if(auto bl=std::dynamic_pointer_cast<BlockStmt>(st)){for(const auto&c:bl->statements)scanStmt(c);}
+            else if(auto br=std::dynamic_pointer_cast<IfStmt>(st)){scanExpr(br->condition);scanStmt(br->thenBranch);scanStmt(br->elseBranch);}
+            else if(auto lp=std::dynamic_pointer_cast<WhileStmt>(st)){scanExpr(lp->condition);scanStmt(lp->body);}
+        };
+        scanStmt(fn->body);
+    }
+    bool prop=true;
+    while(prop){
+        prop=false;
+        for(const auto&[caller,callees]:callGraph){
+            for(const auto&callee:callees){
+                if(allocatesDirect.count(callee)&&allocatesDirect.insert(caller).second)prop=true;
+                if(blocksDirect.count(callee)&&blocksDirect.insert(caller).second)prop=true;
+            }
+        }
+    }
+    for(const auto&stmt:program.statements){
+        auto fn=std::dynamic_pointer_cast<FunctionStmt>(stmt);
+        if(!fn||fn->isExtern||fn->isForward)continue;
+        if(fn->isNoAlloc&&allocatesDirect.count(fn->name))
+            diagnostics_.error("NQR-S6101",fn->span,"@noalloc function '"+fn->name+"' cannot allocate or call allocating functions");
+        if(fn->isNoBlock&&blocksDirect.count(fn->name))
+            diagnostics_.error("NQR-S6102",fn->span,"@noblock function '"+fn->name+"' cannot block or call blocking functions");
+    }
+
     return!diagnostics_.hasErrors();
 }
 
@@ -493,12 +614,18 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
             define(s->name,list,false,s->span);
         }else{
             const auto call=std::dynamic_pointer_cast<CallExpr>(s->initializer);
-            const bool ownedResult=call&&(call->builtinText=="move_owned_list"||
-                call->builtinText=="clone_owned_list");
+            const auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(s->initializer);
+            const bool ownedResult=(call&&(call->builtinText=="move_owned_list"||
+                call->builtinText=="clone_owned_list"))||comp!=nullptr;
             if(init.kind==TypeKind::List && !s->borrowedListLoopCapture&&!ownedResult)
                 diagnostics_.error("NQR-T3072",s->span,
                     "growable lists cannot be copied or aliased",
                     "use source.move() to transfer ownership or source.clone() for an explicit deep copy");
+            if(comp&&init.kind==TypeKind::List&&init.element){
+                s->inferredGrowableList=true;
+                s->inferredGrowableIntList=true;
+                s->inferredGrowableElementType=*init.element;
+            }
             s->ownsListResult=ownedResult;
             define(s->name,init,s->isConst,s->span);
         }
@@ -506,6 +633,7 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
     }
     if(auto s=std::dynamic_pointer_cast<ExprStmt>(stmt)){checkExpr(s->expr);return;}
     if(auto s=std::dynamic_pointer_cast<BlockStmt>(stmt)){pushScope();for(const auto&x:s->statements)checkStmt(x);popScope();return;}
+    if(auto s=std::dynamic_pointer_cast<DeferStmt>(stmt)){checkStmt(s->action);return;}
     if(auto s=std::dynamic_pointer_cast<IfStmt>(stmt)){Type c=checkExpr(s->condition);if(c.kind!=TypeKind::Bool&&c.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3004",s->condition->span,"if condition must be bool, found "+c.name());checkStmt(s->thenBranch);if(s->elseBranch)checkStmt(s->elseBranch);return;}
     if(auto s=std::dynamic_pointer_cast<WhileStmt>(stmt)){Type c=checkExpr(s->condition);if(c.kind!=TypeKind::Bool&&c.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3004",s->condition->span,"while condition must be bool, found "+c.name());++loopDepth_;checkStmt(s->body);--loopDepth_;return;}
     if(auto s=std::dynamic_pointer_cast<BreakStmt>(stmt)){if(loopDepth_==0)diagnostics_.error("NOE-T3057",s->span,"break is only valid inside a loop");return;}
@@ -583,6 +711,44 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             "a lambda must be used as map_into/filter_into's callback",
             "first-class escaping closures and indirect calls are not implemented");
         return simple(TypeKind::Unknown);
+    }
+    if(auto e=std::dynamic_pointer_cast<ConditionalExpr>(expr)){
+        const Type c=checkExpr(e->condition);
+        if(c.kind!=TypeKind::Bool&&c.kind!=TypeKind::Unknown)
+            diagnostics_.error("NOE-T3004",e->condition->span,"conditional 'if' requires bool, found "+c.name());
+        const Type a=checkExpr(e->thenExpr);
+        const Type b=checkExpr(e->elseExpr);
+        if(a==b)return a;
+        if(canAssignValue(a,b,e->elseExpr))return a;
+        if(canAssignValue(b,a,e->thenExpr))return b;
+        diagnostics_.error("NQR-T3130",e->span,"conditional branches have incompatible types: "+a.name()+" and "+b.name());
+        return simple(TypeKind::Unknown);
+    }
+    if(auto e=std::dynamic_pointer_cast<ComprehensionExpr>(expr)){
+        const Type src=checkExpr(e->source);
+        Type elem=simple(TypeKind::Unknown);
+        if((src.kind==TypeKind::Array||src.kind==TypeKind::Slice||src.kind==TypeKind::List)&&src.element){
+            elem=*src.element;
+            e->elementType=elem;
+            e->sourceIsArray=(src.kind==TypeKind::Array);
+            e->sourceFixedCount=src.count;
+            e->sourceIsSlice=(src.kind==TypeKind::Slice);
+            e->sourceIsList=(src.kind==TypeKind::List);
+        }else if(src.kind!=TypeKind::Unknown){
+            diagnostics_.error("NQR-T3131",e->source->span,"comprehension source must be an array, slice, or list, found "+src.name());
+        }
+        pushScope();
+        define(e->varName,elem,true,e->span);
+        if(e->filter){
+            const Type ft=checkExpr(e->filter);
+            if(ft.kind!=TypeKind::Bool&&ft.kind!=TypeKind::Unknown)
+                diagnostics_.error("NOE-T3004",e->filter->span,"comprehension 'if' filter must be bool, found "+ft.name());
+        }
+        Type outElem=e->body?checkExpr(e->body):elem;
+        popScope();
+        Type list=simple(TypeKind::List);
+        list.element=std::make_shared<Type>(outElem);
+        return list;
     }
     if(auto e=std::dynamic_pointer_cast<InterpolatedStringExpr>(expr)){
         e->partTypes.clear();
@@ -705,14 +871,46 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             return payload;
         }
         if(e->op==TokenKind::Try){if(!insideFunction_)diagnostics_.error("NOE-T3036",e->span,"try is only valid inside a function");if(!t.isInteger()&&t.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3037",e->span,"try expects an integer status value");if(!currentReturn_.isInteger()&&currentReturn_.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3038",e->span,"try propagation requires an integer-returning function");return t;}
-        if(e->op==TokenKind::Ampersand){bool lvalue=std::dynamic_pointer_cast<NameExpr>(e->operand)||std::dynamic_pointer_cast<MemberExpr>(e->operand)||std::dynamic_pointer_cast<IndexExpr>(e->operand);if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e->operand))lvalue=u->op==TokenKind::Star;if(!lvalue)diagnostics_.error("NOE-T3022",e->span,"address-of requires an addressable value");Type p;p.kind=TypeKind::Pointer;p.pointee=std::make_shared<Type>(t);return p;}
-        if(e->op==TokenKind::Star){if(t.kind!=TypeKind::Pointer||!t.pointee){diagnostics_.error("NOE-T3023",e->span,"dereference requires a pointer");return simple(TypeKind::Unknown);}e->memoryWidth=std::max<std::size_t>(1,t.pointee->size());e->volatileAccess=t.isVolatile;e->memoryType=*t.pointee;return e->memoryType;}
+        if(e->op==TokenKind::Ampersand){
+            bool lvalue=std::dynamic_pointer_cast<NameExpr>(e->operand)||std::dynamic_pointer_cast<MemberExpr>(e->operand)||std::dynamic_pointer_cast<IndexExpr>(e->operand);
+            if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e->operand))lvalue=u->op==TokenKind::Star;
+            if(!lvalue)diagnostics_.error("NOE-T3022",e->span,"address-of requires an addressable value");
+            if(e->isMutableAddress){
+                if(auto n=std::dynamic_pointer_cast<NameExpr>(e->operand);n&&isConstSymbol(n->name))
+                    diagnostics_.error("NOE-T3014",e->span,"cannot take '&mut' of const '"+n->name+"'");
+            }
+            Type p;p.kind=TypeKind::Pointer;p.pointee=std::make_shared<Type>(t);
+            if(e->isMutableAddress){p.isReference=true;p.isMutableReference=true;}
+            return p;
+        }
+        if(e->op==TokenKind::Star){
+            if(t.kind!=TypeKind::Pointer||!t.pointee){diagnostics_.error("NOE-T3023",e->span,"dereference requires a pointer");return simple(TypeKind::Unknown);}
+            e->memoryWidth=std::max<std::size_t>(1,t.pointee->size());
+            e->volatileAccess=t.isVolatile;
+            e->baseIsReference=t.isReference;
+            e->memoryType=*t.pointee;
+            return e->memoryType;
+        }
         if(e->op==TokenKind::Bang){if(t.kind!=TypeKind::Bool&&t.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3006",e->span,"operator ! requires bool");return simple(TypeKind::Bool);}
+        if(e->op==TokenKind::Tilde){
+            if(!t.isInteger()&&t.kind!=TypeKind::Unknown&&t.kind!=TypeKind::Generic)
+                diagnostics_.error("NOE-T3006",e->span,"bitwise '~' requires an integer type");
+            return t;
+        }
         if(!t.isNumeric()&&t.kind!=TypeKind::Unknown&&t.kind!=TypeKind::Generic)
             diagnostics_.error("NOE-T3006",e->span,"numeric unary operator requires a numeric type");
         return t;
     }
-    if(auto e=std::dynamic_pointer_cast<MemberExpr>(expr)){Type b=checkExpr(e->object);auto f=resolveField(b,e->member);if(!f){diagnostics_.error("NOE-T3024",e->span,"type '"+b.name()+"' has no field '"+e->member+"'");return simple(TypeKind::Unknown);}e->offset=f->offset;e->fieldSize=f->size;if(b.kind==TypeKind::Pointer){e->volatileAccess=b.isVolatile;e->baseIsPointer=true;}e->fieldType=resolveType(f->typeName,e->span);return e->fieldType;}
+    if(auto e=std::dynamic_pointer_cast<MemberExpr>(expr)){
+        Type b=checkExpr(e->object);
+        auto f=resolveField(b,e->member);
+        if(!f){diagnostics_.error("NOE-T3024",e->span,"type '"+b.name()+"' has no field '"+e->member+"'");return simple(TypeKind::Unknown);}
+        e->offset=f->offset;e->fieldSize=f->size;
+        e->bitWidth=f->bitWidth;e->bitOffset=f->bitOffset;e->bitUnitBytes=f->bitUnitBytes;
+        if(b.kind==TypeKind::Pointer){e->volatileAccess=b.isVolatile;e->baseIsPointer=true;e->baseIsReference=b.isReference;}
+        e->fieldType=resolveType(f->typeName,e->span);
+        return e->fieldType;
+    }
     if(auto e=std::dynamic_pointer_cast<IndexExpr>(expr)){
         Type container=checkExpr(e->object);Type idx=checkExpr(e->index);if(!idx.isInteger()&&idx.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3025",e->index->span,"index must be an integer");
         if(auto cursor=cursorLayout(container,&e->elementType)){
@@ -726,12 +924,12 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             e->elementType=container.element?*container.element:simple(TypeKind::Int);
             return e->elementType;
         }
-        if(container.kind==TypeKind::Pointer&&container.pointee){e->baseIsPointer=true;e->elementSize=std::max<std::size_t>(1,container.pointee->size());e->volatileAccess=container.isVolatile;e->elementType=*container.pointee;return e->elementType;}
+        if(container.kind==TypeKind::Pointer&&container.pointee){e->baseIsPointer=true;e->baseIsReference=container.isReference;e->elementSize=std::max<std::size_t>(1,container.pointee->size());e->volatileAccess=container.isVolatile;e->elementType=*container.pointee;return e->elementType;}
         if(container.kind==TypeKind::Array&&container.element){e->elementSize=std::max<std::size_t>(1,container.element->size());e->hasFixedBound=true;e->fixedBound=container.count;e->elementType=*container.element;return e->elementType;}
         if(container.kind==TypeKind::Slice&&container.element){e->elementSize=std::max<std::size_t>(1,container.element->size());e->baseIsSlice=true;e->elementType=*container.element;return e->elementType;}
         diagnostics_.error("NOE-T3026",e->span,"indexing requires a pointer, array or slice");return simple(TypeKind::Unknown);
     }
-    if(auto e=std::dynamic_pointer_cast<CastExpr>(expr)){Type from=checkExpr(e->value),to=resolveType(e->typeName,e->span);e->rawPointerConversion=from.kind==TypeKind::Pointer||to.kind==TypeKind::Pointer;bool ok=(from.isNumeric()&&to.isNumeric())||(from.kind==TypeKind::Pointer&&to.kind==TypeKind::Pointer)||(from.kind==TypeKind::Pointer&&(to.kind==TypeKind::Usize||to.kind==TypeKind::Isize))||(to.kind==TypeKind::Pointer&&(from.kind==TypeKind::Usize||from.kind==TypeKind::Isize||from.kind==TypeKind::Int))||(from.kind==TypeKind::Null&&to.kind==TypeKind::Pointer);if(!ok&&from.kind!=TypeKind::Unknown&&to.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3027",e->span,"cannot cast "+from.name()+" to "+to.name());return to;}
+    if(auto e=std::dynamic_pointer_cast<CastExpr>(expr)){Type from=checkExpr(e->value),to=resolveType(e->typeName,e->span);e->rawPointerConversion=(from.kind==TypeKind::Pointer&&!from.isReference)||(to.kind==TypeKind::Pointer&&!to.isReference);bool ok=(from.isNumeric()&&to.isNumeric())||(from.kind==TypeKind::Pointer&&to.kind==TypeKind::Pointer)||(from.kind==TypeKind::Pointer&&(to.kind==TypeKind::Usize||to.kind==TypeKind::Isize))||(to.kind==TypeKind::Pointer&&(from.kind==TypeKind::Usize||from.kind==TypeKind::Isize||from.kind==TypeKind::Int))||(from.kind==TypeKind::Null&&to.kind==TypeKind::Pointer);if(!ok&&from.kind!=TypeKind::Unknown&&to.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3027",e->span,"cannot cast "+from.name()+" to "+to.name());return to;}
     if(auto e=std::dynamic_pointer_cast<BinaryExpr>(expr)){
         if(e->op==TokenKind::QuestionQuestion){
             Type l=checkExpr(e->left),r=checkExpr(e->right);
@@ -746,8 +944,33 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             if(lhs.kind==TypeKind::List||rhs.kind==TypeKind::List)
                 diagnostics_.error("NQR-T3077",e->span,
                     "cannot reassign or copy a live owned growable list",
-                    "use .append() to mutate the list; moving ownership is not implemented");if(auto n=std::dynamic_pointer_cast<NameExpr>(e->left))if(isConstSymbol(n->name))diagnostics_.error("NOE-T3014",e->span,"cannot assign to const '"+n->name+"'");if(!canAssignValue(lhs,rhs,e->right))diagnostics_.error("NOE-T3001",e->span,"cannot assign "+rhs.name()+" to "+lhs.name(),"use an explicit 'as' cast for narrowing or signedness-changing integer conversions");return lhs;}
-        Type l=checkExpr(e->left),r=checkExpr(e->right);switch(e->op){case TokenKind::Plus:if(l.kind==TypeKind::String&&r.kind==TypeKind::String)return simple(TypeKind::String);if(l.kind==TypeKind::Pointer&&r.isInteger())return l;if(r.kind==TypeKind::Pointer&&l.isInteger())return r;[[fallthrough]];case TokenKind::Minus:case TokenKind::Star:case TokenKind::Slash:case TokenKind::Percent:
+                    "use .append() to mutate the list; moving ownership is not implemented");
+            if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e->left);u&&u->op==TokenKind::Star){
+                Type base=checkExpr(u->operand);
+                if(base.kind==TypeKind::Pointer&&base.isReference&&!base.isMutableReference)
+                    diagnostics_.error("NQR-T3132",e->span,"cannot mutate through immutable reference '&T'; use '&mut T'");
+            }
+            if(auto m=std::dynamic_pointer_cast<MemberExpr>(e->left)){
+                Type base=checkExpr(m->object);
+                if(base.kind==TypeKind::Pointer&&base.isReference&&!base.isMutableReference)
+                    diagnostics_.error("NQR-T3132",e->span,"cannot mutate field through immutable reference '&T'; use '&mut T'");
+            }
+            if(auto n=std::dynamic_pointer_cast<NameExpr>(e->left))if(isConstSymbol(n->name))diagnostics_.error("NOE-T3014",e->span,"cannot assign to const '"+n->name+"'");if(!canAssignValue(lhs,rhs,e->right))diagnostics_.error("NOE-T3001",e->span,"cannot assign "+rhs.name()+" to "+lhs.name(),"use an explicit 'as' cast for narrowing or signedness-changing integer conversions");return lhs;}
+        Type l=checkExpr(e->left),r=checkExpr(e->right);switch(e->op){
+            case TokenKind::ShiftLeft:case TokenKind::ShiftRight:
+                if((!l.isInteger()||!r.isInteger())&&l.kind!=TypeKind::Unknown&&r.kind!=TypeKind::Unknown&&l.kind!=TypeKind::Generic&&r.kind!=TypeKind::Generic){diagnostics_.error("NOE-T3007",e->span,"bitwise shift requires integer operands");return simple(TypeKind::Unknown);}
+                return l;
+            case TokenKind::Ampersand:case TokenKind::Pipe:case TokenKind::Caret:
+                if((!l.isInteger()||!r.isInteger())&&l.kind!=TypeKind::Unknown&&r.kind!=TypeKind::Unknown&&l.kind!=TypeKind::Generic&&r.kind!=TypeKind::Generic){diagnostics_.error("NOE-T3007",e->span,"bitwise operator requires integer operands");return simple(TypeKind::Unknown);}
+                if(l.kind==TypeKind::Unknown||r.kind==TypeKind::Unknown||l.kind==TypeKind::Generic||r.kind==TypeKind::Generic)return l;
+                if(l.kind==r.kind)return l;
+                if(auto literal=literalInteger(e->right);literal&&literalFitsInteger(l,*literal))return l;
+                if(auto literal=literalInteger(e->left);literal&&literalFitsInteger(r,*literal))return r;
+                if(canAssign(l,r))return l;
+                if(canAssign(r,l))return r;
+                diagnostics_.error("NOE-T3055",e->span,"mixed integer bitwise operation requires an explicit cast");
+                return simple(TypeKind::Unknown);
+            case TokenKind::Plus:if(l.kind==TypeKind::String&&r.kind==TypeKind::String)return simple(TypeKind::String);if(l.kind==TypeKind::Pointer&&r.isInteger())return l;if(r.kind==TypeKind::Pointer&&l.isInteger())return r;[[fallthrough]];case TokenKind::Minus:case TokenKind::Star:case TokenKind::Slash:case TokenKind::Percent:
             if((!l.isNumeric()||!r.isNumeric())&&l.kind!=TypeKind::Unknown&&r.kind!=TypeKind::Unknown&&l.kind!=TypeKind::Generic&&r.kind!=TypeKind::Generic){diagnostics_.error("NOE-T3007",e->span,"arithmetic operator requires numeric operands");return simple(TypeKind::Unknown);}
             if(l.kind==TypeKind::Float||r.kind==TypeKind::Float)return simple(TypeKind::Float);
             if(l.kind==TypeKind::Unknown||r.kind==TypeKind::Unknown||l.kind==TypeKind::Generic||r.kind==TypeKind::Generic)return l;
@@ -792,7 +1015,7 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             e->closureBody=closure->body;e->builtinResultType=output;
             return output;
         }
-        if(name.rfind("atomic.",0)!=0){
+        if(name.rfind("atomic.",0)!=0&&name.rfind("wrapping.",0)!=0&&name.rfind("saturating.",0)!=0&&name!="raw.borrow_slice"){
             if(auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee)){
                 Type receiver=checkExpr(member->object);
                 if((receiver.kind==TypeKind::Slice||receiver.kind==TypeKind::Array||
@@ -960,22 +1183,58 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             }
             return e->builtinResultType;
         }
-        if(name=="sizeOf"||name=="alignOf"){
+        if(name=="sizeOf"||name=="sizeof"||name=="alignOf"||name=="alignof"){
             if(e->args.size()!=1){
-                diagnostics_.error("NQR-T3065",e->span,name+" expects one typed value","write sizeOf(value) or alignOf(value)");
+                diagnostics_.error("NQR-T3065",e->span,name+" expects one typed value or type","write sizeof(Type) or sizeof(value)");
                 return simple(TypeKind::Usize);
             }
-            Type t=checkExpr(e->args[0]);
+            std::optional<Type> resolvedType;
+            if(auto n=std::dynamic_pointer_cast<NameExpr>(e->args[0]);n&&!resolve(n->name)){
+                Type candidate=typeFromName(n->name);
+                if(candidate.kind!=TypeKind::Record||records_.count(candidate.recordName)){
+                    if(candidate.kind==TypeKind::Record){
+                        const auto& rt=records_.at(candidate.recordName);
+                        candidate.recordSize=rt.size;
+                        candidate.recordAlignment=rt.alignment;
+                    }
+                    resolvedType=candidate;
+                }
+            }
+            Type t=resolvedType?*resolvedType:checkExpr(e->args[0]);
             if(t.kind==TypeKind::Unknown||t.kind==TypeKind::Void||t.kind==TypeKind::Generic||
                t.kind==TypeKind::Null||t.size()==0){
                 diagnostics_.error("NQR-T3066",e->args[0]->span,
                     "cannot determine the layout of "+t.name(),
-                    "supply a concrete initialized value (generics specialize before layout)");
+                    "supply a concrete type or initialized value (generics specialize before layout)");
             } else {
-                e->builtinCount=name=="sizeOf"?t.size():t.alignment();
+                e->builtinCount=(name=="sizeOf"||name=="sizeof")?t.size():t.alignment();
                 e->builtinCountKnown=true;
             }
             return simple(TypeKind::Usize);
+        }
+        if(name=="wrapping.add"||name=="wrapping.sub"||name=="wrapping.mul"||
+           name=="saturating.add"||name=="saturating.sub"){
+            if(e->args.size()!=2){
+                diagnostics_.error("NQR-T3133",e->span,name+" expects two integer arguments");
+                return simple(TypeKind::Unknown);
+            }
+            Type l=checkExpr(e->args[0]),r=checkExpr(e->args[1]);
+            if((!l.isInteger()||!r.isInteger())&&l.kind!=TypeKind::Unknown&&r.kind!=TypeKind::Unknown){
+                diagnostics_.error("NQR-T3134",e->span,name+" requires integer arguments");
+                return simple(TypeKind::Unknown);
+            }
+            Type result=l;
+            if(l.kind!=r.kind&&l.isInteger()&&r.isInteger()){
+                if(auto lit=literalInteger(e->args[1]);lit&&literalFitsInteger(l,*lit))result=l;
+                else if(auto lit=literalInteger(e->args[0]);lit&&literalFitsInteger(r,*lit))result=r;
+                else if(canAssign(l,r))result=l;
+                else if(canAssign(r,l))result=r;
+                else diagnostics_.error("NOE-T3055",e->span,name+" requires matching integer types");
+            }
+            e->builtinText=name;
+            e->builtinResultType=result;
+            e->builtinWidth=std::max<std::size_t>(1,result.size());
+            return result;
         }
         if(name=="len"){
             if(e->args.size()!=1){diagnostics_.error("NOE-T3040",e->span,"len expects exactly one array or slice");return simple(TypeKind::Usize);}Type t=checkExpr(e->args[0]);if(t.kind==TypeKind::Array){e->builtinCount=t.count;e->builtinCountKnown=true;}
@@ -985,14 +1244,14 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                 diagnostics_.error("NOE-T3041",e->args[0]->span,"len expects an array, slice, owned list, or borrowed scalar cursor");
             return simple(TypeKind::Usize);
         }
-        if(name=="slice"){
-            if(e->args.size()==1){Type a=checkExpr(e->args[0]);if(a.kind!=TypeKind::Array||!a.element){diagnostics_.error("NOE-T3042",e->span,"slice(array) expects a fixed array");return simple(TypeKind::Unknown);}e->builtinCount=a.count;e->builtinCountKnown=true;e->builtinWidth=std::max<std::size_t>(1,a.element->size());Type s;s.kind=TypeKind::Slice;s.element=a.element;return s;}
+        if(name=="slice"||name=="raw.borrow_slice"){
+            if(e->args.size()==1){Type a=checkExpr(e->args[0]);if(a.kind!=TypeKind::Array||!a.element){diagnostics_.error("NOE-T3042",e->span,"slice(array) expects a fixed array");return simple(TypeKind::Unknown);}e->builtinCount=a.count;e->builtinCountKnown=true;e->builtinWidth=std::max<std::size_t>(1,a.element->size());Type s;s.kind=TypeKind::Slice;s.element=a.element;e->builtinResultType=s;return s;}
             if(e->args.size()==2){
                 Type p=checkExpr(e->args[0]),n=checkExpr(e->args[1]);
                 if(!n.isInteger()&&n.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3044",e->args[1]->span,"slice length must be an integer");
                 Type s;s.kind=TypeKind::Slice;
-                if(p.kind==TypeKind::Pointer&&p.pointee){e->rawSliceSource=true;e->builtinWidth=std::max<std::size_t>(1,p.pointee->size());s.element=p.pointee;return s;}
-                if(p.kind==TypeKind::Array&&p.element){e->builtinCount=p.count;e->builtinCountKnown=true;e->builtinWidth=std::max<std::size_t>(1,p.element->size());s.element=p.element;return s;}if(p.kind==TypeKind::Slice&&p.element){e->builtinWidth=std::max<std::size_t>(1,p.element->size());e->builtinSliceSource=true;s.element=p.element;return s;}
+                if(p.kind==TypeKind::Pointer&&p.pointee){e->rawSliceSource=true;e->builtinWidth=std::max<std::size_t>(1,p.pointee->size());s.element=p.pointee;e->builtinResultType=s;return s;}
+                if(p.kind==TypeKind::Array&&p.element){e->builtinCount=p.count;e->builtinCountKnown=true;e->builtinWidth=std::max<std::size_t>(1,p.element->size());s.element=p.element;e->builtinResultType=s;return s;}if(p.kind==TypeKind::Slice&&p.element){e->builtinWidth=std::max<std::size_t>(1,p.element->size());e->builtinSliceSource=true;s.element=p.element;e->builtinResultType=s;return s;}
                 diagnostics_.error("NOE-T3043",e->args[0]->span,"slice(value, length) expects a pointer, fixed array, or slice");return simple(TypeKind::Unknown);
             }
             diagnostics_.error("NOE-T3045",e->span,"slice expects either an array or pointer plus length");return simple(TypeKind::Unknown);

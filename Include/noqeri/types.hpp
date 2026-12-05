@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -21,6 +22,10 @@ struct Type {
     std::size_t recordSize=0;
     std::size_t recordAlignment=1;
     bool isVolatile=false;
+    bool isReference=false;
+    bool isMutableReference=false;
+    bool isMutableSlice=false;
+    std::uint8_t bitWidth=0;
     std::string name() const;
     bool isInteger() const;
     bool isNumeric() const { return isInteger() || kind==TypeKind::Float; }

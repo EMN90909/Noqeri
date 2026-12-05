@@ -42,12 +42,16 @@ private:
         if(!e)return;
         if(auto index=std::dynamic_pointer_cast<IndexExpr>(e)) {
             expression(index->object);expression(index->index);
-            if(index->baseIsPointer&&!index->cursor.enabled)requireUnsafe(index->span,"raw pointer indexing");
+            if(index->baseIsPointer&&!index->baseIsReference&&!index->cursor.enabled)requireUnsafe(index->span,"raw pointer indexing");
         } else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(e)) {
             expression(unary->operand);
-            if(unary->op==TokenKind::Star)requireUnsafe(unary->span,"raw pointer dereference");
+            if(unary->op==TokenKind::Star&&!unary->baseIsReference)requireUnsafe(unary->span,"raw pointer dereference");
         } else if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(e)) {
             expression(binary->left);expression(binary->right);
+        } else if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(e)) {
+            expression(cond->condition);expression(cond->thenExpr);expression(cond->elseExpr);
+        } else if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(e)) {
+            expression(comp->source);expression(comp->filter);expression(comp->body);
         } else if(auto call=std::dynamic_pointer_cast<CallExpr>(e)) {
             expression(call->callee);for(const auto& arg:call->args)expression(arg);
             const auto name=calleeName(call->callee);
@@ -69,7 +73,7 @@ private:
             if(cast->rawPointerConversion)requireUnsafe(cast->span,"raw pointer conversion");
         } else if(auto member=std::dynamic_pointer_cast<MemberExpr>(e)) {
             expression(member->object);
-            if(member->baseIsPointer)requireUnsafe(member->span,"raw pointer member access");
+            if(member->baseIsPointer&&!member->baseIsReference)requireUnsafe(member->span,"raw pointer member access");
         } else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(e))for(const auto& item:array->elements)expression(item);
         else if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(e))for(const auto& field:record->fields)expression(field.initializer);
         else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(e))for(const auto& part:interpolation->parts)expression(part);
@@ -81,6 +85,7 @@ private:
         else if(auto expr=std::dynamic_pointer_cast<ExprStmt>(s))expression(expr->expr);
         else if(auto ret=std::dynamic_pointer_cast<ReturnStmt>(s))expression(ret->value);
         else if(auto thrown=std::dynamic_pointer_cast<ThrowStmt>(s))expression(thrown->value);
+        else if(auto def=std::dynamic_pointer_cast<DeferStmt>(s))statement(def->action);
         else if(auto block=std::dynamic_pointer_cast<BlockStmt>(s)) {
             if(block->isUnsafe)++unsafeDepth_;
             for(const auto& child:block->statements)statement(child);

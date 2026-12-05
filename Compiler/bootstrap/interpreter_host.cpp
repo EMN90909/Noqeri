@@ -117,7 +117,7 @@ std::int64_t negateInt(std::int64_t value){
     return-value;
 }
 
-NirValue binary(const std::string&op,const NirValue&a,const NirValue&b){if(auto x=std::get_if<std::int64_t>(&a))if(auto y=std::get_if<std::int64_t>(&b)){if(op=="+")return addInt(*x,*y);if(op=="-")return subInt(*x,*y);if(op=="*")return mulInt(*x,*y);if(op=="/")return divInt(*x,*y);if(op=="%")return modInt(*x,*y);if(op=="==")return*x==*y;if(op=="!=")return*x!=*y;if(op=="<")return*x<*y;if(op=="<=")return*x<=*y;if(op==">")return*x>*y;if(op==">=")return*x>=*y;}if((std::holds_alternative<double>(a)||std::holds_alternative<std::int64_t>(a))&&(std::holds_alternative<double>(b)||std::holds_alternative<std::int64_t>(b))){double x=asDouble(a),y=asDouble(b);if(op=="+")return x+y;if(op=="-")return x-y;if(op=="*")return x*y;if(op=="/")return x/y;if(op=="==")return x==y;if(op=="!=")return x!=y;if(op=="<")return x<y;if(op=="<=")return x<=y;if(op==">")return x>y;if(op==">=")return x>=y;}if(auto x=std::get_if<std::string>(&a))if(auto y=std::get_if<std::string>(&b)){if(op=="+")return*x+*y;if(op=="==")return*x==*y;if(op=="!=")return*x!=*y;}if(auto x=std::get_if<bool>(&a))if(auto y=std::get_if<bool>(&b)){
+NirValue binary(const std::string&op,const NirValue&a,const NirValue&b){if(auto x=std::get_if<std::int64_t>(&a))if(auto y=std::get_if<std::int64_t>(&b)){if(op=="+")return addInt(*x,*y);if(op=="-")return subInt(*x,*y);if(op=="*")return mulInt(*x,*y);if(op=="/")return divInt(*x,*y);if(op=="%")return modInt(*x,*y);if(op=="&")return wrapped(static_cast<std::uint64_t>(*x)&static_cast<std::uint64_t>(*y));if(op=="|")return wrapped(static_cast<std::uint64_t>(*x)|static_cast<std::uint64_t>(*y));if(op=="^")return wrapped(static_cast<std::uint64_t>(*x)^static_cast<std::uint64_t>(*y));if(op=="<<")return wrapped(static_cast<std::uint64_t>(*x)<<(static_cast<std::uint64_t>(*y)&63ULL));if(op==">>")return(*x>>(static_cast<unsigned>(static_cast<std::uint64_t>(*y)&63ULL)));if(op=="==")return*x==*y;if(op=="!=")return*x!=*y;if(op=="<")return*x<*y;if(op=="<=")return*x<=*y;if(op==">")return*x>*y;if(op==">=")return*x>=*y;}if((std::holds_alternative<double>(a)||std::holds_alternative<std::int64_t>(a))&&(std::holds_alternative<double>(b)||std::holds_alternative<std::int64_t>(b))){double x=asDouble(a),y=asDouble(b);if(op=="+")return x+y;if(op=="-")return x-y;if(op=="*")return x*y;if(op=="/")return x/y;if(op=="==")return x==y;if(op=="!=")return x!=y;if(op=="<")return x<y;if(op=="<=")return x<=y;if(op==">")return x>y;if(op==">=")return x>=y;}if(auto x=std::get_if<std::string>(&a))if(auto y=std::get_if<std::string>(&b)){if(op=="+")return*x+*y;if(op=="==")return*x==*y;if(op=="!=")return*x!=*y;}if(auto x=std::get_if<bool>(&a))if(auto y=std::get_if<bool>(&b)){
     if(op=="==")return *x==*y;
     if(op=="!=")return *x!=*y;
 }// A typed pointer-null comparison may reach the reference runtime with
@@ -171,9 +171,14 @@ NirValue typedBinary(const std::string& op,const NirValue& a,
         if(op=="+")return typedBits(wrapped(lhs+rhs),result);
         if(op=="-")return typedBits(wrapped(lhs-rhs),result);
         if(op=="*")return typedBits(wrapped(lhs*rhs),result);
+        if(op=="&")return typedBits(wrapped(lhs&rhs),result);
+        if(op=="|")return typedBits(wrapped(lhs|rhs),result);
+        if(op=="^")return typedBits(wrapped(lhs^rhs),result);
+        if(op=="<<")return typedBits(wrapped(lhs<<(rhs&63ULL)),result);
+        if(op==">>")return typedBits(wrapped(lhs>>(rhs&63ULL)),result);
     }
     NirValue value=binary(op,a,b);
-    if(x&&y&&(op=="+"||op=="-"||op=="*"||op=="/"||op=="%"))
+    if(x&&y&&(op=="+"||op=="-"||op=="*"||op=="/"||op=="%"||op=="&"||op=="|"||op=="^"||op=="<<"||op==">>"))
         return typedBits(asInt(value),result);
     return value;
 }
@@ -420,7 +425,7 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                 else regs[*i.dest]=v;
                 break;
             }
-            case NirOp::Unary:{auto v=get(i.args[0]);if(i.text=="!")regs[*i.dest]=!truthyValue(v);else if(i.text=="-"){if(auto n=std::get_if<std::int64_t>(&v))regs[*i.dest]=typedBits(negateInt(*n),i.type.kind);else regs[*i.dest]=-asDouble(v);}else regs[*i.dest]=v;break;}
+            case NirOp::Unary:{auto v=get(i.args[0]);if(i.text=="!")regs[*i.dest]=!truthyValue(v);else if(i.text=="~"){regs[*i.dest]=typedBits(wrapped(~static_cast<std::uint64_t>(asInt(v))),i.type.kind);}else if(i.text=="-"){if(auto n=std::get_if<std::int64_t>(&v))regs[*i.dest]=typedBits(negateInt(*n),i.type.kind);else regs[*i.dest]=-asDouble(v);}else regs[*i.dest]=v;break;}
             case NirOp::Binary:{
                 const auto kind=i.args[0]<fn.registerTypes.size()?
                     fn.registerTypes[i.args[0]].kind:TypeKind::Unknown;

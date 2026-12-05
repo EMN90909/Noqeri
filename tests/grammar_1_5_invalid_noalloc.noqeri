@@ -1,0 +1,7 @@
+@noalloc
+fn bad_alloc(): int {
+    xs := [1, 2, 3]
+    ys := [x in xs: x * 2]
+    return len(ys) as int
+}
+print(bad_alloc())

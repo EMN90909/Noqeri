@@ -56,56 +56,91 @@ Program Parser::parse(){
 }
 
 StmtPtr Parser::declaration(){
-    // Typed PGAS placement metadata, parsed as an actual compiler attribute.
-    // Syntax is intentionally canonical: @partition(strategy: "block", nodes: 4)
-    if (match({TokenKind::At})) {
+    std::optional<PartitionAttribute> pendingPartition;
+    std::optional<Span> partitionSpan;
+    bool attrNoAlloc=false,attrNoBlock=false,attrPacked=false;
+    std::optional<std::string> attrAbi,attrSection,attrBitOrder;
+    std::size_t attrAlign=0;
+    bool hasFnOrRecAttr=false;
+
+    while(match({TokenKind::At})){
         const Token& attribute=consumeName("expected attribute name");
-        if(attribute.lexeme!="partition") {
+        if(attribute.lexeme=="partition"){
+            consume(TokenKind::LParen,"expected '(' after @partition");
+            const Token& strategyKey=consumeName("expected strategy property");
+            if(strategyKey.lexeme!="strategy"){diagnostics_.error("NQR-PGAS101",strategyKey.span,"@partition first property must be strategy");throw ParseError("parse");}
+            consume(TokenKind::Colon,"expected ':' after strategy");
+            const Token& strategyValue=consume(TokenKind::String,"expected quoted block/cyclic strategy");
+            const std::string strategy=decodeStringLiteral(strategyValue.lexeme);
+            if(strategy!="block"&&strategy!="cyclic"){diagnostics_.error("NQR-PGAS102",strategyValue.span,"partition strategy must be block or cyclic");throw ParseError("parse");}
+            consume(TokenKind::Comma,"expected ',' before nodes property");
+            const Token& nodesKey=consumeName("expected nodes property");
+            if(nodesKey.lexeme!="nodes"){diagnostics_.error("NQR-PGAS103",nodesKey.span,"@partition second property must be nodes");throw ParseError("parse");}
+            consume(TokenKind::Colon,"expected ':' after nodes");
+            const Token& count=consume(TokenKind::Integer,"expected integer number of nodes");
+            if(count.lexeme.size()>4||count.lexeme.empty()||count.lexeme.find_first_not_of("0123456789")!=std::string::npos){diagnostics_.error("NQR-PGAS104",count.span,"nodes must be an integer between 1 and 1024");throw ParseError("parse");}
+            const unsigned long parsed=std::stoul(count.lexeme);
+            if(parsed==0||parsed>1024){diagnostics_.error("NQR-PGAS104",count.span,"nodes must be an integer between 1 and 1024");throw ParseError("parse");}
+            consume(TokenKind::RParen,"expected ')' after @partition properties");
+            pendingPartition=PartitionAttribute{strategy,static_cast<std::uint32_t>(parsed),0};
+            partitionSpan=attribute.span;
+        }else if(attribute.lexeme=="noalloc"){
+            if(match({TokenKind::LParen}))consume(TokenKind::RParen,"expected ')' after @noalloc");
+            attrNoAlloc=true;hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="noblock"){
+            if(match({TokenKind::LParen}))consume(TokenKind::RParen,"expected ')' after @noblock");
+            attrNoBlock=true;hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="packed"){
+            if(match({TokenKind::LParen}))consume(TokenKind::RParen,"expected ')' after @packed");
+            attrPacked=true;hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="abi"){
+            consume(TokenKind::LParen,"expected '(' after @abi");
+            const Token& val=consume(TokenKind::String,"expected quoted ABI name");
+            consume(TokenKind::RParen,"expected ')' after @abi");
+            attrAbi=decodeStringLiteral(val.lexeme);hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="section"){
+            consume(TokenKind::LParen,"expected '(' after @section");
+            const Token& val=consume(TokenKind::String,"expected quoted section name");
+            consume(TokenKind::RParen,"expected ')' after @section");
+            attrSection=decodeStringLiteral(val.lexeme);hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="align"){
+            consume(TokenKind::LParen,"expected '(' after @align");
+            const Token& count=consume(TokenKind::Integer,"expected alignment in bytes");
+            std::size_t n=0;
+            try{n=static_cast<std::size_t>(std::stoull(count.lexeme,nullptr,0));}catch(...){n=0;}
+            if(n==0||(n&(n-1))!=0){diagnostics_.error("NQR-P2040",count.span,"@align requires a positive power-of-two byte alignment");throw ParseError("parse");}
+            consume(TokenKind::RParen,"expected ')' after @align");
+            attrAlign=n;hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="bits"){
+            std::string order="lsb0";
+            if(match({TokenKind::LParen})){
+                int depth=1;
+                while(!check(TokenKind::Eof)&&depth>0){
+                    if(check(TokenKind::LParen))++depth;
+                    else if(check(TokenKind::RParen)){--depth;if(depth==0){advance();break;}}
+                    if(peek().lexeme=="msb"||peek().lexeme=="msb0")order="msb0";
+                    else if(peek().lexeme=="lsb"||peek().lexeme=="lsb0")order="lsb0";
+                    advance();
+                }
+            }
+            attrBitOrder=order;hasFnOrRecAttr=true;
+        }else{
             diagnostics_.error("NQR-PGAS100",attribute.span,"unknown attribute @"+attribute.lexeme);
             throw ParseError("parse");
         }
-        consume(TokenKind::LParen,"expected '(' after @partition");
-        const Token& strategyKey=consumeName("expected strategy property");
-        if(strategyKey.lexeme!="strategy") {
-            diagnostics_.error("NQR-PGAS101",strategyKey.span,"@partition first property must be strategy");
-            throw ParseError("parse");
-        }
-        consume(TokenKind::Colon,"expected ':' after strategy");
-        const Token& strategyValue=consume(TokenKind::String,"expected quoted block/cyclic strategy");
-        const std::string strategy=decodeStringLiteral(strategyValue.lexeme);
-        if(strategy!="block"&&strategy!="cyclic") {
-            diagnostics_.error("NQR-PGAS102",strategyValue.span,"partition strategy must be block or cyclic");
-            throw ParseError("parse");
-        }
-        consume(TokenKind::Comma,"expected ',' before nodes property");
-        const Token& nodesKey=consumeName("expected nodes property");
-        if(nodesKey.lexeme!="nodes") {
-            diagnostics_.error("NQR-PGAS103",nodesKey.span,"@partition second property must be nodes");
-            throw ParseError("parse");
-        }
-        consume(TokenKind::Colon,"expected ':' after nodes");
-        const Token& count=consume(TokenKind::Integer,"expected integer number of nodes");
-        // Bound lexical numeric parsing before conversion to prevent overflow.
-        if(count.lexeme.size()>4||count.lexeme.empty()||
-           count.lexeme.find_first_not_of("0123456789")!=std::string::npos) {
-            diagnostics_.error("NQR-PGAS104",count.span,"nodes must be an integer between 1 and 1024");
-            throw ParseError("parse");
-        }
-        const unsigned long parsed=std::stoul(count.lexeme);
-        if(parsed==0||parsed>1024) {
-            diagnostics_.error("NQR-PGAS104",count.span,"nodes must be an integer between 1 and 1024");
-            throw ParseError("parse");
-        }
-        consume(TokenKind::RParen,"expected ')' after @partition properties");
-        if(!match({TokenKind::Let})) {
-            diagnostics_.error("NQR-PGAS105",attribute.span,"@partition can annotate only a typed let declaration");
+    }
+
+    if(pendingPartition){
+        if(!match({TokenKind::Let})){
+            diagnostics_.error("NQR-PGAS105",*partitionSpan,"@partition can annotate only a typed let declaration");
             throw ParseError("parse");
         }
         auto declared=letDeclaration(false);
         auto variable=std::dynamic_pointer_cast<LetStmt>(declared);
-        variable->partition=PartitionAttribute{strategy,static_cast<std::uint32_t>(parsed),0};
+        variable->partition=pendingPartition;
         return declared;
     }
+
     bool isExport=false,isExtern=false;
     if(match({TokenKind::Export})) isExport=true;
     if(match({TokenKind::Extern})) isExtern=true;
@@ -119,7 +154,29 @@ StmtPtr Parser::declaration(){
     const bool functionDecl=check(TokenKind::Function)&&isNameKind(nextKind(1))&&(nextKind(2)==TokenKind::LParen||nextKind(2)==TokenKind::Less);
     if((isExport||isExtern)||functionDecl){
         if(!match({TokenKind::Function})){diagnostics_.error("NOE-P2010",peek().span,"export/extern currently apply to function declarations");throw ParseError("parse");}
-        return functionDeclaration(isExtern,isExport);
+        auto s=functionDeclaration(isExtern,isExport);
+        if(auto fn=std::dynamic_pointer_cast<FunctionStmt>(s)){
+            fn->isNoAlloc=attrNoAlloc;
+            fn->isNoBlock=attrNoBlock;
+            fn->abiName=attrAbi;
+            fn->sectionName=attrSection;
+            fn->explicitAlignment=attrAlign;
+        }
+        return s;
+    }
+    if(check(TokenKind::Record)&&isNameKind(nextKind(1))&&nextKind(2)==TokenKind::LBrace){
+        advance();
+        auto s=recordDeclaration();
+        if(auto rec=std::dynamic_pointer_cast<RecordStmt>(s)){
+            rec->explicitAlignment=attrAlign;
+            rec->isPacked=attrPacked;
+            rec->bitOrder=attrBitOrder;
+        }
+        return s;
+    }
+    if(hasFnOrRecAttr){
+        diagnostics_.error("NQR-P2041",peek().span,"function/struct attribute must precede a function, fn, record, or struct declaration");
+        throw ParseError("parse");
     }
     if(check(TokenKind::Module)&&isNameKind(nextKind(1))){advance();return moduleDeclaration();}
     if(check(TokenKind::Import)){
@@ -132,9 +189,25 @@ StmtPtr Parser::declaration(){
         }
         return importDeclaration();
     }
-    if(check(TokenKind::Record)&&isNameKind(nextKind(1))&&nextKind(2)==TokenKind::LBrace){advance();return recordDeclaration();}
     if(match({TokenKind::Let}))return letDeclaration(false);
     if(match({TokenKind::Const}))return letDeclaration(true);
+
+    // Support Grammar 1.5 fresh mutable binding: name := expr or name: Type := expr
+    if(isNameKind(peek().kind)){
+        if(nextKind(1)==TokenKind::ColonEqual)return letDeclaration(false,true);
+        if(nextKind(1)==TokenKind::Colon){
+            int depth=0;
+            bool isTypedWalrus=false;
+            for(std::size_t k=current_+2;k<tokens_.size();++k){
+                TokenKind tk=tokens_[k].kind;
+                if(tk==TokenKind::LBracket||tk==TokenKind::LParen)++depth;
+                else if(tk==TokenKind::RBracket||tk==TokenKind::RParen){if(depth>0)--depth;else break;}
+                else if(depth==0&&tk==TokenKind::ColonEqual){isTypedWalrus=true;break;}
+                else if(depth==0&&(tk==TokenKind::Equal||tk==TokenKind::Semicolon||tk==TokenKind::LBrace||tk==TokenKind::RBrace||tk==TokenKind::Eof))break;
+            }
+            if(isTypedWalrus)return letDeclaration(false,true);
+        }
+    }
     return statement();
 }
 
@@ -147,12 +220,27 @@ std::vector<std::string> Parser::parseGenericParams(){
 }
 
 std::string Parser::parseTypeName(){
+    if(match({TokenKind::Ampersand})){
+        bool mut=false;
+        if(check(TokenKind::Identifier)&&peek().lexeme=="mut"){advance();mut=true;}
+        return std::string(mut?"&mut ":"&")+parseTypeName();
+    }
     if(match({TokenKind::Star})){
         bool vol=match({TokenKind::Volatile});
         return std::string("*")+(vol?"volatile ":"")+parseTypeName();
     }
     if(match({TokenKind::LBracket})){
-        if(match({TokenKind::RBracket}))return "[]"+parseTypeName();
+        if(match({TokenKind::RBracket})){
+            bool mut=false;
+            if(check(TokenKind::Identifier)&&peek().lexeme=="mut"){advance();mut=true;}
+            return std::string(mut?"[]mut ":"[]")+parseTypeName();
+        }
+        if(check(TokenKind::Integer)&&current_+1<tokens_.size()&&tokens_[current_+1].kind==TokenKind::RBracket){
+            const Token& count=advance();
+            consume(TokenKind::RBracket,"expected ']' after array length");
+            std::string element=parseTypeName();
+            return "["+element+";"+count.lexeme+"]";
+        }
         std::string element=parseTypeName();
         consume(TokenKind::Semicolon,"expected ';' between array element type and length");
         const Token& count=consume(TokenKind::Integer,"expected fixed array length");
@@ -174,6 +262,10 @@ StmtPtr Parser::moduleDeclaration(){
 StmtPtr Parser::importDeclaration(){
     const Token& path=consume(TokenKind::String,"expected quoted import path, for example import \"math.noqeri\"");
     auto i=std::make_shared<ImportStmt>();i->span=path.span;i->path=decodeStringLiteral(path.lexeme);
+    if(match({TokenKind::As})){
+        const Token& aliasTok=consumeName("expected alias after 'as'");
+        i->alias=aliasTok.lexeme;
+    }
     match({TokenKind::Semicolon});return i;
 }
 
@@ -237,12 +329,15 @@ StmtPtr Parser::functionDeclaration(bool isExtern,bool isExport){
     return fn;
 }
 
-StmtPtr Parser::letDeclaration(bool isConst){
+StmtPtr Parser::letDeclaration(bool isConst,bool isWalrus){
     const Token& name=consumeName("expected variable name");
     std::optional<std::string> annotation;
     if(match({TokenKind::Colon}))annotation=parseTypeName();
     auto s=std::make_shared<LetStmt>();s->span=name.span;s->isConst=isConst;s->name=name.lexeme;s->annotation=annotation;
-    if(match({TokenKind::Equal})){
+    if(isWalrus){
+        consume(TokenKind::ColonEqual,"expected ':=' before initial value");
+        s->initializer=expression();
+    }else if(match({TokenKind::Equal})){
         s->initializer=expression();
     }else{
         if(!annotation){
@@ -259,10 +354,21 @@ StmtPtr Parser::letDeclaration(bool isConst){
 }
 
 StmtPtr Parser::statement(){
+    auto nextKind=[&](std::size_t offset)->TokenKind{
+        const auto index=current_+offset;
+        return index<tokens_.size()?tokens_[index].kind:TokenKind::Eof;
+    };
     if(match({TokenKind::If}))return ifStatement();
     if(match({TokenKind::While}))return whileStatement();
+    if(check(TokenKind::Identifier)&&peek().lexeme=="loop"&&nextKind(1)==TokenKind::LBrace){advance();return loopStatement();}
     if(match({TokenKind::Repeat}))return repeatStatement();
     if(check(TokenKind::Identifier) && peek().lexeme=="for"){advance();return forStatement();}
+    if(check(TokenKind::Identifier) && peek().lexeme=="defer"){
+        TokenKind nk=nextKind(1);
+        if(nk!=TokenKind::Equal&&nk!=TokenKind::LParen&&nk!=TokenKind::LBracket&&nk!=TokenKind::Dot&&nk!=TokenKind::Colon&&nk!=TokenKind::ColonEqual&&nk!=TokenKind::Semicolon&&nk!=TokenKind::Comma&&nk!=TokenKind::RParen&&nk!=TokenKind::RBrace&&nk!=TokenKind::Eof){
+            advance();return deferStatement();
+        }
+    }
     if(match({TokenKind::Break}))return breakStatement();
     if(match({TokenKind::Continue}))return continueStatement();
     if(match({TokenKind::Return}))return returnStatement();
@@ -280,6 +386,36 @@ StmtPtr Parser::statement(){
 }
 StmtPtr Parser::ifStatement(){Token start=previous();ExprPtr cond=expression();auto s=std::make_shared<IfStmt>();s->span=start.span;s->condition=cond;s->thenBranch=statement();if(match({TokenKind::Else}))s->elseBranch=statement();return s;}
 StmtPtr Parser::whileStatement(){Token start=previous();ExprPtr cond=expression();auto s=std::make_shared<WhileStmt>();s->span=start.span;s->condition=cond;s->body=statement();return s;}
+StmtPtr Parser::loopStatement(){
+    Token start=previous();
+    consume(TokenKind::LBrace,"expected '{' after loop");
+    auto body=block();
+    auto cond=std::make_shared<LiteralExpr>();
+    cond->span=start.span;cond->value=true;
+    auto s=std::make_shared<WhileStmt>();
+    s->span=start.span;s->condition=cond;s->body=body;
+    return s;
+}
+StmtPtr Parser::deferStatement(){
+    Token start=previous();
+    auto s=std::make_shared<DeferStmt>();
+    s->span=start.span;
+    if(match({TokenKind::LBrace})){
+        s->action=block();
+    }else if(match({TokenKind::Unsafe})){
+        Token ustart=previous();
+        consume(TokenKind::LBrace,"expected '{' after unsafe");
+        auto body=block();body->span=ustart.span;body->isUnsafe=true;
+        s->action=body;
+    }else{
+        auto es=std::make_shared<ExprStmt>();
+        es->expr=expression();
+        es->span=es->expr->span;
+        match({TokenKind::Semicolon});
+        s->action=es;
+    }
+    return s;
+}
 StmtPtr Parser::forStatement(){
     const Token start=previous();
     const Token name=consumeName("expected item name after for");
@@ -291,6 +427,55 @@ StmtPtr Parser::forStatement(){
     }
     advance();
     auto source=expression();
+
+    if(match({TokenKind::DotDot,TokenKind::DotDotEqual})){
+        const bool inclusive=(previous().kind==TokenKind::DotDotEqual);
+        auto endExpr=expression();
+        consume(TokenKind::LBrace,"expected '{' after range");
+        auto userBody=block();
+
+        const std::string suffix=std::to_string(start.span.source)+"_"+std::to_string(start.span.start);
+        const std::string curName="__nq_range_cur_"+suffix;
+        const std::string endName="__nq_range_end_"+suffix;
+        auto makeName=[&](const std::string& value)->ExprPtr{
+            auto r=std::make_shared<NameExpr>();r->span=start.span;r->name=value;return r;
+        };
+        auto makeOne=[&]()->ExprPtr{
+            auto r=std::make_shared<LiteralExpr>();r->span=start.span;r->value=static_cast<std::int64_t>(1);return r;
+        };
+
+        auto curInit=std::make_shared<LetStmt>();curInit->span=start.span;
+        curInit->name=curName;curInit->initializer=source;
+        auto endInit=std::make_shared<LetStmt>();endInit->span=start.span;
+        endInit->name=endName;endInit->initializer=endExpr;
+
+        auto cond=std::make_shared<BinaryExpr>();cond->span=start.span;
+        cond->left=makeName(curName);
+        cond->op=inclusive?TokenKind::LessEqual:TokenKind::Less;
+        cond->right=makeName(endName);
+
+        auto itemBind=std::make_shared<LetStmt>();itemBind->span=name.span;
+        itemBind->name=name.lexeme;itemBind->initializer=makeName(curName);
+
+        auto addOne=std::make_shared<BinaryExpr>();addOne->span=start.span;
+        addOne->left=makeName(curName);addOne->op=TokenKind::Plus;addOne->right=makeOne();
+        auto stepAssign=std::make_shared<BinaryExpr>();stepAssign->span=start.span;
+        stepAssign->left=makeName(curName);stepAssign->op=TokenKind::Equal;stepAssign->right=addOne;
+        auto stepStmt=std::make_shared<ExprStmt>();stepStmt->span=start.span;stepStmt->expr=stepAssign;
+
+        auto loopBody=std::make_shared<BlockStmt>();loopBody->span=userBody->span;
+        loopBody->statements.push_back(itemBind);
+        loopBody->statements.push_back(stepStmt);
+        loopBody->statements.insert(loopBody->statements.end(),userBody->statements.begin(),userBody->statements.end());
+
+        auto loop=std::make_shared<WhileStmt>();loop->span=start.span;
+        loop->condition=cond;loop->body=loopBody;
+
+        auto outer=std::make_shared<BlockStmt>();outer->span=start.span;
+        outer->statements={curInit,endInit,loop};
+        return outer;
+    }
+
     consume(TokenKind::LBrace,"expected '{' after the collection");
     auto userBody=block();
 
@@ -391,7 +576,7 @@ StmtPtr Parser::expressionStatement(){auto s=std::make_shared<ExprStmt>();s->exp
 
 ExprPtr Parser::expression(){return assignment();}
 ExprPtr Parser::assignment(){
-    auto left=coalesce();
+    auto left=conditional();
     if(match({TokenKind::Equal})){
         Token eq=previous();auto value=assignment();
         bool valid=std::dynamic_pointer_cast<NameExpr>(left)||std::dynamic_pointer_cast<IndexExpr>(left)||std::dynamic_pointer_cast<MemberExpr>(left);
@@ -402,6 +587,24 @@ ExprPtr Parser::assignment(){
     return left;
 }
 static ExprPtr makeBinary(ExprPtr l,TokenKind op,ExprPtr r,Span span){auto b=std::make_shared<BinaryExpr>();b->left=std::move(l);b->op=op;b->right=std::move(r);b->span=span;return b;}
+ExprPtr Parser::conditional(){
+    if(match({TokenKind::If})){
+        Token start=previous();
+        auto cond=expression();
+        if(!(check(TokenKind::Identifier)&&peek().lexeme=="then")){
+            diagnostics_.error("NQR-P2042",peek().span,"expected 'then' in conditional expression","write 'if condition then a else b'");
+            throw ParseError("parse");
+        }
+        advance();
+        auto thenExpr=expression();
+        consume(TokenKind::Else,"expected 'else' in conditional expression");
+        auto elseExpr=expression();
+        auto c=std::make_shared<ConditionalExpr>();
+        c->span=start.span;c->condition=cond;c->thenExpr=thenExpr;c->elseExpr=elseExpr;
+        return c;
+    }
+    return coalesce();
+}
 // Right associative, below logical-or and above assignment.
 ExprPtr Parser::coalesce(){
     auto left=logicalOr();
@@ -416,7 +619,11 @@ ExprPtr Parser::coalesce(){
 ExprPtr Parser::logicalOr(){auto e=logicalAnd();while(match({TokenKind::OrOr})){auto o=previous();e=makeBinary(e,o.kind,logicalAnd(),o.span);}return e;}
 ExprPtr Parser::logicalAnd(){auto e=equality();while(match({TokenKind::AndAnd})){auto o=previous();e=makeBinary(e,o.kind,equality(),o.span);}return e;}
 ExprPtr Parser::equality(){auto e=comparison();while(match({TokenKind::EqualEqual,TokenKind::BangEqual})){auto o=previous();e=makeBinary(e,o.kind,comparison(),o.span);}return e;}
-ExprPtr Parser::comparison(){auto e=term();while(match({TokenKind::Less,TokenKind::LessEqual,TokenKind::Greater,TokenKind::GreaterEqual})){auto o=previous();e=makeBinary(e,o.kind,term(),o.span);}return e;}
+ExprPtr Parser::comparison(){auto e=bitOr();while(match({TokenKind::Less,TokenKind::LessEqual,TokenKind::Greater,TokenKind::GreaterEqual})){auto o=previous();e=makeBinary(e,o.kind,bitOr(),o.span);}return e;}
+ExprPtr Parser::bitOr(){auto e=bitXor();while(match({TokenKind::Pipe})){auto o=previous();e=makeBinary(e,o.kind,bitXor(),o.span);}return e;}
+ExprPtr Parser::bitXor(){auto e=bitAnd();while(match({TokenKind::Caret})){auto o=previous();e=makeBinary(e,o.kind,bitAnd(),o.span);}return e;}
+ExprPtr Parser::bitAnd(){auto e=shift();while(match({TokenKind::Ampersand})){auto o=previous();e=makeBinary(e,o.kind,shift(),o.span);}return e;}
+ExprPtr Parser::shift(){auto e=term();while(match({TokenKind::ShiftLeft,TokenKind::ShiftRight})){auto o=previous();e=makeBinary(e,o.kind,term(),o.span);}return e;}
 ExprPtr Parser::term(){auto e=factor();while(match({TokenKind::Plus,TokenKind::Minus})){auto o=previous();e=makeBinary(e,o.kind,factor(),o.span);}return e;}
 ExprPtr Parser::factor(){
     auto e=unary();
@@ -447,7 +654,20 @@ ExprPtr Parser::factor(){
     }
     return e;
 }
-ExprPtr Parser::unary(){if(match({TokenKind::Bang,TokenKind::Minus,TokenKind::Plus,TokenKind::Star,TokenKind::Ampersand,TokenKind::Try})){auto op=previous();auto u=std::make_shared<UnaryExpr>();u->op=op.kind;u->operand=unary();u->span=op.span;return u;}return cast();}
+ExprPtr Parser::unary(){
+    if(match({TokenKind::Bang,TokenKind::Minus,TokenKind::Plus,TokenKind::Tilde,TokenKind::Star,TokenKind::Ampersand,TokenKind::Try})){
+        auto op=previous();
+        bool isMutAddr=false;
+        if(op.kind==TokenKind::Ampersand&&check(TokenKind::Identifier)&&peek().lexeme=="mut"){
+            const TokenKind after=current_+1<tokens_.size()?tokens_[current_+1].kind:TokenKind::Eof;
+            if(isNameKind(after)||after==TokenKind::LParen){advance();isMutAddr=true;}
+        }
+        auto u=std::make_shared<UnaryExpr>();
+        u->op=op.kind;u->isMutableAddress=isMutAddr;u->operand=unary();u->span=op.span;
+        return u;
+    }
+    return cast();
+}
 ExprPtr Parser::cast(){auto e=call();while(match({TokenKind::As})){auto c=std::make_shared<CastExpr>();c->span=previous().span;c->value=e;c->typeName=parseTypeName();e=c;}return e;}
 ExprPtr Parser::call(){
     auto e=primary();
@@ -498,6 +718,11 @@ ExprPtr Parser::primary(){
             }else if(auto member=std::dynamic_pointer_cast<MemberExpr>(e))rename(member->object);
             else if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(e)){
                 for(const auto&f:record->fields)rename(f.initializer);
+            }else if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(e)){
+                rename(cond->condition);rename(cond->thenExpr);rename(cond->elseExpr);
+            }else if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(e)){
+                rename(comp->source);
+                if(comp->varName!=name.lexeme){rename(comp->filter);rename(comp->body);}
             }else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(e)){
                 for(const auto&part:interpolation->parts)rename(part);
             }else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(e)){
@@ -633,9 +858,47 @@ ExprPtr Parser::primary(){
         return record;
     }
     if(match({TokenKind::LBracket})){
-        auto a=std::make_shared<ArrayExpr>();a->span=previous().span;
-        if(!check(TokenKind::RBracket))do{a->elements.push_back(expression());}while(match({TokenKind::Comma}));
-        consume(TokenKind::RBracket,"expected ']' after array literal");return a;
+        const Span start=previous().span;
+        if(check(TokenKind::RBracket)){
+            advance();
+            auto a=std::make_shared<ArrayExpr>();a->span=start;return a;
+        }
+        if(isNameKind(peek().kind)&&current_+1<tokens_.size()&&tokens_[current_+1].kind==TokenKind::Identifier&&tokens_[current_+1].lexeme=="in"){
+            const Token varTok=advance();
+            advance(); // 'in'
+            auto comp=std::make_shared<ComprehensionExpr>();
+            comp->span=start;
+            comp->varName=varTok.lexeme;
+            comp->source=expression();
+            if(match({TokenKind::If}))comp->filter=expression();
+            if(match({TokenKind::Colon}))comp->body=expression();
+            consume(TokenKind::RBracket,"expected ']' after comprehension");
+            return comp;
+        }
+        auto a=std::make_shared<ArrayExpr>();a->span=start;
+        auto first=expression();
+        if(match({TokenKind::Semicolon})){
+            const Token& countTok=consume(TokenKind::Integer,"expected integer repeat count after ';'");
+            consume(TokenKind::RBracket,"expected ']' after repeat array literal");
+            std::size_t count=0;
+            try{count=static_cast<std::size_t>(std::stoull(countTok.lexeme,nullptr,0));}catch(...){count=0;}
+            if(count==0||count>65536){
+                diagnostics_.error("NQR-P2043",countTok.span,"repeat array count must be between 1 and 65536");
+                throw ParseError("parse");
+            }
+            for(std::size_t idx=0;idx<count;++idx){
+                if(auto lit=std::dynamic_pointer_cast<LiteralExpr>(first))a->elements.push_back(std::make_shared<LiteralExpr>(*lit));
+                else a->elements.push_back(first);
+            }
+            return a;
+        }
+        a->elements.push_back(std::move(first));
+        while(match({TokenKind::Comma})){
+            if(check(TokenKind::RBracket))break;
+            a->elements.push_back(expression());
+        }
+        consume(TokenKind::RBracket,"expected ']' after array literal");
+        return a;
     }
     if(match({TokenKind::LParen})){auto e=expression();consume(TokenKind::RParen,"expected ')' after expression");return e;}
     diagnostics_.error("NOE-P2001",peek().span,"expected expression");throw ParseError("parse");

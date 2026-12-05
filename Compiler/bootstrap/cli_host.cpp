@@ -72,7 +72,8 @@ void usage() {
     std::cout << "noqeri " << NOQERI_COMPILER_VERSION << "\nusage: noqeri <command> [options]\n\n"
               << "  new <name> [dir]                 create a Noqeri project\n"
               << "  lex <file>                        print lexer tokens\n"
-              << "  check [file] [-O...] [--json]     show beginner hints or machine-readable errors\n"
+              << "  check [file] [-O...] [--json|--format=json|nqon] show errors in text, JSON, or NQON\n"
+              << "  explain <CODE> [--format=json|nqon] explain a diagnostic rule, cause, and fix\n"
               << "  nir [file] [-O...]                lower module graph to typed NIR\n"
               << "  compute-wgsl <file> <function> <elements> <out.wgsl>  lift pure float code to Spark f32\n"
               << "  compute-run <file> <function> <elements> <input-csv>...  execute reference f64 kernel\n"
@@ -98,7 +99,7 @@ void usage() {
               << "  link <output> <object...>          link objects; add --static for Loom single-binary output\n"
               << "  targets                           list compiler target contracts\n"
               << "  toolchain                         show Etch/Leash/Loom/LLVM capabilities\n"
-              << "  format <file>                     canonical-format source in place\n"
+              << "  format <file> [--style=compact|readable|preserve] [--check] canonical-format source\n"
               << "  manifest [file]                   read project.nqon\n"
               << "  lock [file]                       generate content-addressed noqeri.lock\n"
               << "  audit [dir]                       verify lock integrity and review capabilities\n"
@@ -473,15 +474,66 @@ int main(int argc, char** argv) {
     const bool jsonCheck = cmd == "check" && std::any_of(argv + 2, argv + argc,
         [](const char* arg) {
             const std::string flag(arg);
-            return flag == "--json" || flag == "--diagnostics=json";
+            return flag == "--json" || flag == "--diagnostics=json" || flag == "--format=json";
         });
+    const bool nqonCheck = cmd == "check" && std::any_of(argv + 2, argv + argc,
+        [](const char* arg) {
+            const std::string flag(arg);
+            return flag == "--format=nqon";
+        });
+    if (cmd == "explain") {
+        if (argc < 3) { std::cerr << "usage: noqeri explain <CODE> [--format=json|nqon]\n"; return 1; }
+        std::string code = argv[2];
+        std::string fmt = "text";
+        for (int i = 3; i < argc; ++i) {
+            std::string flag(argv[i]);
+            if (flag == "--json" || flag == "--format=json") fmt = "json";
+            else if (flag == "--format=nqon") fmt = "nqon";
+            else if (flag == "--format" && i + 1 < argc) fmt = argv[++i];
+        }
+        struct ExplainEntry { const char* code; const char* title; const char* cause; const char* repair; };
+        static constexpr ExplainEntry kTable[] = {
+            {"NQR-L1001", "unterminated_string", "String literal reached EOF without closing quote", "Add closing '\"' to the string literal"},
+            {"NQR-L1002", "unterminated_comment", "Block comment reached EOF without */", "Close block comment with */"},
+            {"NQR-L1003", "invalid_hex_literal", "Hexadecimal prefix 0x requires at least one hex digit", "Write e.g. 0xFF"},
+            {"NQR-P2000", "syntax_expected_token", "Parser expected a specific delimiter or token", "Check surrounding delimiters (), [], {}, :, =, or :="},
+            {"NQR-P2040", "invalid_align_attribute", "@align attribute requires positive power-of-two bytes", "Use e.g. @align(16) or @align(64)"},
+            {"NQR-P2042", "missing_then_in_conditional", "Conditional expression if ... then ... else requires 'then'", "Write 'if cond then a else b'"},
+            {"NQR-P2043", "invalid_repeat_count", "Fixed repeat array [val; N] requires 1..65536 count", "Supply a constant positive integer count"},
+            {"NQR-T3000", "unknown_type", "Referenced type name is not declared", "Use built-in type or declare a struct/record"},
+            {"NQR-T3001", "assignment_type_mismatch", "Value type cannot be implicitly assigned to target type", "Use explicit 'as' cast or matching type"},
+            {"NQR-T3130", "conditional_branch_mismatch", "'if ... then ... else ...' branches have incompatible types", "Make both branches produce compatible types"},
+            {"NQR-T3131", "invalid_comprehension_source", "Comprehension requires array, slice, or list source", "Supply [T; N], [N]T, []T, or list<T>"},
+            {"NQR-T3132", "immutable_reference_mutation", "Cannot mutate through immutable checked reference &T", "Use '&mut T' for mutable borrowed targets"},
+            {"NQR-L4101", "escaping_local_borrow", "Reference borrowed from function-local storage cannot return", "Return owned value or borrow caller-owned storage"},
+            {"NQR-A4201", "conflicting_alias_mutation", "Cannot mutate storage while a live shared borrow overlaps", "End borrow reads before mutating or clone explicitly"},
+            {"NQR-S3100", "unsafe_required", "Raw pointer, extern, atomic, or asm operation needs unsafe", "Wrap only the raw operation in unsafe { ... }"},
+            {"NQR-S6101", "noalloc_violation", "@noalloc function allocates or calls an allocating helper", "Remove list/comprehension/heap allocation from @noalloc call path"},
+            {"NQR-S6102", "noblock_violation", "@noblock function calls a blocking primitive", "Remove blocking wait/sleep/lock calls from @noblock call path"}
+        };
+        const ExplainEntry* found = nullptr;
+        for (const auto& item : kTable) if (code == item.code) { found = &item; break; }
+        std::string title = found ? found->title : "diagnostic_code";
+        std::string cause = found ? found->cause : "See compiler output and Agent/diagnostics.json for code details.";
+        std::string repair = found ? found->repair : "Consult noqeri check --format=json or Agent/diagnostics.nqon.";
+        if (fmt == "json") {
+            std::cout << "{\"schema_version\":1,\"code\":\"" << code << "\",\"title\":\"" << title
+                      << "\",\"cause\":\"" << cause << "\",\"repair\":\"" << repair << "\"}\n";
+        } else if (fmt == "nqon") {
+            std::cout << "schema_version = 1\ncode = \"" << code << "\"\ntitle = " << title
+                      << "\ncause = \"" << cause << "\"\nrepair = \"" << repair << "\"\n";
+        } else {
+            std::cout << code << " (" << title << ")\n  cause:  " << cause << "\n  repair: " << repair << "\n";
+        }
+        return 0;
+    }
     // Validate check options instead of silently ignoring typos or mistaking
     // flags before the source filename for a project-manifest request.
     if (cmd == "check") {
         int sourceIndex = -1;
         for (int i = 2; i < argc; ++i) {
             const std::string flag(argv[i]);
-            if (flag == "--json" || flag == "--diagnostics=json" ||
+            if (flag == "--json" || flag == "--diagnostics=json" || flag == "--format=json" || flag == "--format=nqon" ||
                 flag == "--unsafe" || flag == "--safe" || parseOptimization(flag)) continue;
             const bool isSource = !flag.empty() && flag[0] != '-';
             if (isSource && sourceIndex == -1) { sourceIndex = i; continue; }
@@ -489,10 +541,12 @@ int main(int argc, char** argv) {
             diagnostics.error("NQR-C0004", {},
                 isSource ? "check accepts only one source file" :
                            "unknown check option: " + flag,
-                "Use noqeri check app.noqeri [--json] [-O0|-O1|-O2|-O3|-Os|-Oz].");
+                "Use noqeri check app.noqeri [--json|--format=json|nqon] [-O0|-O1|-O2|-O3|-Os|-Oz].");
             if (jsonCheck) {
                 std::cout << "{\"schema\":1,\"ok\":false,\"diagnostics\":"
                           << diagnostics.toJson() << "}\n";
+            } else if (nqonCheck) {
+                std::cout << "schema = 1\nok = false\nerror_count = 1\n";
             } else diagnostics.print("");
             return 2;
         }
@@ -786,11 +840,32 @@ int main(int argc, char** argv) {
         }
         if (cmd == "format") {
             if (argc < 3) { usage(); return 1; }
-            std::filesystem::path path = argv[2];
+            std::filesystem::path path;
+            FormatStyle style = FormatStyle::Preserve;
+            bool checkOnly = false;
+            for (int i = 2; i < argc; ++i) {
+                std::string arg(argv[i]);
+                if (arg == "--check") checkOnly = true;
+                else if (arg == "--preserve-spelling" || arg == "--style=preserve") style = FormatStyle::Preserve;
+                else if (arg == "--style=compact") style = FormatStyle::Compact;
+                else if (arg == "--style=readable") style = FormatStyle::Readable;
+                else if (arg == "--style" && i + 1 < argc) {
+                    std::string s = argv[++i];
+                    if (s == "compact") style = FormatStyle::Compact;
+                    else if (s == "readable") style = FormatStyle::Readable;
+                    else style = FormatStyle::Preserve;
+                } else if (path.empty()) path = arg;
+            }
+            if (path.empty()) { usage(); return 1; }
             auto source = readTextFile(path);
             Diagnostics d;
-            auto text = Formatter{}.format(source, d);
+            auto text = Formatter{}.format(source, d, style);
             if (d.hasErrors()) { d.print(path.string()); return 1; }
+            if (checkOnly) {
+                if (text == source) return 0;
+                std::cerr << "format check failed: " << path << " needs formatting\n";
+                return 1;
+            }
             std::filesystem::path tmpPath = path;
             tmpPath += ".tmp";
             {
@@ -830,6 +905,8 @@ int main(int argc, char** argv) {
         if (!selected) {
             if(jsonCheck) std::cout << "{\"schema\":1,\"ok\":false,\"diagnostics\":"
                                    << selectionDiagnostics.toJson("project.nqon") << "}\n";
+            else if(nqonCheck) std::cout << "schema = 1\nok = false\nerror_count = "
+                                         << selectionDiagnostics.items().size() << "\n";
             else selectionDiagnostics.print("project.nqon");
             return 1;
         }
@@ -918,6 +995,8 @@ int main(int argc, char** argv) {
         if (compilation.diagnostics.hasErrors()) {
             if(jsonCheck) std::cout << "{\"schema\":1,\"ok\":false,\"diagnostics\":"
                                    << compilation.diagnostics.toJson(path.string()) << "}\n";
+            else if(nqonCheck) std::cout << "schema = 1\nok = false\nerror_count = "
+                                         << compilation.diagnostics.items().size() << "\n";
             else compilation.diagnostics.print(path.string());
             return 1;
         }
@@ -926,6 +1005,12 @@ int main(int argc, char** argv) {
                 std::cout << "{\"schema\":1,\"ok\":true,\"diagnostics\":[],\"modules\":"
                           << (compilation.modules ? compilation.modules->modules().size() : 1)
                           << "}\n";
+                return 0;
+            }
+            if(nqonCheck) {
+                std::cout << "schema = 1\nok = true\nerror_count = 0\nmodules = "
+                          << (compilation.modules ? compilation.modules->modules().size() : 1)
+                          << "\ntarget = \"" << options.target << "\"\n";
                 return 0;
             }
             std::cout << "check succeeded: " << path << " modules=" << (compilation.modules ? compilation.modules->modules().size() : 1) << " target=" << options.target << "\n";
