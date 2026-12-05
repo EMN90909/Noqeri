@@ -194,13 +194,32 @@ bool appendEmbeddedAssets(const std::filesystem::path& source,
                           const std::vector<std::filesystem::path>& assets,Diagnostics& d){
     return appendEmbeddedAssetsImpl(source,assets,d);
 }
-const char* isaName(Isa isa) { switch (isa) { case Isa::SSE42:return "sse4.2"; case Isa::AVX2:return "avx2"; case Isa::AVX512:return "avx512"; case Isa::NEON:return "neon"; case Isa::CUDA:return "cuda"; default:return "generic"; } }
+const char* isaName(Isa isa) {
+    switch (isa) {
+        case Isa::SSE2: return "sse2";
+        case Isa::SSE42: return "sse4.2";
+        case Isa::AVX2: return "avx2";
+        case Isa::AVX512: return "avx512";
+        case Isa::AVX10: return "avx10";
+        case Isa::NEON: return "neon";
+        case Isa::SVE: return "sve";
+        case Isa::SVE2: return "sve2";
+        case Isa::RVV: return "rvv";
+        case Isa::CUDA: return "cuda";
+        default: return "generic";
+    }
+}
 std::optional<Isa> parseIsa(const std::string& n) {
     if (n=="generic") return Isa::Generic;
+    if (n=="sse2") return Isa::SSE2;
     if (n=="sse4.2"||n=="sse42") return Isa::SSE42;
-    if (n=="avx2") return Isa::AVX2;
+    if (n=="avx2"||n=="avx2+fma"||n=="avx2-fma") return Isa::AVX2;
     if (n=="avx-512"||n=="avx512") return Isa::AVX512;
-    if (n=="neon") return Isa::NEON;
+    if (n=="avx10"||n=="avx10.1") return Isa::AVX10;
+    if (n=="neon"||n=="arm-neon") return Isa::NEON;
+    if (n=="sve"||n=="arm-sve") return Isa::SVE;
+    if (n=="sve2"||n=="arm-sve2") return Isa::SVE2;
+    if (n=="rvv"||n=="riscv-rvv") return Isa::RVV;
     if (n=="cuda") return Isa::CUDA;
     return std::nullopt;
 }
@@ -210,10 +229,15 @@ bool hostSupportsIsa(Isa isa) {
         overrideValue&&std::string(overrideValue)=="1") return true;
     const auto features=compute::detail::cpuFeatures();
     switch (isa) {
+        case Isa::SSE2:return (features&NQ_COMPUTE_SSE2)!=0;
         case Isa::SSE42:return (features&NQ_COMPUTE_SSE42)!=0;
         case Isa::AVX2:return (features&NQ_COMPUTE_AVX2)!=0;
         case Isa::AVX512:return (features&NQ_COMPUTE_AVX512F)!=0;
+        case Isa::AVX10:return (features&NQ_COMPUTE_AVX10)!=0;
         case Isa::NEON:return (features&NQ_COMPUTE_NEON)!=0;
+        case Isa::SVE:return (features&NQ_COMPUTE_SVE)!=0;
+        case Isa::SVE2:return (features&NQ_COMPUTE_SVE2)!=0;
+        case Isa::RVV:return (features&NQ_COMPUTE_RVV)!=0;
         case Isa::CUDA:
             return executableOnPath(configuredTool("NOQERI_CUDA","nvcc").c_str());
         case Isa::Generic:
@@ -857,9 +881,16 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
             args.push_back(include->string());
         }
     }
-    if (options.isa==Isa::SSE42) args.emplace_back("-msse4.2");
-    else if (options.isa==Isa::AVX2) args.emplace_back("-mavx2");
+    if (options.isa==Isa::SSE2) args.emplace_back("-msse2");
+    else if (options.isa==Isa::SSE42) args.emplace_back("-msse4.2");
+    else if (options.isa==Isa::AVX2) {
+        args.emplace_back("-mavx2");
+        if ((compute::detail::cpuFeatures()&NQ_COMPUTE_FMA)!=0 ||
+            (std::getenv("NOQERI_ASSUME_ISA")&&std::string(std::getenv("NOQERI_ASSUME_ISA"))=="1"))
+            args.emplace_back("-mfma");
+    }
     else if (options.isa==Isa::AVX512) args.emplace_back("-mavx512f");
+    else if (options.isa==Isa::AVX10) args.emplace_back("-mavx10.1-512");
     else if (options.isa==Isa::NEON) {
 #if defined(__aarch64__) || defined(_M_ARM64)
         args.emplace_back("-march=armv8-a+simd");
@@ -870,24 +901,64 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         d.error("NQR-K5203",{},"NEON requires an ARM host in the current AOT driver","choose a host-compatible ISA");return false;
 #endif
     }
+    else if (options.isa==Isa::SVE) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        args.emplace_back("-march=armv8.2-a+sve");
+#else
+        std::error_code ec;std::filesystem::remove(c,ec);
+        d.error("NQR-K5203",{},"ARM SVE requires an AArch64 host in the current AOT driver","choose a host-compatible ISA");return false;
+#endif
+    }
+    else if (options.isa==Isa::SVE2) {
+#if defined(__aarch64__) || defined(_M_ARM64)
+        args.emplace_back("-march=armv9-a+sve2");
+#else
+        std::error_code ec;std::filesystem::remove(c,ec);
+        d.error("NQR-K5203",{},"ARM SVE2 requires an AArch64 host in the current AOT driver","choose a host-compatible ISA");return false;
+#endif
+    }
+    else if (options.isa==Isa::RVV) {
+#if defined(__riscv)
+        args.emplace_back("-march=rv64gcv");
+#else
+        std::error_code ec;std::filesystem::remove(c,ec);
+        d.error("NQR-K5203",{},"RISC-V RVV requires a RISC-V host in the current AOT driver","choose a host-compatible ISA");return false;
+#endif
+    }
     const auto compiler=cuda?configuredTool("NOQERI_CUDA","nvcc"):configuredTool("NOQERI_LLVM","clang");
     if (options.thinLto) args.emplace_back(clangLike(compiler)?"-flto=thin":"-flto");
     // Loom's linker removes unreachable sections; give clang one section per
     // function/data object so unused .ndl helpers disappear as well.
-    if(!cuda){args.emplace_back("-ffunction-sections");args.emplace_back("-fdata-sections");}
+    if(!cuda){
+        args.emplace_back("-ffunction-sections");args.emplace_back("-fdata-sections");
+        if(!options.thinLto){args.emplace_back("-g0");args.emplace_back("-fno-asynchronous-unwind-tables");}
+    }
     const auto extension=output.extension().string();
     const bool executable=extension!=".ll"&&extension!=".s"&&extension!=".o";
+    const auto requiredLibs=executable?PortableCBackend::requiredLibraries(program):std::vector<std::string>{};
+    const bool singleStepLink=executable&&!cuda&&!options.thinLto&&options.embeddedAssets.empty()&&requiredLibs.empty();
     const auto objectOutput=output.string()+".loom.o";
     if (extension==".ll") { args.emplace_back("-S");args.emplace_back("-emit-llvm"); }
-    else if (extension==".s") args.emplace_back("-S");
+    else if (extension==".s") {
+        args.emplace_back("-S");
+        if (!cuda && !options.thinLto && clangLike(compiler)) args.emplace_back("-fno-addrsig");
+    }
     else if (extension==".o") args.emplace_back("-c");
-    else {
-        // Emit an object first. Loom owns the final link so the standalone
-        // contract is one auditable path for runtime and packaged modules.
+    else if (!singleStepLink) {
+        // Emit an object first. Loom owns the final link when runtime libs,
+        // ThinLTO, or embedded assets are attached.
         args.emplace_back("-c");
+    } else {
+        if (options.staticLink) args.emplace_back("-static");
+#if defined(__APPLE__)
+        args.emplace_back("-Wl,-dead_strip");
+#elif !defined(_WIN32)
+        args.emplace_back("-Wl,--gc-sections");
+        args.emplace_back("-Wl,--undefined=noqeri_entry");
+#endif
     }
     args.push_back(std::filesystem::absolute(c).string());
-    args.emplace_back("-o");args.push_back(std::filesystem::absolute(executable?std::filesystem::path(objectOutput):output).string());
+    args.emplace_back("-o");args.push_back(std::filesystem::absolute((executable&&!singleStepLink)?std::filesystem::path(objectOutput):output).string());
     if (cuda) {
         args.insert(args.begin(),"-x");
         args.insert(args.begin()+1,"cu");
@@ -905,10 +976,10 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
                 "inspect the preceding compiler diagnostic; this is a generated-source, ABI, or toolchain compatibility failure");
         return false;
     }
-    if (executable) {
+    if (executable && !singleStepLink) {
         const auto cache=options.thinLto&&!cuda?thinLtoCachePath(output,options,compiler):std::filesystem::path{};
         std::vector<std::filesystem::path> linkInputs{objectOutput};
-        for(const auto& library:PortableCBackend::requiredLibraries(program)){
+        for(const auto& library:requiredLibs){
             const auto path=sdkLibrary(library);
             if(!path){
                 d.error("NQR-C8211",{},"native ABI provider library '"+library+"' was not found",

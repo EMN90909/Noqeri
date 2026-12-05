@@ -9,7 +9,7 @@
 
 namespace noe {
 
-enum class Isa { Generic, SSE42, AVX2, AVX512, NEON, CUDA };
+enum class Isa { Generic, SSE2, SSE42, AVX2, AVX512, AVX10, NEON, SVE, SVE2, RVV, CUDA };
 const char* isaName(Isa isa);
 std::optional<Isa> parseIsa(const std::string& name);
 // Returns true only when the current host can execute the selected CPU

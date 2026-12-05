@@ -52,6 +52,15 @@ int main() {
     assert(conflictDiagnostics.hasErrors());
 
     assert(hostSupportsIsa(Isa::Generic));
+    assert(parseIsa("sse2") == Isa::SSE2 && std::string(isaName(Isa::SSE2)) == "sse2");
+    assert(parseIsa("sse4.2") == Isa::SSE42 && std::string(isaName(Isa::SSE42)) == "sse4.2");
+    assert(parseIsa("avx2+fma") == Isa::AVX2 && std::string(isaName(Isa::AVX2)) == "avx2");
+    assert(parseIsa("avx512") == Isa::AVX512 && std::string(isaName(Isa::AVX512)) == "avx512");
+    assert(parseIsa("avx10") == Isa::AVX10 && std::string(isaName(Isa::AVX10)) == "avx10");
+    assert(parseIsa("neon") == Isa::NEON && std::string(isaName(Isa::NEON)) == "neon");
+    assert(parseIsa("sve") == Isa::SVE && std::string(isaName(Isa::SVE)) == "sve");
+    assert(parseIsa("sve2") == Isa::SVE2 && std::string(isaName(Isa::SVE2)) == "sve2");
+    assert(parseIsa("rvv") == Isa::RVV && std::string(isaName(Isa::RVV)) == "rvv");
 
     NirProgram cuda;
     Diagnostics cudaDiagnostics;

@@ -68,17 +68,8 @@ const char* runtimePrelude=R"C(
 #include <time.h>
 
 #if defined(_WIN32)
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
 #else
-#include <arpa/inet.h>
-#include <errno.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <sys/types.h>
-#include <sys/time.h>
-#include <unistd.h>
 #include <pthread.h>
 #endif
 
@@ -92,6 +83,21 @@ const char* runtimePrelude=R"C(
 
 static void* nq_abi_ctx = NULL;
 static int32_t (*nq_abi_write)(void*, const char*, size_t) = NULL;
+)C";
+
+const char* runtimeNetPrelude=R"C(
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <errno.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <sys/time.h>
+#include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 typedef SOCKET nq_socket_t;
@@ -1582,9 +1588,20 @@ bool PortableCBackend::emitSource(const NirProgram& program,
             diagnostics.error("NQR-C8207",{},"duplicate function symbol in portable native output");return false;
         }
     }
+    bool needsNetRuntime=false;
+    auto scanNet=[&](const NirFunction& f){
+        for(const auto& ins:f.code){
+            if(ins.op==NirOp::Call&&(ins.text.rfind("http",0)==0||ins.text.rfind("websocket",0)==0)){
+                needsNetRuntime=true;return;
+            }
+        }
+    };
+    scanNet(program.entry);
+    if(!needsNetRuntime)for(const auto& f:program.functions){scanNet(f);if(needsNetRuntime)break;}
     std::ostringstream out;
-    out<<runtimePrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket
-       <<"\n"<<runtimeCore<<"\n";
+    out<<runtimePrelude<<"\n";
+    if(needsNetRuntime)out<<runtimeNetPrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket<<"\n";
+    out<<runtimeCore<<"\n";
     std::unordered_set<std::string> emittedIncludes;
     for(const auto& fn:program.functions){
         if(!fn.isExtern)continue;

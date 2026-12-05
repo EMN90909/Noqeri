@@ -27,7 +27,7 @@ inline nq_compute_feature_mask cpuFeatures(){
     if(avx&&maxLeaf>=7){__cpuidex(r,7,0);unsigned b=static_cast<unsigned>(r[1]);if(b&(1u<<5))mask|=NQ_COMPUTE_AVX2;if((b&(1u<<16))&&((_xgetbv(0)&0xe6)==0xe6))mask|=NQ_COMPUTE_AVX512F;}
 #elif defined(__x86_64__) || defined(__i386__)
     unsigned a=0,b=0,c=0,d=0;
-    if(__get_cpuid(1,&a,&b,&c,&d)){if(c&(1u<<20))mask|=NQ_COMPUTE_SSE42;const bool osx=c&(1u<<27);bool avx=osx&&(c&(1u<<28));unsigned x=0,y=0;if(osx){__asm__ volatile("xgetbv":"=a"(x),"=d"(y):"c"(0));avx=avx&&(((static_cast<unsigned long long>(y)<<32)|x)&6)==6;}if(avx&&(c&(1u<<12)))mask|=NQ_COMPUTE_FMA;if(avx&&(c&(1u<<29)))mask|=NQ_COMPUTE_F16C;if(avx&&__get_cpuid_count(7,0,&a,&b,&c,&d)){if(b&(1u<<5))mask|=NQ_COMPUTE_AVX2;if((b&(1u<<16))&&((static_cast<unsigned long long>(y)<<32|x)&0xe6)==0xe6)mask|=NQ_COMPUTE_AVX512F;}}
+    if(__get_cpuid(1,&a,&b,&c,&d)){if(d&(1u<<26))mask|=NQ_COMPUTE_SSE2;if(c&(1u<<20))mask|=NQ_COMPUTE_SSE42;const bool osx=c&(1u<<27);bool avx=osx&&(c&(1u<<28));unsigned x=0,y=0;if(osx){__asm__ volatile("xgetbv":"=a"(x),"=d"(y):"c"(0));avx=avx&&(((static_cast<unsigned long long>(y)<<32)|x)&6)==6;}if(avx&&(c&(1u<<12)))mask|=NQ_COMPUTE_FMA;if(avx&&(c&(1u<<29)))mask|=NQ_COMPUTE_F16C;if(avx&&__get_cpuid_count(7,0,&a,&b,&c,&d)){if(b&(1u<<5))mask|=NQ_COMPUTE_AVX2;if((b&(1u<<16))&&((static_cast<unsigned long long>(y)<<32|x)&0xe6)==0xe6)mask|=NQ_COMPUTE_AVX512F;}if(avx&&__get_cpuid_count(7,1,&a,&b,&c,&d)){if((d&(1u<<19))&&((static_cast<unsigned long long>(y)<<32|x)&0xe6)==0xe6)mask|=NQ_COMPUTE_AVX10;}}
 #elif defined(__aarch64__) || defined(__arm__) || defined(_M_ARM64) || defined(_M_ARM)
 #if defined(__linux__)
     const auto hw=getauxval(AT_HWCAP);
@@ -39,10 +39,19 @@ inline nq_compute_feature_mask cpuFeatures(){
 #if defined(HWCAP_SVE)
     if(hw&HWCAP_SVE)mask|=NQ_COMPUTE_SVE;
 #endif
+#if defined(AT_HWCAP2) && defined(HWCAP2_SVE2)
+    if(getauxval(AT_HWCAP2)&HWCAP2_SVE2)mask|=NQ_COMPUTE_SVE2;
+#endif
 #elif defined(_WIN32) && defined(PF_ARM_NEON_INSTRUCTIONS_AVAILABLE)
     if(IsProcessorFeaturePresent(PF_ARM_NEON_INSTRUCTIONS_AVAILABLE))mask|=NQ_COMPUTE_NEON;
 #elif defined(__APPLE__) && defined(__aarch64__)
     mask|=NQ_COMPUTE_NEON;
+#endif
+#elif defined(__riscv)
+#if defined(__linux__)
+    if(getauxval(AT_HWCAP)&(1ul<<('V'-'A')))mask|=NQ_COMPUTE_RVV;
+#elif defined(__riscv_v)
+    mask|=NQ_COMPUTE_RVV;
 #endif
 #endif
     return mask;

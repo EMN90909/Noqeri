@@ -155,7 +155,7 @@ def build_specs(src_stem, binary_suffix):
             "outputs": [nq_llvm_s, nq_llvm_bin],
             "compile_steps": [
                 ([NOQERI_BIN, "build", nq_src, nq_llvm_s, "-O3", "--backend=llvm", "--isa=avx2"], ext_env),
-                ([CLANG_BIN, "-O3", "-march=native", f"-I{INCLUDE_DIR}", nq_llvm_s, HARNESS_TIMED, "-o", nq_llvm_bin], None),
+                (["gcc", "-O3", "-march=native", f"-I{INCLUDE_DIR}", nq_llvm_s, HARNESS_TIMED, "-o", nq_llvm_bin], None),
             ],
             "run_cmd": [nq_llvm_bin],
         },
