@@ -1,0 +1,16 @@
+#pragma once
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Offscreen persistent Vulkan device/target. Trusted SPIR-V files only.
+ * Handles are process-local. Draw joins the queue and writes ARGB8888 pixels
+ * only after successful completion. No implicit software fallback.
+ */
+int64_t nq_vk_open(uint64_t width,uint64_t height,uint64_t max_vertices,uint64_t vertex_path,uint64_t fragment_a_path,uint64_t fragment_b_path);
+int64_t nq_vk_draw(int64_t handle,const double* clip_xyzw,uint64_t vertices,uint64_t split,uint32_t* pixels,uint64_t capacity);
+int64_t nq_vk_device_type(int64_t handle);
+int64_t nq_vk_close(int64_t handle);
+#ifdef __cplusplus
+}
+#endif

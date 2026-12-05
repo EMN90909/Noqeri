@@ -852,3 +852,14 @@ endif()
 
 # Full builds use the same native packaging metadata as the portable SDK.
 include(cmake/NoqeriPackaging.cmake)
+
+# Optional Vulkan host ABI; never silently replace unavailable GPU support.
+option(NOQERI_ENABLE_VULKAN_RENDER "Build the optional Vulkan offscreen host adapter" OFF)
+if(NOQERI_ENABLE_VULKAN_RENDER)
+  find_package(Vulkan REQUIRED)
+  add_library(noqeri_vulkan_render STATIC Runtime/native/vulkan_render.cpp)
+  target_include_directories(noqeri_vulkan_render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Include")
+  target_compile_features(noqeri_vulkan_render PUBLIC cxx_std_17)
+  target_link_libraries(noqeri_vulkan_render PUBLIC Vulkan::Vulkan Threads::Threads)
+  install(TARGETS noqeri_vulkan_render ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
