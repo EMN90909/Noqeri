@@ -25,7 +25,7 @@ Leash eliminates spatial and temporal memory bugs in safe Noqeri code (removing 
 
 ## 3. Keeping Security Tight While Scaling Swarm & Parsers
 
-- **Keep `unsafe` / FFI tiny and wrapped:** Expose safe Noqeri APIs over any C/LLVM/SIMD/arena internals so callers get Leash guarantees by default.
+- **Keep `unsafe` / FFI tiny and wrapped:** Expose safe Noqeri APIs over any C/LLVM/SIMD/arena internals so callers get Leash guarantees by default. When using `swarm.dispatch` / `nq_swarm_dispatch` or `extern` FFI, wrap *only* the raw dispatch call in `unsafe { ... }` so surrounding task/worker setup remains checked by `SendSyncChecker` and `LeashVerifier`.
 - **Bound untrusted inputs early:** Enforce max record/row/line/allocation sizes when parsing external formats (NQSV, NQON, `.ndl` archives, network payloads) so crafted inputs cannot trigger runaway memory growth or integer wraparound.
 - **Test edge cases alongside happy paths:** Pair every new Leash or `Swarm` rule with negative tests verifying that bad aliases, escapes, zero-sized allocations, and arena resets still fail closed.
 

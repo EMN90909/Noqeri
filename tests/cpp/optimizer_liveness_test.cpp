@@ -1641,5 +1641,51 @@ int main() {
                   "independent parallel-copy edges avoid unnecessary staging"))
             return 1;
     }
+    {
+        // Dynamic SliceLen CheckBounds: eliminated when index < len(s) dominates
+        // with no intervening Call/Store; KEPT when a Call occurs on a bypassed
+        // backedge or between the guard and CheckBounds.
+        for(const bool withBypassCall : {false, true}){
+            noe::NirProgram p;
+            auto loadIdx=withArgs(noe::NirOp::Load,{});
+            loadIdx.dest=0;loadIdx.text="i";
+            auto loadSlice1=withArgs(noe::NirOp::Load,{});
+            loadSlice1.dest=1;loadSlice1.text="s";
+            auto len1=withArgs(noe::NirOp::SliceLen,{1});
+            len1.dest=2;
+            auto cmp=withArgs(noe::NirOp::Binary,{0,2});
+            cmp.dest=3;cmp.text="<";cmp.type.kind=noe::TypeKind::Bool;
+            auto branch=withArgs(noe::NirOp::JumpIfFalse,{3});
+            branch.target=10; // after Jump -> Return
+            auto loadSlice2=withArgs(noe::NirOp::Load,{});
+            loadSlice2.dest=4;loadSlice2.text="s";
+            auto len2=withArgs(noe::NirOp::SliceLen,{4});
+            len2.dest=5;
+            auto cb=withArgs(noe::NirOp::CheckBounds,{0,5});
+            auto maybeCall=withArgs(noe::NirOp::Call,{});
+            maybeCall.text="mutate_slice";
+            if(!withBypassCall) maybeCall.op=noe::NirOp::Nop;
+            auto back=withArgs(noe::NirOp::Jump,{});
+            back.target=5; // bypasses guard at pc=4
+            p.entry.code={loadIdx,loadSlice1,len1,cmp,branch,
+                          loadSlice2,len2,cb,maybeCall,back,
+                          withArgs(noe::NirOp::Return,{})};
+            p.entry.nextReg=6;
+            p.entry.registerTypes.resize(6);
+            p.entry.registerTypes[0].kind=noe::TypeKind::Usize;
+            p.entry.registerTypes[1].kind=noe::TypeKind::Slice;
+            p.entry.registerTypes[2].kind=noe::TypeKind::Usize;
+            p.entry.registerTypes[3].kind=noe::TypeKind::Bool;
+            p.entry.registerTypes[4].kind=noe::TypeKind::Slice;
+            p.entry.registerTypes[5].kind=noe::TypeKind::Usize;
+            noe::Optimizer{}.optimize(p,noe::OptimizationLevel::O3);
+            bool kept=false;
+            for(const auto& in:p.entry.code)
+                if(in.op==noe::NirOp::CheckBounds)kept=true;
+            if(!check(kept==withBypassCall,
+                      "SliceLen CheckBounds respects bypassed-backedge calls"))
+                return 1;
+        }
+    }
     return 0;
 }

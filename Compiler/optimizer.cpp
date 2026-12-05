@@ -1187,6 +1187,8 @@ bool eliminateGuardedBounds(NirFunction& fn,const Graph& g){
         for(const auto& edge:backedges){
             if(edge.first>checkPc&&edge.second>guard&&edge.second<=checkPc){
                 if(varName.empty())return true;
+                if(unsafePrefix[edge.first+1]!=unsafePrefix[edge.second])return true;
+                if(addressTakenVars.count(varName)&&storeMemPrefix[edge.first+1]!=storeMemPrefix[edge.second])return true;
                 const auto it=storeLocations.find(varName);
                 if(it!=storeLocations.end()){
                     const auto pos=std::lower_bound(it->second.begin(),it->second.end(),edge.second);
