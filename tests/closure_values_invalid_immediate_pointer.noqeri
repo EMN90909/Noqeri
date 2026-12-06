@@ -1,0 +1,1 @@
+fn invalid(): int { x := 2; p := &x; return (|y| y + *p)(1) }

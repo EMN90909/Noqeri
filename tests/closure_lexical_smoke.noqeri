@@ -15,7 +15,7 @@ fn test(): int {
 print(test())
 fn callbacks(): int {
     source: [3]int := [1, 2, 3]
-    target: [3]int
+    let target: [3]int
     offset := 10
     transform := |x| x + offset
     offset = 30

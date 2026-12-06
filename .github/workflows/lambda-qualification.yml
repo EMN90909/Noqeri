@@ -15,7 +15,7 @@ jobs:
       - name: Configure
         run: cmake -S . -B build-lambda -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
       - name: Build compiler
-        run: cmake --build build-lambda --target noqeri --parallel 2
+        run: cmake --build build-lambda --target noqeri noqeri-nqri --parallel 2
       - name: Qualify reference and native scalar closures at O0 and O3
         shell: bash
         run: |
@@ -28,12 +28,17 @@ jobs:
                 lambda_collections_smoke) expected="$(printf '%s\n' 4 4 19 2 12 19 3)" ;;
               esac
               actual="$(build-lambda/noqeri run "tests/$fixture.noqeri" "-$level")"
+              printf 'reference %s %s: %s\n' "$fixture" "$level" "$actual"
               test "$actual" = "$expected"
               node scripts/native-build.mjs "tests/$fixture.noqeri" "build-lambda/$fixture-$level" --compiler=build-lambda/noqeri "--opt=-$level"
               test "$("build-lambda/$fixture-$level")" = "$expected"
+              build-lambda/noqeri nqri "tests/$fixture.noqeri" "build-lambda/$fixture-$level.nqri" "-$level"
+              vm="$(build-lambda/noqeri-nqri "build-lambda/$fixture-$level.nqri" __entry)"
+              test "$vm" = "$(printf '%s\n0' "$expected")"
             done
           done
       - name: Reject unsupported and unsafe closure constructs
+        if: success() || failure()
         shell: bash
         run: |
           set -euo pipefail

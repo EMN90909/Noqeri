@@ -1,0 +1,1 @@
+fn invalid(): int { return (|x| x?)(1) }
