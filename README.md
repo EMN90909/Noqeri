@@ -201,7 +201,7 @@ The table describes **code present in this repository**, not a guarantee of prod
 | **Language** | Static checking, inferred locals, functions, records, generics, arrays/slices, imports and low-level systems features | Some Stage-2 parity and release conformance gates remain open |
 | **Stage-0 compiler** | C++17 frontend, typed NIR, Leash ownership/alias checks, Etch monomorphization, optimization levels and unified LLVM AOT/Loom linking | LLVM, linker, libc and cross-target prerequisites still require platform qualification |
 | **NQRI bootstrap** | SHA-256-pinned Stage-1 seed; Stage-2/Stage-3 bytecode rebuild and byte-equality check through a C++ NQRI VM | **Not** native self-hosting or independent seed attestation |
-| **Web development** | Experimental Noqeri views, components, reactivity and a restricted web-to-ES-module compiler | Browser runtime and host tooling still use JavaScript; no production SSR/hydration |
+| **Web development** | Native static/SSR builds, server actions, routes, sessions, validation, CSRF, authz, CSS motion and one-file applications without Node.js or `.mjs` | Browser-only async loads, WebSockets, DOM hydration and client navigation use the optional `build-client` JavaScript path |
 | **Graphics & shaders** | Noqeri-authored CPU raster modules, portable framebuffer fastpaths, and limited vertex/fragment/compute shaders compiled to WGSL | Stage-0 C++ shader backend; GPU drivers and full 3D engine are not qualified |
 | **Packages & data** | Package/lockfile tooling, portable NQON, Registry API experiments and NoeSQL adapters | Canonical NoeSQL and Registry integration is not end-to-end production-verified |
 | **Distributed computing** | Experimental TLS, WAL, bounded remote bytecode execution and optional Linux RDMA provider | Native distributed-address lowering, hardware tests and automatic safe failover remain incomplete |
@@ -270,16 +270,17 @@ Other Stage-0 commands include `lex`, `nir`, `web`, `targets`, `manifest`, `lock
 ## Experimental web and graphics
 
 <details>
-<summary><strong>Browser UI built from Noqeri</strong></summary>
+<summary><strong>Web applications built from Noqeri</strong></summary>
 
-The checked-in web-view example uses `view` blocks, reactive events, local UI components and a small browser DOM runtime. Build it with **Node.js 22+**:
+The native web toolchain builds static sites and server-rendered applications from Noqeri `view` blocks, including server actions, layouts, dynamic routes, sessions, validation, CSRF and authorization. It can build a directory project or a single source file; the source file is the only required input and `.NQON` is optional:
 
 ```sh
-node Runtime/web-project.mjs examples/web_view dist-web
-node --test tests/web-views.test.mjs tests/web-project.test.mjs tests/web-compiler.test.mjs
+./build/noqeri web build examples/native_web_static dist-web
+./build/noqeri web run examples/native_web_single_file.noqeri
+./build/noqeri web serve-app examples/native_web_fullstack 8080 /tmp/app-state.nqkv
 ```
 
-The builder generates HTML and ES modules; it does **not** turn the browser into a JavaScript-free runtime. See [Web Views](Doc/WEB_VIEWS_V1.md) · [Motion](Doc/WEB_MOTION.md), [the example](examples/web_view/main.noqeri), and [web implementation status](Doc/WEB_PROJECT_STATUS.md).
+These native paths emit HTML/CSS and server responses without Node.js, JavaScript, or `.mjs` files. Declared mount, timeline and scroll motion lowers to CSS animations with reduced-motion handling. `build-client` remains available when a browser needs asynchronous loads, WebSockets, DOM hydration, client navigation or richer Web Animations API control; that path intentionally emits JavaScript modules. See [Web Views](Doc/WEB_VIEWS_V1.md) · [Motion](Doc/WEB_MOTION.md), [the native example](examples/native_web_fullstack), and [web implementation status](Doc/WEB_PROJECT_STATUS.md).
 
 </details>
 
