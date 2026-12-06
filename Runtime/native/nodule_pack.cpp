@@ -554,9 +554,9 @@ bool parseNodulesToml(std::string_view toml, NdlManifest& out, std::string& erro
         error = "incompatible .ndl ABI version: expected 2, got " + std::to_string(out.abiVersion);
         return false;
     }
-    const bool langOk = (out.languageVersion == "0.1.5" || out.languageVersion == "0.1.5.1" || out.languageVersion == "0.1.5.2" || out.languageVersion == "0.1.5.3" || out.languageVersion == "0.1.5.4" || out.languageVersion == "0.1.5.5");
+    const bool langOk = (out.languageVersion == "0.1.5" || out.languageVersion == "0.1.5.1" || out.languageVersion == "0.1.5.2" || out.languageVersion == "0.1.5.3" || out.languageVersion == "0.1.5.4" || out.languageVersion == "0.1.5.5" || out.languageVersion == "0.1.5.6");
     if (!langOk) {
-        error = "incompatible .ndl language_version: expected 0.1.5 through 0.1.5.5, got '" +
+        error = "incompatible .ndl language_version: expected 0.1.5 through 0.1.5.6, got '" +
                 out.languageVersion + "'";
         return false;
     }
@@ -582,7 +582,7 @@ std::string serializeNodulesToml(const NdlManifest& m) {
     std::ostringstream out;
     out << "name = \"" << m.name << "\"\n"
         << "version = \"" << m.version << "\"\n"
-        << "language_version = \"" << (m.languageVersion.empty() ? "0.1.5.5" : m.languageVersion) << "\"\n"
+        << "language_version = \"" << (m.languageVersion.empty() ? "0.1.5.6" : m.languageVersion) << "\"\n"
         << "abi_version = " << (m.abiVersion == 0 ? 2u : m.abiVersion) << "\n"
         << "entry = \"" << m.entry << "\"\n"
         << "exports = [";
@@ -1000,7 +1000,7 @@ bool gunzipArchiveBytes(std::string_view gz, std::string& tarOut, std::string& e
 bool parsePackageNoqeriManifest(std::string_view text, NdlManifest& out, std::string& error) {
     out = NdlManifest{};
     out.abiVersion = 2;
-    out.languageVersion = "0.1.5.5";
+    out.languageVersion = "0.1.5.6";
     bool inDeps = false;
     std::size_t pos = 0;
     while (pos < text.size()) {
@@ -1135,7 +1135,7 @@ bool loadGzipUstarNdl(std::string_view bytes, NdlArchive& out, std::string& erro
     }
     if (!parsePackageNoqeriManifest(pkgEntry->data, out.manifest, error)) return false;
     if (out.manifest.abiVersion != 2 ||
-        (out.manifest.languageVersion != "0.1.5" && out.manifest.languageVersion != "0.1.5.1" && out.manifest.languageVersion != "0.1.5.2" && out.manifest.languageVersion != "0.1.5.3" && out.manifest.languageVersion != "0.1.5.4" && out.manifest.languageVersion != "0.1.5.5")) {
+        (out.manifest.languageVersion != "0.1.5" && out.manifest.languageVersion != "0.1.5.1" && out.manifest.languageVersion != "0.1.5.2" && out.manifest.languageVersion != "0.1.5.3" && out.manifest.languageVersion != "0.1.5.4" && out.manifest.languageVersion != "0.1.5.5" && out.manifest.languageVersion != "0.1.5.6")) {
         error = "incompatible .ndl ABI/language version";
         return false;
     }
