@@ -1,0 +1,13 @@
+module noqeri.mcp.tools.docs
+
+export function docs_tool_name(): string {
+    return "docs.search"
+}
+
+export function docs_query_is_bounded(bytes: usize): bool {
+    return bytes > 0 && bytes <= 65536
+}
+
+export function docs_tool_is_read_only(): bool {
+    return true
+}
