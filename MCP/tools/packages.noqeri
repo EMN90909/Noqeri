@@ -1,0 +1,13 @@
+module noqeri.mcp.tools.packages
+
+export function packages_tool_name(): string {
+    return "packages.inspect"
+}
+
+export function packages_path_is_local(): bool {
+    return true
+}
+
+export function packages_network_install_allowed(): bool {
+    return false
+}
