@@ -1,0 +1,4 @@
+function bench_boot(): int {
+    return 0
+}
+print(bench_boot())

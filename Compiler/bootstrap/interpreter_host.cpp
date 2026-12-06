@@ -421,6 +421,20 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                     regs[*i.dest]=static_cast<std::int64_t>(s?(v>>s)|(v<<(64-s)):v);
                 }else if(i.text=="x86.cpuid_eax"||i.text=="x86.cpuid_ebx"||i.text=="x86.cpuid_ecx"||i.text=="x86.cpuid_edx"){
                     regs[*i.dest]=std::int64_t{0};
+                }else if(i.text.rfind("atomic.fetch_",0)==0){
+                    std::lock_guard<std::mutex> lock(atomicMutex);
+                    auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
+                    checkPointerProvenance(i.args[0],address,i.width);
+                    const auto old=rawLoad(address,i.width,true);
+                    const auto delta=static_cast<std::uint64_t>(asInt(get(i.args[1])));
+                    std::uint64_t next=old;
+                    if(i.text=="atomic.fetch_add")next=old+delta;
+                    else if(i.text=="atomic.fetch_sub")next=old-delta;
+                    else if(i.text=="atomic.fetch_and")next=old&delta;
+                    else if(i.text=="atomic.fetch_or")next=old|delta;
+                    else if(i.text=="atomic.fetch_xor")next=old^delta;
+                    rawStore(address,i.width,next,true);
+                    regs[*i.dest]=static_cast<std::int64_t>(old);
                 }else if(i.text=="x86.halt"||i.text=="x86.cli"||i.text=="x86.sti"||i.text=="x86.ud2"||
                          i.text=="x86.wbinvd"||i.text=="x86.invlpg"||i.text=="x86.clflush"||
                          i.text.rfind("x86.in",0)==0||i.text.rfind("x86.out",0)==0||

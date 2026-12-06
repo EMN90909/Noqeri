@@ -15,9 +15,8 @@ bool rawThreadBoundary(const std::string& name) {
     return name=="threadSpawn"||name=="thread_spawn"||name=="threadDetach"||name=="thread_detach";
 }
 bool atomicPrimitive(const std::string& name) {
-    return name=="atomic.load"||name=="atomicLoad"||name=="atomic.store"||name=="atomicStore"||
-           name=="atomic.exchange"||name=="atomicExchange"||
-           name=="atomic.compareExchange"||name=="atomicCompareExchange";
+    return name.rfind("atomic.",0)==0||name=="atomicLoad"||name=="atomicStore"||
+           name=="atomicExchange"||name=="atomicCompareExchange"||name=="atomicFence";
 }
 class Annotator {
 public:

@@ -62,15 +62,21 @@ const char* runtimePrelude=R"C(
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if NQ_NEED_MATH
 #include <math.h>
+#endif
 #include <limits.h>
 #include <stdalign.h>
+#if NQ_NEED_CLOCK
 #include <time.h>
+#endif
 
+#if NQ_NEED_LIST_RUNTIME
 #if defined(_WIN32)
 #include <windows.h>
 #else
 #include <pthread.h>
+#endif
 #endif
 
 #if defined(__GNUC__) || defined(__clang__)
@@ -131,7 +137,51 @@ static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainde
     if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_trap();
     return (uint64_t)(remainder?x%y:x/y);
 }
-static inline void nq_print(uint64_t bits,int kind){(void)bits;(void)kind;}
+static inline void nq_fs_write(const char* s,size_t len){
+    if(!nq_abi_write)nq_trap();
+    if(len&&nq_abi_write(nq_abi_ctx,s,len)<0)nq_trap();
+}
+static inline void nq_print(uint64_t bits,int kind){
+    char buf[96];
+    size_t pos=sizeof(buf);
+    buf[--pos]='\n';
+    if(kind==0||kind==1){
+        int neg=0;
+        uint64_t v=bits;
+        if(kind==0&&(int64_t)bits<0){neg=1;v=(uint64_t)(-(int64_t)bits);}
+        if(v==0){buf[--pos]='0';}
+        else{while(v){buf[--pos]=(char)('0'+(v%10u));v/=10u;}}
+        if(neg)buf[--pos]='-';
+        nq_fs_write(buf+pos,sizeof(buf)-pos);
+    }else if(kind==2){
+        if(bits)nq_fs_write("true\n",5);
+        else nq_fs_write("false\n",6);
+    }else if(kind==3){
+        union{uint64_t u;double d;}u;
+        u.u=bits;
+        double d=u.d;
+        if(d!=d){nq_fs_write("nan\n",4);return;}
+        int neg=0;
+        if(d<0.0){neg=1;d=-d;}
+        if(d>1e18){nq_fs_write("inf\n",4);return;}
+        uint64_t scaled=(uint64_t)(d*1000000.0+0.5);
+        for(int i=0;i<6;++i){buf[--pos]=(char)('0'+(scaled%10u));scaled/=10u;}
+        buf[--pos]='.';
+        if(scaled==0){buf[--pos]='0';}
+        else{while(scaled){buf[--pos]=(char)('0'+(scaled%10u));scaled/=10u;}}
+        if(neg)buf[--pos]='-';
+        nq_fs_write(buf+pos,sizeof(buf)-pos);
+    }else if(kind==4){
+        if(!bits)nq_trap();
+        const char* s=(const char*)(uintptr_t)bits;
+        size_t len=0;
+        while(s[len])++len;
+        nq_fs_write(s,len);
+        nq_fs_write("\n",1);
+    }else{
+        nq_trap();
+    }
+}
 )C";
 
 const char* runtimeNetPrelude=R"C(
@@ -486,6 +536,7 @@ static uint64_t websocketClose(uint64_t socket_bits,uint64_t code_bits,uint64_t 
 
 const char* runtimeCore=R"C(
 
+#if NQ_NEED_LIST_RUNTIME
 /* The compiler-managed list ABI stores scalar NIR values as raw 64-bit bits.
  * Handles are generation-checked slots rather than process-lifetime pointers.
  * This bounds descriptor memory, makes close/reuse deterministic, and keeps
@@ -576,7 +627,9 @@ static uint64_t nq_list_close(uint64_t bits){
     if(bits==0)return UINT64_C(0);
     nq_list_lock();nq_list_slot* list=nq_list_handle(bits);free(list->values);list->values=NULL;list->length=0;list->capacity=0;list->live=0;nq_list_unlock();return UINT64_C(0);
 }
+#endif
 
+#if NQ_NEED_CLOCK
 static inline uint64_t nq_clock_millis(void){
 #if defined(_WIN32)
     /* GetTickCount64 is monotonic and is not affected by wall-clock changes. */
@@ -592,6 +645,7 @@ static inline uint64_t nq_clock_millis(void){
     abort();
 #endif
 }
+#endif
 static inline uint64_t nq_bits(double x){uint64_t b=0;memcpy(&b,&x,sizeof b);return b;}
 static inline double nq_double(uint64_t b){double x=0;memcpy(&x,&b,sizeof x);return x;}
 NQ_COLD_NORETURN static void nq_trap(void){abort();}
@@ -613,6 +667,7 @@ static inline uint64_t nq_narrow(uint64_t n,unsigned width,int is_signed){
     if(is_signed&&(n&(UINT64_C(1)<<(width-1))))n|=~mask;
     return n;
 }
+#if NQ_NEED_MATH
 static inline uint64_t nq_from_float(uint64_t bits,unsigned width,int is_unsigned){
     double d=nq_double(bits);
     if(NQ_UNLIKELY(!isfinite(d)))nq_trap();
@@ -623,6 +678,7 @@ static inline uint64_t nq_from_float(uint64_t bits,unsigned width,int is_unsigne
     if(is_unsigned)return nq_narrow((uint64_t)value,width,0);
     return nq_narrow((uint64_t)(int64_t)value,width,1);
 }
+#endif
 static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainder){
     if(NQ_UNLIKELY(b==0))nq_trap();
     if(is_unsigned)return remainder?a%b:a/b;
@@ -822,11 +878,56 @@ std::vector<std::string> requiredNativeLibraries(const NirProgram& program){
     return libraries;
 }
 
+std::string cAbiType(const Type& t){
+    switch(t.kind){
+        case TypeKind::Void:return "void";
+        case TypeKind::Bool:return "_Bool";
+        case TypeKind::I8:return "int8_t";
+        case TypeKind::U8:return "uint8_t";
+        case TypeKind::I16:return "int16_t";
+        case TypeKind::U16:return "uint16_t";
+        case TypeKind::I32:return "int32_t";
+        case TypeKind::U32:return "uint32_t";
+        case TypeKind::I64:return "int64_t";
+        case TypeKind::U64:return "uint64_t";
+        case TypeKind::Isize:return "intptr_t";
+        case TypeKind::Usize:return "size_t";
+        case TypeKind::Float:return "double";
+        case TypeKind::Pointer:return "void*";
+        case TypeKind::String:return "const char*";
+        default:return "uint64_t";
+    }
+}
+std::string cAbiFromU64(const Type& t,const std::string& expr){
+    switch(t.kind){
+        case TypeKind::Float:return "nq_double("+expr+")";
+        case TypeKind::Pointer:return "(void*)(uintptr_t)("+expr+")";
+        case TypeKind::String:return "(const char*)(uintptr_t)("+expr+")";
+        case TypeKind::Bool:return "(("+expr+")!=0)";
+        case TypeKind::I8:case TypeKind::I16:case TypeKind::I32:case TypeKind::I64:case TypeKind::Isize:
+            return "("+cAbiType(t)+")(int64_t)("+expr+")";
+        case TypeKind::U8:case TypeKind::U16:case TypeKind::U32:case TypeKind::U64:case TypeKind::Usize:
+            return "("+cAbiType(t)+")("+expr+")";
+        default:return expr;
+    }
+}
+std::string cAbiToU64(const Type& t,const std::string& expr){
+    switch(t.kind){
+        case TypeKind::Float:return "nq_bits("+expr+")";
+        case TypeKind::Pointer:case TypeKind::String:return "(uint64_t)(uintptr_t)("+expr+")";
+        case TypeKind::Bool:return "(uint64_t)(("+expr+")?1:0)";
+        case TypeKind::I8:case TypeKind::I16:case TypeKind::I32:case TypeKind::I64:case TypeKind::Isize:
+            return "(uint64_t)(int64_t)("+expr+")";
+        default:return "(uint64_t)("+expr+")";
+    }
+}
+
 bool emitFunction(std::ostream& out,const NirFunction& fn,
                   const std::unordered_map<std::string,std::string>& symbols,
-                  Diagnostics& diagnostics,const std::string& symbol) {
+                  const std::unordered_map<std::string,const NirFunction*>& fnMap,
+                  Diagnostics& diagnostics,const std::string& symbol,bool forceStatic=false) {
     if(fn.isExtern){
-        if(!nativeExternalSupported(fn.name)){
+        if(!nativeExternalSupported(fn.name)&&fn.abiName!="C"){
             diagnostics.error("NQR-C8201",{},"portable C backend has no native ABI provider for external Noqeri function '"+fn.name+"'");
             return false;
         }
@@ -937,7 +1038,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                        in.text=="cpu.prefetch"||in.text=="cpu.popcnt"||in.text=="cpu.clz"||in.text=="cpu.ctz"||
                        in.text=="cpu.bswap32"||in.text=="cpu.bswap64"||in.text=="cpu.rotl64"||in.text=="cpu.rotr64"||
                        in.text=="arm.wfi"||in.text=="arm.wfe"||in.text=="arm.sev"||
-                       in.text=="arm.dmb"||in.text=="arm.dsb"||in.text=="arm.isb"||in.text=="arm.yield";
+                       in.text=="arm.dmb"||in.text=="arm.dsb"||in.text=="arm.isb"||in.text=="arm.yield"||
+                       ((in.text=="atomic.fetch_add"||in.text=="atomic.fetch_sub"||in.text=="atomic.fetch_and"||
+                         in.text=="atomic.fetch_or"||in.text=="atomic.fetch_xor")&&
+                        in.dest.has_value()&&in.args.size()==2&&(in.width==1||in.width==2||in.width==4||in.width==8));
             case NirOp::InlineAsm:
                 return !in.text.empty()&&in.text.find('\n')==std::string::npos&&in.text.find('\r')==std::string::npos&&in.text.find(':')==std::string::npos&&in.text.find('.')!=0;
             case NirOp::Try:
@@ -1350,10 +1454,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
         for(Reg a:in.args)if(a<regUsed.size())regUsed[a]=true;
     }
 
-    if(!fn.sectionName.empty()){
+    if(!forceStatic&&!fn.sectionName.empty()){
         out<<"#if defined(__GNUC__) || defined(__clang__)\n__attribute__((section("<<quote(fn.sectionName)<<")))\n#endif\n";
     }
-    if(!fn.isExport)out<<"static ";
+    if(forceStatic||!fn.isExport)out<<"static ";
     out<<"uint64_t "<<symbol<<"(";
     if(fn.params.empty())out<<"void";
     for(std::size_t i=0;i<fn.params.size();++i){
@@ -1522,21 +1626,44 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 out<<");\n";
             }else{
                 const auto* provider=nativeAbiProvider(in.text);
-                const bool voidNative=provider&&provider->declaration&&
-                    std::string(provider->declaration).rfind("void ",0)==0;
+                auto fit=fnMap.find(in.text);
+                const NirFunction* callee=(fit!=fnMap.end())?fit->second:nullptr;
+                const bool customCAbi=!provider&&callee&&callee->isExtern&&callee->abiName=="C";
+                const bool voidNative=(provider&&provider->declaration&&
+                    std::string(provider->declaration).rfind("void ",0)==0)||
+                    (customCAbi&&callee->resultType.kind==TypeKind::Void);
                 out<<" ";
                 if(!voidNative){
                     out<<dst<<"=";
                     if(provider&&provider->resultCast)out<<provider->resultCast;
                 }
-                out<<symbols.at(in.text)<<"(";
-                for(std::size_t i=0;i<in.args.size();++i){
-                    if(i)out<<",";
-                    if(provider&&i<provider->argumentCasts.size()&&provider->argumentCasts[i]&&
-                       provider->argumentCasts[i][0])out<<provider->argumentCasts[i];
-                    out<<args(in,i);
+                if(customCAbi&&!voidNative){
+                    std::ostringstream callExpr;
+                    callExpr<<symbols.at(in.text)<<"(";
+                    for(std::size_t i=0;i<in.args.size();++i){
+                        if(i)callExpr<<",";
+                        Type pt;
+                        if(i<callee->paramTypes.size())pt=callee->paramTypes[i];
+                        callExpr<<cAbiFromU64(pt,args(in,i));
+                    }
+                    callExpr<<")";
+                    out<<cAbiToU64(callee->resultType,callExpr.str())<<";\n";
+                }else{
+                    out<<symbols.at(in.text)<<"(";
+                    for(std::size_t i=0;i<in.args.size();++i){
+                        if(i)out<<",";
+                        if(customCAbi){
+                            Type pt;
+                            if(i<callee->paramTypes.size())pt=callee->paramTypes[i];
+                            out<<cAbiFromU64(pt,args(in,i));
+                        }else{
+                            if(provider&&i<provider->argumentCasts.size()&&provider->argumentCasts[i]&&
+                               provider->argumentCasts[i][0])out<<provider->argumentCasts[i];
+                            out<<args(in,i);
+                        }
+                    }
+                    out<<");\n";
                 }
-                out<<");\n";
                 if(voidNative&&in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
             }
             break;
@@ -1611,12 +1738,14 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             break;
         case NirOp::AtomicLoad:{
             const char* t=(in.width==1?"uint8_t":(in.width==2?"uint16_t":(in.width==4?"uint32_t":"uint64_t")));
-            out<<" "<<dst<<"=(uint64_t)__atomic_load_n((const volatile "<<t<<"*)(uintptr_t)"<<lhs<<", __ATOMIC_SEQ_CST);\n";
+            const char* mo=(in.text=="relaxed"?"__ATOMIC_RELAXED":(in.text=="acquire"?"__ATOMIC_ACQUIRE":"__ATOMIC_SEQ_CST"));
+            out<<" "<<dst<<"=(uint64_t)__atomic_load_n((const volatile "<<t<<"*)(uintptr_t)"<<lhs<<", "<<mo<<");\n";
             break;
         }
         case NirOp::AtomicStore:{
             const char* t=(in.width==1?"uint8_t":(in.width==2?"uint16_t":(in.width==4?"uint32_t":"uint64_t")));
-            out<<" __atomic_store_n((volatile "<<t<<"*)(uintptr_t)"<<lhs<<", ("<<t<<")"<<rhs<<", __ATOMIC_SEQ_CST);\n";
+            const char* mo=(in.text=="relaxed"?"__ATOMIC_RELAXED":(in.text=="release"?"__ATOMIC_RELEASE":"__ATOMIC_SEQ_CST"));
+            out<<" __atomic_store_n((volatile "<<t<<"*)(uintptr_t)"<<lhs<<", ("<<t<<")"<<rhs<<", "<<mo<<");\n";
             break;
         }
         case NirOp::AtomicExchange:{
@@ -1630,11 +1759,21 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                <<", &_nq_exp, ("<<t<<")"<<args(in,2)<<", 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); "<<dst<<"=(uint64_t)_nq_exp; }\n";
             break;
         }
-        case NirOp::AtomicFence:
-            out<<" __atomic_thread_fence(__ATOMIC_SEQ_CST);\n";
+        case NirOp::AtomicFence:{
+            const char* mo=(in.text=="acquire"?"__ATOMIC_ACQUIRE":(in.text=="release"?"__ATOMIC_RELEASE":(in.text=="acq_rel"?"__ATOMIC_ACQ_REL":"__ATOMIC_SEQ_CST")));
+            out<<" __atomic_thread_fence("<<mo<<");\n";
             break;
+        }
         case NirOp::Intrinsic:
-            if(in.text=="x86.pause"){
+            if(in.text=="atomic.fetch_add"||in.text=="atomic.fetch_sub"||in.text=="atomic.fetch_and"||
+               in.text=="atomic.fetch_or"||in.text=="atomic.fetch_xor"){
+                const char* t=(in.width==1?"uint8_t":(in.width==2?"uint16_t":(in.width==4?"uint32_t":"uint64_t")));
+                const char* op=(in.text=="atomic.fetch_add"?"__atomic_fetch_add":
+                               (in.text=="atomic.fetch_sub"?"__atomic_fetch_sub":
+                               (in.text=="atomic.fetch_and"?"__atomic_fetch_and":
+                               (in.text=="atomic.fetch_or"?"__atomic_fetch_or":"__atomic_fetch_xor"))));
+                out<<" "<<dst<<"=(uint64_t)"<<op<<"((volatile "<<t<<"*)(uintptr_t)"<<lhs<<", ("<<t<<")"<<rhs<<", __ATOMIC_SEQ_CST);\n";
+            }else if(in.text=="x86.pause"){
                 out<<"#if defined(__x86_64__) || defined(__i386__)\n __asm__ __volatile__(\"pause\");\n#endif\n";
                 if(in.dest)out<<" "<<dst<<"=UINT64_C(0);\n";
             }else if(in.text=="x86.nop"){
@@ -1759,9 +1898,11 @@ bool PortableCBackend::emitSource(const NirProgram& program,
         }
     }
     std::unordered_map<std::string,std::string> symbols;
+    std::unordered_map<std::string,const NirFunction*> fnMap;
     for(std::size_t i=0;i<program.functions.size();++i){
         const auto& fn=program.functions[i];
-        if(fn.isExtern&&!nativeExternalSupported(fn.name)&&calledFunctions.count(fn.name)){
+        fnMap[fn.name]=&fn;
+        if(fn.isExtern&&!nativeExternalSupported(fn.name)&&fn.abiName!="C"&&calledFunctions.count(fn.name)){
             diagnostics.error("NQR-C8201",{},"portable C backend has no native ABI provider for external Noqeri function '"+fn.name+"'");
             return false;
         }
@@ -1774,26 +1915,38 @@ bool PortableCBackend::emitSource(const NirProgram& program,
                 return false;
             }
         }
-        const std::string symbol=(fn.isExtern||fn.isExport)?fn.name:("nq_fn_"+std::to_string(i));
+        const bool isTypedCExport=(fn.isExport&&fn.abiName=="C"&&!fn.isExtern);
+        const std::string symbol=(fn.isExtern||(fn.isExport&&!isTypedCExport))?fn.name:("nq_fn_"+std::to_string(i));
         if(!symbols.emplace(fn.name,symbol).second){
             diagnostics.error("NQR-C8207",{},"duplicate function symbol in portable native output");return false;
         }
     }
     bool needsNetRuntime=false;
-    auto scanNet=[&](const NirFunction& f){
+    bool needsListRuntime=false;
+    bool needsClock=false;
+    bool needsMath=false;
+    auto scanRuntimeNeeds=[&](const NirFunction& f){
         for(const auto& ins:f.code){
-            if(ins.op==NirOp::Call&&(ins.text.rfind("http",0)==0||ins.text.rfind("websocket",0)==0)){
-                needsNetRuntime=true;return;
+            if(ins.op==NirOp::Call){
+                if(ins.text.rfind("http",0)==0||ins.text.rfind("websocket",0)==0)needsNetRuntime=true;
+                if(isListRuntimeCall(ins.text))needsListRuntime=true;
+                if(ins.text=="clockMillis")needsClock=true;
             }
+            if(ins.type.kind==TypeKind::Float||(ins.op==NirOp::Binary&&ins.text=="%"&&!ins.args.empty()&&ins.args[0]<f.registerTypes.size()&&f.registerTypes[ins.args[0]].kind==TypeKind::Float))
+                needsMath=true;
+            for(const auto r:ins.args)if(r<f.registerTypes.size()&&f.registerTypes[r].kind==TypeKind::Float)needsMath=true;
         }
     };
-    scanNet(program.entry);
-    if(!needsNetRuntime)for(const auto& f:program.functions){scanNet(f);if(needsNetRuntime)break;}
+    scanRuntimeNeeds(program.entry);
+    for(const auto& f:program.functions)scanRuntimeNeeds(f);
     std::ostringstream out;
     if(freestanding){
         out<<runtimeFreestandingPrelude<<"\n"<<runtimeFreestandingCore<<"\n";
     }else{
-        out<<runtimePrelude<<"\n";
+        out<<"#define NQ_NEED_LIST_RUNTIME "<<(needsListRuntime?1:0)<<"\n"
+           <<"#define NQ_NEED_CLOCK "<<(needsClock?1:0)<<"\n"
+           <<"#define NQ_NEED_MATH "<<(needsMath?1:0)<<"\n"
+           <<runtimePrelude<<"\n";
         if(needsNetRuntime)out<<runtimeNetPrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket<<"\n";
         out<<runtimeCore<<"\n";
     }
@@ -1801,15 +1954,27 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     for(const auto& fn:program.functions){
         if(!fn.isExtern)continue;
         const auto* provider=nativeAbiProvider(fn.name);
-        if(!provider)continue;
-        if(provider->include&&emittedIncludes.insert(provider->include).second)
-            out<<"#include \""<<provider->include<<"\"\n";
-        if(!provider->definedInRuntime&&provider->declaration)
-            out<<provider->declaration<<"\n";
+        if(provider){
+            if(provider->include&&emittedIncludes.insert(provider->include).second)
+                out<<"#include \""<<provider->include<<"\"\n";
+            if(!provider->definedInRuntime&&provider->declaration)
+                out<<provider->declaration<<"\n";
+        }else if(fn.abiName=="C"){
+            out<<"extern "<<cAbiType(fn.resultType)<<" "<<fn.name<<"(";
+            if(fn.params.empty())out<<"void";
+            for(std::size_t i=0;i<fn.params.size();++i){
+                if(i)out<<", ";
+                Type pt;
+                if(i<fn.paramTypes.size())pt=fn.paramTypes[i];
+                out<<cAbiType(pt);
+            }
+            out<<");\n";
+        }
     }
     for(const auto& fn:program.functions){
         if(fn.isExtern)continue;
-        if(!fn.isExport)out<<"static ";
+        const bool isTypedCExport=(fn.isExport&&fn.abiName=="C");
+        if(isTypedCExport||!fn.isExport)out<<"static ";
         out<<"uint64_t "<<symbols.at(fn.name)<<"(";
         if(fn.params.empty())out<<"void";
         for(std::size_t i=0;i<fn.params.size();++i){
@@ -1867,9 +2032,37 @@ int64_t nq_host_replace_bytes(uint64_t path,uint64_t temp,const void* data,uint6
 )C";
     }
     out<<"static uint64_t nq_entry(void);\n";
-    for(const auto& fn:program.functions)
-        if(!fn.isExtern&&!emitFunction(out,fn,symbols,diagnostics,symbols.at(fn.name)))return false;
-    if(!emitFunction(out,program.entry,symbols,diagnostics,"nq_entry"))return false;
+    for(const auto& fn:program.functions){
+        if(fn.isExtern)continue;
+        const bool isTypedCExport=(fn.isExport&&fn.abiName=="C");
+        if(!emitFunction(out,fn,symbols,fnMap,diagnostics,symbols.at(fn.name),isTypedCExport))return false;
+        if(isTypedCExport){
+            if(!fn.sectionName.empty()){
+                out<<"#if defined(__GNUC__) || defined(__clang__)\n__attribute__((section("<<quote(fn.sectionName)<<")))\n#endif\n";
+            }
+            out<<cAbiType(fn.resultType)<<" "<<fn.name<<"(";
+            if(fn.params.empty())out<<"void";
+            for(std::size_t i=0;i<fn.params.size();++i){
+                if(i)out<<", ";
+                Type pt;
+                if(i<fn.paramTypes.size())pt=fn.paramTypes[i];
+                out<<cAbiType(pt)<<" p"<<i;
+            }
+            out<<"){\n";
+            std::ostringstream callExpr;
+            callExpr<<symbols.at(fn.name)<<"(";
+            for(std::size_t i=0;i<fn.params.size();++i){
+                if(i)callExpr<<", ";
+                Type pt;
+                if(i<fn.paramTypes.size())pt=fn.paramTypes[i];
+                callExpr<<cAbiToU64(pt,"p"+std::to_string(i));
+            }
+            callExpr<<")";
+            if(fn.resultType.kind==TypeKind::Void)out<<" (void)"<<callExpr.str()<<";\n}\n";
+            else out<<" return "<<cAbiFromU64(fn.resultType,callExpr.str())<<";\n}\n";
+        }
+    }
+    if(!emitFunction(out,program.entry,symbols,fnMap,diagnostics,"nq_entry"))return false;
     out<<"typedef struct nq_abi_view { uint32_t v; uint32_t s; void* ctx; int32_t (*w)(void*,const char*,size_t); } nq_abi_view;\n"
        <<"int64_t noqeri_entry(void* abi_ptr){\n"
        <<"    if(abi_ptr){\n"

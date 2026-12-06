@@ -59,10 +59,24 @@ class WorkerPool {
     std::vector<std::thread> threads;
     size_t epoch=0,pending=0;
     bool stopping=false;
+    std::atomic<size_t> atomicEpoch{0};
+    std::atomic<bool> atomicStopping{false};
     ParallelJob* current=nullptr;
+    static inline void spinRelax() noexcept {
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+        __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        __asm__ __volatile__("yield" ::: "memory");
+#endif
+    }
     void worker(){
         size_t seen=0;
         for(;;){
+            for(unsigned spin=0;spin<256;++spin){
+                if(atomicStopping.load(std::memory_order_acquire))return;
+                if(atomicEpoch.load(std::memory_order_acquire)!=seen)break;
+                spinRelax();
+            }
             std::unique_lock<std::mutex> lock(mutex);
             available.wait(lock,[&]{return stopping||epoch!=seen;});
             if(stopping)return;
@@ -82,7 +96,7 @@ public:
         catch(...){}
     }
     ~WorkerPool(){
-        {std::lock_guard<std::mutex> lock(mutex);stopping=true;}
+        {std::lock_guard<std::mutex> lock(mutex);stopping=true;atomicStopping.store(true,std::memory_order_release);}
         available.notify_all();
         for(auto& thread:threads)thread.join();
     }
@@ -95,6 +109,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex);
             current=&job;pending=threads.size();++epoch;
+            atomicEpoch.store(epoch,std::memory_order_release);
         }
         available.notify_all();
         job.work();

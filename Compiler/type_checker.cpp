@@ -265,17 +265,30 @@ bool TypeChecker::check(const Program&program){
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt))records_[r->name]=RecordType{};
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt)){
         std::size_t offset=0,maxAlign=1;auto&rt=records_[r->name];
-        rt.explicitAlignment=r->explicitAlignment;rt.isPacked=r->isPacked;rt.bitOrder=r->bitOrder;
+        rt.explicitAlignment=r->explicitAlignment;rt.isPacked=r->isPacked;rt.bitOrder=r->bitOrder;rt.bitBackingType=r->bitBackingType;
         if(r->bitOrder){
+            std::size_t backingBits=64;
+            if(r->bitBackingType){
+                if(*r->bitBackingType=="u8")backingBits=8;
+                else if(*r->bitBackingType=="u16")backingBits=16;
+                else if(*r->bitBackingType=="u32")backingBits=32;
+                else if(*r->bitBackingType=="u64")backingBits=64;
+            }
             std::size_t totalBits=0;
             for(auto&field:r->fields){
                 Type ft=resolveType(field.typeName,field.span);
+                if(!ft.isInteger()&&ft.kind!=TypeKind::Bool){
+                    diagnostics_.error("NQR-P2045",field.span,"@bits field '"+field.name+"' must have integer or bool type, found '"+field.typeName+"'");
+                }
                 std::size_t bits=ft.bitWidth?ft.bitWidth:(ft.kind==TypeKind::Bool?1:ft.size()*8);
                 if(bits==0){diagnostics_.error("NOE-T3020",field.span,"bitfield '"+field.name+"' has zero bit width");bits=8;}
                 field.bitWidth=bits;
                 totalBits+=bits;
             }
-            std::size_t unitBytes=(totalBits+7)/8;
+            if(r->bitBackingType&&totalBits>backingBits){
+                diagnostics_.error("NQR-P2045",r->span,"@bits fields require "+std::to_string(totalBits)+" bits, exceeding "+*r->bitBackingType+" ("+std::to_string(backingBits)+" bits)");
+            }
+            std::size_t unitBytes=r->bitBackingType?(backingBits/8):((totalBits+7)/8);
             if(unitBytes==0)unitBytes=1;
             else if(unitBytes==3)unitBytes=4;
             else if(unitBytes>4&&unitBytes<=8)unitBytes=8;
@@ -1299,12 +1312,12 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         if(name=="wrapping.add"||name=="wrapping.sub"||name=="wrapping.mul"||
            name=="saturating.add"||name=="saturating.sub"){
             if(e->args.size()!=2){
-                diagnostics_.error("NQR-T3133",e->span,name+" expects two integer arguments");
+                diagnostics_.error("NQR-T3137",e->span,name+" expects two integer arguments");
                 return simple(TypeKind::Unknown);
             }
             Type l=checkExpr(e->args[0]),r=checkExpr(e->args[1]);
             if((!l.isInteger()||!r.isInteger())&&l.kind!=TypeKind::Unknown&&r.kind!=TypeKind::Unknown){
-                diagnostics_.error("NQR-T3134",e->span,name+" requires integer arguments");
+                diagnostics_.error("NQR-T3138",e->span,name+" requires integer arguments");
                 return simple(TypeKind::Unknown);
             }
             Type result=l;
@@ -1340,11 +1353,21 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             }
             diagnostics_.error("NOE-T3045",e->span,"slice expects either an array or pointer plus length");return simple(TypeKind::Unknown);
         }
-        if(name=="atomic.load"||name=="atomicLoad"||name=="atomic.store"||name=="atomicStore"||name=="atomic.exchange"||name=="atomicExchange"||name=="atomic.compareExchange"||name=="atomicCompareExchange"){
-            std::size_t expected=(name.find("compare")!=std::string::npos||name.find("Compare")!=std::string::npos)?3:((name.find("store")!=std::string::npos||name.find("Store")!=std::string::npos||name.find("exchange")!=std::string::npos||name.find("Exchange")!=std::string::npos)?2:1);
-            if(e->args.size()!=expected){diagnostics_.error("NOE-T3046",e->span,"wrong argument count for atomic operation");return simple(TypeKind::Unknown);}Type p=checkExpr(e->args[0]);if(p.kind!=TypeKind::Pointer||!p.pointee){diagnostics_.error("NOE-T3047",e->args[0]->span,"atomic operation requires a pointer");return simple(TypeKind::Unknown);}Type value=*p.pointee;if((!value.isInteger()&&value.kind!=TypeKind::Pointer&&value.kind!=TypeKind::Bool)||value.size()>8){diagnostics_.error("NOE-T3048",e->args[0]->span,"atomic values must be integer, bool or pointer sized at most 8 bytes");}e->builtinWidth=std::max<std::size_t>(1,value.size());e->builtinResultType=value;for(std::size_t i=1;i<e->args.size();++i){Type a=checkExpr(e->args[i]);if(!canAssignValue(value,a,e->args[i]))diagnostics_.error("NOE-T3049",e->args[i]->span,"atomic value type mismatch");}if(name.find("store")!=std::string::npos||name.find("Store")!=std::string::npos)return simple(TypeKind::Void);return value;
+        if(name=="atomic.load"||name=="atomicLoad"||name=="atomic.load_relaxed"||name=="atomic.load_acquire"||
+           name=="atomic.store"||name=="atomicStore"||name=="atomic.store_relaxed"||name=="atomic.store_release"||
+           name=="atomic.exchange"||name=="atomicExchange"||
+           name=="atomic.compareExchange"||name=="atomicCompareExchange"||
+           name=="atomic.fetch_add"||name=="atomic.fetch_sub"||
+           name=="atomic.fetch_and"||name=="atomic.fetch_or"||name=="atomic.fetch_xor"){
+            const bool isCompare=(name.find("compare")!=std::string::npos||name.find("Compare")!=std::string::npos);
+            const bool isStore=(name.find("store")!=std::string::npos||name.find("Store")!=std::string::npos);
+            const bool isRmw=(name.find("exchange")!=std::string::npos||name.find("Exchange")!=std::string::npos||name.rfind("atomic.fetch_",0)==0);
+            std::size_t expected=isCompare?3:((isStore||isRmw)?2:1);
+            if(e->args.size()!=expected){diagnostics_.error("NOE-T3046",e->span,"wrong argument count for atomic operation");return simple(TypeKind::Unknown);}Type p=checkExpr(e->args[0]);if(p.kind!=TypeKind::Pointer||!p.pointee){diagnostics_.error("NOE-T3047",e->args[0]->span,"atomic operation requires a pointer");return simple(TypeKind::Unknown);}Type value=*p.pointee;if((!value.isInteger()&&value.kind!=TypeKind::Pointer&&value.kind!=TypeKind::Bool)||value.size()>8){diagnostics_.error("NOE-T3048",e->args[0]->span,"atomic values must be integer, bool or pointer sized at most 8 bytes");}
+            if(name.rfind("atomic.fetch_",0)==0&&!value.isInteger()){diagnostics_.error("NOE-T3048",e->args[0]->span,"atomic fetch-modify-write requires an integer pointer");}
+            e->builtinWidth=std::max<std::size_t>(1,value.size());e->builtinResultType=value;for(std::size_t i=1;i<e->args.size();++i){Type a=checkExpr(e->args[i]);if(!canAssignValue(value,a,e->args[i]))diagnostics_.error("NOE-T3049",e->args[i]->span,"atomic value type mismatch");}if(isStore)return simple(TypeKind::Void);return value;
         }
-        if(name=="atomic.fence"||name=="atomicFence"){if(!e->args.empty())diagnostics_.error("NOE-T3050",e->span,"atomic fence takes no arguments");return simple(TypeKind::Void);}
+        if(name=="atomic.fence"||name=="atomicFence"||name=="atomic.fence_acquire"||name=="atomic.fence_release"||name=="atomic.fence_acq_rel"){if(!e->args.empty())diagnostics_.error("NOE-T3050",e->span,"atomic fence takes no arguments");return simple(TypeKind::Void);}
         if(name=="asm"){
             if(e->args.size()!=1||!literalString(e->args[0]))diagnostics_.error("NOE-T3051",e->span,"asm expects one string literal instruction");
             else{

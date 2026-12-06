@@ -846,12 +846,27 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             }
             NirInstruction i;i.op=NirOp::MakeSlice;i.dest=fn.nextReg++;i.args={data,length};i.width=e->builtinWidth;i.type=e->builtinResultType;emit(fn,i);return*i.dest;
         }
-        auto atomic=[&](NirOp op,std::size_t firstArg=0)->Reg{NirInstruction i;i.op=op;if(op!=NirOp::AtomicStore&&op!=NirOp::AtomicFence){i.dest=fn.nextReg++;if(e->builtinResultType.kind!=TypeKind::Unknown)i.type=e->builtinResultType;else i.type.kind=(e->builtinWidth==1?TypeKind::U8:e->builtinWidth==2?TypeKind::U16:e->builtinWidth==4?TypeKind::U32:TypeKind::U64);}i.width=e->builtinWidth;for(std::size_t a=firstArg;a<e->args.size();++a)i.args.push_back(lowerExpr(fn,e->args[a]));emit(fn,i);if(i.dest)return*i.dest;NirInstruction z;z.op=NirOp::Const;z.dest=fn.nextReg++;z.literal=std::monostate{};emit(fn,z);return*z.dest;};
-        if(name=="atomic.load"||name=="atomicLoad")return atomic(NirOp::AtomicLoad);
-        if(name=="atomic.store"||name=="atomicStore")return atomic(NirOp::AtomicStore);
-        if(name=="atomic.exchange"||name=="atomicExchange")return atomic(NirOp::AtomicExchange);
-        if(name=="atomic.compareExchange"||name=="atomicCompareExchange")return atomic(NirOp::AtomicCompareExchange);
-        if(name=="atomic.fence"||name=="atomicFence")return atomic(NirOp::AtomicFence);
+        auto atomic=[&](NirOp op,const char* order="seq_cst")->Reg{NirInstruction i;i.op=op;i.text=order;if(op!=NirOp::AtomicStore&&op!=NirOp::AtomicFence){i.dest=fn.nextReg++;if(e->builtinResultType.kind!=TypeKind::Unknown)i.type=e->builtinResultType;else i.type.kind=(e->builtinWidth==1?TypeKind::U8:e->builtinWidth==2?TypeKind::U16:e->builtinWidth==4?TypeKind::U32:TypeKind::U64);}i.width=e->builtinWidth;for(std::size_t a=0;a<e->args.size();++a)i.args.push_back(lowerExpr(fn,e->args[a]));emit(fn,i);if(i.dest)return*i.dest;NirInstruction z;z.op=NirOp::Const;z.dest=fn.nextReg++;z.literal=std::monostate{};emit(fn,z);return*z.dest;};
+        if(name=="atomic.load"||name=="atomicLoad")return atomic(NirOp::AtomicLoad,"seq_cst");
+        if(name=="atomic.load_relaxed")return atomic(NirOp::AtomicLoad,"relaxed");
+        if(name=="atomic.load_acquire")return atomic(NirOp::AtomicLoad,"acquire");
+        if(name=="atomic.store"||name=="atomicStore")return atomic(NirOp::AtomicStore,"seq_cst");
+        if(name=="atomic.store_relaxed")return atomic(NirOp::AtomicStore,"relaxed");
+        if(name=="atomic.store_release")return atomic(NirOp::AtomicStore,"release");
+        if(name=="atomic.exchange"||name=="atomicExchange")return atomic(NirOp::AtomicExchange,"seq_cst");
+        if(name=="atomic.compareExchange"||name=="atomicCompareExchange")return atomic(NirOp::AtomicCompareExchange,"seq_cst");
+        if(name=="atomic.fence"||name=="atomicFence")return atomic(NirOp::AtomicFence,"seq_cst");
+        if(name=="atomic.fence_acquire")return atomic(NirOp::AtomicFence,"acquire");
+        if(name=="atomic.fence_release")return atomic(NirOp::AtomicFence,"release");
+        if(name=="atomic.fence_acq_rel")return atomic(NirOp::AtomicFence,"acq_rel");
+        if(name=="atomic.fetch_add"||name=="atomic.fetch_sub"||name=="atomic.fetch_and"||
+           name=="atomic.fetch_or"||name=="atomic.fetch_xor"){
+            NirInstruction i;i.op=NirOp::Intrinsic;i.dest=fn.nextReg++;i.text=name;
+            i.width=e->builtinWidth;
+            i.type=(e->builtinResultType.kind!=TypeKind::Unknown)?e->builtinResultType:Type{};
+            for(const auto& arg:e->args)i.args.push_back(lowerExpr(fn,arg));
+            emit(fn,i);return*i.dest;
+        }
         if(name=="asm"){NirInstruction i;i.op=NirOp::InlineAsm;i.dest=fn.nextReg++;i.text=e->builtinText;i.isVolatile=e->volatileAccess;emit(fn,i);return*i.dest;}
         if(name=="intrinsic"){NirInstruction i;i.op=NirOp::Intrinsic;i.dest=fn.nextReg++;i.text=e->builtinText;for(std::size_t a=1;a<e->args.size();++a)i.args.push_back(lowerExpr(fn,e->args[a]));emit(fn,i);return*i.dest;}
         NirInstruction i;i.op=NirOp::Call;i.dest=fn.nextReg++;i.text=name.empty()?"<call>":name;

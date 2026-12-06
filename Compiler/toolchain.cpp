@@ -968,6 +968,11 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         if(options.optimization==OptimizationLevel::O2||options.optimization==OptimizationLevel::O3||
            options.optimization==OptimizationLevel::Os||options.optimization==OptimizationLevel::Oz)
             args.emplace_back("-fomit-frame-pointer");
+        if(options.optimization==OptimizationLevel::O3){
+            args.emplace_back("-ftree-vectorize");
+            args.emplace_back("-ffp-contract=fast");
+        }
+        if(options.visibilityHidden)args.emplace_back("-fvisibility=hidden");
         if(!options.thinLto)args.emplace_back("-g0");
     }
     const auto extension=output.extension().string();
@@ -1002,6 +1007,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         args.emplace_back("-Wl,--as-needed");
         args.emplace_back("-Wl,--strip-debug");
         args.emplace_back("-Wl,--undefined=noqeri_entry");
+        if(!options.mapFile.empty()) args.emplace_back("-Wl,-Map=" + options.mapFile.string());
 #endif
     }
     args.push_back(std::filesystem::absolute(c).string());
@@ -1036,13 +1042,13 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
             }
             linkInputs.push_back(*path);
         }
-        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true,!options.embeddedAssets.empty(),options.freestanding,options.linkerScript);
+        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true,!options.embeddedAssets.empty(),options.freestanding,options.linkerScript,options.mapFile);
         std::filesystem::remove(objectOutput,ec);
         if (!linked) return false;
     }
     return true;
 }
-bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets,bool freestanding,const std::filesystem::path& linkerScript) const {
+bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets,bool freestanding,const std::filesystem::path& linkerScript,const std::filesystem::path& mapFile) const {
     if (objects.empty()) { d.error("NQR-L5301",{},"Loom requires at least one object file"); return false; }
     if(output.empty()) { d.error("NQR-L5300",{},"Loom output path is empty"); return false; }
     std::error_code mkdirError;
@@ -1066,6 +1072,7 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
     args.emplace_back("-Wl,--gc-sections");
     args.emplace_back("-Wl,--as-needed");
     args.emplace_back("-Wl,--strip-debug");
+    if(!mapFile.empty()) args.emplace_back("-Wl,-Map=" + mapFile.string());
 #endif
     const bool hasStaticArchive=std::any_of(objects.begin(),objects.end(),[](const auto& p){return p.extension()==".a";});
     const char* libcEnv=std::getenv("NOQERI_LIBC");

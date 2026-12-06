@@ -2608,6 +2608,18 @@ bool emitFunction(std::ostream&out,const NirFunction&fn,const std::unordered_map
             else if(i.text=="x86.read_cr4")out<<"    mov rax, cr4\n";
             else if(i.text=="x86.rdmsr"&&!i.args.empty()){load(i.args[0],"rcx");out<<"    rdmsr\n    shl rdx, 32\n    or rax, rdx\n";}
             else if(i.text=="x86.wrmsr"&&i.args.size()>=2){load(i.args[0],"rcx");load(i.args[1],"rax");out<<"    mov rdx, rax\n    shr rdx, 32\n    wrmsr\n    xor eax, eax\n";}
+            else if((i.text=="x86.cpuid_eax"||i.text=="x86.cpuid_ebx"||i.text=="x86.cpuid_ecx"||i.text=="x86.cpuid_edx")&&i.args.size()>=2){
+                load(i.args[0],"rax");load(i.args[1],"rcx");
+                out<<"    push rbx\n    cpuid\n";
+                if(i.text=="x86.cpuid_ebx")out<<"    mov eax, ebx\n";
+                else if(i.text=="x86.cpuid_ecx")out<<"    mov eax, ecx\n";
+                else if(i.text=="x86.cpuid_edx")out<<"    mov eax, edx\n";
+                out<<"    pop rbx\n";
+            }else if(i.text=="atomic.fetch_add"&&i.args.size()>=2){
+                load(i.args[0],"rcx");load(i.args[1],"rax");
+                if(i.width==4)out<<"    lock xadd DWORD PTR [rcx], eax\n";
+                else out<<"    lock xadd QWORD PTR [rcx], rax\n";
+            }
             else{diagnostics.error("NQR-N5020",{},"unsupported native intrinsic '"+i.text+"'");return false;}
             if(i.dest)store(*i.dest,"rax");break;
         }

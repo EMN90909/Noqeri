@@ -36,7 +36,7 @@ struct FunctionType {
     FunctionType(std::vector<Type> p,Type r,std::vector<std::string> generic={},bool external=false,bool exported=false,std::unordered_map<std::string,std::vector<std::string>> constraints={},bool forward=false,bool noalloc=false,bool noblock=false)
         :params(std::move(p)),result(std::move(r)),genericParams(std::move(generic)),isExtern(external),isExport(exported),isForward(forward),genericConstraints(std::move(constraints)),isNoAlloc(noalloc),isNoBlock(noblock){}
 };
-struct RecordType { std::vector<RecordField> fields; std::size_t size=0,alignment=1; std::size_t explicitAlignment=0; bool isPacked=false; std::optional<std::string> bitOrder; };
+struct RecordType { std::vector<RecordField> fields; std::size_t size=0,alignment=1; std::size_t explicitAlignment=0; bool isPacked=false; std::optional<std::string> bitOrder; std::optional<std::string> bitBackingType; };
 class TypeChecker { public: explicit TypeChecker(Diagnostics& diagnostics); bool check(const Program& program); private: void checkStmt(const StmtPtr& stmt); Type checkExpr(const ExprPtr& expr); void pushScope(); void popScope(); void define(const std::string& name,Type type,bool isConst,Span span); std::optional<Type> resolve(const std::string& name) const; std::shared_ptr<LambdaExpr> resolveLambda(const std::string& name) const; bool isConstSymbol(const std::string& name) const; bool isMovedSymbol(const std::string& name) const; void markMovedSymbol(const std::string& name); Type resolveType(const std::string& name,Span span); std::optional<RecordField> resolveField(const Type& base,const std::string& member) const;
     std::optional<CursorLayout> cursorLayout(const Type& base,Type* valueType=nullptr) const; Type substituteGeneric(const Type& type,const std::unordered_map<std::string,Type>& bindings) const; bool bindGeneric(const Type& pattern,const Type& actual,std::unordered_map<std::string,Type>& bindings) const; Diagnostics& diagnostics_; std::vector<std::unordered_map<std::string,Type>> scopes_; std::vector<std::unordered_map<std::string,bool>> constScopes_; std::vector<std::unordered_set<std::string>> movedScopes_; std::vector<std::unordered_map<std::string,std::shared_ptr<LambdaExpr>>> lambdaScopes_; std::unordered_map<std::string,FunctionType> functions_; std::unordered_map<std::string,RecordType> records_; std::unordered_set<std::string> activeGenericParams_; Type currentReturn_{}; bool insideFunction_=false; std::size_t loopDepth_=0; };
 
@@ -56,7 +56,9 @@ struct CompileOptions {
     bool allowUnsafe=true;
     bool release=false;
     bool freestanding=false;
+    bool visibilityHidden=false;
     std::filesystem::path linkerScript;
+    std::filesystem::path mapFile;
     std::vector<std::filesystem::path> embeddedAssets;
 };
 struct CompileResult { Program ast; NirProgram nir; Diagnostics diagnostics; std::shared_ptr<ModuleGraph> modules; };

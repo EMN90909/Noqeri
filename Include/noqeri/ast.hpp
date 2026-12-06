@@ -137,6 +137,7 @@ struct RecordStmt final : Stmt {
     std::size_t explicitAlignment=0;
     bool isPacked=false;
     std::optional<std::string> bitOrder;
+    std::optional<std::string> bitBackingType;
 };
 struct ImportStmt final : Stmt { std::string path; std::optional<std::string> alias; };
 struct ModuleStmt final : Stmt { std::string name; };

@@ -140,8 +140,11 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
         else if (std::string(argv[i]) == "--static") options.staticLink = true;
         else if (std::string(argv[i]) == "--dynamic") options.staticLink = false;
         else if (std::string(argv[i]) == "--freestanding") options.freestanding = true;
+        else if (std::string(argv[i]) == "--visibility=hidden") options.visibilityHidden = true;
         else if (std::string(argv[i]).rfind("--linker-script=", 0) == 0) options.linkerScript = std::string(argv[i]).substr(16);
         else if (std::string(argv[i]) == "--linker-script" && i + 1 < argc) options.linkerScript = argv[++i];
+        else if (std::string(argv[i]).rfind("--map=", 0) == 0) options.mapFile = std::string(argv[i]).substr(6);
+        else if (std::string(argv[i]) == "--map" && i + 1 < argc) options.mapFile = argv[++i];
         else if (std::string(argv[i]).rfind("--libc=", 0) == 0) {
             const auto libc = std::string(argv[i]).substr(7);
 #if defined(_WIN32)
@@ -1166,7 +1169,9 @@ int main(int argc, char** argv) {
                 toolchain.directLlvm=backendMode=="llvm-direct";
                 toolchain.thinLto=options.thinLto; toolchain.staticLink=options.staticLink;
                 toolchain.release=options.release; toolchain.freestanding=options.freestanding;
+                toolchain.visibilityHidden=options.visibilityHidden;
                 toolchain.linkerScript=options.linkerScript;
+                toolchain.mapFile=options.mapFile;
                 toolchain.embeddedAssets=options.embeddedAssets;
                 std::vector<EtchInstance> etch;
                 if (!EtchSpecializer{}.specialize(compilation.nir,*isa,&etch,d)) {
@@ -1220,6 +1225,11 @@ int main(int argc, char** argv) {
             if (options.optimization==OptimizationLevel::O2||options.optimization==OptimizationLevel::O3||
                 options.optimization==OptimizationLevel::Os||options.optimization==OptimizationLevel::Oz)
                 compileArgs.emplace_back("-fomit-frame-pointer");
+            if (options.optimization==OptimizationLevel::O3) {
+                compileArgs.emplace_back("-ftree-vectorize");
+                compileArgs.emplace_back("-ffp-contract=fast");
+            }
+            if (options.visibilityHidden) compileArgs.emplace_back("-fvisibility=hidden");
             if (output.extension()==".s") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-S"); }
             else if (output.extension()==".o") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-c"); }
             if (isExe) {
@@ -1237,6 +1247,7 @@ int main(int argc, char** argv) {
                 compileArgs.emplace_back("-Wl,--gc-sections");
                 compileArgs.emplace_back("-Wl,--as-needed");
                 compileArgs.emplace_back("-Wl,--strip-debug");
+                if (!options.mapFile.empty()) compileArgs.emplace_back("-Wl,-Map=" + options.mapFile.string());
 #endif
             }
             if(!options.embeddedAssets.empty()&&output.extension()!=".s"&&output.extension()!=".o"){

@@ -76,6 +76,10 @@ void NirAnalyzer::analyze(const Program&program,NirProgram&nir)const{
                     t=simple(TypeKind::U32);
                 else if(in.text=="x86.in16") t=simple(TypeKind::U16);
                 else if(in.text=="x86.in8") t=simple(TypeKind::U8);
+                else if(in.text.rfind("atomic.fetch_",0)==0){
+                    if(in.type.kind!=TypeKind::Unknown)t=in.type;
+                    else if(!in.args.empty()){auto p=regType(fn,in.args[0]);if(p.kind==TypeKind::Pointer&&p.pointee)t=*p.pointee;}
+                }
                 else t=simple(TypeKind::Void);
                 break;
             }

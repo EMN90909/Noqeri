@@ -174,13 +174,15 @@ def build_specs(src_stem, binary_suffix):
             "compile_steps": None,
             "run_cmd": ["node", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.js")],
         },
-        {
+    ]
+    bigint_path = os.path.join(SCRIPT_DIR, f"bench_{src_stem}_bigint.js")
+    if os.path.exists(bigint_path):
+        specs.append({
             "label": "JS (BigInt)",
             "outputs": [],
             "compile_steps": None,
-            "run_cmd": ["node", os.path.join(SCRIPT_DIR, f"bench_{src_stem}_bigint.js")],
-        },
-    ]
+            "run_cmd": ["node", bigint_path],
+        })
     if src_stem == "modulo":
         specs.append({
             "label": "Noqeri (VM/Interp)",
@@ -196,6 +198,15 @@ WORKLOADS = [
     ("matrix", "matrix", "256x256 matrix multiplication with full matrix checksum", 39802911680),
     ("sort", "sorting", "2,000-element insertion sort with full order check & weighted checksum", 132721688901),
     ("image", "image", "512x512 image buffer rendering & full buffer checksum", 2199023124480),
+]
+
+EXTENDED_WORKLOADS = [
+    ("boot", "boot", "Cold-start process warmup/boot time & baseline RSS", 0),
+    ("bandwidth", "bandwidth", "64 MiB (8,388,608 x i64) streaming fill + transform + sum (256 MiB traffic)", 12578678168),
+    ("modulo_heavy", "modulo_heavy", "100,000,000 iteration modulo arithmetic (10x heavy)", 49799997983),
+    ("matrix_heavy", "matrix_heavy", "512x512 matrix multiplication (8x heavy)", 317867008256),
+    ("sort_heavy", "sort_heavy", "8,000-element insertion sort (16x heavy)", 2135401616236),
+    ("image_heavy", "image_heavy", "1024x1024 image buffer rendering (4x heavy)", 8796092497920),
 ]
 
 
@@ -222,7 +233,7 @@ def measure_compile(spec):
     return statistics.median(compile_times), int(statistics.median(compile_rss_samples))
 
 
-def measure_exec(spec, expected_checksum):
+def measure_exec(spec, expected_checksum, use_wall=False):
     for _ in range(EXEC_WARMUPS):
         out, wall_s, _ = run_measured(spec["run_cmd"])
         cs, _ = parse_exec_output(out, wall_s)
@@ -234,7 +245,7 @@ def measure_exec(spec, expected_checksum):
     for _ in range(EXEC_RUNS):
         out, wall_s, rss_kb = run_measured(spec["run_cmd"])
         cs, elapsed = parse_exec_output(out, wall_s)
-        times.append(elapsed)
+        times.append(wall_s if use_wall else elapsed)
         rss_list.append(rss_kb)
         last_cs = cs
     return statistics.median(times), int(statistics.median(rss_list)), last_cs
@@ -243,6 +254,7 @@ def measure_exec(spec, expected_checksum):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", default="", help="Optional JSON report path")
+    parser.add_argument("--suite", choices=["standard", "extended", "all"], default="all", help="Which workloads to run")
     args = parser.parse_args()
 
     ensure_harness_rss()
@@ -254,28 +266,37 @@ def main():
     print("=" * 104)
 
     report = {"noqeri_version": nq_ver, "workloads": {}}
+    selected = (
+        WORKLOADS if args.suite == "standard"
+        else EXTENDED_WORKLOADS if args.suite == "extended"
+        else WORKLOADS + EXTENDED_WORKLOADS
+    )
 
-    for src_stem, name, description, expected_cs in WORKLOADS:
+    for src_stem, name, description, expected_cs in selected:
         print(f"\n### Workload: {name.upper()} ({description})")
         print(f"Expected Checksum: {expected_cs}")
+        extra_hdr = " | {'BW (GB/s)':<10}" if name == "bandwidth" else ""
         print(
             f"{'Implementation':<22} | {'Exec Time (s)':<13} | {'Exec RAM':<10} | {'Compile (s)':<11} | {'Compile RAM':<11} | {'Checksum':<14} | {'Status'}"
+            + (" | BW (GB/s)" if name == "bandwidth" else "")
         )
-        print("-" * 104)
+        print("-" * (116 if name == "bandwidth" else 104))
 
         rows = []
         for spec in build_specs(src_stem, name):
             comp_s, comp_kb = measure_compile(spec)
-            exec_s, exec_kb, cs = measure_exec(spec, expected_cs)
+            exec_s, exec_kb, cs = measure_exec(spec, expected_cs, use_wall=(name == "boot"))
             verified = cs == expected_cs
             status = "PASS" if verified else f"MISMATCH ({cs})"
             comp_s_str = f"{comp_s:.4f}" if comp_s is not None else ("— (Interp)" if "VM" in spec["label"] else "— (JIT)")
             comp_kb_str = fmt_ram(comp_kb)
             exec_kb_str = fmt_ram(exec_kb)
+            bw_gbs = (0.268435456 / exec_s) if (name == "bandwidth" and exec_s > 0) else None
+            bw_str = f" | {bw_gbs:.2f} GB/s" if bw_gbs is not None else ""
             print(
-                f"{spec['label']:<22} | {exec_s:<13.6f} | {exec_kb_str:<10} | {comp_s_str:<11} | {comp_kb_str:<11} | {str(cs):<14} | {status}"
+                f"{spec['label']:<22} | {exec_s:<13.6f} | {exec_kb_str:<10} | {comp_s_str:<11} | {comp_kb_str:<11} | {str(cs):<14} | {status}{bw_str}"
             )
-            rows.append({
+            row = {
                 "implementation": spec["label"],
                 "exec_seconds": round(exec_s, 6),
                 "exec_maxrss_kb": exec_kb,
@@ -283,7 +304,10 @@ def main():
                 "compile_maxrss_kb": comp_kb,
                 "checksum": cs,
                 "status": status,
-            })
+            }
+            if bw_gbs is not None:
+                row["bandwidth_gbs"] = round(bw_gbs, 2)
+            rows.append(row)
         report["workloads"][name] = rows
 
     if args.json:

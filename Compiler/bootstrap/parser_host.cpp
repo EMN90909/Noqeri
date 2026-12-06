@@ -59,7 +59,7 @@ StmtPtr Parser::declaration(){
     std::optional<PartitionAttribute> pendingPartition;
     std::optional<Span> partitionSpan;
     bool attrNoAlloc=false,attrNoBlock=false,attrPacked=false;
-    std::optional<std::string> attrAbi,attrSection,attrBitOrder;
+    std::optional<std::string> attrAbi,attrSection,attrBitOrder,attrBitBacking;
     std::size_t attrAlign=0;
     bool hasFnOrRecAttr=false;
 
@@ -113,17 +113,32 @@ StmtPtr Parser::declaration(){
             attrAlign=n;hasFnOrRecAttr=true;
         }else if(attribute.lexeme=="bits"){
             std::string order="lsb0";
-            if(match({TokenKind::LParen})){
-                int depth=1;
-                while(!check(TokenKind::Eof)&&depth>0){
-                    if(check(TokenKind::LParen))++depth;
-                    else if(check(TokenKind::RParen)){--depth;if(depth==0){advance();break;}}
-                    if(peek().lexeme=="msb"||peek().lexeme=="msb0")order="msb0";
-                    else if(peek().lexeme=="lsb"||peek().lexeme=="lsb0")order="lsb0";
+            std::optional<std::string> backing;
+            consume(TokenKind::LParen,"expected '(' after @bits");
+            if(!check(TokenKind::RParen)){
+                const Token& first=peek();
+                if(first.lexeme=="u8"||first.lexeme=="u16"||first.lexeme=="u32"||first.lexeme=="u64"){
+                    backing=first.lexeme;
                     advance();
+                    if(match({TokenKind::Comma})){
+                        const Token& key=consumeName("expected 'order' in @bits");
+                        if(key.lexeme!="order"){diagnostics_.error("NQR-P2045",key.span,"@bits expected 'order: lsb0' or 'order: msb0'");throw ParseError("parse");}
+                        consume(TokenKind::Colon,"expected ':' after order");
+                        const Token& ord=consumeName("expected 'lsb0' or 'msb0'");
+                        if(ord.lexeme=="msb"||ord.lexeme=="msb0")order="msb0";
+                        else if(ord.lexeme=="lsb"||ord.lexeme=="lsb0")order="lsb0";
+                        else{diagnostics_.error("NQR-P2045",ord.span,"@bits order must be 'lsb0' or 'msb0'");throw ParseError("parse");}
+                    }
+                }else{
+                    diagnostics_.error("NQR-P2045",first.span,"@bits backing type must be u8, u16, u32, or u64");
+                    throw ParseError("parse");
                 }
+            }else{
+                diagnostics_.error("NQR-P2045",peek().span,"@bits requires a backing unsigned integer type (u8, u16, u32, or u64)");
+                throw ParseError("parse");
             }
-            attrBitOrder=order;hasFnOrRecAttr=true;
+            consume(TokenKind::RParen,"expected ')' after @bits");
+            attrBitOrder=order;attrBitBacking=backing;hasFnOrRecAttr=true;
         }else{
             diagnostics_.error("NQR-PGAS100",attribute.span,"unknown attribute @"+attribute.lexeme);
             throw ParseError("parse");
@@ -171,6 +186,7 @@ StmtPtr Parser::declaration(){
             rec->explicitAlignment=attrAlign;
             rec->isPacked=attrPacked;
             rec->bitOrder=attrBitOrder;
+            rec->bitBackingType=attrBitBacking;
         }
         return s;
     }
@@ -401,7 +417,7 @@ StmtPtr Parser::statement(){
                 match({TokenKind::Semicolon});
                 b->statements.push_back(ca);
             }else{
-                diagnostics_.error("NQR-P2042",peek().span,"comptime block currently supports 'assert(condition)' statements");
+                diagnostics_.error("NQR-P2044",peek().span,"comptime block currently supports 'assert(condition)' statements");
                 synchronize();
                 break;
             }

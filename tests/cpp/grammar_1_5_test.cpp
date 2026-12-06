@@ -61,11 +61,11 @@ std::int64_t evalChecked(const char* name, const std::string& source, bool* ok) 
     }
 }
 
-bool checkNativeAndCEmit(const char* name, const std::string& source) {
+bool checkNativeAndCEmit(const char* name, const std::string& source, bool allowUnsafe = false) {
     namespace fs = std::filesystem;
     noe::CompileOptions opts;
     opts.optimization = noe::OptimizationLevel::O1;
-    opts.allowUnsafe = false;
+    opts.allowUnsafe = allowUnsafe;
     auto compiled = noe::compileSource(source, opts);
     if (compiled.diagnostics.hasErrors()) {
         fail(name, "compile errors before backend check");
@@ -552,6 +552,104 @@ fn main(): int {
 }
 )");
         if (!hasDiag(rAsmEff, "NQR-T3136")) return fail("neg_asm_effect", "expected NQR-T3136");
+    }
+
+    // 14. @bits validation, freestanding print, ordered/fetch atomics, @abi("C") signatures, cpuid
+    {
+        auto rBadOrder = noe::compileSource(R"(
+@bits(u16, order: big)
+struct B { a: u8, b: u8 }
+)");
+        if (!hasDiag(rBadOrder, "NQR-P2045")) return fail("bits_bad_order", "expected NQR-P2045");
+
+        auto rBadBacking = noe::compileSource(R"(
+@bits(u128, order: lsb0)
+struct B { a: u8 }
+)");
+        if (!hasDiag(rBadBacking, "NQR-P2045")) return fail("bits_bad_backing", "expected NQR-P2045");
+
+        auto rOverflow = noe::compileSource(R"(
+@bits(u8, order: lsb0)
+struct B { a: u4, b: u5 }
+)");
+        if (!hasDiag(rOverflow, "NQR-P2045")) return fail("bits_overflow", "expected NQR-P2045");
+
+        auto rNonInt = noe::compileSource(R"(
+@bits(u32, order: lsb0)
+struct B { a: float }
+)");
+        if (!hasDiag(rNonInt, "NQR-P2045")) return fail("bits_non_int", "expected NQR-P2045");
+
+        bool ok = false;
+        const auto atomicSum = evalChecked("ordered_fetch_atomics", R"(
+fn main(): int {
+    let x: u64 = 10
+    unsafe {
+        p := &x
+        atomic.store_release(p, 20 as u64)
+        a := atomic.load_acquire(p)
+        b := atomic.fetch_add(p, 5 as u64)
+        c := atomic.fetch_sub(p, 3 as u64)
+        d := atomic.fetch_or(p, 1 as u64)
+        atomic.fence_acq_rel()
+        return (a + b + c + d + atomic.load_relaxed(p)) as int
+    }
+}
+)", &ok);
+        if (!ok || atomicSum != (20 + 20 + 25 + 22 + 23))
+            return fail("ordered_fetch_atomics", "unexpected atomic sum " + std::to_string(atomicSum));
+
+        auto rAbiC = noe::compileSource(R"(
+@abi("C")
+extern fn c_helper(a: u32, b: float): u32
+
+@abi("C")
+export fn nq_c_entry(x: u32, y: float): u32 {
+    return x + (y as u32)
+}
+
+@abi("C")
+export fn nq_c_void(x: u32): void {
+}
+)");
+        if (rAbiC.diagnostics.hasErrors()) return fail("abi_c_compile", "unexpected compile errors");
+        const auto cPath = std::filesystem::temp_directory_path() / "noqeri_abi_c_check.c";
+        if (!noe::PortableCBackend{}.emitSource(rAbiC.nir, cPath, rAbiC.diagnostics, false))
+            return fail("abi_c_emit", "PortableCBackend failed");
+        std::ifstream ifs(cPath);
+        std::string emitted((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+        std::error_code ec;
+        std::filesystem::remove(cPath, ec);
+        if (emitted.find("extern uint32_t c_helper(uint32_t, double);") == std::string::npos ||
+            emitted.find("uint32_t nq_c_entry(uint32_t p0, double p1)") == std::string::npos ||
+            emitted.find("void nq_c_void(uint32_t p0)") == std::string::npos) {
+            return fail("abi_c_signatures", "missing exact C ABI signatures in emitted C");
+        }
+
+        auto rFsPrint = noe::compileSource("print(42)\n");
+        if (rFsPrint.diagnostics.hasErrors()) return fail("fs_print_compile", "unexpected errors");
+        const auto fsPath = std::filesystem::temp_directory_path() / "noqeri_fs_print_check.c";
+        if (!noe::PortableCBackend{}.emitSource(rFsPrint.nir, fsPath, rFsPrint.diagnostics, true))
+            return fail("fs_print_emit", "freestanding emit failed");
+        std::ifstream fsIfs(fsPath);
+        std::string fsEmitted((std::istreambuf_iterator<char>(fsIfs)), std::istreambuf_iterator<char>());
+        std::filesystem::remove(fsPath, ec);
+        if (fsEmitted.find("if(!nq_abi_write)nq_trap();") == std::string::npos)
+            return fail("fs_print_fail_closed", "freestanding nq_print must fail closed when nq_abi_write is NULL");
+
+#if defined(__x86_64__) || defined(_M_X64)
+        if (!checkNativeAndCEmit("cpuid_intrinsics", R"(
+fn main(): int {
+    unsafe {
+        a := intrinsic("x86.cpuid_eax", 0, 0)
+        b := intrinsic("x86.cpuid_ebx", 0, 0)
+        c := intrinsic("x86.cpuid_ecx", 0, 0)
+        d := intrinsic("x86.cpuid_edx", 0, 0)
+        return (a ^ b ^ c ^ d) as int
+    }
+}
+)", true)) return 1;
+#endif
     }
 
     std::cout << "grammar_1_5_test: all assertions passed\n";
