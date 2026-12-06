@@ -1242,7 +1242,7 @@ int main(int argc, char** argv) {
                     compileArgs.emplace_back("-nostdlib");
                     compileArgs.emplace_back("-static");
 #if !defined(__APPLE__) && !defined(_WIN32)
-#if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64))
+#if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64) || defined(__aarch64__) || (defined(__riscv) && __riscv_xlen == 64))
                     compileArgs.emplace_back("-Wl,-e,_start");
 #else
                     compileArgs.emplace_back("-Wl,-e,noqeri_entry");

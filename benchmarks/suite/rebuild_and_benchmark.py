@@ -178,6 +178,22 @@ def build_specs(src_stem, binary_suffix):
             "compile_steps": None,
             "run_cmd": ["node", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.js")],
         },
+        {
+            "label": "Nim (nim -d:release)",
+            "outputs": [os.path.join(SCRIPT_DIR, f"nim_{binary_suffix}")],
+            "compile_steps": [
+                (["nim", "c", "-d:release", "--opt:speed", "--hints:off", "--warnings:off", "--passC:-march=native", f"-o:{os.path.join(SCRIPT_DIR, f'nim_{binary_suffix}')}", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.nim")], None)
+            ],
+            "run_cmd": [os.path.join(SCRIPT_DIR, f"nim_{binary_suffix}")],
+        },
+        {
+            "label": "Python 3 (CPython)",
+            "outputs": [],
+            "compile_steps": None,
+            "run_cmd": ["python3", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.py")],
+            "warmups": 1 if "heavy" in src_stem or src_stem == "bandwidth" else EXEC_WARMUPS,
+            "runs": 2 if "heavy" in src_stem or src_stem == "bandwidth" else EXEC_RUNS,
+        },
     ]
     bigint_path = os.path.join(SCRIPT_DIR, f"bench_{src_stem}_bigint.js")
     if os.path.exists(bigint_path):
@@ -238,7 +254,9 @@ def measure_compile(spec):
 
 
 def measure_exec(spec, expected_checksum, use_wall=False):
-    for _ in range(EXEC_WARMUPS):
+    warmups = spec.get("warmups", EXEC_WARMUPS)
+    runs = spec.get("runs", EXEC_RUNS)
+    for _ in range(warmups):
         out, wall_s, _ = run_measured(spec["run_cmd"])
         cs, _ = parse_exec_output(out, wall_s)
         if use_wall and cs is None:
@@ -248,7 +266,7 @@ def measure_exec(spec, expected_checksum, use_wall=False):
     times = []
     rss_list = []
     last_cs = None
-    for _ in range(EXEC_RUNS):
+    for _ in range(runs):
         out, wall_s, rss_kb = run_measured(spec["run_cmd"])
         cs, elapsed = parse_exec_output(out, wall_s)
         if use_wall and cs is None:
@@ -263,15 +281,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", default="", help="Optional JSON report path")
     parser.add_argument("--suite", choices=["standard", "extended", "all"], default="all", help="Which workloads to run")
+    parser.add_argument("--workloads", default="", help="Optional comma-separated workload names")
     args = parser.parse_args()
 
     ensure_harness_rss()
 
     nq_ver = subprocess.run([NOQERI_BIN, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[0]
-    print("=" * 104)
-    print(f"NOQERI MULTI-LANGUAGE BENCHMARK SUITE ({nq_ver})")
-    print(f"Compile: {COMPILE_WARMUPS} warmup + {COMPILE_RUNS} runs (median) | Exec: {EXEC_WARMUPS} warmups + {EXEC_RUNS} runs (median) | RAM: kernel ru_maxrss")
-    print("=" * 104)
+    print("=" * 104, flush=True)
+    print(f"NOQERI MULTI-LANGUAGE BENCHMARK SUITE ({nq_ver})", flush=True)
+    print(f"Compile: {COMPILE_WARMUPS} warmup + {COMPILE_RUNS} runs (median) | Exec: {EXEC_WARMUPS} warmups + {EXEC_RUNS} runs (median) | RAM: kernel ru_maxrss", flush=True)
+    print("=" * 104, flush=True)
 
     report = {"noqeri_version": nq_ver, "workloads": {}}
     selected = (
@@ -279,16 +298,19 @@ def main():
         else EXTENDED_WORKLOADS if args.suite == "extended"
         else WORKLOADS + EXTENDED_WORKLOADS
     )
+    if args.workloads:
+        wanted = {w.strip() for w in args.workloads.split(",") if w.strip()}
+        selected = [w for w in (WORKLOADS + EXTENDED_WORKLOADS) if w[1] in wanted]
 
     for src_stem, name, description, expected_cs in selected:
-        print(f"\n### Workload: {name.upper()} ({description})")
-        print(f"Expected Checksum: {expected_cs}")
-        extra_hdr = " | {'BW (GB/s)':<10}" if name == "bandwidth" else ""
+        print(f"\n### Workload: {name.upper()} ({description})", flush=True)
+        print(f"Expected Checksum: {expected_cs}", flush=True)
         print(
             f"{'Implementation':<22} | {'Exec Time (s)':<13} | {'Exec RAM':<10} | {'Compile (s)':<11} | {'Compile RAM':<11} | {'Checksum':<14} | {'Status'}"
-            + (" | BW (GB/s)" if name == "bandwidth" else "")
+            + (" | BW (GB/s)" if name == "bandwidth" else ""),
+            flush=True,
         )
-        print("-" * (116 if name == "bandwidth" else 104))
+        print("-" * (116 if name == "bandwidth" else 104), flush=True)
 
         rows = []
         for spec in build_specs(src_stem, name):
@@ -302,7 +324,8 @@ def main():
             bw_gbs = (0.268435456 / exec_s) if (name == "bandwidth" and exec_s > 0) else None
             bw_str = f" | {bw_gbs:.2f} GB/s" if bw_gbs is not None else ""
             print(
-                f"{spec['label']:<22} | {exec_s:<13.6f} | {exec_kb_str:<10} | {comp_s_str:<11} | {comp_kb_str:<11} | {str(cs):<14} | {status}{bw_str}"
+                f"{spec['label']:<22} | {exec_s:<13.6f} | {exec_kb_str:<10} | {comp_s_str:<11} | {comp_kb_str:<11} | {str(cs):<14} | {status}{bw_str}",
+                flush=True,
             )
             row = {
                 "implementation": spec["label"],

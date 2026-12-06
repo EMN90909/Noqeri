@@ -551,3 +551,152 @@ extern "C" int nq_compute_gemm_batched_f64(size_t batch, size_t M, size_t N, siz
     return 0;
 }
 
+namespace {
+inline float act_deriv_f32(float z, int act) noexcept {
+    if (act == NQ_ACT_RELU) return z > 0.0f ? 1.0f : 0.0f;
+    if (act == NQ_ACT_GELU) {
+        constexpr float kSqrt2OverPi = 0.7978845608028654f;
+        const float z2 = z * z;
+        const float u = kSqrt2OverPi * (z + 0.044715f * z2 * z);
+        const float t = std::tanh(u);
+        const float sech2 = 1.0f - t * t;
+        const float du = kSqrt2OverPi * (1.0f + 3.0f * 0.044715f * z2);
+        return 0.5f * (1.0f + t) + 0.5f * z * sech2 * du;
+    }
+    if (act == NQ_ACT_SILU) {
+        const float s = 1.0f / (1.0f + std::exp(-z));
+        return s * (1.0f + z * (1.0f - s));
+    }
+    return 1.0f;
+}
+
+inline double act_deriv_f64(double z, int act) noexcept {
+    if (act == NQ_ACT_RELU) return z > 0.0 ? 1.0 : 0.0;
+    if (act == NQ_ACT_GELU) {
+        constexpr double kSqrt2OverPi = 0.7978845608028654;
+        const double z2 = z * z;
+        const double u = kSqrt2OverPi * (z + 0.044715 * z2 * z);
+        const double t = std::tanh(u);
+        const double sech2 = 1.0 - t * t;
+        const double du = kSqrt2OverPi * (1.0 + 3.0 * 0.044715 * z2);
+        return 0.5 * (1.0 + t) + 0.5 * z * sech2 * du;
+    }
+    if (act == NQ_ACT_SILU) {
+        const double s = 1.0 / (1.0 + std::exp(-z));
+        return s * (1.0 + z * (1.0 - s));
+    }
+    return 1.0;
+}
+} // namespace
+
+extern "C" int nq_compute_act_backward_f32(size_t count, const float *dY, const float *Z, float *dZ, int activation) {
+    if (!count) return 0;
+    if (!dY || !dZ) return -1;
+    if (activation != NQ_ACT_NONE && !Z) return -1;
+    for (size_t i = 0; i < count; ++i) {
+        dZ[i] = (activation == NQ_ACT_NONE) ? dY[i] : (dY[i] * act_deriv_f32(Z[i], activation));
+    }
+    return 0;
+}
+
+extern "C" int nq_compute_act_backward_f64(size_t count, const double *dY, const double *Z, double *dZ, int activation) {
+    if (!count) return 0;
+    if (!dY || !dZ) return -1;
+    if (activation != NQ_ACT_NONE && !Z) return -1;
+    for (size_t i = 0; i < count; ++i) {
+        dZ[i] = (activation == NQ_ACT_NONE) ? dY[i] : (dY[i] * act_deriv_f64(Z[i], activation));
+    }
+    return 0;
+}
+
+extern "C" int nq_compute_gemm_backward_f32(size_t M, size_t N, size_t K,
+                                            const float *A, size_t lda,
+                                            const float *B, size_t ldb,
+                                            const float *dY, size_t lddy,
+                                            const float *Z, size_t ldz, int activation,
+                                            float *dA, size_t ldda,
+                                            float *dB, size_t lddb,
+                                            float *dbias) {
+    if (!M || !N) return 0;
+    if (!dY) return -1;
+    if (activation != NQ_ACT_NONE && !Z) return -1;
+    std::vector<float> dZ_buf;
+    const float* dZ = dY;
+    size_t lddz = lddy;
+    if (activation != NQ_ACT_NONE) {
+        dZ_buf.resize(M * N);
+        for (size_t i = 0; i < M; ++i) {
+            const float* dy_row = dY + i * lddy;
+            const float* z_row = Z + i * ldz;
+            float* dz_row = dZ_buf.data() + i * N;
+            for (size_t j = 0; j < N; ++j) dz_row[j] = dy_row[j] * act_deriv_f32(z_row[j], activation);
+        }
+        dZ = dZ_buf.data();
+        lddz = N;
+    }
+    if (dbias) {
+        for (size_t j = 0; j < N; ++j) dbias[j] = 0.0f;
+        for (size_t i = 0; i < M; ++i) {
+            const float* dz_row = dZ + i * lddz;
+            for (size_t j = 0; j < N; ++j) dbias[j] += dz_row[j];
+        }
+    }
+    if (dA) {
+        if (!B) return -1;
+        const int rc = nq_compute_gemm_f32(M, K, N, 1.0f, dZ, lddz, 0, B, ldb, 1, 0.0f, dA, ldda, nullptr, NQ_ACT_NONE);
+        if (rc != 0) return rc;
+    }
+    if (dB) {
+        if (!A) return -1;
+        const int rc = nq_compute_gemm_f32(K, N, M, 1.0f, A, lda, 1, dZ, lddz, 0, 0.0f, dB, lddb, nullptr, NQ_ACT_NONE);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+extern "C" int nq_compute_gemm_backward_f64(size_t M, size_t N, size_t K,
+                                            const double *A, size_t lda,
+                                            const double *B, size_t ldb,
+                                            const double *dY, size_t lddy,
+                                            const double *Z, size_t ldz, int activation,
+                                            double *dA, size_t ldda,
+                                            double *dB, size_t lddb,
+                                            double *dbias) {
+    if (!M || !N) return 0;
+    if (!dY) return -1;
+    if (activation != NQ_ACT_NONE && !Z) return -1;
+    std::vector<double> dZ_buf;
+    const double* dZ = dY;
+    size_t lddz = lddy;
+    if (activation != NQ_ACT_NONE) {
+        dZ_buf.resize(M * N);
+        for (size_t i = 0; i < M; ++i) {
+            const double* dy_row = dY + i * lddy;
+            const double* z_row = Z + i * ldz;
+            double* dz_row = dZ_buf.data() + i * N;
+            for (size_t j = 0; j < N; ++j) dz_row[j] = dy_row[j] * act_deriv_f64(z_row[j], activation);
+        }
+        dZ = dZ_buf.data();
+        lddz = N;
+    }
+    if (dbias) {
+        for (size_t j = 0; j < N; ++j) dbias[j] = 0.0;
+        for (size_t i = 0; i < M; ++i) {
+            const double* dz_row = dZ + i * lddz;
+            for (size_t j = 0; j < N; ++j) dbias[j] += dz_row[j];
+        }
+    }
+    if (dA) {
+        if (!B) return -1;
+        const int rc = nq_compute_gemm_f64(M, K, N, 1.0, dZ, lddz, 0, B, ldb, 1, 0.0, dA, ldda, nullptr, NQ_ACT_NONE);
+        if (rc != 0) return rc;
+    }
+    if (dB) {
+        if (!A) return -1;
+        const int rc = nq_compute_gemm_f64(K, N, M, 1.0, A, lda, 1, dZ, lddz, 0, 0.0, dB, lddb, nullptr, NQ_ACT_NONE);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+

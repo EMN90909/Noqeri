@@ -388,43 +388,47 @@ node scripts/qualify-release.mjs
 
 ## Benchmarks
 
-Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks/suite/rebuild_and_benchmark.sh) (`Noqeri 0.1.5.5`, 1 compile warmup + 3 timed builds; 2 runtime warmups + 5 timed runs; kernel `ru_maxrss` via `vfork`+`wait4` in [`harness_rss.c`](benchmarks/suite/harness_rss.c); deterministic output checksum verified on every run). Full per-version historical reports for `v0.1.5.1` through `v0.1.5.5` are in [`benchmarks/reports/`](benchmarks/reports/README.md).
+Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks/suite/rebuild_and_benchmark.sh) (`Noqeri 0.1.5.6`, 1 compile warmup + 3 timed builds; 2 runtime warmups + 5 timed runs for compiled/JS and 1+2 for heavy Python; kernel `ru_maxrss` via `vfork`+`wait4` in [`harness_rss.c`](benchmarks/suite/harness_rss.c); deterministic output checksum verified on every run). Full per-version historical reports for `v0.1.5.1` through `v0.1.5.5` are in [`benchmarks/reports/`](benchmarks/reports/README.md).
 
 - **CPU:** Intel Xeon CPU @ 2.30 GHz (2 vCPUs, AVX2/FMA)
-- **Toolchains:** `gcc`/`g++` 13.3.0 (`-O3 -march=native`), `clang` 18.1.3 (`-O3 -march=native`), `rustc` 1.100.0 (`-C opt-level=3 -C target-cpu=native`), `zig` 0.13.0 (`-O ReleaseFast`), `go` 1.24.3, `node` v22.23.5, `noqeri 0.1.5.5`
+- **Toolchains:** `gcc`/`g++` 13.3.0 (`-O3 -march=native`), `clang` 18.1.3 (`-O3 -march=native`), `rustc` 1.100.0 (`-C opt-level=3 -C target-cpu=native`), `zig` 0.13.0 (`-O ReleaseFast`), `go` 1.24.3, `nim` 1.6.14 (`-d:release --opt:speed --passC:-march=native`), `node` v22.23.5, `python3` 3.12.16, `noqeri 0.1.5.6`
 
-#### Summary (Median Execution Time, RAM & Compile Time — `v0.1.5.5`)
+#### Summary (Median Execution Time, RAM & Compile Time — `v0.1.5.6`)
 
 | Implementation | Modulo (10M) | Matrix (256x256) | Sorting (2k) | Image (512x512) | Peak Exec RAM (Min–Max) | Compile Time (Range) | Peak Compile RAM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Noqeri (`--backend=llvm -O3 --isa=avx2`)** | **0.006787 s** | 0.008203 s | 0.000616 s | 0.001510 s | **512 KB – 2.50 MB** | 0.216–0.248 s | 57.9–59.3 MB |
-| **Noqeri (`--backend=c -O3`)** | 0.009729 s | 0.015125 s | **0.000471 s** | 0.001924 s | **512 KB – 2.50 MB** | 0.171–0.210 s | 17.5–18.9 MB |
-| **C (`gcc -O3 -march=native`)** | 0.011926 s | 0.007105 s | 0.000835 s | **0.001411 s** | **512 KB – 2.50 MB** | **0.092–0.123 s** | **16.9–18.9 MB** |
-| **C++ (`g++ -O3 -march=native`)** | 0.011074 s | **0.006934 s** | 0.000815 s | 0.001619 s | 1.62 – 3.62 MB | 0.575–0.601 s | 60.4–62.3 MB |
-| **Rust (`rustc -O3 -C target-cpu=native`)** | 0.012031 s | 0.010295 s | 0.000810 s | 0.001532 s | 956 KB – 3.06 MB | 0.185–0.222 s | 51.8–56.3 MB |
-| **Zig (`-O ReleaseFast`)** | 0.007555 s | 0.008034 s | 0.000792 s | 0.001524 s | **384 KB – 2.18 MB** | 10.564–10.917 s | 157.1–158.2 MB |
-| **Go (`go build`)** | 0.028017 s | 0.022476 s | 0.000587 s | 0.002265 s | 1.76 – 3.76 MB | 0.266–0.287 s | 58.8–59.9 MB |
-| **JavaScript (`Number`, Node v22)** | 0.045080 s | 0.066195 s | 0.011011 s | 0.011851 s | 27.88 – 31.88 MB | — (JIT) | — |
-| **JavaScript (`BigInt`, Node v22)** | 0.688485 s | 0.092409 s | 0.012135 s | 0.050046 s | 29.50 – 32.00 MB | — (JIT) | — |
-| **Noqeri (`VM/Interp`)** | 7.861819 s | — | — | — | 3.81 MB | — (Interp) | — |
+| **Noqeri (`--backend=llvm -O3 --isa=avx2`)** | **0.006798 s** | 0.008000 s | 0.000636 s | 0.001432 s | **512 KB – 2.50 MB** | 0.219–0.242 s | 57.9–59.3 MB |
+| **Noqeri (`--backend=c -O3`)** | 0.009900 s | 0.015056 s | **0.000444 s** | 0.002015 s | **512 KB – 2.50 MB** | 0.172–0.210 s | 17.5–18.8 MB |
+| **C (`gcc -O3 -march=native`)** | 0.011746 s | **0.006902 s** | 0.000848 s | **0.001336 s** | **512 KB – 2.50 MB** | **0.094–0.113 s** | **16.9–18.9 MB** |
+| **C++ (`g++ -O3 -march=native`)** | 0.012644 s | 0.006930 s | 0.000891 s | 0.001415 s | 1.62 – 3.62 MB | 0.558–0.615 s | 60.4–62.3 MB |
+| **Rust (`rustc -O3 -C target-cpu=native`)** | 0.012663 s | 0.009479 s | 0.000813 s | 0.001491 s | 956 KB – 2.98 MB | 0.188–0.219 s | 51.9–56.3 MB |
+| **Zig (`-O ReleaseFast`)** | 0.007547 s | 0.008416 s | 0.000766 s | 0.001355 s | **384 KB – 2.18 MB** | 10.530–10.756 s | 157.3–158.0 MB |
+| **Go (`go build`)** | 0.028623 s | 0.023011 s | 0.000628 s | 0.002358 s | 1.76 – 3.76 MB | 0.271–0.314 s | 59.0–60.0 MB |
+| **Nim (`nim -d:release --opt:speed`)** | 0.021505 s | 0.042235 s | 0.002011 s | 0.002490 s | 768 KB – 2.75 MB | 1.160–1.211 s | 61.0–61.1 MB |
+| **JavaScript (`Number`, Node v22)** | 0.045588 s | 0.066714 s | 0.011391 s | 0.012129 s | 28.12 – 32.12 MB | — (JIT) | — |
+| **JavaScript (`BigInt`, Node v22)** | 0.672893 s | 0.097467 s | 0.011906 s | 0.047475 s | 29.50 – 32.25 MB | — (JIT) | — |
+| **Python 3 (`CPython 3.12`)** | 2.983363 s | 4.347426 s | 0.338378 s | 0.236834 s | 7.12 – 17.12 MB | — (Interp) | — |
+| **Noqeri (`VM/Interp`)** | 7.547655 s | — | — | — | 3.80 MB | — (Interp) | — |
 
-#### Boot / Warmup, Memory Bandwidth & Heavy Workloads (`--suite extended`)
+#### Boot / Warmup, Memory Bandwidth & Heavy Workloads (`--suite extended`, `v0.1.5.6`)
 
 | Implementation | Boot / Warmup | Bandwidth (64 MiB / 256 MiB) | Modulo Heavy (100M) | Matrix Heavy (512x512) | Sort Heavy (8k) | Image Heavy (1024x1024) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Noqeri (`LLVM AOT`)** | 0.000254 s (384 KB) | 0.074718 s (3.59 GB/s) | **0.067986 s** (512 KB) | 0.079469 s (6.38 MB) | 0.000209 s (640 KB) | 0.006861 s (8.38 MB) |
-| **Noqeri (`C Compat`)** | **0.000252 s** (384 KB) | 0.073553 s (3.65 GB/s) | 0.098647 s (512 KB) | 0.130893 s (6.38 MB) | **0.000183 s** (640 KB) | 0.007763 s (8.38 MB) |
-| **C (`gcc -O3`)** | 0.002014 s (384 KB) | 0.076307 s (3.52 GB/s) | 0.130403 s (512 KB) | 0.086189 s (6.38 MB) | 0.012691 s (640 KB) | 0.006773 s (8.38 MB) |
-| **C++ (`g++ -O3`)** | 0.003550 s (1.50 MB) | 0.088187 s (3.04 GB/s) | 0.111466 s (1.62 MB) | 0.075471 s (7.38 MB) | 0.006789 s (1.75 MB) | 0.008107 s (9.38 MB) |
-| **Rust (`rustc -O3`)** | 0.002442 s (948 KB) | 0.072886 s (3.68 GB/s) | 0.122252 s (1.06 MB) | 0.076869 s (6.98 MB) | 0.012649 s (1.06 MB) | 0.006812 s (8.97 MB) |
-| **Zig (`ReleaseFast`)** | 0.000297 s (384 KB) | **0.068357 s** (**3.93 GB/s**) | 0.075091 s (384 KB) | **0.067560 s** (6.00 MB) | 0.010341 s (384 KB) | **0.006331 s** (8.00 MB) |
-| **Go (`go build`)** | 0.001913 s (1.77 MB) | 0.084745 s (3.17 GB/s) | 0.278595 s (1.76 MB) | 0.172604 s (7.76 MB) | 0.013109 s (1.76 MB) | 0.010441 s (9.89 MB) |
-| **JS (`Number`, Node v22)** | 0.058339 s (23.75 MB) | 0.189340 s (1.42 GB/s) | 0.782495 s (29.50 MB) | 0.814183 s (34.12 MB) | 0.115947 s (28.75 MB) | 0.081753 s (32.38 MB) |
+| **Noqeri (`LLVM AOT`)** | 0.000319 s (384 KB) | 0.070906 s (3.79 GB/s) | **0.068737 s** (512 KB) | 0.074258 s (6.38 MB) | **0.000186 s** (640 KB) | 0.007642 s (8.38 MB) |
+| **Noqeri (`C Compat`)** | **0.000280 s** (384 KB) | 0.075374 s (3.56 GB/s) | 0.098096 s (512 KB) | 0.111064 s (6.38 MB) | 0.000194 s (640 KB) | 0.008230 s (8.38 MB) |
+| **C (`gcc -O3`)** | 0.002039 s (384 KB) | 0.076143 s (3.53 GB/s) | 0.117227 s (512 KB) | 0.080223 s (6.38 MB) | 0.012749 s (640 KB) | 0.006898 s (8.38 MB) |
+| **C++ (`g++ -O3`)** | 0.003413 s (1.50 MB) | 0.087331 s (3.07 GB/s) | 0.112149 s (1.62 MB) | 0.080659 s (7.38 MB) | 0.006839 s (1.75 MB) | 0.007701 s (9.38 MB) |
+| **Rust (`rustc -O3`)** | 0.002587 s (848 KB) | 0.069737 s (3.85 GB/s) | 0.125941 s (956 KB) | 0.076627 s (6.93 MB) | 0.012546 s (1004 KB) | 0.007064 s (8.93 MB) |
+| **Zig (`ReleaseFast`)** | 0.000390 s (384 KB) | **0.068122 s** (**3.94 GB/s**) | 0.075228 s (384 KB) | **0.068754 s** (6.00 MB) | 0.010301 s (384 KB) | **0.006787 s** (8.00 MB) |
+| **Go (`go build`)** | 0.001818 s (1.77 MB) | 0.084895 s (3.16 GB/s) | 0.283364 s (1.76 MB) | 0.172040 s (7.89 MB) | 0.012888 s (1.76 MB) | 0.010697 s (9.89 MB) |
+| **Nim (`nim -d:release`)** | 0.002136 s (640 KB) | 0.098760 s (2.72 GB/s) | 0.217813 s (768 KB) | 0.329604 s (6.75 MB) | 0.012967 s (896 KB) | 0.011016 s (8.75 MB) |
+| **JavaScript (`Number`, Node v22)** | 0.060182 s (23.75 MB) | 0.190041 s (1.41 GB/s) | 0.779146 s (29.37 MB) | 0.795560 s (34.12 MB) | 0.116902 s (28.75 MB) | 0.082994 s (32.00 MB) |
+| **Python 3 (`CPython 3.12`)** | 0.023668 s (7.00 MB) | 5.638338 s (0.05 GB/s) | 31.894074 s (7.12 MB) | 36.071187 s (21.25 MB) | 5.190167 s (7.50 MB) | 0.979532 s (47.25 MB) |
 
 > **Notes on Extended Results:**
-> - **Freestanding Direct-Syscall `_start` Boot:** Noqeri `boot` compiles with `--freestanding` to a ~4.8 KB static Linux x86-64 ELF binary using a naked `_start` shim (`exit_group` syscall 231, bypassing glibc startup and `.init_array`), achieving `0.000252 s` (`C Compat`) / `0.000254 s` (`LLVM AOT`) cold-start wall time and `384 KB` RSS.
-> - **Branchless LSD Radix Sort:** `bench_sort_heavy.noqeri` (and `radixSortI64NonNeg` in `Lib/std/sort.noqeri`) uses a branchless 10-bit LSD radix pass with a stack scratch buffer, dropping 8k sort time from `0.009189 s` to `0.000183–0.000209 s`.
-> - **AI/Training Tiled GEMM:** `Include/noqeri/compute_runtime.h` and `Runtime/native/compute_runtime.cpp` provide multi-level cache-tiled, B-panel-packed, register-blocked, Swarm-parallel GEMM kernels (`nq_compute_gemm_{f32,f64,bf16_f32,f16_f32,batched_f32,batched_f64}`) with transpose flags and fused bias + `ReLU`/`GELU`/`SiLU` epilogues.
+> - **Multi-Arch Freestanding Direct-Syscall `_start` Boot:** Noqeri `boot` compiles with `--freestanding` to a ~4.8 KB static Linux ELF binary using a target-guarded naked `_start` shim (`x86_64` `exit_group=231`, `aarch64` `exit_group=94`, `riscv64` `exit_group=94`, bypassing glibc startup and `.init_array`), achieving `0.000280 s` (`C Compat`) / `0.000319 s` (`LLVM AOT`) cold-start wall time and `384 KB` RSS.
+> - **Branchless LSD Radix Sort:** `bench_sort_heavy.noqeri` (and `radixSortI64NonNeg` in `Lib/std/sort.noqeri`) uses a branchless 10-bit LSD radix pass with a stack scratch buffer, dropping 8k sort time from `0.009189 s` to `0.000186–0.000194 s`.
+> - **AI/Training Tiled GEMM + Backward Gradients:** `Include/noqeri/compute_runtime.h` and `Runtime/native/compute_runtime.cpp` provide multi-level cache-tiled, B-panel-packed, register-blocked, Swarm-parallel GEMM kernels (`nq_compute_gemm_{f32,f64,bf16_f32,f16_f32,batched_f32,batched_f64}`) with transpose flags, fused bias + `ReLU`/`GELU`/`SiLU` epilogues, and backward gradient kernels (`nq_compute_act_backward_{f32,f64}`, `nq_compute_gemm_backward_{f32,f64}` for `dA`, `dB`, `dbias`).
 
 #### Supported SIMD / Vector Extensions (`--isa`)
 

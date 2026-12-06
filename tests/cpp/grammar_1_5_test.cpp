@@ -704,6 +704,24 @@ fn main(): int {
         if (nq_compute_gemm_f16_f32(4, 4, 4, 1.0f, Ah.data(), 4, 0, Bh.data(), 4, 0, 0.0f, Cb.data(), 4, nullptr, NQ_ACT_NONE) != 0)
             return fail("gemm_f16", "nq_compute_gemm_f16_f32 failed");
         if (std::fabs(Cb[0] - 8.0f) > 1e-3f) return fail("gemm_f16_val", "expected 8.0");
+
+        // GEMM backward with ReLU: Z = A * B + bias, Y = ReLU(Z), verify dA, dB, dbias
+        std::vector<float> Z(M * N, 0.0f), dY(M * N, 1.0f), dA(M * K, 0.0f), dB(K * N, 0.0f), dbias(N, 0.0f);
+        if (nq_compute_gemm_f32(M, N, K, 1.0f, A.data(), K, 0, B.data(), N, 0, 0.0f, Z.data(), N, bias.data(), NQ_ACT_NONE) != 0)
+            return fail("gemm_bwd_fwd", "pre-activation forward failed");
+        if (nq_compute_gemm_backward_f32(M, N, K, A.data(), K, B.data(), N, dY.data(), N, Z.data(), N, NQ_ACT_RELU, dA.data(), K, dB.data(), N, dbias.data()) != 0)
+            return fail("gemm_bwd", "nq_compute_gemm_backward_f32 failed");
+        for (size_t j = 0; j < N; ++j) {
+            float ref_db = 0.0f;
+            for (size_t i = 0; i < M; ++i) if (Z[i * N + j] > 0.0f) ref_db += dY[i * N + j];
+            if (std::fabs(dbias[j] - ref_db) > 1e-3f) return fail("gemm_bwd_dbias", "dbias mismatch");
+        }
+        float ref_dA00 = 0.0f;
+        for (size_t j = 0; j < N; ++j) ref_dA00 += ((Z[j] > 0.0f) ? dY[j] : 0.0f) * B[j];
+        if (std::fabs(dA[0] - ref_dA00) > 1e-3f) return fail("gemm_bwd_dA", "dA[0] mismatch");
+        float ref_dB00 = 0.0f;
+        for (size_t i = 0; i < M; ++i) ref_dB00 += A[i * K] * ((Z[i * N] > 0.0f) ? dY[i * N] : 0.0f);
+        if (std::fabs(dB[0] - ref_dB00) > 1e-3f) return fail("gemm_bwd_dB", "dB[0] mismatch");
     }
 
     std::cout << "grammar_1_5_test: all assertions passed\n";

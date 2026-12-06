@@ -72,6 +72,27 @@ int nq_compute_gemm_batched_f64(size_t batch, size_t M, size_t N, size_t K,
                                 const double *B, size_t strideB, size_t ldb, int transB,
                                 double beta, double *C, size_t strideC, size_t ldc,
                                 const double *bias, int activation);
+
+int nq_compute_act_backward_f32(size_t count, const float *dY, const float *Z, float *dZ, int activation);
+int nq_compute_act_backward_f64(size_t count, const double *dY, const double *Z, double *dZ, int activation);
+
+int nq_compute_gemm_backward_f32(size_t M, size_t N, size_t K,
+                                 const float *A, size_t lda,
+                                 const float *B, size_t ldb,
+                                 const float *dY, size_t lddy,
+                                 const float *Z, size_t ldz, int activation,
+                                 float *dA, size_t ldda,
+                                 float *dB, size_t lddb,
+                                 float *dbias);
+
+int nq_compute_gemm_backward_f64(size_t M, size_t N, size_t K,
+                                 const double *A, size_t lda,
+                                 const double *B, size_t ldb,
+                                 const double *dY, size_t lddy,
+                                 const double *Z, size_t ldz, int activation,
+                                 double *dA, size_t ldda,
+                                 double *dB, size_t lddb,
+                                 double *dbias);
 #ifdef __cplusplus
 }
 #endif
