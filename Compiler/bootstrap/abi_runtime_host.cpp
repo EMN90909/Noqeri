@@ -473,8 +473,8 @@ std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& n
     }
     if (name == "textEquals") {
         if (args.size() < 2) return std::nullopt;
-        const std::string left = getString(args[0]);
-        const std::string right = getString(args[1]);
+        const std::string left = getStr(args[0]);
+        const std::string right = getStr(args[1]);
         return NirValue(left == right);
     }
     if (name == "nq_compute_monotonic_ns") {
