@@ -1,0 +1,24 @@
+# Noqeri
+
+Noqeri is a small, explicit systems language and native web toolchain. It is
+designed for readable code, static checking, ownership-aware memory, portable
+native builds, and JavaScript-free server-rendered websites.
+
+This repository is the source of truth for the compiler. The current web
+surface is a developer preview: static HTML/CSS routes, one-file full-stack
+apps, native forms/server actions, and an application frontend manifest work;
+the broader roadmap is not automatically implemented.
+
+## Documentation
+
+- [Language reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/LANGUAGE_REFERENCE.md)
+- [Getting started](https://github.com/EMN90909/Noqeri/blob/main/Doc/GETTING_STARTED.md)
+- [Web framework](https://github.com/EMN90909/Noqeri/blob/main/Doc/WEB_FRAMEWORK.md)
+- [Native web guide](https://github.com/EMN90909/Noqeri/blob/main/Doc/WEB_NATIVE.md)
+- [ABI and low-level control](https://github.com/EMN90909/Noqeri/blob/main/Doc/ABI.md)
+- [Platform support](https://github.com/EMN90909/Noqeri/blob/main/Doc/PLATFORM_SUPPORT.md)
+- [AI agent skills](https://github.com/EMN90909/Noqeri/blob/main/Agent/skills.md)
+- [Compiler-aware MCP](https://github.com/EMN90909/Noqeri/blob/main/MCP/README.md)
+
+For an AI-oriented summary, read [llms-full.txt](llms-full.txt) and then use
+[llms-quickstart.txt](llms-quickstart.txt) for verified examples.
