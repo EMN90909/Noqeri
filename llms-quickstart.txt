@@ -1,0 +1,92 @@
+# Noqeri quickstart for AI agents
+
+Status: v0.1.5.6 developer preview. Treat the compiler and the linked
+documentation as authoritative. Do not invent APIs marked proposed.
+
+## Small program
+
+```noqeri
+export function add(left: int, right: int): int {
+    return left + right
+}
+```
+
+## Native web page
+
+```noqeri
+frontend web
+
+navigation {
+    transitions: true
+    prefetch: true
+    duration: 280
+    ease: "out"
+}
+
+route "/" {
+    main {
+        h1 { "Hello from Noqeri" }
+        a href: "/about" { "About" }
+    }
+}
+```
+
+## One-file full-stack app
+
+```noqeri
+style """
+.hero { max-width: 42rem; margin: auto; padding: 2rem; }
+"""
+
+route "/" {
+    main class: "hero" {
+        h1 { "No JavaScript required" }
+        form on.submit {
+            validate(message, 1, 80)
+        } {
+            input name: "message" {}
+            button type: "submit" { "Save" }
+        }
+    }
+}
+```
+
+## Short commands
+
+```sh
+# Static web frontend: writes HTML and CSS, no Node or browser JavaScript.
+noqeri web frontend app.noqeri dist
+
+# Full-stack server: serves the frontend and supported native actions.
+noqeri web app app.noqeri
+
+# Backend-oriented alias for the same native server.
+noqeri web backend app.noqeri
+
+# Application frontend bundle with a native host manifest.
+noqeri web build-app app.noqeri dist-app
+
+# Cloud/VPS convention. PORT is supplied by most hosting platforms.
+NOQERI_WEB_HOST=0.0.0.0 PORT=8080 noqeri web app app.noqeri
+```
+
+`noqeri web serve` serves an already-built static directory. Static hosting
+needs no running Noqeri process. `NOQERI_WEB_HOST` defaults to `127.0.0.1` and
+accepts `localhost` or an IPv4 address. Put a public deployment behind the
+host's TLS/reverse proxy; the native preview server is not a full edge proxy.
+
+## Working versus proposed
+
+Working in the native web path: routes, views, themes, components, HTML/CSS
+escaping, CSS motion, View Transition declarations, prefetch hints, native
+forms, bounded server actions, one-file sources, static serving, and the
+`web`/`application` frontend distinction. Optional `build-client` and
+`NOQERI_WEB_REACTIVE=1` provide a separately qualified browser reactive layer.
+
+Proposed or incomplete: arbitrary browser DOM APIs without JavaScript,
+general WebSocket/client state in the no-JS path, full Next.js-compatible
+server components, full production TLS/auth/session middleware, complete
+Stage-2 self-host parity, and every architecture target.
+
+See `Doc/WEB_NATIVE.md`, `Doc/WEB_FRAMEWORK.md`, and `Doc/LANGUAGE_REFERENCE.md`
+before generating a larger application.
