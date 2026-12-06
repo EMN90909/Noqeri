@@ -1,5 +1,19 @@
 ## Experimental Noqeri-only views integrated into main
 
+The native C++ web toolchain is the no-Node path for static and
+server-rendered applications. `noqeri web build` and `noqeri web serve-app`
+render views, layouts and dynamic routes, execute server actions, and enforce
+sessions, validation, CSRF and authorization without Node.js, `.mjs` files or
+browser JavaScript. A single `.noqeri` source file can be run directly; a
+companion `.NQON` file is optional. Declared motion is emitted as CSS keyframes
+and animation rules, including reduced-motion behavior.
+
+The `build-client` command remains an optional browser enhancement path. It
+emits JavaScript modules for asynchronous loads, WebSockets, DOM hydration,
+client navigation and imperative Web Animations API controls. Those features
+cannot be implemented in a browser with literally no client code; the native
+SSR path provides the server-side equivalent where applicable.
+
 A separate bounded web-view frontend now builds a `main.noqeri` view application to standard browser ES modules, with reactive state, components, local UI wrappers and explicit JS imports. This is not the typed Stage-2 NIR backend. Run `node --test tests/web-views.test.mjs tests/web-project.test.mjs tests/web-compiler.test.mjs` and see [WEB_VIEWS_V1.md](WEB_VIEWS_V1.md) for scope and restrictions.
 
 # Web development status
