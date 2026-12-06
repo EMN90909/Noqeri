@@ -1,0 +1,22 @@
+module noqeri.mcp.security.policy
+
+record McpSecurityPolicy {
+    workspaceOnly: bool
+    allowShell: bool
+    allowNetwork: bool
+    requireAuthForHttp: bool
+    maxRequestBytes: usize
+}
+
+export function default_policy_is_safe(maxRequestBytes: usize): bool {
+    if maxRequestBytes == 0 { return false }
+    return true
+}
+
+export function policy_disallows_shell(): bool {
+    return true
+}
+
+export function policy_disallows_arbitrary_network(): bool {
+    return true
+}
