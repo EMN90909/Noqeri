@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Native server-driven Noqeri interactions. Included only by web_native.cpp.
 // No JS runtime. Every mutation is an explicitly declared, bounded server action.
-// Deliberately localhost-only; not a production HTTP stack.
+// Binds loopback by default. Set NOQERI_WEB_HOST=0.0.0.0 behind a VPS/cloud
+// ingress; the default remains safe for local development.
 #pragma once
 #if !defined(_WIN32)
 
@@ -1020,6 +1021,14 @@ bool nativeBasicAllowed(const std::string& auth,const std::string& expected) {
     if(auth.rfind("Basic ",0)!=0)return false;
     return constantTimeEquals(basicDecode(auth.substr(6)),expected);
 }
+std::string nativeWebHost() {
+    const char* configured=std::getenv("NOQERI_WEB_HOST");
+    const std::string host=configured&&*configured?configured:"127.0.0.1";
+    in_addr parsed{};
+    if (host!="localhost" && ::inet_pton(AF_INET,host.c_str(),&parsed)!=1)
+        throw std::runtime_error("NOQERI_WEB_HOST must be localhost or an IPv4 address");
+    return host=="localhost"?"127.0.0.1":host;
+}
 #include "web_native_authz.hpp"
 // Opt-in progressive enhancement. No client-side framework or Node runtime;
 // server-side validation and CSRF always remain authoritative.
@@ -1309,14 +1318,16 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     int reuse=1;::setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse));
     sockaddr_in addr{};addr.sin_family=AF_INET;
     addr.sin_port=htons(static_cast<unsigned short>(port));
-    addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    const auto host=nativeWebHost();
+    if(::inet_pton(AF_INET,host.c_str(),&addr.sin_addr)!=1)
+        throw std::runtime_error("invalid native web bind address");
     if(::bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0||
        ::listen(server,16)!=0) {
         ::close(server);throw std::runtime_error("cannot bind native app port");
     }
     ::signal(SIGPIPE,SIG_IGN);
-    std::cout<<"noqeri-web: server-rendered app at http://127.0.0.1:"<<port
-             <<" (no Node or JavaScript; local development only)\n"<<std::flush;
+    std::cout<<"noqeri-web: server-rendered app at http://"<<host<<":"<<port
+             <<" (no Node or JavaScript; set NOQERI_WEB_HOST=0.0.0.0 for VPS/cloud ingress)\n"<<std::flush;
     std::mutex stateGuard;
     // Optional per-principal fixed-window limit for a *single* process.
     // The reverse proxy must enforce shared/IP limits before authentication.
