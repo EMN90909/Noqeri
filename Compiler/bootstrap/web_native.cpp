@@ -106,6 +106,9 @@ struct ApiRoute {
 };
 struct Component { std::vector<std::string> params; std::vector<Node> children; };
 struct Project {
+    // Frontend target: web emits a browser site; application emits the same
+    // native UI contract with an application manifest for a host window shell.
+    std::string frontend="web";
     std::map<std::string,std::string> globals;
     std::set<std::string> mutableState, persistentState;
     std::size_t nextActionId = 0;
@@ -127,6 +130,10 @@ struct Project {
     // build-client may additionally lower it to WAAPI for live client views.
     std::map<std::string,std::map<std::string,std::string>> clientMotions;
     std::map<std::string,std::vector<std::string>> clientTimelines;
+    bool navigationTransitions=false;
+    bool navigationPrefetch=false;
+    int navigationDuration=350;
+    std::string navigationEase="smooth";
     std::map<std::string,Component> components;
     std::vector<ApiRoute> apiRoutes;
     std::map<std::string,std::vector<Node>> routes;
@@ -609,6 +616,36 @@ class Parser {
         if(steps.empty())fail("motion timeline must contain at least one step");
         p.clientTimelines.emplace(name,std::move(steps));
     }
+    void navigation() {
+        if (library) fail("navigation cannot be declared in UI library components");
+        expect("{");
+        std::set<std::string> fields;
+        while (!take("}")) {
+            const auto key=identifier();
+            if (!fields.insert(key).second) fail("duplicate navigation property");
+            expect(":");
+            if (key=="transitions" || key=="prefetch") {
+                const auto value=identifier();
+                if (value!="true" && value!="false") fail("navigation flag requires true or false");
+                if (key=="transitions") p.navigationTransitions=value=="true";
+                else p.navigationPrefetch=value=="true";
+            } else if (key=="duration") {
+                if (peek().quoted || peek().value.empty() ||
+                    !std::all_of(peek().value.begin(),peek().value.end(),[](char c){return c>='0'&&c<='9';}))
+                    fail("navigation duration requires an integer");
+                p.navigationDuration=std::stoi(tokens.at(pos++).value);
+                if (p.navigationDuration<0 || p.navigationDuration>30000)
+                    fail("navigation duration must be 0..30000 milliseconds");
+            } else if (key=="ease") {
+                p.navigationEase=literalString();
+                if (p.navigationEase!="linear"&&p.navigationEase!="in"&&
+                    p.navigationEase!="out"&&p.navigationEase!="inOut"&&
+                    p.navigationEase!="back"&&p.navigationEase!="smooth")
+                    fail("navigation easing is not supported");
+            } else fail("unknown navigation property: "+key);
+            take(","); take(";");
+        }
+    }
     void component() {
         const auto name=identifier();
         expect("("); Component c;
@@ -635,7 +672,12 @@ public:
     void parse() {
         while (peek().value!="<eof>") {
             if (take(";")) continue;
-            if (take("module")) {
+            if (take("frontend")) {
+                const auto target=identifier();
+                if (target=="web") p.frontend="web";
+                else if (target=="application"||target=="app") p.frontend="application";
+                else fail("frontend must be web or application");
+            } else if (take("module")) {
                 identifier();
                 while (take(".")) identifier();
             } else if (take("import")) {
@@ -653,6 +695,7 @@ public:
             } else if (take("component")) component();
             else if (!library && take("motion")) motion();
             else if (!library && take("timeline")) timeline();
+            else if (!library && take("navigation")) navigation();
             else if (!library && take("load")) {
                 const auto name=identifier();
                 expect("from");
@@ -1084,6 +1127,32 @@ std::string motionCss(const Project& project) {
     }
     return out;
 }
+std::string navigationCss(const Project& project) {
+    if (!project.navigationTransitions) return {};
+    const auto easing=motionEasing(project.navigationEase);
+    const auto duration=std::to_string(project.navigationDuration)+"ms";
+    return "\n/* Native Noqeri document navigation: CSS/View Transitions, no JavaScript required. */\n"
+        "@view-transition { navigation: auto; }\n"
+        "::view-transition-old(root),::view-transition-new(root) { animation-duration:"+duration+
+        "; animation-timing-function:"+easing+"; }\n"
+        "::view-transition-old(root) { animation-name:nq-document-out; }\n"
+        "::view-transition-new(root) { animation-name:nq-document-in; }\n"
+        "@keyframes nq-document-out { to { opacity:0; transform:translateY(-.35rem); } }\n"
+        "@keyframes nq-document-in { from { opacity:0; transform:translateY(.35rem); } }\n"
+        "@media (prefers-reduced-motion:reduce) { @view-transition { navigation:none; } }\n";
+}
+std::string navigationHead(const Project& project) {
+    if (!project.navigationPrefetch) return {};
+    std::string head;
+    for (const auto& [route,_]:project.routes)
+        if (route!="/") head+="<link rel=\"prefetch\" as=\"document\" href=\""+route+"\">";
+    return head;
+}
+std::string applicationManifest(const Project& project) {
+    return "{\n  \"schema\": 1,\n  \"frontend\": \"application\",\n  \"runtime\": \"noqeri-native-web\",\n  \"javascript_required\": false,\n  \"entry\": \"index.html\",\n  \"navigation_transitions\": "+
+        std::string(project.navigationTransitions?"true":"false")+",\n  \"routes\": "+
+        std::to_string(project.routes.size())+"\n}\n";
+}
 fs::path uiSource(const char* argv0) {
     if (const char* env=std::getenv("NOQERI_WEB_UI_PATH")) return env;
     const fs::path executable=fs::absolute(argv0).parent_path();
@@ -1108,12 +1177,17 @@ void writeText(const fs::path& file,const std::string& content) {
     output << content;
     if (!output) throw std::runtime_error("failed writing "+file.string());
 }
-std::string htmlPage(const std::string& page,const std::string& cssPath,bool reactive=false) {
+std::string htmlPage(const std::string& page,const std::string& cssPath,bool reactive=false,
+                     const Project* project=nullptr) {
     const std::string scriptPolicy=reactive?"; script-src 'self'; connect-src 'self'":"";
     const std::string clientScript=reactive?
         "<script defer src=\"/__nq/reactive.js\"></script>":"";
+    const std::string navigation=project?navigationHead(*project):std::string{};
+    const std::string frontend=project&&project->frontend=="application"?
+        "<meta name=\"noqeri-frontend\" content=\"application\">":"";
     return "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+           +frontend+navigation+
            "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
            "style-src 'self'; img-src 'self' data:"+scriptPolicy+"; form-action 'self'; base-uri 'none'\">"
            "<title>Noqeri native web</title><link rel=\"stylesheet\" href=\""+cssPath+
@@ -1137,7 +1211,7 @@ fs::path webEntry(const fs::path& input) {
     if(fs::is_regular_file(resolved,ec)&&resolved.extension()==".noqeri")return resolved;
     throw std::runtime_error("native web input must be a .noqeri file or project directory");
 }
-void build(const fs::path& input,const fs::path& output,const char* executable) {
+void build(const fs::path& input,const fs::path& output,const char* executable,bool application=false) {
     const fs::path sourceFile=webEntry(input);
     const fs::path root=sourceFile.parent_path();
     const fs::path dest=fs::absolute(output).lexically_normal();
@@ -1145,6 +1219,7 @@ void build(const fs::path& input,const fs::path& output,const char* executable) 
         throw std::runtime_error("output must not be inside the source project");
     Project project;
     Parser(readText(sourceFile),project).parse();
+    if (application) project.frontend="application";
     promoteStandaloneView(project);
     if(!project.clientLoads.empty()||!project.clientSubscriptions.empty()||project.hasClientMount)
         throw std::runtime_error("browser load/subscribe/mount requires build-client, not static build");
@@ -1170,14 +1245,15 @@ void build(const fs::path& input,const fs::path& output,const char* executable) 
         for(int d=0;d<depth;++d)cssPath+="../";
         cssPath+="theme.css";
         pages.emplace(relative,htmlPage(project.hasLayout?
-            render(project.layout,project,{},0,&nodes):render(nodes,project),cssPath));
+            render(project.layout,project,{},0,&nodes):render(nodes,project),cssPath,false,&project));
     }
     if (project.hasFallback) pages.emplace("404.html",htmlPage(project.hasLayout?
-        render(project.layout,project,{},0,&project.fallback):render(project.fallback,project),"theme.css"));
-    const auto styles=css(project.theme,project.styles)+motionCss(project);
+        render(project.layout,project,{},0,&project.fallback):render(project.fallback,project),"theme.css",false,&project));
+    const auto styles=css(project.theme,project.styles)+motionCss(project)+navigationCss(project);
     fs::create_directories(dest);
     for (const auto& [name,html]:pages) writeText(dest/name,html);
     writeText(dest/"theme.css",styles);
+    if (project.frontend=="application") writeText(dest/"noqeri-application.json",applicationManifest(project));
     std::cout << "noqeri-web: rendered "<<project.routes.size()
               <<" static routes (no Node.js, JavaScript, or runtime dependencies) into "<<dest<<"\n";
 }
@@ -1354,8 +1430,8 @@ int main(int argc,char** argv) {
         if (argc>=2 && std::string(argv[1])=="build-client" && argc==4) {
             buildClient(argv[2],argv[3],argv[0]); return 0;
         }
-        if (argc>=2 && std::string(argv[1])=="build" && argc==4) {
-            build(argv[2],argv[3],argv[0]); return 0;
+        if (argc>=2 && (std::string(argv[1])=="build"||std::string(argv[1])=="build-app") && argc==4) {
+            build(argv[2],argv[3],argv[0],std::string(argv[1])=="build-app"); return 0;
         }
         if (argc>=2 && std::string(argv[1])=="serve" && (argc==3||argc==4)) {
 #if !defined(_WIN32)
@@ -1372,6 +1448,7 @@ int main(int argc,char** argv) {
 #endif
         }
         std::cerr<<"Usage: noqeri-web build <project-dir> <output-dir>\n"
+                 <<"       noqeri-web build-app <project-dir|file.noqeri> <output-dir> (application frontend bundle)\n"
                  <<"       noqeri-web build-client <project-dir> <output-dir>  (native browser ESM, no Node)\n"
                  <<"       noqeri-web serve <output-dir> [port]  (localhost-only, POSIX)\n"
                  <<"       noqeri-web serve-app <source-dir|file.noqeri> [port] [state-file]  (server actions, POSIX)\n"
