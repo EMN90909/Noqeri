@@ -31,9 +31,24 @@ with tempfile.TemporaryDirectory(prefix="noqeri-motion-") as temp:
     assert 'steps:["hero","subtitle"]' in js
     assert "Noqeri Motion" in (dest/"index.html").read_text()
     assert "export function createMotion(" in (dest/"__noqeri/runtime.mjs").read_text()
-    for mode in ("build","serve-app"):
-        result,_=run(source,mode,mode)
-        assert result.returncode!=0 and "build-client" in result.stderr,result.stderr
+    native,dest=run(source,"build","native")
+    assert native.returncode==0,(native.stdout,native.stderr)
+    native_html=(dest/"index.html").read_text()
+    native_css=(dest/"theme.css").read_text()
+    assert "<script" not in native_html.lower()
+    assert "@keyframes nq-motion-hero" in native_css
+    assert "animation-name:nq-motion-hero" in native_css
+    assert "prefers-reduced-motion:reduce" in native_css
+    serve_project=root/"src-serve";serve_project.mkdir()
+    (serve_project/"main.noqeri").write_text(source)
+    server=subprocess.Popen([str(web),"serve-app",str(serve_project),"18889",str(root/"motion.nqkv")],
+                            env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    try:
+        assert server.poll() is None,server.stderr.read().decode()
+    finally:
+        server.terminate()
+        try:server.communicate(timeout=3)
+        except subprocess.TimeoutExpired:server.kill();server.communicate()
     invalid=[
         ('motion bad { target: "body" }\nview { p { "x" } }',"target"),
         ('motion bad { target: ".ok" duration: 30001 }\nview { p { "x" } }',"range"),
