@@ -1,0 +1,23 @@
+module noqeri.mcp.server
+
+record McpServerConfig {
+    name: string
+    version: string
+    workspace: string
+    maxRequestBytes: usize
+    allowHttp: bool
+}
+
+export function mcp_server_name(): string {
+    return "noqeri-mcp"
+}
+
+export function mcp_server_protocol_version(): string {
+    return "2025-06-18"
+}
+
+export function mcp_server_config_valid(maxRequestBytes: usize, allowHttp: bool): bool {
+    if maxRequestBytes == 0 { return false }
+    if allowHttp { return false }
+    return true
+}
