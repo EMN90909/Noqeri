@@ -27,6 +27,8 @@ jobs:
           for level in O0 O3; do
             build-nqonl/noqeri emit-c tests/nqonl_native.noqeri "build-nqonl/nqonl-$level.c" "-$level"
             cc -std=c11 -O2 "build-nqonl/nqonl-$level.c" -lm -o "build-nqonl/nqonl-$level"
+            cc -std=c11 -O2 -fno-strict-aliasing "build-nqonl/nqonl-$level.c" -lm -o "build-nqonl/nqonl-$level-noalias"
+            echo "AOT $level noalias: $("build-nqonl/nqonl-$level-noalias")"
             actual="$("build-nqonl/nqonl-$level")"
             echo "AOT $level result: $actual"
             test "$actual" = 0
