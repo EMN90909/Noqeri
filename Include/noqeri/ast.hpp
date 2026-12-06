@@ -78,6 +78,7 @@ struct InterpolatedStringExpr final : Expr {
 struct LambdaExpr final : Expr {
     std::string parameter;
     std::vector<std::string> parameters;
+    std::vector<std::optional<std::string>> parameterAnnotations;
     // Original binding -> private immutable scalar snapshot.
     std::vector<std::pair<std::string,std::string>> captures;
     std::vector<Type> inputTypes;

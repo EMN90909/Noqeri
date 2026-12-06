@@ -263,8 +263,9 @@ print(f"next={values[0] + 1}, square={values[1] * values[1]}")
 
 `map_into(input, output, |item| expression)` and
 `filter_into(input, output, |item| predicate)` are non-escaping, allocation-free
-slice operations. Their lambda is checked in the caller's scope; captures are
-read directly and cannot be stored or passed as a first-class closure.
+slice operations. Inline callbacks read scalar captures synchronously; named
+local scalar closures use declaration-time snapshots. General escaping
+runtime closure values remain unsupported.
 
 ## Systems built-ins
 
@@ -345,12 +346,20 @@ to bounded contiguous memory operations and does not consume the cursor.
 ## Experimental Stage-0 inline expression lambdas
 
 ```text
-lambdaExpr := "|" IDENT "|" expression
-inlineMap  := "map_into" "(" sliceExpr "," sliceExpr "," lambdaExpr ")"
-inlineFilter := "filter_into" "(" sliceExpr "," sliceExpr "," lambdaExpr ")"
+lambdaParam := IDENT (":" type)?
+lambdaExpr := "|" (lambdaParam ("," lambdaParam)*)? "|" expression
+            | "||" expression
+callback   := lambdaExpr | IDENT
+inlineMap  := "map_into" "(" sliceExpr "," sliceExpr "," callback ")"
+inlineFilter := "filter_into" "(" sliceExpr "," sliceExpr "," callback ")"
 ```
 
-Lambda values cannot escape these two synchronous collection operations.
+Stage-0 candidate: local scalar lambdas can be named and called directly,
+or used as a synchronous collection callback. Local captures are immutable
+numeric/bool snapshots at declaration. Parameters are concrete numeric/bool
+scalars, inferred from invocation or explicitly annotated. Closures cannot
+escape as runtime values; dynamic indirect calls and Stage-2 support remain
+unqualified.
 
 ## Edition 1.5 additions (Stage-0 & Portable C11/LLVM/Native)
 

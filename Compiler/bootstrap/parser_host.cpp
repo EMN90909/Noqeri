@@ -734,12 +734,12 @@ ExprPtr Parser::call(){
     return e;
 }
 ExprPtr Parser::primary(){
-    if(match({TokenKind::Pipe})){
+    if(match({TokenKind::Pipe,TokenKind::OrOr})){
         const Token open=previous();
         auto lambda=std::make_shared<LambdaExpr>();
         lambda->span=open.span;
         std::unordered_map<std::string,std::string> names;
-        if(!check(TokenKind::Pipe)){
+        if(open.kind==TokenKind::Pipe&&!check(TokenKind::Pipe)){
             do{
                 const Token name=consumeName("expected lambda parameter");
                 if(names.count(name.lexeme)){
@@ -750,9 +750,12 @@ ExprPtr Parser::primary(){
                     "_"+std::to_string(open.span.start)+"_"+name.lexeme;
                 names.emplace(name.lexeme,internal);
                 lambda->parameters.push_back(internal);
+                std::optional<std::string> annotation;
+                if(match({TokenKind::Colon}))annotation=parseTypeName();
+                lambda->parameterAnnotations.push_back(std::move(annotation));
             }while(match({TokenKind::Comma}));
         }
-        consume(TokenKind::Pipe,"expected closing '|' after lambda parameters");
+        if(open.kind==TokenKind::Pipe)consume(TokenKind::Pipe,"expected closing '|' after lambda parameters");
         if(!lambda->parameters.empty())lambda->parameter=lambda->parameters.front();
         lambda->body=expression();
         // Rewrite only references to this lambda's argument; unresolved

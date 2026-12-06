@@ -1,0 +1,1 @@
+fn invalid(): int { f := |x: bool| x; return f(2) }

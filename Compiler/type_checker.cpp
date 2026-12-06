@@ -441,6 +441,7 @@ bool TypeChecker::check(const Program&program){
                 if(c->builtinText=="clone_owned_list"||cname=="alloc"||cname=="allocate"||cname=="malloc"||cname=="realloc"||cname=="calloc")allocatesDirect.insert(fn->name);
                 if(cname=="sleep"||cname=="threadJoin"||cname=="thread_join"||cname=="mutexLock"||cname=="mutex_lock"||cname=="wait"||cname=="await")blocksDirect.insert(fn->name);
                 scanExpr(c->callee);for(const auto&a:c->args)scanExpr(a);
+                if(c->closureBody)scanExpr(c->closureBody);
             }
             else if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e))scanExpr(u->operand);
             else if(auto b=std::dynamic_pointer_cast<BinaryExpr>(e)){scanExpr(b->left);scanExpr(b->right);}
@@ -546,6 +547,26 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
                     diagnostics_.error("NQR-T3118",expr->span,"unsupported expression in a scalar local closure");
             };
             capture(lambda->body);
+            // Typed lambdas are checked even if no invocation is reachable.
+            bool allTyped=true;
+            std::vector<Type> declared;
+            for(const auto& annotation:lambda->parameterAnnotations){
+                if(!annotation){allTyped=false;break;}
+                const Type t=resolveType(*annotation,lambda->span);
+                if(!(t.isNumeric()||t.kind==TypeKind::Bool)||!t.size()||t.size()>8)
+                    diagnostics_.error("NQR-T3116",lambda->span,"lambda parameter annotation must be a numeric or bool scalar");
+                declared.push_back(t);
+            }
+            if(allTyped&&!diagnostics_.hasErrors()){
+                pushScope();
+                for(std::size_t i=0;i<declared.size();++i)define(lambda->parameters[i],declared[i],true,lambda->span);
+                const Type result=checkExpr(lambda->body);
+                popScope();
+                if(!(result.isNumeric()||result.kind==TypeKind::Bool)||!result.size()||result.size()>8)
+                    diagnostics_.error("NQR-T3117",lambda->span,"lambda result must be a numeric or bool scalar");
+                lambda->inputTypes=declared;lambda->outputType=result;
+                if(declared.size()==1)lambda->inputType=declared.front();
+            }
             define(s->name,simple(TypeKind::Unknown),true,s->span);
             lambdaScopes_.back()[s->name]=lambda;
             return;
@@ -1128,6 +1149,15 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                     diagnostics_.error("NQR-T3116",arg->span,"local lambda arguments must be numeric or bool scalars");
                 inputs.push_back(t);
             }
+            for(std::size_t i=0;i<inputs.size();++i){
+                if(i<closure->parameterAnnotations.size()&&closure->parameterAnnotations[i]){
+                    const auto declared=resolveType(*closure->parameterAnnotations[i],closure->span);
+                    if(declared!=inputs[i]){
+                        diagnostics_.error("NQR-T3116",e->args[i]->span,"lambda argument does not match the declared scalar parameter type");
+                        return simple(TypeKind::Unknown);
+                    }
+                }
+            }
             if(!closure->inputTypes.empty()&&closure->inputTypes!=inputs){
                 diagnostics_.error("NQR-T3116",e->span,"lambda was inferred for different argument types");
                 return simple(TypeKind::Unknown);
@@ -1276,6 +1306,11 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             if(!supported(input)||!supported(output))
                 diagnostics_.error("NQR-T3098",e->span,
                     "inline map/filter currently supports numeric or bool scalar slices");
+            if(!lambda->parameterAnnotations.empty()&&lambda->parameterAnnotations.front()&&
+               resolveType(*lambda->parameterAnnotations.front(),lambda->span)!=input){
+                diagnostics_.error("NQR-T3116",lambda->span,"collection callback input differs from the declared lambda parameter type");
+                return simple(TypeKind::Unknown);
+            }
             if(!lambda->inputTypes.empty()&&lambda->inputTypes!=std::vector<Type>{input}){
                 diagnostics_.error("NQR-T3116",lambda->span,"collection callback input differs from the inferred lambda signature");
                 return simple(TypeKind::Unknown);

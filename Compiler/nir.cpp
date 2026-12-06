@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <sstream>
+#include <stdexcept>
 
 namespace noe {
 namespace {
@@ -561,6 +562,8 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
     }
     if(auto e=std::dynamic_pointer_cast<CallExpr>(expr)){
         if(e->inlineClosureCall){
+            if(!e->closureBody||e->closureParameters.size()!=e->args.size())
+                throw std::logic_error("checked lambda call lost its parameter/body metadata");
             std::vector<Reg> arguments;
             for(const auto& arg:e->args)arguments.push_back(lowerExpr(fn,arg));
             pushBindings();
@@ -575,6 +578,8 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             return result;
         }
         if(e->inlineLambdaCollection){
+            if(!e->closureBody||e->closureParameters.size()!=1)
+                throw std::logic_error("checked collection lambda lost its parameter/body metadata");
             const bool filter=e->builtinText=="filter_into";
             const Reg source=lowerExpr(fn,e->args[0]);
             const Reg target=lowerExpr(fn,e->args[1]);

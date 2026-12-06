@@ -8,8 +8,9 @@ fn test(): int {
         bias := 100
         result = f(4, 5)
     }
-    zero := | | 7
-    return result * 100 + zero() * 10 + (|x| x + 1)(2)
+    zero := || 7
+    increment := |x: int| x + 1
+    return result * 100 + zero() * 10 + (|x| increment(x))(2)
 }
 print(test())
 fn callbacks(): int {
