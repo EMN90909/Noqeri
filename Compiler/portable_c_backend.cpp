@@ -1090,7 +1090,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
         if(!valid){
             diagnostics.error("NQR-C8203",{},
                 "portable C native backend rejects unsupported NIR operation in '"+fn.name+
-                "' (no interpreter or unsafe fallback)");
+                "' (opcode="+std::to_string(static_cast<int>(in.op))+"; no interpreter or unsafe fallback)");
             return false;
         }
         if(in.dest&&*in.dest>=fn.nextReg){
