@@ -98,6 +98,8 @@ const char* runtimeFreestandingPrelude=R"C(
 #include <stddef.h>
 #include <limits.h>
 #include <stdalign.h>
+#include <stdlib.h>
+#include <string.h>
 
 #if defined(__GNUC__) || defined(__clang__)
 #define NQ_COLD_NORETURN __attribute__((cold, noreturn))
@@ -137,6 +139,23 @@ static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainde
     if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_trap();
     return (uint64_t)(remainder?x%y:x/y);
 }
+static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
+    const char* left=(const char*)(uintptr_t)left_bits;
+    const char* right=(const char*)(uintptr_t)right_bits;
+    if(!left)left="";
+    if(!right)right="";
+    size_t left_len=strlen(left);
+    size_t right_len=strlen(right);
+    if(right_len>SIZE_MAX-left_len-1u)nq_trap();
+    char* out=(char*)malloc(left_len+right_len+1u);
+    if(!out)nq_trap();
+    memcpy(out,left,left_len);
+    memcpy(out+left_len,right,right_len);
+    out[left_len+right_len]='\0';
+    return (uint64_t)(uintptr_t)out;
+}
+
+
 static inline void nq_fs_write(const char* s,size_t len){
     if(!nq_abi_write)nq_trap();
     if(len&&nq_abi_write(nq_abi_ctx,s,len)<0)nq_trap();
@@ -395,12 +414,12 @@ static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     if(!right)right="";
     size_t left_len=strlen(left);
     size_t right_len=strlen(right);
-    if(right_len>SIZE_MAX-left_len-1u)nq_trap();
+    if(right_len>SIZE_MAX-left_len-1u)abort();
     char* out=(char*)malloc(left_len+right_len+1u);
-    if(!out)nq_trap();
+    if(!out)abort();
     memcpy(out,left,left_len);
     memcpy(out+left_len,right,right_len);
-    out[left_len+right_len]='\\0';
+    out[left_len+right_len]='\0';
     return (uint64_t)(uintptr_t)out;
 }
 
@@ -1607,7 +1626,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             const bool isUnsigned=unsignedInteger(srcKind);
             if(in.text=="+"&&srcKind==TypeKind::String&&in.args.size()==2&&
                in.args[1]<fn.registerTypes.size()&&fn.registerTypes[in.args[1]].kind==TypeKind::String){
-                out<<" "<<dst<<"=nq_concat("<<lhs<<","<<rhs<<");\\n";
+                out<<" "<<dst<<"=nq_concat("<<lhs<<","<<rhs<<");\n";
                 break;
             }
             if(in.text=="&&"||in.text=="||"){
