@@ -1,7 +1,7 @@
 # Noqeri Motion (experimental)
 
-Noqeri Motion is an independent, browser-native motion layer for the C++
-build-client compiler and the older experimental Node-hosted view compiler.
+Noqeri Motion is a bounded motion declaration layer shared by the native
+server/static compiler and the optional browser `build-client` compiler.
 Its API takes inspiration from standard animation concepts used by GSAP,
 without copying GSAP code or relying on a GSAP dependency. The browser
 executes standard Web Animations API and IntersectionObserver primitives.
@@ -39,17 +39,25 @@ view {
 }
 ~~~
 
-Build with:
+Build native HTML/CSS without Node.js or browser JavaScript with:
 
 ~~~sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target noqeri-web -j2
-./build/noqeri-web build-client examples/native_web_motion /tmp/noqeri-motion
+./build/noqeri-web build examples/native_web_motion /tmp/noqeri-motion
 ~~~
 
-The native build uses the C++ compiler, not Node/npm. Serve the generated
-HTML, CSS and ES modules from a static host. The Node-hosted experimental
-view-project compiler accepts the same motion declarations.
+The optional browser-enhanced path is:
+
+~~~sh
+./build/noqeri-web build-client examples/native_web_motion /tmp/noqeri-motion-client
+~~~
+
+The native build uses the C++ compiler, not Node/npm, and emits HTML/CSS only.
+Mount, timeline and scroll declarations lower to CSS keyframes, animation
+properties and progressive view-timeline rules. The client build additionally
+emits browser modules using Web Animations API and IntersectionObserver for
+browser-side lifecycle controls.
 
 ## Motion declarations
 
@@ -99,8 +107,10 @@ Noqeri language function calls.
 - Scroll reveals use IntersectionObserver; new matching nodes are discovered
   after SPA DOM changes using MutationObserver. Repeatable scroll reveals
   reuse the same observer and release detached DOM targets on refresh.
-- Native server-rendered serve-app and JS-free static build reject motion
-  declarations explicitly. Use build-client for motion-enabled websites.
+- Native server-rendered serve-app and JS-free static builds support the
+  declared motion subset through CSS. The optional client build provides
+  imperative play/pause/reverse/restart controls and richer browser lifecycle
+  behavior.
 - Timelines do not yet implement labels, absolute offsets, scrub, pinning,
   SVG morphing, motion paths, FLIP layout, arbitrary object tweening,
   spring solvers or GSAP ScrollTrigger feature parity.
