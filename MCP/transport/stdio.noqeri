@@ -1,0 +1,16 @@
+module noqeri.mcp.transport.stdio
+
+record StdioFrame {
+    contentLength: usize
+    payload: string
+}
+
+// Framing is intentionally a pure contract helper until the native host
+// connects it to bounded stdin/stdout I/O.
+export function stdio_frame_valid(contentLength: usize): bool {
+    return contentLength > 0 && contentLength <= 1048576
+}
+
+export function stdio_transport_name(): string {
+    return "stdio"
+}
