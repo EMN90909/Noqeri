@@ -1,0 +1,26 @@
+{
+  "name": "noqeri-mcp",
+  "version": "0.1.5.6",
+  "protocol": "2025-06-18",
+  "status": "contract-scaffold",
+  "transports": {
+    "stdio": { "status": "planned", "default": true },
+    "streamable-http": { "status": "proposed", "default": false }
+  },
+  "tools": [
+    "docs.search",
+    "compiler.check",
+    "compiler.format",
+    "compiler.targets",
+    "diagnostics.explain",
+    "packages.inspect",
+    "capabilities.read"
+  ],
+  "security": {
+    "workspace_confinement": true,
+    "arbitrary_shell": false,
+    "arbitrary_network": false,
+    "max_request_bytes": 1048576,
+    "http_requires_auth": true
+  }
+}
