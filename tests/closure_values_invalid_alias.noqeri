@@ -1,1 +1,1 @@
-fn invalid(): int { f := |x| x + 1; copy := f; return 0 }
+fn invalid(): int { f := |x| x + 1; copy := f; return copy }

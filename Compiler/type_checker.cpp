@@ -493,6 +493,21 @@ bool TypeChecker::check(const Program&program){
 void TypeChecker::checkStmt(const StmtPtr&stmt){
     if(std::dynamic_pointer_cast<RecordStmt>(stmt)||std::dynamic_pointer_cast<ImportStmt>(stmt)||std::dynamic_pointer_cast<ModuleStmt>(stmt))return;
     if(auto s=std::dynamic_pointer_cast<LetStmt>(stmt)){
+        // Static aliases preserve the closure identity; no runtime function
+        // pointer or environment is fabricated. Like the original closure,
+        // the alias is immutable and cannot escape its lexical scope.
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(s->initializer)){
+            if(auto closure=resolveLambda(name->name)){
+                if(!insideFunction_||s->annotation){
+                    diagnostics_.error("NQR-T3118",s->span,"closure aliases must be unannotated local bindings");
+                    return;
+                }
+                define(s->name,simple(TypeKind::Unknown),true,s->span);
+                lambdaScopes_.back()[s->name]=closure;
+                s->isClosureAlias=true;
+                return;
+            }
+        }
         if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(s->initializer)){
             if(!insideFunction_){
                 diagnostics_.error("NQR-T3096",lambda->span,
@@ -507,7 +522,7 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
             // Resolve free variables where the closure is declared, not where
             // it is invoked. Only Copy numeric/bool scalars are captured until
             // a typed, ownership-aware closure environment ABI exists.
-            std::unordered_map<std::string,std::string> snapshots;
+            std::unordered_map<std::string,std::string> snapshots,callableSnapshots;
             std::function<void(const ExprPtr&)> capture;
             capture=[&](const ExprPtr& expr){
                 if(!expr)return;
@@ -534,11 +549,27 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
                     capture(u->operand);
                 }else if(auto c=std::dynamic_pointer_cast<CallExpr>(expr)){
                     const auto name=calleeName(c->callee);
-                    // Direct named functions only: indirect calls and nested
-                    // closures cannot be re-resolved under a caller's scope.
-                    if(name.empty()||resolve(name)||resolveLambda(name)||
-                       (!functions_.count(name)&&name.rfind("wrapping.",0)!=0&&name.rfind("saturating.",0)!=0))
-                        diagnostics_.error("NQR-T3118",c->span,"closure calls require a direct named function or scalar arithmetic builtin");
+                    // Compose earlier local closures by their declaration-time
+                    // identity, not the caller's potentially shadowed name.
+                    if(auto prior=resolveLambda(name)){
+                        auto callee=std::dynamic_pointer_cast<NameExpr>(c->callee);
+                        if(!callee){
+                            diagnostics_.error("NQR-T3118",c->span,"closure composition requires a simple local callable name");
+                            return;
+                        }
+                        auto found=callableSnapshots.find(name);
+                        if(found==callableSnapshots.end()){
+                            const std::string slot="$nq_callable_"+std::to_string(lambda->span.source)+"_"+
+                                std::to_string(lambda->span.start)+"_"+std::to_string(callableSnapshots.size());
+                            found=callableSnapshots.emplace(name,slot).first;
+                            define(slot,simple(TypeKind::Unknown),true,c->span);
+                            lambdaScopes_.back()[slot]=prior;
+                        }
+                        callee->name=found->second;
+                    }else if(name.empty()||resolve(name)||
+                       (!functions_.count(name)&&name.rfind("wrapping.",0)!=0&&name.rfind("saturating.",0)!=0)){
+                        diagnostics_.error("NQR-T3118",c->span,"closure calls require a previously declared local closure, named function or scalar arithmetic builtin");
+                    }
                     for(const auto& arg:c->args)capture(arg);
                 }else if(auto c=std::dynamic_pointer_cast<ConditionalExpr>(expr)){
                     capture(c->condition);capture(c->thenExpr);capture(c->elseExpr);

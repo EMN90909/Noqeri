@@ -10,6 +10,12 @@ fn test(): int {
     }
     zero := || 7
     increment := |x: int| x + 1
+    alias := increment
+    composed := |x: int| alias(x) * 2
+    {
+        alias := 99
+        result = result + composed(2) - 6
+    }
     return result * 100 + zero() * 10 + (|x| increment(x))(2)
 }
 print(test())

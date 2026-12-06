@@ -99,6 +99,7 @@ void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
         return;
     }
     if(auto s=std::dynamic_pointer_cast<LetStmt>(stmt)){
+        if(s->isClosureAlias)return;
         // Local expression closures are compile-time values. Their bodies are
         // inlined at checked call sites, so no untyped runtime descriptor is
         // stored and captures continue to resolve through lexical bindings.

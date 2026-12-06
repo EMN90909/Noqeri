@@ -355,7 +355,8 @@ inlineFilter := "filter_into" "(" sliceExpr "," sliceExpr "," callback ")"
 ```
 
 Stage-0 candidate: local scalar lambdas can be named and called directly,
-or used as a synchronous collection callback. Local captures are immutable
+aliased, composed with an earlier local callable, or used as a synchronous
+collection callback. Local captures are immutable
 numeric/bool snapshots at declaration. Parameters are concrete numeric/bool
 scalars, inferred from invocation or explicitly annotated. Closures cannot
 escape as runtime values; dynamic indirect calls and Stage-2 support remain
