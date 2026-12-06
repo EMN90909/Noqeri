@@ -115,13 +115,16 @@ struct Project {
     DbConfiguration database;
     bool databaseConfigured=false;
     std::map<std::string,std::string> queries;
-    // Browser-only resources; native static/SSR paths fail closed.
+    // Browser data resources remain optional client-side enhancements. Native
+    // static/SSR paths can still render ordinary views and CSS motion without
+    // requiring a browser runtime.
     std::map<std::string,std::string> clientLoads;
     // Same-origin realtime resources are client-only; never used by SSR.
     std::map<std::string,std::string> clientSubscriptions;
     std::vector<Mutation> clientMount;
     bool hasClientMount=false;
-    // Motion is a bounded, browser-only declaration set (not executable JS).
+    // Motion is a bounded declaration set. Native paths lower it to CSS;
+    // build-client may additionally lower it to WAAPI for live client views.
     std::map<std::string,std::map<std::string,std::string>> clientMotions;
     std::map<std::string,std::vector<std::string>> clientTimelines;
     std::map<std::string,Component> components;
@@ -989,6 +992,98 @@ button,input{font:inherit}a{color:var(--nq-primary)}
     if(!customStyles.empty())out+="\n"+customStyles+"\n";
     return out;
 }
+
+int motionNumber(const std::map<std::string,std::string>& fields,const std::string& key,int fallback) {
+    const auto it=fields.find(key);
+    if(it==fields.end())return fallback;
+    return std::stoi(it->second);
+}
+std::string motionField(const std::map<std::string,std::string>& fields,const std::string& key,
+                        const std::string& fallback={}) {
+    const auto it=fields.find(key);
+    return it==fields.end()?fallback:it->second;
+}
+std::string motionEasing(const std::string& value) {
+    if(value=="linear")return "linear";
+    if(value=="in")return "ease-in";
+    if(value=="out")return "ease-out";
+    if(value=="inOut")return "ease-in-out";
+    if(value=="back")return "cubic-bezier(.34,1.56,.64,1)";
+    return "cubic-bezier(.22,1,.36,1)";
+}
+std::string motionTransform(const std::map<std::string,std::string>& fields,bool finish) {
+    const auto x=motionNumber(fields,finish?"toX":"fromX",0);
+    const auto y=motionNumber(fields,finish?"toY":"fromY",0);
+    const auto scale=motionNumber(fields,finish?"toScale":"fromScale",100);
+    const auto rotation=motionNumber(fields,finish?"toRotation":"fromRotation",0);
+    return "translate("+std::to_string(x)+"px,"+std::to_string(y)+"px) rotate("+
+           std::to_string(rotation)+"deg) scale("+std::to_string(scale/100.0)+")";
+}
+void validateNativeMotions(const Project& project) {
+    std::set<std::string> used;
+    for(const auto& [timeline,steps]:project.clientTimelines) {
+        for(const auto& step:steps) {
+            const auto it=project.clientMotions.find(step);
+            if(it==project.clientMotions.end())
+                throw std::runtime_error("unknown Noqeri motion timeline step: "+step);
+            const auto trigger=motionField(it->second,"trigger","mount");
+            if(trigger!="timeline")
+                throw std::runtime_error("timeline step must use trigger timeline: "+step);
+            if(!used.insert(step).second)
+                throw std::runtime_error("motion step cannot belong to multiple timelines: "+step);
+        }
+    }
+    for(const auto& [name,fields]:project.clientMotions)
+        if(motionField(fields,"trigger","mount")=="timeline"&&!used.count(name))
+            throw std::runtime_error("timeline-triggered motion has no timeline: "+name);
+}
+std::string motionCss(const Project& project) {
+    if(project.clientMotions.empty())return {};
+    validateNativeMotions(project);
+    std::map<std::string,int> timelineDelay;
+    for(const auto& [timeline,steps]:project.clientTimelines) {
+        int cursor=0;
+        for(const auto& step:steps) {
+            const auto& fields=project.clientMotions.at(step);
+            const int start=std::max(0,cursor+motionNumber(fields,"offset",0));
+            timelineDelay[step]=start;
+            const int duration=motionNumber(fields,"duration",500);
+            const int repeat=motionNumber(fields,"repeat",0)+1;
+            const int stagger=motionNumber(fields,"stagger",0);
+            cursor=std::max(cursor,start+motionNumber(fields,"delay",0)+duration*repeat+stagger*31);
+        }
+    }
+    std::string out="\n/* Native Noqeri motion: CSS-only, no Node.js or browser JavaScript required. */\n";
+    for(const auto& [name,fields]:project.clientMotions) {
+        const auto target=fields.at("target");
+        const int fromOpacity=motionNumber(fields,"fromOpacity",100);
+        const int toOpacity=motionNumber(fields,"toOpacity",100);
+        const int duration=motionNumber(fields,"duration",500);
+        const int delay=motionNumber(fields,"delay",0)+(timelineDelay.count(name)?timelineDelay.at(name):0);
+        const int repeat=motionNumber(fields,"repeat",0)+1;
+        const int stagger=motionNumber(fields,"stagger",0);
+        const auto direction=motionField(fields,"yoyo","false")=="true"?"alternate":"normal";
+        const auto easing=motionEasing(motionField(fields,"ease","smooth"));
+        out+="@keyframes nq-motion-"+name+" { from { opacity:"+std::to_string(fromOpacity/100.0)+
+             "; transform:"+motionTransform(fields,false)+"; } to { opacity:"+
+             std::to_string(toOpacity/100.0)+"; transform:"+motionTransform(fields,true)+"; } }\n";
+        out+=target+" { animation-name:nq-motion-"+name+"; animation-duration:"+
+             std::to_string(duration)+"ms; animation-delay:"+std::to_string(delay)+
+             "ms; animation-timing-function:"+easing+"; animation-fill-mode:both; animation-iteration-count:"+
+             std::to_string(repeat)+"; animation-direction:"+direction+"; }\n";
+        if(stagger>0) {
+            for(int index=1;index<=32;++index)
+                out+=target+":nth-child("+std::to_string(index)+") { animation-delay:"+
+                     std::to_string(delay+stagger*(index-1))+"ms; }\n";
+        }
+        if(motionField(fields,"trigger","mount")=="scroll")
+            out+="@supports (animation-timeline:view()) { "+target+
+                 " { animation-timeline:view(); animation-range:entry 0% cover 35%; } }\n";
+        out+="@media (prefers-reduced-motion:reduce) { "+target+" { animation:none !important; opacity:"+
+             std::to_string(toOpacity/100.0)+"; transform:"+motionTransform(fields,true)+"; } }\n";
+    }
+    return out;
+}
 fs::path uiSource(const char* argv0) {
     if (const char* env=std::getenv("NOQERI_WEB_UI_PATH")) return env;
     const fs::path executable=fs::absolute(argv0).parent_path();
@@ -1051,8 +1146,7 @@ void build(const fs::path& input,const fs::path& output,const char* executable) 
     Project project;
     Parser(readText(sourceFile),project).parse();
     promoteStandaloneView(project);
-    if(!project.clientLoads.empty()||!project.clientSubscriptions.empty()||project.hasClientMount||
-       !project.clientMotions.empty()||!project.clientTimelines.empty())
+    if(!project.clientLoads.empty()||!project.clientSubscriptions.empty()||project.hasClientMount)
         throw std::runtime_error("browser load/subscribe/mount requires build-client, not static build");
     if (project.routes.empty()) throw std::runtime_error("native web app requires at least one view or route");
     if(project.databaseConfigured||!project.queries.empty())
@@ -1080,7 +1174,7 @@ void build(const fs::path& input,const fs::path& output,const char* executable) 
     }
     if (project.hasFallback) pages.emplace("404.html",htmlPage(project.hasLayout?
         render(project.layout,project,{},0,&project.fallback):render(project.fallback,project),"theme.css"));
-    const auto styles=css(project.theme,project.styles);
+    const auto styles=css(project.theme,project.styles)+motionCss(project);
     fs::create_directories(dest);
     for (const auto& [name,html]:pages) writeText(dest/name,html);
     writeText(dest/"theme.css",styles);
