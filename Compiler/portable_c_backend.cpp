@@ -137,6 +137,21 @@ static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainde
     if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_trap();
     return (uint64_t)(remainder?x%y:x/y);
 }
+static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
+    const char* left=(const char*)(uintptr_t)left_bits;
+    const char* right=(const char*)(uintptr_t)right_bits;
+    if(!left)left="";
+    if(!right)right="";
+    size_t left_len=strlen(left);
+    size_t right_len=strlen(right);
+    if(right_len>SIZE_MAX-left_len-1u)nq_trap();
+    char* out=(char*)malloc(left_len+right_len+1u);
+    if(!out)nq_trap();
+    memcpy(out,left,left_len);
+    memcpy(out+left_len,right,right_len);
+    out[left_len+right_len]='\\0';
+    return (uint64_t)(uintptr_t)out;
+}
 static inline void nq_fs_write(const char* s,size_t len){
     if(!nq_abi_write)nq_trap();
     if(len&&nq_abi_write(nq_abi_ctx,s,len)<0)nq_trap();
@@ -1010,6 +1025,12 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             case NirOp::Unary:case NirOp::Binary:{
                 if(in.args.size()!=(in.op==NirOp::Unary?1u:2u))
                     return false;
+                if(in.op==NirOp::Binary&&in.text=="+"&&
+                   in.args[0]<fn.registerTypes.size()&&in.args[1]<fn.registerTypes.size()&&
+                   fn.registerTypes[in.args[0]].kind==TypeKind::String&&
+                   fn.registerTypes[in.args[1]].kind==TypeKind::String&&
+                   in.type.kind==TypeKind::String)
+                    return true;
                 for(const auto r:in.args){
                     if(r>=fn.registerTypes.size())return false;
                     const auto kind=fn.registerTypes[r].kind;
@@ -1583,6 +1604,11 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
         case NirOp::Binary:{
             const bool floating=srcKind==TypeKind::Float;
             const bool isUnsigned=unsignedInteger(srcKind);
+            if(in.text=="+"&&srcKind==TypeKind::String&&in.args.size()==2&&
+               in.args[1]<fn.registerTypes.size()&&fn.registerTypes[in.args[1]].kind==TypeKind::String){
+                out<<" "<<dst<<"=nq_concat("<<lhs<<","<<rhs<<");\\n";
+                break;
+            }
             if(in.text=="&&"||in.text=="||"){
                 out<<" "<<dst<<"=(("<<lhs<<"!=0)"<<in.text<<"("<<rhs<<"!=0));\n";
                 break;
