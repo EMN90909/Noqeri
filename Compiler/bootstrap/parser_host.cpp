@@ -736,12 +736,24 @@ ExprPtr Parser::call(){
 ExprPtr Parser::primary(){
     if(match({TokenKind::Pipe})){
         const Token open=previous();
-        const Token name=consumeName("expected lambda parameter after '|'");
-        consume(TokenKind::Pipe,"expected closing '|' after lambda parameter");
         auto lambda=std::make_shared<LambdaExpr>();
         lambda->span=open.span;
-        lambda->parameter="__nq_lambda_"+std::to_string(open.span.source)+
-            "_"+std::to_string(open.span.start)+"_"+name.lexeme;
+        std::unordered_map<std::string,std::string> names;
+        if(!check(TokenKind::Pipe)){
+            do{
+                const Token name=consumeName("expected lambda parameter");
+                if(names.count(name.lexeme)){
+                    diagnostics_.error("NQR-T3115",name.span,"duplicate lambda parameter");
+                    throw ParseError("parse");
+                }
+                const std::string internal="$nq_lambda_"+std::to_string(open.span.source)+
+                    "_"+std::to_string(open.span.start)+"_"+name.lexeme;
+                names.emplace(name.lexeme,internal);
+                lambda->parameters.push_back(internal);
+            }while(match({TokenKind::Comma}));
+        }
+        consume(TokenKind::Pipe,"expected closing '|' after lambda parameters");
+        if(!lambda->parameters.empty())lambda->parameter=lambda->parameters.front();
         lambda->body=expression();
         // Rewrite only references to this lambda's argument; unresolved
         // surrounding names remain lexical captures in the caller scope.
@@ -749,7 +761,7 @@ ExprPtr Parser::primary(){
         rename=[&](const ExprPtr&e){
             if(!e)return;
             if(auto n=std::dynamic_pointer_cast<NameExpr>(e)){
-                if(n->name==name.lexeme)n->name=lambda->parameter;
+                if(auto it=names.find(n->name);it!=names.end())n->name=it->second;
             }else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(e))rename(unary->operand);
             else if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(e)){
                 rename(binary->left);rename(binary->right);
@@ -765,7 +777,9 @@ ExprPtr Parser::primary(){
                 rename(cond->condition);rename(cond->thenExpr);rename(cond->elseExpr);
             }else if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(e)){
                 rename(comp->source);
-                if(comp->varName!=name.lexeme){rename(comp->filter);rename(comp->body);}
+                auto hidden=names.extract(comp->varName);
+                rename(comp->filter);rename(comp->body);
+                if(!hidden.empty())names.insert(std::move(hidden));
             }else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(e)){
                 for(const auto&part:interpolation->parts)rename(part);
             }else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(e)){

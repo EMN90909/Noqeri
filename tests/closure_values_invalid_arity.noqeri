@@ -1,0 +1,1 @@
+fn invalid(): int { f := |x, y| x+y; return f(1) }

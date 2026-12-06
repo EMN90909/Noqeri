@@ -181,7 +181,7 @@ void TypeChecker::pushScope(){scopes_.push_back({});constScopes_.push_back({});m
 void TypeChecker::popScope(){scopes_.pop_back();constScopes_.pop_back();movedScopes_.pop_back();lambdaScopes_.pop_back();}
 void TypeChecker::define(const std::string&name,Type type,bool isConst,Span span){auto&scope=scopes_.back();auto&cs=constScopes_.back();if(scope.count(name))diagnostics_.error("NOE-T3003",span,"symbol '"+name+"' is already defined in this scope");else{scope[name]=std::move(type);cs[name]=isConst;}}
 std::optional<Type> TypeChecker::resolve(const std::string&name)const{for(auto it=scopes_.rbegin();it!=scopes_.rend();++it){auto f=it->find(name);if(f!=it->end())return f->second;}return std::nullopt;}
-std::shared_ptr<LambdaExpr> TypeChecker::resolveLambda(const std::string&name)const{for(auto it=lambdaScopes_.rbegin();it!=lambdaScopes_.rend();++it){auto f=it->find(name);if(f!=it->end())return f->second;}return {};}
+std::shared_ptr<LambdaExpr> TypeChecker::resolveLambda(const std::string&name)const{for(std::size_t i=scopes_.size();i>0;--i){if(!scopes_[i-1].count(name))continue;auto f=lambdaScopes_[i-1].find(name);return f==lambdaScopes_[i-1].end()?nullptr:f->second;}return {};}
 bool TypeChecker::isConstSymbol(const std::string&name)const{for(auto it=constScopes_.rbegin();it!=constScopes_.rend();++it){auto f=it->find(name);if(f!=it->end())return f->second;}return false;}
 bool TypeChecker::isMovedSymbol(const std::string&name)const{for(std::size_t i=scopes_.size();i>0;--i)if(scopes_[i-1].count(name))return movedScopes_[i-1].count(name)!=0;return false;}
 void TypeChecker::markMovedSymbol(const std::string&name){for(std::size_t i=scopes_.size();i>0;--i)if(scopes_[i-1].count(name)){movedScopes_[i-1].insert(name);return;}}
@@ -503,6 +503,49 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
                 diagnostics_.error("NQR-T3114",s->span,
                     "local expression closures infer their call signature and cannot use a value annotation",
                     "write let transform = |value| expression, then call transform(argument)");
+            // Resolve free variables where the closure is declared, not where
+            // it is invoked. Only Copy numeric/bool scalars are captured until
+            // a typed, ownership-aware closure environment ABI exists.
+            std::unordered_map<std::string,std::string> snapshots;
+            std::function<void(const ExprPtr&)> capture;
+            capture=[&](const ExprPtr& expr){
+                if(!expr)return;
+                if(auto n=std::dynamic_pointer_cast<NameExpr>(expr)){
+                    if(std::find(lambda->parameters.begin(),lambda->parameters.end(),n->name)!=lambda->parameters.end())return;
+                    if(auto it=snapshots.find(n->name);it!=snapshots.end()){n->name=it->second;return;}
+                    const auto t=resolve(n->name);
+                    if(!t||resolveLambda(n->name)||isMovedSymbol(n->name)||
+                       !(t->isNumeric()||t->kind==TypeKind::Bool)||t->size()==0||t->size()>8){
+                        diagnostics_.error("NQR-T3118",n->span,"closure capture must be a live numeric or bool scalar declared before the lambda");
+                        return;
+                    }
+                    const std::string old=n->name;
+                    const std::string slot="$nq_capture_"+std::to_string(lambda->span.source)+"_"+
+                        std::to_string(lambda->span.start)+"_"+std::to_string(snapshots.size());
+                    snapshots.emplace(old,slot);lambda->captures.push_back({old,slot});
+                    define(slot,*t,true,n->span);n->name=slot;
+                }else if(auto b=std::dynamic_pointer_cast<BinaryExpr>(expr)){
+                    if(b->op==TokenKind::Equal)diagnostics_.error("NQR-T3118",b->span,"assignment inside a scalar closure is unsupported");
+                    capture(b->left);capture(b->right);
+                }else if(auto u=std::dynamic_pointer_cast<UnaryExpr>(expr)){
+                    if(u->op==TokenKind::Ampersand||u->op==TokenKind::Star||u->op==TokenKind::Try||u->op==TokenKind::Question)
+                        diagnostics_.error("NQR-T3118",u->span,"address, dereference and error propagation inside scalar closures are unsupported");
+                    capture(u->operand);
+                }else if(auto c=std::dynamic_pointer_cast<CallExpr>(expr)){
+                    const auto name=calleeName(c->callee);
+                    // Direct named functions only: indirect calls and nested
+                    // closures cannot be re-resolved under a caller's scope.
+                    if(name.empty()||resolve(name)||resolveLambda(name)||
+                       (!functions_.count(name)&&name.rfind("wrapping.",0)!=0&&name.rfind("saturating.",0)!=0))
+                        diagnostics_.error("NQR-T3118",c->span,"closure calls require a direct named function or scalar arithmetic builtin");
+                    for(const auto& arg:c->args)capture(arg);
+                }else if(auto c=std::dynamic_pointer_cast<ConditionalExpr>(expr)){
+                    capture(c->condition);capture(c->thenExpr);capture(c->elseExpr);
+                }else if(auto c=std::dynamic_pointer_cast<CastExpr>(expr))capture(c->value);
+                else if(!std::dynamic_pointer_cast<LiteralExpr>(expr))
+                    diagnostics_.error("NQR-T3118",expr->span,"unsupported expression in a scalar local closure");
+            };
+            capture(lambda->body);
             define(s->name,simple(TypeKind::Unknown),true,s->span);
             lambdaScopes_.back()[s->name]=lambda;
             return;
@@ -900,7 +943,7 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         for(std::size_t i=1;i<e->elements.size();++i){Type t=checkExpr(e->elements[i]);if(!canAssignValue(element,t,e->elements[i]))diagnostics_.error("NOE-T3035",e->elements[i]->span,"array literal elements must have one compatible type");}
         e->elementSize=std::max<std::size_t>(1,element.size());Type out;out.kind=TypeKind::Array;out.element=std::make_shared<Type>(element);out.count=e->elements.size();return out;
     }
-    if(auto e=std::dynamic_pointer_cast<NameExpr>(expr)){auto t=resolve(e->name);if(t){if(isMovedSymbol(e->name))diagnostics_.error("NQR-T3119",e->span,"use of moved or dropped owned value '"+e->name+"'","bind the result of .move() to its new owner or clone before consuming the original");e->aggregateStorage=t->kind==TypeKind::Array||t->kind==TypeKind::Record||t->kind==TypeKind::Slice;return*t;}if(functions_.count(e->name)||e->name=="host"||e->name=="abi")return simple(TypeKind::Unknown);diagnostics_.error("NOE-T3002",e->span,"unknown symbol '"+e->name+"'");return simple(TypeKind::Unknown);}
+    if(auto e=std::dynamic_pointer_cast<NameExpr>(expr)){if(resolveLambda(e->name)){diagnostics_.error("NQR-T3118",e->span,"closure values cannot escape or be stored as ordinary values; invoke locally or pass to map_into/filter_into");return simple(TypeKind::Unknown);}auto t=resolve(e->name);if(t){if(isMovedSymbol(e->name))diagnostics_.error("NQR-T3119",e->span,"use of moved or dropped owned value '"+e->name+"'","bind the result of .move() to its new owner or clone before consuming the original");e->aggregateStorage=t->kind==TypeKind::Array||t->kind==TypeKind::Record||t->kind==TypeKind::Slice;return*t;}if(functions_.count(e->name)||e->name=="host"||e->name=="abi")return simple(TypeKind::Unknown);diagnostics_.error("NOE-T3002",e->span,"unknown symbol '"+e->name+"'");return simple(TypeKind::Unknown);}
     if(auto e=std::dynamic_pointer_cast<UnaryExpr>(expr)){
         Type t=checkExpr(e->operand);
         if(e->op==TokenKind::Ampersand){
@@ -1071,33 +1114,42 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
     }
     if(auto e=std::dynamic_pointer_cast<CallExpr>(expr)){
         std::string name=calleeName(e->callee);
-        if(auto closure=resolveLambda(name)){
-            if(e->args.size()!=1){
-                diagnostics_.error("NQR-T3115",e->span,
-                    "expression closure '"+name+"' expects exactly one argument");
+        const auto localClosure=resolveLambda(name);
+        const auto immediate=std::dynamic_pointer_cast<LambdaExpr>(e->callee);
+        if(auto closure=localClosure?localClosure:immediate){
+            if(e->args.size()!=closure->parameters.size()){
+                diagnostics_.error("NQR-T3115",e->span,"lambda argument count does not match its parameter list");
                 return simple(TypeKind::Unknown);
             }
-            const Type input=checkExpr(e->args.front());
-            if(closure->inputType.kind!=TypeKind::Unknown&&closure->inputType!=input){
-                diagnostics_.error("NQR-T3116",e->args.front()->span,
-                    "closure '"+name+"' was inferred for "+closure->inputType.name()+
-                    " but is called with "+input.name(),
-                    "use one concrete input type per local closure");
+            std::vector<Type> inputs;
+            for(const auto& arg:e->args){
+                const Type t=checkExpr(arg);
+                if(!(t.isNumeric()||t.kind==TypeKind::Bool)||t.size()==0||t.size()>8)
+                    diagnostics_.error("NQR-T3116",arg->span,"local lambda arguments must be numeric or bool scalars");
+                inputs.push_back(t);
+            }
+            if(!closure->inputTypes.empty()&&closure->inputTypes!=inputs){
+                diagnostics_.error("NQR-T3116",e->span,"lambda was inferred for different argument types");
                 return simple(TypeKind::Unknown);
             }
             pushScope();
-            define(closure->parameter,input,false,closure->span);
+            for(std::size_t i=0;i<inputs.size();++i)define(closure->parameters[i],inputs[i],true,closure->span);
             const Type output=checkExpr(closure->body);
             popScope();
-            if(closure->outputType.kind!=TypeKind::Unknown&&closure->outputType!=output){
-                diagnostics_.error("NQR-T3117",e->span,
-                    "closure '"+name+"' has inconsistent inferred result types");
-                return simple(TypeKind::Unknown);
-            }
-            closure->inputType=input;closure->outputType=output;
+            if(!(output.isNumeric()||output.kind==TypeKind::Bool)||output.size()==0||output.size()>8)
+                diagnostics_.error("NQR-T3117",e->span,"local lambda result must be a numeric or bool scalar");
+            if(closure->outputType.kind!=TypeKind::Unknown&&closure->outputType!=output)
+                diagnostics_.error("NQR-T3117",e->span,"lambda has inconsistent inferred result types");
+            closure->inputTypes=inputs;closure->outputType=output;
+            if(inputs.size()==1)closure->inputType=inputs.front();
             e->inlineClosureCall=true;e->closureParameter=closure->parameter;
+            e->closureParameters=closure->parameters;
             e->closureBody=closure->body;e->builtinResultType=output;
             return output;
+        }
+        if(resolve(name)){
+            diagnostics_.error("NOE-T3010",e->span,"local value '"+name+"' is not callable");
+            return simple(TypeKind::Unknown);
         }
         if(name.rfind("atomic.",0)!=0&&name.rfind("wrapping.",0)!=0&&name.rfind("saturating.",0)!=0&&name!="raw.borrow_slice"){
             if(auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee)){
@@ -1197,9 +1249,13 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         }
         if(name.empty()){diagnostics_.error("NOE-T3010",e->span,"only named functions and simple namespaces are callable");return simple(TypeKind::Unknown);}
         if(name=="map_into"||name=="filter_into"){
-            const auto lambda=e->args.size()==3?
+            auto lambda=e->args.size()==3?
                 std::dynamic_pointer_cast<LambdaExpr>(e->args[2]):nullptr;
-            if(!lambda){
+            if(!lambda&&e->args.size()==3){
+                if(auto callback=std::dynamic_pointer_cast<NameExpr>(e->args[2]))
+                    lambda=resolveLambda(callback->name);
+            }
+            if(!lambda||lambda->parameters.size()!=1){
                 diagnostics_.error("NQR-T3097",e->span,
                     name+" expects input/output slices and one |item| expression lambda");
                 return simple(TypeKind::Unknown);
@@ -1220,11 +1276,16 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             if(!supported(input)||!supported(output))
                 diagnostics_.error("NQR-T3098",e->span,
                     "inline map/filter currently supports numeric or bool scalar slices");
+            if(!lambda->inputTypes.empty()&&lambda->inputTypes!=std::vector<Type>{input}){
+                diagnostics_.error("NQR-T3116",lambda->span,"collection callback input differs from the inferred lambda signature");
+                return simple(TypeKind::Unknown);
+            }
             pushScope();
-            define(lambda->parameter,input,false,lambda->span);
+            define(lambda->parameter,input,true,lambda->span);
             const Type result=checkExpr(lambda->body);
             popScope();
-            lambda->inputType=input;lambda->outputType=result;
+            lambda->inputType=input;lambda->inputTypes={input};lambda->outputType=result;
+            e->closureParameter=lambda->parameter;e->closureParameters=lambda->parameters;e->closureBody=lambda->body;
             if(name=="map_into"&&result!=output)
                 diagnostics_.error("NQR-T3099",lambda->span,
                     "map_into lambda returns "+result.name()+", destination expects "+output.name(),

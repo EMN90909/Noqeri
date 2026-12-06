@@ -223,7 +223,7 @@ private:
         else if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expr))for(const auto& field:record->fields)expression(field.initializer);
         else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(expr))for(const auto& part:interpolation->parts)expression(part);
         else if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(expr)) {
-            auto saved=names_;const auto id=identity(lambda.get());names_[lambda->parameter]=id;
+            auto saved=names_;const auto id=identity(lambda.get());for(const auto& parameter:lambda->parameters)names_[parameter]=id;
             auto before=flow_;expression(lambda->body);flow_.merge(before);flow_.leave(id);names_=std::move(saved);
         }
     }

@@ -1,0 +1,24 @@
+fn add(a: int, b: int): int = a + b
+fn test(): int {
+    bias := 3
+    f := |x, y| add(x, y) + bias
+    bias = 99
+    result := 0
+    {
+        bias := 100
+        result = f(4, 5)
+    }
+    zero := | | 7
+    return result * 100 + zero() * 10 + (|x| x + 1)(2)
+}
+print(test())
+fn callbacks(): int {
+    source: [3]int := [1, 2, 3]
+    target: [3]int
+    offset := 10
+    transform := |x| x + offset
+    offset = 30
+    map_into(slice(source), slice(target), transform)
+    return target[0] + target[2]
+}
+print(callbacks())

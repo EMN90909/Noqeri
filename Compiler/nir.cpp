@@ -101,7 +101,13 @@ void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
         // Local expression closures are compile-time values. Their bodies are
         // inlined at checked call sites, so no untyped runtime descriptor is
         // stored and captures continue to resolve through lexical bindings.
-        if(std::dynamic_pointer_cast<LambdaExpr>(s->initializer))return;
+        if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(s->initializer)){
+            for(const auto& [original,slot]:lambda->captures){
+                NirInstruction load;load.op=NirOp::Load;load.dest=fn.nextReg++;load.text=binding(original);emit(fn,load);
+                NirInstruction save;save.op=NirOp::Store;save.text=slot;save.args={*load.dest};emit(fn,save);
+            }
+            return;
+        }
         if(s->partition){
             // Persist compiler-validated placement in NIR. No local array
             // is allocated: executing a distributed array as local storage
@@ -555,21 +561,20 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
     }
     if(auto e=std::dynamic_pointer_cast<CallExpr>(expr)){
         if(e->inlineClosureCall){
-            if(e->args.size()!=1||!e->closureBody){
-                NirInstruction invalid;invalid.op=NirOp::Const;invalid.dest=fn.nextReg++;
-                invalid.literal=std::int64_t{0};emit(fn,invalid);return *invalid.dest;
-            }
-            const Reg argument=lowerExpr(fn,e->args.front());
+            std::vector<Reg> arguments;
+            for(const auto& arg:e->args)arguments.push_back(lowerExpr(fn,arg));
             pushBindings();
-            bind(e->closureParameter);
-            NirInstruction parameter;parameter.op=NirOp::Store;
-            parameter.text=binding(e->closureParameter);parameter.args={argument};emit(fn,parameter);
+            for(std::size_t index=0;index<arguments.size();++index){
+                const auto& name=e->closureParameters[index];
+                bind(name);
+                NirInstruction parameter;parameter.op=NirOp::Store;
+                parameter.text=binding(name);parameter.args={arguments[index]};emit(fn,parameter);
+            }
             const Reg result=lowerExpr(fn,e->closureBody);
             popBindings();
             return result;
         }
         if(e->inlineLambdaCollection){
-            auto lambda=std::dynamic_pointer_cast<LambdaExpr>(e->args[2]);
             const bool filter=e->builtinText=="filter_into";
             const Reg source=lowerExpr(fn,e->args[0]);
             const Reg target=lowerExpr(fn,e->args[1]);
@@ -633,8 +638,11 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             input.dest=fn.nextReg++;input.args={*inputPtr.dest};
             input.width=e->mapInputType.size();input.type=e->mapInputType;
             emit(fn,input);
-            storeLocal(lambda->parameter,*input.dest);
-            const Reg mapped=lowerExpr(fn,lambda->body);
+            pushBindings();
+            bind(e->closureParameter);
+            storeLocal(binding(e->closureParameter),*input.dest);
+            const Reg mapped=lowerExpr(fn,e->closureBody);
+            popBindings();
             const Reg destination=filter?loadLocal(writtenName):index;
             std::size_t skipAt=0;
             if(filter){

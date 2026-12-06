@@ -43,6 +43,7 @@ struct CallExpr final : Expr {
     bool inlineLambdaCollection=false;
     bool inlineClosureCall=false;
     std::string closureParameter;
+    std::vector<std::string> closureParameters;
     ExprPtr closureBody;
     Type mapInputType{},mapOutputType{};
     CursorLayout cursor;
@@ -76,6 +77,10 @@ struct InterpolatedStringExpr final : Expr {
 // ABI is intentionally outside this bounded collection lowering.
 struct LambdaExpr final : Expr {
     std::string parameter;
+    std::vector<std::string> parameters;
+    // Original binding -> private immutable scalar snapshot.
+    std::vector<std::pair<std::string,std::string>> captures;
+    std::vector<Type> inputTypes;
     ExprPtr body;
     Type inputType{},outputType{};
 };

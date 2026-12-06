@@ -93,3 +93,7 @@ exception safety or unconstrained generic ownership is made.
 * `numbers.pop()` and `numbers.clear()` passed the same three runtime families, including failure for empty-pop: [CI](https://github.com/EMN90909/Noqeri/actions/runs/40415393196).
 * Out-of-bounds indexed assignment gets its own negative differential regression, including Stage-2 emitted bytecode. A successful build does not promise by-value `Result` errors: out-of-bounds and empty-pop currently trap.
 * All these operations are limited to contextually promoted `List<int>` and do **not** constitute generic allocator-owned `List<T>`, polymorphic elements, list ownership moves, or universal compiler `for-in`.
+
+## Local scalar closure candidate
+
+Local expression closures capture live numeric/bool scalars by immutable value at declaration. This avoids call-site shadowing and makes capture storage allocation-free. Multiple parameters, zero parameters written as `| |`, immediate parenthesized invocation, and named unary collection callbacks are supported by the Stage-0 candidate. Parameters and results are concrete numeric/bool scalars; conflicting input types, ordinary value escape, pointer/aggregate capture, and unsupported nested or indirect calls fail closed. This is not a general runtime closure ABI or Stage-2 parity claim. See the independent lambda qualification workflow for execution evidence.
