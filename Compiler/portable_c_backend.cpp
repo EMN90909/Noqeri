@@ -111,6 +111,26 @@ static void* nq_abi_ctx = NULL;
 static int32_t (*nq_abi_write)(void*, const char*, size_t) = NULL;
 )C";
 
+const char* runtimeMemory=R"C(
+// Access raw NIR storage via character copies, not incompatible typed lvalues.
+// v_ locals and stack allocations use uint64_t backing storage, but Noqeri
+// permits address-taking of narrower scalars. Typed pointer dereferences into
+// that storage violate C effective-type/strict-alias rules and may be unaligned.
+static inline void nq_memcopy(void* to,const void* from,size_t n){
+    unsigned char* d=(unsigned char*)to;
+    const unsigned char* s=(const unsigned char*)from;
+    for(size_t i=0;i<n;++i)d[i]=s[i];
+}
+static inline uint64_t nq_load8(uint64_t p){uint8_t v;nq_memcopy(&v,(const void*)(uintptr_t)p,sizeof v);return v;}
+static inline uint64_t nq_load16(uint64_t p){uint16_t v;nq_memcopy(&v,(const void*)(uintptr_t)p,sizeof v);return v;}
+static inline uint64_t nq_load32(uint64_t p){uint32_t v;nq_memcopy(&v,(const void*)(uintptr_t)p,sizeof v);return v;}
+static inline uint64_t nq_load64(uint64_t p){uint64_t v;nq_memcopy(&v,(const void*)(uintptr_t)p,sizeof v);return v;}
+static inline void nq_store8(uint64_t p,uint64_t v){uint8_t x=(uint8_t)v;nq_memcopy((void*)(uintptr_t)p,&x,sizeof x);}
+static inline void nq_store16(uint64_t p,uint64_t v){uint16_t x=(uint16_t)v;nq_memcopy((void*)(uintptr_t)p,&x,sizeof x);}
+static inline void nq_store32(uint64_t p,uint64_t v){uint32_t x=(uint32_t)v;nq_memcopy((void*)(uintptr_t)p,&x,sizeof x);}
+static inline void nq_store64(uint64_t p,uint64_t v){nq_memcopy((void*)(uintptr_t)p,&v,sizeof v);}
+)C";
+
 const char* runtimeFreestandingCore=R"C(
 NQ_COLD_NORETURN static void nq_trap(void){
 #if defined(__GNUC__) || defined(__clang__)
@@ -1734,10 +1754,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                     break;
                 }
             }
-            if(in.width==1)out<<" "<<dst<<"=*(const uint8_t*)(uintptr_t)"<<lhs<<";\n";
-            else if(in.width==2)out<<" "<<dst<<"=*(const uint16_t*)(uintptr_t)"<<lhs<<";\n";
-            else if(in.width==4)out<<" "<<dst<<"=*(const uint32_t*)(uintptr_t)"<<lhs<<";\n";
-            else out<<" "<<dst<<"=*(const uint64_t*)(uintptr_t)"<<lhs<<";\n";
+            if(in.width==1)out<<" "<<dst<<"=nq_load8("<<lhs<<");\n";
+            else if(in.width==2)out<<" "<<dst<<"=nq_load16("<<lhs<<");\n";
+            else if(in.width==4)out<<" "<<dst<<"=nq_load32("<<lhs<<");\n";
+            else out<<" "<<dst<<"=nq_load64("<<lhs<<");\n";
             break;
         case NirOp::StoreMemory:
             if(in.width==8&&in.args.size()==2){
@@ -1747,10 +1767,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                     break;
                 }
             }
-            if(in.width==1)out<<" *(uint8_t*)(uintptr_t)"<<lhs<<"=(uint8_t)"<<rhs<<";\n";
-            else if(in.width==2)out<<" *(uint16_t*)(uintptr_t)"<<lhs<<"=(uint16_t)"<<rhs<<";\n";
-            else if(in.width==4)out<<" *(uint32_t*)(uintptr_t)"<<lhs<<"=(uint32_t)"<<rhs<<";\n";
-            else out<<" *(uint64_t*)(uintptr_t)"<<lhs<<"="<<rhs<<";\n";
+            if(in.width==1)out<<" nq_store8("<<lhs<<","<<rhs<<");\n";
+            else if(in.width==2)out<<" nq_store16("<<lhs<<","<<rhs<<");\n";
+            else if(in.width==4)out<<" nq_store32("<<lhs<<","<<rhs<<");\n";
+            else out<<" nq_store64("<<lhs<<","<<rhs<<");\n";
             break;
         case NirOp::CheckBounds:
             out<<" if(NQ_UNLIKELY((uint64_t)"<<lhs<<">=(uint64_t)"<<rhs<<"))nq_bounds_trap((uint64_t)"<<lhs<<",(uint64_t)"<<rhs<<");\n";
@@ -1767,10 +1787,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             out<<" "<<dst<<"=(uint64_t)(uintptr_t)s_"<<pc<<";\n";
             break;
         case NirOp::SliceData:
-            out<<" "<<dst<<"=*(const uint64_t*)(uintptr_t)"<<lhs<<";\n";
+            out<<" "<<dst<<"=nq_load64("<<lhs<<");\n";
             break;
         case NirOp::SliceLen:
-            out<<" "<<dst<<"=*(const uint64_t*)((uintptr_t)"<<lhs<<"+8);\n";
+            out<<" "<<dst<<"=nq_load64("<<lhs<<"+8);\n";
             break;
         case NirOp::AtomicLoad:{
             const char* t=(in.width==1?"uint8_t":(in.width==2?"uint16_t":(in.width==4?"uint32_t":"uint64_t")));
@@ -1977,12 +1997,12 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     for(const auto& f:program.functions)scanRuntimeNeeds(f);
     std::ostringstream out;
     if(freestanding){
-        out<<runtimeFreestandingPrelude<<"\n"<<runtimeFreestandingCore<<"\n";
+        out<<runtimeFreestandingPrelude<<"\n"<<runtimeMemory<<"\n"<<runtimeFreestandingCore<<"\n";
     }else{
         out<<"#define NQ_NEED_LIST_RUNTIME "<<(needsListRuntime?1:0)<<"\n"
            <<"#define NQ_NEED_CLOCK "<<(needsClock?1:0)<<"\n"
            <<"#define NQ_NEED_MATH "<<(needsMath?1:0)<<"\n"
-           <<runtimePrelude<<"\n";
+           <<runtimePrelude<<"\n"<<runtimeMemory<<"\n";
         if(needsNetRuntime)out<<runtimeNetPrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket<<"\n";
         out<<runtimeCore<<"\n";
     }

@@ -1,0 +1,41 @@
+name: Strict native NQONL qualification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-nqonl -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+      - run: cmake --build build-nqonl --target noqeri --parallel 2
+      - run: |
+          set -euo pipefail
+          build-nqonl/noqeri check tests/nqonl_native.noqeri
+          test "$(build-nqonl/noqeri run tests/nqonl_native.noqeri -O0)" = 0
+          build-nqonl/noqeri check tests/nqonl_file.noqeri
+          test "$(build-nqonl/noqeri run tests/nqonl_file.noqeri -O0)" = 0
+          rm -f nqonl-native-fixture.tmp
+
+      - name: Compile and execute portable native binary
+        run: |
+          set -euo pipefail
+          for level in O0 O3; do
+            build-nqonl/noqeri emit-c tests/nqonl_native.noqeri "build-nqonl/nqonl-$level.c" "-$level"
+            cc -std=c11 -O2 "build-nqonl/nqonl-$level.c" -lm -o "build-nqonl/nqonl-$level"
+            actual="$("build-nqonl/nqonl-$level")"
+            echo "AOT $level result: $actual"
+            test "$actual" = 0
+          done
+      - name: Narrow pointer alias regression
+        run: |
+          set -euo pipefail
+          for level in O0 O3; do
+            build-nqonl/noqeri emit-c tests/portable_native_narrow_alias.noqeri "build-nqonl/alias-$level.c" "-$level"
+            cc -std=c11 -O3 "build-nqonl/alias-$level.c" -lm -o "build-nqonl/alias-$level"
+            test "$("build-nqonl/alias-$level")" = 0
+          done

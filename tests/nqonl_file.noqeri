@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+import "../Lib/std/nqonl_file.noqeri"
+function verify_file(): int {
+ let record: [u8; 3]=[97 as u8,61 as u8,49 as u8]
+ let out: [u8; 64]
+ let f: isize=nqonl_create("nqonl-native-fixture.tmp")
+ if f<0 as isize { return 1 }
+ if nqonl_write_record(f as usize,slice(record))!=4 as isize { return 2 }
+ if nqonl_close(f as usize)<0 as isize { return 3 }
+ f=nqonl_open("nqonl-native-fixture.tmp")
+ if f<0 as isize { return 4 }
+ if nqonl_next(f as usize,slice(out))!=3 as isize { return 5 }
+ if out[0 as usize]!=97 as u8||out[2 as usize]!=49 as u8 { return 6 }
+ if nqonl_next(f as usize,slice(out))!=0 as isize { return 7 }
+ if nqonl_close(f as usize)<0 as isize { return 8 }
+ return 0
+}
+print(verify_file())
