@@ -17,3 +17,12 @@ jobs:
           set -euo pipefail
           build-nqonl/noqeri check tests/nqonl_native.noqeri
           test "$(build-nqonl/noqeri run tests/nqonl_native.noqeri -O0)" = 0
+
+      - name: Compile and execute portable native binary
+        run: |
+          set -euo pipefail
+          for level in O0 O3; do
+            build-nqonl/noqeri emit-c tests/nqonl_native.noqeri "build-nqonl/nqonl-$level.c" "-$level"
+            cc -std=c11 -O2 "build-nqonl/nqonl-$level.c" -lm -o "build-nqonl/nqonl-$level"
+            test "$("build-nqonl/nqonl-$level")" = 0
+          done
