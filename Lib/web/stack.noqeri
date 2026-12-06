@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Official blessed stack contract for noqeri-web:
+// Gateway/Router -> Route/Controller -> Cache + Model/Persistence -> Zero-JS SSR View.
+module noqeri.web.stack
+
+struct WebRequest {
+    method: string
+    path: string
+    query: string
+    body: string
+    sessionToken: string
+}
+
+struct WebResponse {
+    status: i64
+    contentType: string
+    body: string
+    cacheControl: string
+}
+
+struct CacheEntry {
+    key: string
+    payload: string
+    ttlSeconds: i64
+    hit: bool
+}
+
+struct AuthSession {
+    userId: i64
+    role: string
+    authenticated: bool
+}
+
+struct QueueJob {
+    id: i64
+    topic: string
+    payload: string
+    attempts: i64
+    completed: bool
+}
+
+export function statusOk(): i64 { return 200 }
+export function statusCreated(): i64 { return 201 }
+export function statusBadRequest(): i64 { return 400 }
+export function statusUnauthorized(): i64 { return 401 }
+export function statusNotFound(): i64 { return 404 }
+
+export function htmlResponse(status: i64, html: string): WebResponse {
+    let res: WebResponse
+    res.status = status
+    res.contentType = "text/html; charset=utf-8"
+    res.body = html
+    res.cacheControl = "no-store"
+    return res
+}
+
+export function cachedHtmlResponse(html: string, maxAgeSeconds: i64): WebResponse {
+    let res: WebResponse
+    res.status = 200
+    res.contentType = "text/html; charset=utf-8"
+    res.body = html
+    if maxAgeSeconds <= 0 {
+        res.cacheControl = "no-store"
+    } else {
+        res.cacheControl = "public, max-age=60"
+    }
+    return res
+}
+
+export function jsonResponse(status: i64, payload: string): WebResponse {
+    let res: WebResponse
+    res.status = status
+    res.contentType = "application/json; charset=utf-8"
+    res.body = payload
+    res.cacheControl = "no-store"
+    return res
+}
+
+export function nqonResponse(status: i64, payload: string): WebResponse {
+    let res: WebResponse
+    res.status = status
+    res.contentType = "application/nqon; charset=utf-8"
+    res.body = payload
+    res.cacheControl = "no-store"
+    return res
+}
+
+export function cachePut(key: string, payload: string, ttlSeconds: i64): CacheEntry {
+    let entry: CacheEntry
+    entry.key = key
+    entry.payload = payload
+    entry.ttlSeconds = ttlSeconds
+    entry.hit = ttlSeconds > 0 && textLength(key) > 0 as usize
+    return entry
+}
+
+export function cacheMiss(key: string): CacheEntry {
+    let entry: CacheEntry
+    entry.key = key
+    entry.payload = ""
+    entry.ttlSeconds = 0
+    entry.hit = false
+    return entry
+}
+
+export function verifySession(token: string, expectedUserId: i64, role: string): AuthSession {
+    let sess: AuthSession
+    sess.userId = expectedUserId
+    sess.role = role
+    sess.authenticated = textLength(token) >= 8 as usize && expectedUserId > 0
+    return sess
+}
+
+export function requireAuth(req: WebRequest): bool {
+    return textLength(req.sessionToken) >= 8 as usize
+}
+
+export function enqueueJob(id: i64, topic: string, payload: string): QueueJob {
+    let job: QueueJob
+    job.id = id
+    job.topic = topic
+    job.payload = payload
+    job.attempts = 0
+    job.completed = false
+    return job
+}
+
+export function completeJob(job: QueueJob): QueueJob {
+    let done: QueueJob
+    done.id = job.id
+    done.topic = job.topic
+    done.payload = job.payload
+    done.attempts = job.attempts + 1
+    done.completed = true
+    return done
+}

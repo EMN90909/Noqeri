@@ -70,7 +70,8 @@ std::string nativeTarget() {
 }
 void usage() {
     std::cout << "noqeri " << NOQERI_COMPILER_VERSION << "\nusage: noqeri <command> [options]\n\n"
-              << "  new <name> [dir]                 create a Noqeri project\n"
+              << "  new <name> [dir] [--web]         create a Noqeri project (add --web for CoC web layout)\n"
+              << "  gen <resource|model|route|migration> <Name> [field:type ...]  scaffold web artifacts\n"
               << "  lex <file>                        print lexer tokens\n"
               << "  check [file] [-O...] [--json|--format=json|nqon] show errors in text, JSON, or NQON\n"
               << "  explain <CODE> [--format=json|nqon] explain a diagnostic rule, cause, and fix\n"
@@ -817,10 +818,51 @@ int main(int argc, char** argv) {
         }
         if (cmd == "new") {
             if (argc < 3) { std::cerr << "NQR-C0002: new requires a project name\n"; return 1; }
-            std::filesystem::path dir = argc >= 4 ? argv[3] : argv[2];
+            std::string name;
+            std::filesystem::path dir;
+            bool isWeb = false;
+            for (int i = 2; i < argc; ++i) {
+                std::string a(argv[i]);
+                if (a == "--web") isWeb = true;
+                else if (name.empty()) name = a;
+                else if (dir.empty()) dir = a;
+            }
+            if (name.empty()) { std::cerr << "NQR-C0002: new requires a project name\n"; return 1; }
+            if (dir.empty()) dir = name;
             Diagnostics d;
-            if (!PackageManager{}.createProject(dir, argv[2], d)) { d.print(dir.string()); return 1; }
-            std::cout << "created Noqeri project " << dir << "\n";
+            const bool ok = isWeb ? PackageManager{}.createWebProject(dir, name, d) : PackageManager{}.createProject(dir, name, d);
+            if (!ok) { d.print(dir.string()); return 1; }
+            std::cout << (isWeb ? "created Noqeri web project " : "created Noqeri project ") << dir << "\n";
+            return 0;
+        }
+        if (cmd == "gen" || cmd == "generate") {
+            if (argc < 4) {
+                std::cerr << "usage: noqeri gen <resource|model|route|migration> <Name> [field:type ...] [--dir=<path>]\n";
+                return 2;
+            }
+            const std::string kind = argv[2];
+            const std::string name = argv[3];
+            std::filesystem::path dir = std::filesystem::current_path();
+            std::vector<SchemaField> fields;
+            for (int i = 4; i < argc; ++i) {
+                std::string arg(argv[i]);
+                if (arg.rfind("--dir=", 0) == 0) {
+                    dir = arg.substr(6);
+                    continue;
+                }
+                const auto colon = arg.find(':');
+                if (colon == std::string::npos || colon == 0 || colon + 1 >= arg.size()) {
+                    std::cerr << "NQR-PKG6008: expected field:type argument, got '" << arg << "'\n";
+                    return 2;
+                }
+                fields.push_back({arg.substr(0, colon), arg.substr(colon + 1)});
+            }
+            Diagnostics d;
+            if (!PackageManager{}.generateWebArtifact(dir, kind, name, fields, d)) {
+                d.print(dir.string());
+                return 1;
+            }
+            std::cout << "generated Noqeri " << kind << " '" << name << "' in " << dir << "\n";
             return 0;
         }
         if (cmd == "test") {

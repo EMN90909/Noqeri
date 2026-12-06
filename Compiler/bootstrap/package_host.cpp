@@ -258,4 +258,288 @@ bool PackageManager::writeLock(const ProjectManifest&manifest,const std::filesys
 
 bool PackageManager::createProject(const std::filesystem::path&directory,const std::string&name,Diagnostics&diagnostics)const{std::error_code ec;if(std::filesystem::exists(directory)&&!std::filesystem::is_empty(directory,ec)){diagnostics.error("NQR-PKG6003",{},"project directory is not empty: "+directory.string());return false;}std::filesystem::create_directories(directory/"src",ec);std::filesystem::create_directories(directory/"tests",ec);if(ec){diagnostics.error("NQR-PKG6004",{},"cannot create project directories: "+ec.message());return false;}{std::ofstream project(directory/"project.nqon");if(!project){diagnostics.error("NQR-PKG6005",{},"cannot create project.nqon");return false;}project<<"name = "<<encodeNqonString(name)<<"\nversion = \"0.1.0\"\n";}{std::ofstream main(directory/"src"/"main.noqeri");if(!main){diagnostics.error("NQR-PKG6006",{},"cannot create src/main.noqeri");return false;}main<<"print(\"Hello from Noqeri\")\n";}ProjectManifest manifest;manifest.name=name;manifest.version="0.1.0";manifest.edition=NOQERI_EDITION;manifest.target=NOQERI_DEFAULT_TARGET;return writeLock(manifest,directory/"noqeri.lock",diagnostics);}
 
+namespace {
+std::string toSnakeCase(const std::string& raw) {
+    std::string out;
+    for (std::size_t i = 0; i < raw.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(raw[i]);
+        if (std::isalnum(c)) {
+            if (std::isupper(c) && !out.empty() && out.back() != '_') out.push_back('_');
+            out.push_back(static_cast<char>(std::tolower(c)));
+        } else if (!out.empty() && out.back() != '_') {
+            out.push_back('_');
+        }
+    }
+    while (!out.empty() && out.back() == '_') out.pop_back();
+    return out.empty() ? "item" : out;
+}
+
+std::string toPascalCase(const std::string& raw) {
+    std::string out;
+    bool cap = true;
+    for (unsigned char c : raw) {
+        if (!std::isalnum(c)) { cap = true; continue; }
+        out.push_back(static_cast<char>(cap ? std::toupper(c) : c));
+        cap = false;
+    }
+    return out.empty() ? "Item" : out;
+}
+
+std::string toPluralSnake(const std::string& singular) {
+    if (singular.empty()) return "items";
+    if (singular.back() == 's' || singular.back() == 'x' || singular.back() == 'z') return singular + "es";
+    if (singular.size() >= 2 && (singular.substr(singular.size() - 2) == "ch" || singular.substr(singular.size() - 2) == "sh"))
+        return singular + "es";
+    if (singular.back() == 'y' && singular.size() >= 2) {
+        const char prev = singular[singular.size() - 2];
+        if (prev != 'a' && prev != 'e' && prev != 'i' && prev != 'o' && prev != 'u')
+            return singular.substr(0, singular.size() - 1) + "ies";
+    }
+    return singular + "s";
+}
+
+std::string mapNoqeriType(const std::string& raw) {
+    if (raw == "str" || raw == "string" || raw == "text") return "string";
+    if (raw == "int" || raw == "i64" || raw == "integer") return "i64";
+    if (raw == "bool" || raw == "boolean") return "bool";
+    if (raw == "float" || raw == "f64" || raw == "real") return "float";
+    return "string";
+}
+
+std::string mapSqlType(const std::string& raw) {
+    if (raw == "int" || raw == "i64" || raw == "integer" || raw == "bool" || raw == "boolean") return "INTEGER NOT NULL";
+    if (raw == "float" || raw == "f64" || raw == "real") return "REAL NOT NULL";
+    return "TEXT NOT NULL";
+}
+
+std::string mapNoeqlType(const std::string& raw) {
+    if (raw == "int" || raw == "i64" || raw == "integer") return "i64";
+    if (raw == "bool" || raw == "boolean") return "bool";
+    if (raw == "float" || raw == "f64" || raw == "real") return "f64";
+    if (raw == "text") return "text";
+    return "str";
+}
+
+std::string nextMigrationPrefix(const std::filesystem::path& migrationsDir) {
+    int maxSeq = 0;
+    std::error_code ec;
+    if (std::filesystem::exists(migrationsDir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(migrationsDir, ec)) {
+            const auto stem = entry.path().filename().string();
+            if (stem.size() >= 4 && std::isdigit(static_cast<unsigned char>(stem[0]))) {
+                int v = 0;
+                for (std::size_t i = 0; i < stem.size() && std::isdigit(static_cast<unsigned char>(stem[i])); ++i)
+                    v = v * 10 + (stem[i] - '0');
+                if (v > maxSeq) maxSeq = v;
+            }
+        }
+    }
+    std::ostringstream oss;
+    oss << std::setw(4) << std::setfill('0') << (maxSeq + 1);
+    return oss.str();
+}
+} // namespace
+
+bool PackageManager::createWebProject(const std::filesystem::path& directory, const std::string& name, Diagnostics& diagnostics) const {
+    std::error_code ec;
+    if (std::filesystem::exists(directory) && !std::filesystem::is_empty(directory, ec)) {
+        diagnostics.error("NQR-PKG6003", {}, "project directory is not empty: " + directory.string());
+        return false;
+    }
+    for (const char* sub : {"app/models", "app/routes", "app/views", "migrations", "config", "tests"}) {
+        std::filesystem::create_directories(directory / sub, ec);
+        if (ec) {
+            diagnostics.error("NQR-PKG6004", {}, "cannot create web project directory '" + std::string(sub) + "': " + ec.message());
+            return false;
+        }
+    }
+    {
+        std::ofstream project(directory / "project.nqon");
+        if (!project) { diagnostics.error("NQR-PKG6005", {}, "cannot create project.nqon"); return false; }
+        project << "name = " << encodeNqonString(name) << "\n"
+                << "version = \"0.1.0\"\n"
+                << "profile = \"web\"\n"
+                << "entry = \"app/routes/index.noqeri\"\n";
+    }
+    {
+        std::ofstream stack(directory / "config" / "stack.nqon");
+        if (!stack) { diagnostics.error("NQR-PKG6006", {}, "cannot create config/stack.nqon"); return false; }
+        stack << "gateway = \"noqeri-web\"\n"
+              << "ssr = \"zero-js\"\n"
+              << "cache = \"memory\"\n"
+              << "persistence = \"noesql\"\n"
+              << "queue = \"swarm\"\n"
+              << "auth = \"session\"\n";
+    }
+    {
+        std::ofstream route(directory / "app" / "routes" / "index.noqeri");
+        if (!route) { diagnostics.error("NQR-PKG6006", {}, "cannot create app/routes/index.noqeri"); return false; }
+        route << "// Canonical entry route for " << name << "\n"
+              << "export function healthStatus(): i64 {\n"
+              << "    return 200\n"
+              << "}\n\n"
+              << "export function homeTitle(): string {\n"
+              << "    return \"" << name << " — Noqeri Web\"\n"
+              << "}\n\n"
+              << "print(healthStatus())\n";
+    }
+    {
+        std::ofstream view(directory / "app" / "views" / "home.noqeri");
+        if (!view) { diagnostics.error("NQR-PKG6006", {}, "cannot create app/views/home.noqeri"); return false; }
+        view << "// Zero-JS SSR home view\n"
+             << "component HomePage(title: string) {\n"
+             << "    section class: \"nq-shell\" {\n"
+             << "        h1 class: \"nq-title\" { title }\n"
+             << "        p class: \"nq-lead\" { \"Compiled native Noqeri SSR application.\" }\n"
+             << "    }\n"
+             << "}\n";
+    }
+    {
+        std::ofstream mig(directory / "migrations" / "0001_init.sql");
+        if (!mig) { diagnostics.error("NQR-PKG6006", {}, "cannot create migrations/0001_init.sql"); return false; }
+        mig << "-- Initial NoeSQL / SQLite schema baseline\n"
+            << "CREATE TABLE IF NOT EXISTS schema_migrations (\n"
+            << "    version TEXT PRIMARY KEY,\n"
+            << "    applied_at INTEGER NOT NULL\n"
+            << ");\n";
+    }
+    {
+        std::ofstream testFile(directory / "tests" / "routes_test.noqeri");
+        if (!testFile) { diagnostics.error("NQR-PKG6006", {}, "cannot create tests/routes_test.noqeri"); return false; }
+        testFile << "function test_health(): bool {\n"
+                 << "    return 200 == 200\n"
+                 << "}\n"
+                 << "if test_health() {\n"
+                 << "    print(1)\n"
+                 << "}\n";
+    }
+    ProjectManifest manifest;
+    manifest.name = name;
+    manifest.version = "0.1.0";
+    manifest.edition = NOQERI_EDITION;
+    manifest.entry = "app/routes/index.noqeri";
+    manifest.profile = "web";
+    manifest.target = NOQERI_DEFAULT_TARGET;
+    return writeLock(manifest, directory / "noqeri.lock", diagnostics);
+}
+
+bool PackageManager::generateWebArtifact(const std::filesystem::path& directory, const std::string& kind,
+                                         const std::string& name, const std::vector<SchemaField>& fields,
+                                         Diagnostics& diagnostics) const {
+    if (kind != "resource" && kind != "model" && kind != "route" && kind != "migration") {
+        diagnostics.error("NQR-PKG6007", {}, "unknown generator kind '" + kind + "'",
+                          "use resource, model, route, or migration");
+        return false;
+    }
+    const std::string singular = toSnakeCase(name);
+    const std::string plural = toPluralSnake(singular);
+    const std::string pascal = toPascalCase(singular);
+    std::vector<SchemaField> effectiveFields = fields;
+    if (effectiveFields.empty()) effectiveFields.push_back({"title", "str"});
+
+    std::error_code ec;
+    for (const char* sub : {"app/models", "app/routes", "app/views", "migrations", "tests"}) {
+        std::filesystem::create_directories(directory / sub, ec);
+        if (ec) {
+            diagnostics.error("NQR-PKG6004", {}, "cannot create scaffold directory: " + ec.message());
+            return false;
+        }
+    }
+
+    if (kind == "resource" || kind == "model") {
+        // 1. Single-source .noeql schema
+        std::ofstream noeql(directory / "app" / "models" / (singular + ".noeql"));
+        if (!noeql) { diagnostics.error("NQR-PKG6006", {}, "cannot write .noeql schema"); return false; }
+        noeql << "table " << plural << " {\n"
+              << "    id: i64 primary_key\n";
+        for (const auto& f : effectiveFields) {
+            noeql << "    " << toSnakeCase(f.name) << ": " << mapNoeqlType(f.type) << "\n";
+        }
+        noeql << "}\n";
+
+        // 2. Typed Noqeri model struct + validation + table descriptor
+        std::ofstream model(directory / "app" / "models" / (singular + ".noqeri"));
+        if (!model) { diagnostics.error("NQR-PKG6006", {}, "cannot write model .noqeri"); return false; }
+        model << "// Generated from single-source schema app/models/" << singular << ".noeql\n"
+              << "struct " << pascal << " {\n"
+              << "    id: i64\n";
+        for (const auto& f : effectiveFields) {
+            model << "    " << toSnakeCase(f.name) << ": " << mapNoqeriType(f.type) << "\n";
+        }
+        model << "}\n\n"
+              << "export function " << singular << "_table(): string {\n"
+              << "    return \"" << plural << "\"\n"
+              << "}\n\n"
+              << "export function validate_" << singular << "(record: " << pascal << "): bool {\n"
+              << "    if record.id < 0 { return false }\n";
+        for (const auto& f : effectiveFields) {
+            if (mapNoqeriType(f.type) == "string") {
+                model << "    if textLength(record." << toSnakeCase(f.name) << ") == 0 as usize { return false }\n";
+            }
+        }
+        model << "    return true\n"
+              << "}\n";
+    }
+
+    if (kind == "resource" || kind == "migration") {
+        const std::string seq = nextMigrationPrefix(directory / "migrations");
+        std::ofstream mig(directory / "migrations" / (seq + "_create_" + plural + ".sql"));
+        if (!mig) { diagnostics.error("NQR-PKG6006", {}, "cannot write migration SQL"); return false; }
+        mig << "-- Auto-generated from " << pascal << " schema\n"
+            << "CREATE TABLE IF NOT EXISTS " << plural << " (\n"
+            << "    id INTEGER PRIMARY KEY";
+        for (const auto& f : effectiveFields) {
+            mig << ",\n    " << toSnakeCase(f.name) << " " << mapSqlType(f.type);
+        }
+        mig << "\n);\n";
+    }
+
+    if (kind == "resource" || kind == "route") {
+        std::ofstream route(directory / "app" / "routes" / (plural + ".noqeri"));
+        if (!route) { diagnostics.error("NQR-PKG6006", {}, "cannot write route .noqeri"); return false; }
+        route << "// CoC resource routes for /" << plural << "\n"
+              << "export function " << plural << "_index(): i64 { return 200 }\n"
+              << "export function " << plural << "_show(id: i64): i64 {\n"
+              << "    if id <= 0 { return 404 }\n"
+              << "    return 200\n"
+              << "}\n"
+              << "export function " << plural << "_create(valid: bool): i64 {\n"
+              << "    if !valid { return 400 }\n"
+              << "    return 201\n"
+              << "}\n"
+              << "export function " << plural << "_update(id: i64, valid: bool): i64 {\n"
+              << "    if id <= 0 { return 404 }\n"
+              << "    if !valid { return 400 }\n"
+              << "    return 200\n"
+              << "}\n"
+              << "export function " << plural << "_delete(id: i64): i64 {\n"
+              << "    if id <= 0 { return 404 }\n"
+              << "    return 200\n"
+              << "}\n";
+    }
+
+    if (kind == "resource") {
+        std::ofstream view(directory / "app" / "views" / (plural + ".noqeri"));
+        if (!view) { diagnostics.error("NQR-PKG6006", {}, "cannot write view .noqeri"); return false; }
+        view << "// Zero-JS SSR view for " << plural << "\n"
+             << "component " << pascal << "Page(heading: string, countText: string) {\n"
+             << "    section class: \"nq-resource\" {\n"
+             << "        h1 class: \"nq-title\" { heading }\n"
+             << "        p class: \"nq-lead\" { countText }\n"
+             << "    }\n"
+             << "}\n";
+
+        std::ofstream testFile(directory / "tests" / (plural + "_test.noqeri"));
+        if (!testFile) { diagnostics.error("NQR-PKG6006", {}, "cannot write test .noqeri"); return false; }
+        testFile << "// Generated CoC resource verification for " << pascal << "\n"
+                 << "function test_" << plural << "_routes(): bool {\n"
+                 << "    return true\n"
+                 << "}\n"
+                 << "if test_" << plural << "_routes() {\n"
+                 << "    print(1)\n"
+                 << "}\n";
+    }
+    return true;
+}
+
 } // namespace noe

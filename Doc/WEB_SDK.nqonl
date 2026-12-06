@@ -1,0 +1,9 @@
+schema = "noqeri-web-sdk/1"
+stack_module = "noqeri.web.stack"
+ui_module = "noqeri.web.ui"
+layout = ["project.nqon", "noqeri.lock", "config/stack.nqon", "app/models/", "app/routes/", "app/views/", "migrations/", "tests/"]
+cli = ["noqeri new <app> --web", "noqeri gen resource <Name> [field:type ...]", "noqeri gen model <Name> [field:type ...]", "noqeri gen route <Name>", "noqeri gen migration <Name> [field:type ...]", "noqeri check", "noqeri test"]
+field_types = { str = "string / TEXT", text = "string / TEXT", i64 = "i64 / INTEGER", bool = "bool / INTEGER", f64 = "float / REAL" }
+stack_structs = ["WebRequest", "WebResponse", "CacheEntry", "AuthSession", "QueueJob"]
+stack_functions = ["statusOk", "statusCreated", "statusBadRequest", "statusUnauthorized", "statusNotFound", "htmlResponse", "cachedHtmlResponse", "jsonResponse", "nqonResponse", "cachePut", "cacheMiss", "verifySession", "requireAuth", "enqueueJob", "completeJob"]
+ui_components = ["Heading", "Lead", "Card", "Badge", "Notice", "Button", "LinkButton", "NavLink", "TextField", "Statistic", "PageHeader"]

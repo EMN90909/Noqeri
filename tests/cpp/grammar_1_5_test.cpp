@@ -724,6 +724,44 @@ fn main(): int {
         if (std::fabs(dB[0] - ref_dB00) > 1e-3f) return fail("gemm_bwd_dB", "dB[0] mismatch");
     }
 
+    // 16. Noqeri Web CoC project & DRY resource generator (noqeri new --web & noqeri gen resource)
+    {
+        namespace fs = std::filesystem;
+        const fs::path webRoot = fs::temp_directory_path() / "noqeri_web_coc_test";
+        std::error_code ec;
+        fs::remove_all(webRoot, ec);
+        noe::Diagnostics diag;
+        noe::PackageManager pm;
+        if (!pm.createWebProject(webRoot, "blog", diag) || diag.hasErrors())
+            return fail("web_create_project", "createWebProject failed");
+        if (!pm.generateWebArtifact(webRoot, "resource", "Post", {{"title", "str"}, {"body", "text"}}, diag) || diag.hasErrors())
+            return fail("web_gen_resource", "generateWebArtifact failed");
+
+        for (const char* expected : {
+                 "project.nqon", "noqeri.lock", "config/stack.nqon",
+                 "app/routes/index.noqeri", "app/views/home.noqeri", "migrations/0001_init.sql",
+                 "app/models/post.noeql", "app/models/post.noqeri",
+                 "app/routes/posts.noqeri", "app/views/posts.noqeri",
+                 "migrations/0002_create_posts.sql", "tests/posts_test.noqeri"}) {
+            if (!fs::is_regular_file(webRoot / expected))
+                return fail("web_layout", std::string("missing scaffolded file: ") + expected);
+        }
+
+        for (const char* srcFile : {
+                 "app/routes/index.noqeri", "app/models/post.noqeri",
+                 "app/routes/posts.noqeri", "tests/routes_test.noqeri", "tests/posts_test.noqeri"}) {
+            std::ifstream ifs(webRoot / srcFile);
+            std::string code((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+            auto compiled = noe::compileSource(code);
+            if (compiled.diagnostics.hasErrors()) {
+                compiled.diagnostics.print(srcFile);
+                fs::remove_all(webRoot, ec);
+                return fail("web_compile_generated", std::string("generated file failed to compile: ") + srcFile);
+            }
+        }
+        fs::remove_all(webRoot, ec);
+    }
+
     std::cout << "grammar_1_5_test: all assertions passed\n";
     return 0;
 }

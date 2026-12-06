@@ -650,7 +650,8 @@ if(BUILD_TESTING)
   ${NOQERI_FRONTEND_SOURCES}
   Compiler/portable_c_backend.cpp
   Compiler/native_backend.cpp
-  Compiler/bootstrap/formatter_host.cpp)
+  Compiler/bootstrap/formatter_host.cpp
+  Compiler/bootstrap/package_host.cpp)
  target_include_directories(noqeri-grammar-1-5-test PRIVATE Include Include/noqeri Compiler/bootstrap)
  target_link_libraries(noqeri-grammar-1-5-test PRIVATE noqeri_compute_runtime)
  target_compile_features(noqeri-grammar-1-5-test PRIVATE cxx_std_17)
