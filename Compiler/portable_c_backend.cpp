@@ -381,6 +381,12 @@ static int nq_http_read_request(nq_http_client* client){
 
 const char* runtimeHttp=R"C(
 
+static uint64_t intToString(uint64_t value){
+    static char buffer[64];
+    int n=snprintf(buffer,sizeof(buffer),"%" PRId64,(int64_t)value);
+    return (n>0&&(size_t)n<sizeof(buffer))?(uint64_t)(uintptr_t)buffer:0;
+}
+
 static uint64_t httpServerListen(uint64_t address_bits,uint64_t port_bits){
 #if defined(_WIN32)
     static int started=0;
@@ -756,6 +762,7 @@ struct NativeAbiProvider {
 // definition or carry the exact public C declaration supplied by the SDK.
 const NativeAbiProvider* nativeAbiProvider(const std::string& name){
     static const std::vector<NativeAbiProvider> providers={
+        {"intToString",nullptr,nullptr,true,nullptr,{}},
         {"httpServerListen",nullptr,nullptr,true,nullptr,{}},
         {"httpServerAccept",nullptr,nullptr,true,nullptr,{}},
         {"httpServerRespondTyped",nullptr,nullptr,true,nullptr,{}},
