@@ -1,5 +1,31 @@
 # Noqeri Web — native, zero-JavaScript mode
 
+## Short build and hosting commands
+
+The native web tool exposes short commands so the same source can be used on a
+laptop, a VPS, a container, or a cloud web service:
+
+```sh
+noqeri web frontend app.noqeri dist       # static frontend
+noqeri web app app.noqeri                 # full-stack app
+noqeri web backend app.noqeri             # backend-oriented alias
+noqeri web build-app app.noqeri dist-app  # application frontend manifest
+```
+
+`app` and `backend` are aliases for the native server-rendered full-stack
+path. The server uses `127.0.0.1:8080` locally. If no port argument is given,
+it reads the hosting platform's `PORT` environment variable. For a VPS or
+cloud ingress, use:
+
+```sh
+NOQERI_WEB_HOST=0.0.0.0 PORT=8080 noqeri web app app.noqeri
+```
+
+`NOQERI_WEB_HOST` accepts `localhost` or an IPv4 address and defaults to the
+safe loopback address. Put public TLS, certificates, reverse-proxy headers,
+process supervision and network policy at the deployment ingress. The native
+preview server is intentionally not a complete public edge proxy.
+
 **Native frontends.** [WEB_NATIVE_ACTIONS.md](WEB_NATIVE_ACTIONS.md) documents the standalone `noqeri-web serve-app` path for JavaScript-free server-rendered buttons, forms, session state and durable key/value data. The compiler now has two explicit output contracts: `frontend web` for browser sites and `frontend application` / `noqeri-web build-app` for an application frontend bundle with a native app manifest.
 
 
