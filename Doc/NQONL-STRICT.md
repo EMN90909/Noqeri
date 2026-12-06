@@ -14,3 +14,6 @@ Run `noqeri check tests/nqonl_native.noqeri` and `noqeri run tests/nqonl_native.
 Vendored source revision: 187988b75401ce74e4735aca7514ae7b90240c5b
 
 The portable C11 AOT test gate is separate from interpreter execution; do not claim native binary qualification until it passes.
+
+## File API and tools
+`Lib/std/nqonl_file.noqeri` exposes `nqonl_open`, `nqonl_create`, `nqonl_next`, `nqonl_write_record`, `nqonl_close`. Pull iteration reads one byte at a time into caller-owned storage, returns 0 at EOF, positive record bytes on success, negative on failure. File tests passed in the Stage-0 interpreter; the AOT C11 core test returns 1 on the first conformance case. Native executable qualification remains blocked. Portable CLI, schema, indexes, gzip, CSV/TSV/NQSV and Python/Go/Rust/JS adapters live in the standalone repo at 4d15802ad375ab3af370343d3854899946d2b15a. These tools require Python, are not native Noqeri, and should not be confused with the existing JavaScript dialect. NQNX has an opt-in strict dataset adapter; CI qualification is separate.
