@@ -6,7 +6,7 @@
 For JavaScript-free **server-driven** actions, forms, session state and persisted data, see [WEB_NATIVE_ACTIONS.md](WEB_NATIVE_ACTIONS.md). For strictly static output use [WEB_NATIVE.md](WEB_NATIVE.md).
 
 
-**Without Node.js:** use the native `noqeri web build` compiler for static HTML/CSS, or `noqeri web compile` / `noqeri web serve-app` for server-rendered forms and routes. The native action server can optionally enable browser-side hydration and client-side navigation with `NOQERI_WEB_REACTIVE=1`. None of those native build paths require Node/npm. The **separate** experimental `Runtime/web-project.mjs` client-view compiler still requires Node 22+ at build time; browsers execute its generated ES modules without Node.
+**Without Node.js:** use the native `noqeri web build` compiler for web HTML/CSS, `noqeri web build-app` for an application frontend bundle, or `noqeri web compile` / `noqeri web serve-app` for server-rendered forms and routes. The native action server can optionally enable browser-side hydration and client-side navigation with `NOQERI_WEB_REACTIVE=1`. None of those native build paths require Node/npm. Native navigation transitions, scroll effects and declared motion are CSS/browser features; richer in-place client reactivity remains an optional bounded browser module.
 
 
 Noqeri now includes a **Noqeri-authored component library**, static-path client routing, and a design-token theme compiler. A web application can be authored entirely in `.noqeri`: no handwritten React, Vue, TypeScript, JavaScript, HTML, or CSS is required for these features.
@@ -59,7 +59,7 @@ The generated runtime uses DOM text nodes, not `innerHTML`. Route input is const
 
 **This remains an experimental view compiler, not Stage-2 typed NIR code generation.** Generated routes with deterministic local state, no third-party JavaScript, no persistent state, and no asynchronous data can now be statically pre-rendered into their HTML entrypoints. The browser adapter then hydrates matching DOM elements and attaches events without replacing them. Pages using browser-only async resources, persistence, external JS or mount effects remain CSR-only. This is static pre-rendering, **not** dynamic per-request SSR or universal server-side data loading. Route parameters, production-qualified hydration, mature accessibility primitives, source maps, and fully native compilation of the client-view grammar remain outstanding. Browsers necessarily consume HTML/CSS/JavaScript standards output; "Noqeri-only" means the application source and UI library, not replacing the browser engine.
 
-The existing Noqeri native HTTP server library can provide backend endpoints, but the framework does **not** yet automatically compile an integrated server application from this view DSL.
+The native web compiler now integrates the view, CSS, route and backend action path for server-rendered applications. The separate application frontend output is a host manifest and web asset contract; a platform-specific native window adapter is still required to present it as a desktop/mobile window.
 
 For an explicit typed HTTP application surface on the existing native ABI, use
 the companion `noqeri/tern` package. Tern supplies caller-owned routers,
@@ -78,3 +78,8 @@ NOQERI_WEB_REACTIVE=1 ./build/noqeri web serve-app examples/native_web_actions 8
 ```
 
 The server creates the initial HTML. The opt-in client script attaches browser events without replacing the initial page and fetches only same-origin HTML to update the document after actions/routes. This is **progressive server rendering plus client-side navigation**, not arbitrary browser-only Noqeri execution, WASM or React-style independent client rendering. Disable JavaScript to retain fully functional server POST fallback. The preview native HTTP listener remains local-only and should not be exposed directly to the internet.
+
+Client route updates now use the browser View Transitions API when available,
+falling back to the existing DOM reconciliation path. The no-JavaScript build
+uses `@view-transition` plus ordinary anchors, so supported browsers can animate
+document navigation without a JavaScript navigation runtime.
