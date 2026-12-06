@@ -355,7 +355,7 @@ void buildClient(const fs::path& input,const fs::path& output,const char* execut
         pages.emplace(target,head);
     }
     // Parse and render ALL routes before writing output: fail closed.
-    const auto styles=css(htmlProject.theme,htmlProject.styles);
+    const auto styles=css(htmlProject.theme,htmlProject.styles)+motionCss(htmlProject)+navigationCss(htmlProject);
     const auto runtime=readText(clientRuntimePath(executable));
     fs::create_directories(out/"__noqeri");
     for(const auto& [path,data]:pages)writeText(out/path,data);
