@@ -1,0 +1,11 @@
+function bench_modulo(): int {
+    let sum: int = 0
+    let i: int = 1
+    while i <= 100000000 {
+        let m: int = (i * 37 + 13) % 997
+        sum = sum + m
+        i = i + 1
+    }
+    return sum
+}
+print(bench_modulo())

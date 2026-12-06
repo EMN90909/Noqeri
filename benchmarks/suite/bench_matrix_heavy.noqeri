@@ -1,0 +1,69 @@
+@abi("C")
+extern fn malloc(bytes: usize): *u8
+
+@abi("C")
+extern fn free(ptr: *u8): void
+
+function bench_matrix(): int {
+    let N: int = 512
+    let TILE: int = 64
+    unsafe {
+        let rawA: *u8 = malloc((262144 * 8) as usize)
+        let rawB: *u8 = malloc((262144 * 8) as usize)
+        let rawC: *u8 = malloc((262144 * 8) as usize)
+        let A: *int = rawA as *int
+        let B: *int = rawB as *int
+        let C: *int = rawC as *int
+        let i: int = 0
+        while i < N {
+            let j: int = 0
+            while j < N {
+                A[i * 512 + j] = (i + j) % 100
+                B[i * 512 + j] = (i * j + 1) % 100
+                C[i * 512 + j] = 0
+                j = j + 1
+            }
+            i = i + 1
+        }
+        let i0: int = 0
+        while i0 < N {
+            let k0: int = 0
+            while k0 < N {
+                let j0: int = 0
+                while j0 < N {
+                    let ii: int = i0
+                    let i_end: int = i0 + TILE
+                    while ii < i_end {
+                        let kk: int = k0
+                        let k_end: int = k0 + TILE
+                        while kk < k_end {
+                            let r: int = A[ii * 512 + kk]
+                            let jj: int = j0
+                            let j_end: int = j0 + TILE
+                            while jj < j_end {
+                                C[ii * 512 + jj] = C[ii * 512 + jj] + r * B[kk * 512 + jj]
+                                jj = jj + 1
+                            }
+                            kk = kk + 1
+                        }
+                        ii = ii + 1
+                    }
+                    j0 = j0 + TILE
+                }
+                k0 = k0 + TILE
+            }
+            i0 = i0 + TILE
+        }
+        let total: int = 0
+        let idx: int = 0
+        while idx < 262144 {
+            total = total + C[idx]
+            idx = idx + 1
+        }
+        free(rawA)
+        free(rawB)
+        free(rawC)
+        return total
+    }
+}
+print(bench_matrix())

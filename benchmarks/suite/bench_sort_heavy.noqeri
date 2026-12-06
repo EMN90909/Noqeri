@@ -1,0 +1,82 @@
+function bench_sort(): int {
+    let N: int = 8000
+    let arr: [int; 8000]
+    let scratch: [int; 8000]
+    let counts: [int; 1024]
+    let seed: int = 12345
+    let i: int = 0
+    while i < N {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        arr[i] = seed % 100000
+        i = i + 1
+    }
+    // Pass 0: bits [0..9] (radix 1024), arr -> scratch
+    let b: int = 0
+    while b < 1024 {
+        counts[b] = 0
+        b = b + 1
+    }
+    i = 0
+    while i < N {
+        let bucket: int = arr[i] & 1023
+        counts[bucket] = counts[bucket] + 1
+        i = i + 1
+    }
+    let pos: int = 0
+    b = 0
+    while b < 1024 {
+        let c: int = counts[b]
+        counts[b] = pos
+        pos = pos + c
+        b = b + 1
+    }
+    i = 0
+    while i < N {
+        let v: int = arr[i]
+        let bucket: int = v & 1023
+        let dst: int = counts[bucket]
+        scratch[dst] = v
+        counts[bucket] = dst + 1
+        i = i + 1
+    }
+    // Pass 1: bits [10..19] (radix 1024), scratch -> arr
+    b = 0
+    while b < 1024 {
+        counts[b] = 0
+        b = b + 1
+    }
+    i = 0
+    while i < N {
+        let bucket: int = (scratch[i] >> 10) & 1023
+        counts[bucket] = counts[bucket] + 1
+        i = i + 1
+    }
+    pos = 0
+    b = 0
+    while b < 1024 {
+        let c: int = counts[b]
+        counts[b] = pos
+        pos = pos + c
+        b = b + 1
+    }
+    i = 0
+    while i < N {
+        let v: int = scratch[i]
+        let bucket: int = (v >> 10) & 1023
+        let dst: int = counts[bucket]
+        arr[dst] = v
+        counts[bucket] = dst + 1
+        i = i + 1
+    }
+    let checksum: int = 0
+    let idx: int = 0
+    while idx < N {
+        if idx < N - 1 && arr[idx] > arr[idx + 1] {
+            return -1
+        }
+        checksum = checksum + arr[idx] * (idx + 1)
+        idx = idx + 1
+    }
+    return checksum
+}
+print(bench_sort())
