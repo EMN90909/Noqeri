@@ -85,7 +85,7 @@ jobs:
             "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET"
           )
           if [[ "$RELEASE_TARGET" == linux-* ]]; then
-            cmake_args+=("-DNOQERI_STATIC_RUNTIME=ON")
+            cmake_args+=("-DNOQERI_STATIC_RUNTIME=ON" "-DNOQERI_INSTALL_AI=ON" "-DNOQERI_AI_OPENCL=OFF")
           fi
           if [[ "$RELEASE_TARGET" == "linux-x86" ]]; then
             cmake_args+=("-DCMAKE_C_FLAGS=-m32" "-DCMAKE_CXX_FLAGS=-m32" "-DCMAKE_EXE_LINKER_FLAGS=-m32" "-DCMAKE_SHARED_LINKER_FLAGS=-m32")
@@ -108,6 +108,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build toolchain and portability test
         run: cmake --build build --config Release --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_graphics_fastpath noqeri-graphics-portability-test --parallel 2
+      - name: Build the Linux CPU AI runner
+        if: runner.os == 'Linux'
+        run: cmake --build build --config Release --target noqeri-ai --parallel 2
       - name: Portable graphics and shader tests
         run: ctest --test-dir build -C Release --output-on-failure -R '^noqeri-graphics-'
       - name: Install SDK
@@ -130,6 +133,16 @@ jobs:
           if [[ "$RELEASE_TARGET" == linux-* ]]; then
             ldd_output="$(ldd stage/bin/noqeri 2>&1 || true)"
             grep -F 'not a dynamic executable' <<<"$ldd_output"
+            test -x stage/bin/noqeri-ai
+            # Test the installed CLI and its sibling runner, not one from PATH.
+            test_dir="$(mktemp -d)"
+            trap 'rm -rf "$test_dir"' EXIT
+            printf '%s\n' 'The rain falls on the roof. The wind moves through the trees.' > "$test_dir/corpus.txt"
+            env -u NOQERI_AI_BIN PATH=/usr/bin:/bin ./stage/bin/noqeri ai transformer train \
+              "$test_dir/corpus.txt" "$test_dir/model.nqtf" --steps 5 --context 4 --hidden 8 --backend scalar
+            test -s "$test_dir/model.nqtf"
+            env -u NOQERI_AI_BIN PATH=/usr/bin:/bin ./stage/bin/noqeri ai transformer evaluate \
+              "$test_dir/model.nqtf" "$test_dir/corpus.txt"
           fi
           bash scripts/verify_no_gc_symbols.sh stage/bin/noqeri stage/bin/noqeri-nqri \
             stage/bin/noqeri-web stage/bin/noqeri-pkg
@@ -165,21 +178,36 @@ jobs:
           set -euo pipefail
           cpack --config build/CPackConfig.cmake -G DEB -B artifacts
           cpack --config build/CPackConfig.cmake -G RPM -B artifacts
-          for pkg in artifacts/*.deb; do dpkg-deb --info "$pkg"; done
-          for pkg in artifacts/*.rpm; do rpm -qpi "$pkg"; done
+          for pkg in artifacts/*.deb; do
+            dpkg-deb --info "$pkg"
+            dpkg-deb --contents "$pkg" > deb-contents.txt
+            grep -E '/bin/noqeri-ai$' deb-contents.txt
+          done
+          for pkg in artifacts/*.rpm; do
+            rpm -qpi "$pkg"
+            rpm -qpl "$pkg" > rpm-contents.txt
+            grep -E '/bin/noqeri-ai$' rpm-contents.txt
+          done
           rm -rf artifacts/_CPack_Packages
       - name: Generate macOS native PKG installer
         if: runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
-          cpack --config build/CPackConfig.cmake -G productbuild -B artifacts
-          for pkg in artifacts/*.pkg; do
-            pkgutil --expand "$pkg" package-expanded
-            test -f package-expanded/Distribution
-            rm -rf package-expanded
-          done
-          rm -rf artifacts/_CPack_Packages
+          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
+          test -n "$version"
+          pkg="artifacts/noqeri-sdk-$version-$RELEASE_TARGET.pkg"
+          # Package the same tested prefix used by the portable archive.
+          pkgbuild --root stage --install-location /usr/local \
+            --identifier xyz.noethric.noqeri --version "$version" "$pkg"
+          verify_dir="$(mktemp -d)"
+          trap 'rm -rf "$verify_dir"' EXIT
+          pkgutil --expand-full "$pkg" "$verify_dir/expanded"
+          payload_bin="$(find "$verify_dir/expanded" -type f -path '*/bin/noqeri' -print -quit)"
+          test -n "$payload_bin"
+          test -x "$payload_bin"
+          cmp stage/bin/noqeri "$payload_bin"
+          "$payload_bin" --version
       - name: Generate Windows native NSIS setup and MSI installer
         if: runner.os == 'Windows'
         shell: pwsh
