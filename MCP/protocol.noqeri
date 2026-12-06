@@ -1,0 +1,27 @@
+module noqeri.mcp.protocol
+
+record McpRequest {
+    requestId: string
+    method: string
+    body: string
+}
+
+record McpResponse {
+    requestId: string
+    errorCode: int
+    body: string
+}
+
+record McpToolDescriptor {
+    name: string
+    description: string
+    readOnly: bool
+}
+
+export function mcp_request_valid(bodyBytes: usize): bool {
+    return bodyBytes > 0 && bodyBytes <= 1048576
+}
+
+export function mcp_response_is_error(errorCode: int): bool {
+    return errorCode != 0
+}
