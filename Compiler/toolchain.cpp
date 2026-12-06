@@ -494,6 +494,7 @@ private:
         if (auto call=std::dynamic_pointer_cast<CallExpr>(expression)) {
             const auto name=threadCalleeName(call->callee);
             for (const auto& argument:call->args) expression_(argument);
+            if(call->closureBody){expression_(call->closureBody);return call->builtinResultType;}
             if (name=="threadSpawn"||name=="thread_spawn"||name=="thread.spawn"||
                 name=="threadDetach"||name=="thread_detach"||name=="thread.detach"||
                 name=="taskSpawn"||name=="task.spawn"||

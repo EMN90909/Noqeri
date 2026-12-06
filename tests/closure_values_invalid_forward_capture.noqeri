@@ -1,0 +1,1 @@
+fn invalid(): int { f := |x| x + later; later := 3; return f(2) }

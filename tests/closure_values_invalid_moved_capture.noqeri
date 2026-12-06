@@ -1,0 +1,8 @@
+fn invalid(): int {
+    values := [1,2]
+    values.append(3)
+    moved := values.move()
+    saved := values[0]
+    read := |x| saved + x
+    return read(1)
+}

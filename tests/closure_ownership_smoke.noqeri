@@ -1,0 +1,26 @@
+fn borrowed(): int {
+    owner := 10
+    result := 0
+    {
+        const view: &int = &owner
+        read := |x: int| *view + x
+        alias := read
+        {
+            owner := 99
+            result = alias(5)
+        }
+        result = result + read(1)
+    }
+    owner = 20
+    return result + owner
+}
+print(borrowed())
+fn copyFromOwned(): int {
+    values := [3, 7]
+    values.append(9)
+    saved := values[0]
+    read := |x| x + saved
+    moved := values.move()
+    return read(2) + moved[1]
+}
+print(copyFromOwned())

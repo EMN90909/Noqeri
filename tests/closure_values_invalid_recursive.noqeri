@@ -1,0 +1,1 @@
+fn invalid(): int { f := |x| f(x); return f(1) }

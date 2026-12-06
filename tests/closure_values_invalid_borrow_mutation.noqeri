@@ -1,0 +1,7 @@
+fn invalid(): int {
+    owner := 1
+    const view: &int = &owner
+    read := |x| *view + x
+    owner = 2
+    return read(1)
+}

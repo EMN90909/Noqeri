@@ -33,7 +33,7 @@ using Literal = std::variant<std::monostate,std::int64_t,double,bool,std::string
 struct Expr { virtual ~Expr()=default; Span span; };
 using ExprPtr = std::shared_ptr<Expr>;
 struct LiteralExpr final : Expr { Literal value; };
-struct NameExpr final : Expr { std::string name; bool aggregateStorage=false; };
+struct NameExpr final : Expr { std::string name; bool aggregateStorage=false; bool closureBorrowRead=false; };
 struct UnaryExpr final : Expr { TokenKind op; ExprPtr operand; std::size_t memoryWidth=8; bool volatileAccess=false; bool isMutableAddress=false; bool baseIsReference=false; Type memoryType{}; std::size_t tryOkOffset=0,tryValueOffset=0,tryValueWidth=0; };
 struct BinaryExpr final : Expr { ExprPtr left; TokenKind op; ExprPtr right; };
 // An explicit, borrowed contiguous cursor contract. The frontend validates
@@ -43,6 +43,7 @@ struct CallExpr final : Expr {
     bool inlineLambdaCollection=false;
     bool inlineClosureCall=false;
     std::string closureParameter;
+    std::vector<std::string> closureParameters;
     ExprPtr closureBody;
     Type mapInputType{},mapOutputType{};
     CursorLayout cursor;
@@ -76,6 +77,13 @@ struct InterpolatedStringExpr final : Expr {
 // ABI is intentionally outside this bounded collection lowering.
 struct LambdaExpr final : Expr {
     std::string parameter;
+    std::vector<std::string> parameters;
+    std::vector<std::optional<std::string>> parameterAnnotations;
+    // Original binding -> private immutable capture slot (scalar or shared reference).
+    std::vector<std::pair<std::string,std::string>> captures;
+    // Borrowed capture sources require an independently proven lexical loan.
+    std::vector<std::string> borrowedCaptureSources;
+    std::vector<Type> inputTypes;
     ExprPtr body;
     Type inputType{},outputType{};
 };
@@ -101,7 +109,7 @@ struct Stmt { virtual ~Stmt()=default; Span span; };
 using StmtPtr = std::shared_ptr<Stmt>;
 struct ExprStmt final : Stmt { ExprPtr expr; };
 struct PartitionAttribute { std::string strategy; std::uint32_t nodes=0; std::size_t elements=0; };
-struct LetStmt final : Stmt { bool inferredGrowableIntList=false; bool inferredGrowableList=false; bool ownsListResult=false; Type inferredGrowableElementType{}; bool borrowedListLoopCapture=false; std::optional<PartitionAttribute> partition; bool isConst=false; std::string name; std::optional<std::string> annotation; ExprPtr initializer; bool zeroInitialized=false; bool zeroRequiresStorage=false; std::size_t zeroStorageBytes=0; };
+struct LetStmt final : Stmt { bool isClosureAlias=false; bool isClosureSharedBorrowSource=false; bool inferredGrowableIntList=false; bool inferredGrowableList=false; bool ownsListResult=false; Type inferredGrowableElementType{}; bool borrowedListLoopCapture=false; std::optional<PartitionAttribute> partition; bool isConst=false; std::string name; std::optional<std::string> annotation; ExprPtr initializer; bool zeroInitialized=false; bool zeroRequiresStorage=false; std::size_t zeroStorageBytes=0; };
 struct BlockStmt final : Stmt { std::vector<StmtPtr> statements; bool isUnsafe=false; };
 struct IfStmt final : Stmt { ExprPtr condition; StmtPtr thenBranch; StmtPtr elseBranch; };
 struct WhileStmt final : Stmt { ExprPtr condition; StmtPtr body; };

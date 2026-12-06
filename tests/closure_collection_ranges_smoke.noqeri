@@ -1,0 +1,11 @@
+fn transform(src: []int, dst: []mut int): usize {
+    return map_into(src, dst, |x| x + 1)
+}
+fn test(): int {
+    source: [4]int := [1,2,3,4]
+    let target: [4]int
+    let output: []mut int = target.mut_borrow()
+    let count: usize = transform(slice(source), output)
+    return target[0] + target[3] + (count as int)
+}
+print(test())

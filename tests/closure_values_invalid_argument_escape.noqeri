@@ -1,0 +1,2 @@
+fn accept(n: int): int = n
+fn invalid(): int { f := |x| x + 1; return accept(f) }

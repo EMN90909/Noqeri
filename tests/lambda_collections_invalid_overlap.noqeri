@@ -1,0 +1,4 @@
+fn invalid(): void {
+    values: [3]int := [1, 2, 3]
+    map_into(slice(values), slice(values), |x| x + 1)
+}

@@ -124,7 +124,8 @@ noe::NirFunction swapLoop(const std::string& name,std::int64_t limit){
         if(*in.dest==4||*in.dest==5)++writes;
         if(*in.dest>=14)++saves;
     }
-    if(saves!=4||writes!=4){
+    // Only the cyclic backedge requires two staging temporaries.
+    if(saves!=2||writes!=4){
         std::cerr<<"parallel Phi cycle lacks staging\n";
         std::exit(1);
     }

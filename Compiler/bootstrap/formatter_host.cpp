@@ -98,7 +98,7 @@ std::string Formatter::format(const std::string&source,Diagnostics&diagnostics,F
         else if(t.kind==TokenKind::Question){trimSpace();out.push_back('?');}
         else if(isBinaryOperator(t.kind)){trimSpace();space();out+=t.lexeme;out.push_back(' ');}
         else if(t.kind==TokenKind::Pipe){
-            if(inLambdaParams){trimSpace();out+="| ";inLambdaParams=false;}
+            if(inLambdaParams){trimSpace();if(prev==TokenKind::Pipe)out.push_back(' ');out+="| ";inLambdaParams=false;}
             else if(startsPrefix(prev)){space();out.push_back('|');inLambdaParams=true;}
             else{trimSpace();space();out+="| ";}
         }else if(t.kind==TokenKind::Star||t.kind==TokenKind::Ampersand||t.kind==TokenKind::Bang||t.kind==TokenKind::Tilde){

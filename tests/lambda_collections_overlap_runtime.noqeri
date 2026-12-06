@@ -1,0 +1,8 @@
+fn transform(src: []int, dst: []mut int): usize {
+    return map_into(src, dst, |x| x + 1)
+}
+fn test(): void {
+    values: [3]int := [1,2,3]
+    transform(slice(values), values.mut_borrow())
+}
+test()

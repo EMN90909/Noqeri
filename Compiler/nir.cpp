@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <sstream>
+#include <stdexcept>
 
 namespace noe {
 namespace {
@@ -98,10 +99,17 @@ void Lowerer::lowerStmt(NirFunction&fn,const StmtPtr&stmt){
         return;
     }
     if(auto s=std::dynamic_pointer_cast<LetStmt>(stmt)){
+        if(s->isClosureAlias)return;
         // Local expression closures are compile-time values. Their bodies are
         // inlined at checked call sites, so no untyped runtime descriptor is
         // stored and captures continue to resolve through lexical bindings.
-        if(std::dynamic_pointer_cast<LambdaExpr>(s->initializer))return;
+        if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(s->initializer)){
+            for(const auto& [original,slot]:lambda->captures){
+                NirInstruction load;load.op=NirOp::Load;load.dest=fn.nextReg++;load.text=binding(original);emit(fn,load);
+                NirInstruction save;save.op=NirOp::Store;save.text=slot;save.args={*load.dest};emit(fn,save);
+            }
+            return;
+        }
         if(s->partition){
             // Persist compiler-validated placement in NIR. No local array
             // is allocated: executing a distributed array as local storage
@@ -555,21 +563,24 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
     }
     if(auto e=std::dynamic_pointer_cast<CallExpr>(expr)){
         if(e->inlineClosureCall){
-            if(e->args.size()!=1||!e->closureBody){
-                NirInstruction invalid;invalid.op=NirOp::Const;invalid.dest=fn.nextReg++;
-                invalid.literal=std::int64_t{0};emit(fn,invalid);return *invalid.dest;
-            }
-            const Reg argument=lowerExpr(fn,e->args.front());
+            if(!e->closureBody||e->closureParameters.size()!=e->args.size())
+                throw std::logic_error("checked lambda call lost its parameter/body metadata");
+            std::vector<Reg> arguments;
+            for(const auto& arg:e->args)arguments.push_back(lowerExpr(fn,arg));
             pushBindings();
-            bind(e->closureParameter);
-            NirInstruction parameter;parameter.op=NirOp::Store;
-            parameter.text=binding(e->closureParameter);parameter.args={argument};emit(fn,parameter);
+            for(std::size_t index=0;index<arguments.size();++index){
+                const auto& name=e->closureParameters[index];
+                bind(name);
+                NirInstruction parameter;parameter.op=NirOp::Store;
+                parameter.text=binding(name);parameter.args={arguments[index]};emit(fn,parameter);
+            }
             const Reg result=lowerExpr(fn,e->closureBody);
             popBindings();
             return result;
         }
         if(e->inlineLambdaCollection){
-            auto lambda=std::dynamic_pointer_cast<LambdaExpr>(e->args[2]);
+            if(!e->closureBody||e->closureParameters.size()!=1)
+                throw std::logic_error("checked collection lambda lost its parameter/body metadata");
             const bool filter=e->builtinText=="filter_into";
             const Reg source=lowerExpr(fn,e->args[0]);
             const Reg target=lowerExpr(fn,e->args[1]);
@@ -592,6 +603,48 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             const Reg targetLength=instruction(NirOp::SliceLen,{target},usizeType);
             const Reg sourceData=instruction(NirOp::SliceData,{source});
             const Reg targetData=instruction(NirOp::SliceData,{target});
+            // Check actual byte-range disjointness before the first callback
+            // or write. Separate descriptors can alias the same allocation.
+            // Divide the ordered address difference by element size instead
+            // of forming end pointers or multiplying untrusted lengths.
+            // Empty ranges never overlap. All operations are existing typed
+            // NIR primitives shared by reference, portable C and NQRI.
+            auto castUnsigned=[&](Reg value)->Reg{
+                NirInstruction i;i.op=NirOp::Cast;i.dest=fn.nextReg++;
+                i.text="u64";i.args={value};emit(fn,i);return *i.dest;
+            };
+            auto bin=[&](const std::string& op,Reg lhs,Reg rhs)->Reg{
+                NirInstruction i;i.op=NirOp::Binary;i.dest=fn.nextReg++;
+                i.text=op;i.args={lhs,rhs};emit(fn,i);return *i.dest;
+            };
+            auto skipIfFalse=[&](Reg condition)->std::size_t{
+                NirInstruction i;i.op=NirOp::JumpIfFalse;i.args={condition};
+                const auto pc=fn.code.size();emit(fn,i);return pc;
+            };
+            const Reg rangeZero=castUnsigned(scalar(0));
+            const Reg inputCount=castUnsigned(sourceLength),outputCount=castUnsigned(targetLength);
+            const auto skipInput=skipIfFalse(bin("!=",inputCount,rangeZero));
+            const auto skipOutput=skipIfFalse(bin("!=",outputCount,rangeZero));
+            for(Reg data:{sourceData,targetData}){
+                NirInstruction valid;valid.op=NirOp::CheckNonNull;valid.args={data};emit(fn,valid);
+            }
+            const Reg inputAddress=castUnsigned(sourceData),outputAddress=castUnsigned(targetData);
+            const auto sourceAfter=skipIfFalse(bin("<",inputAddress,outputAddress));
+            auto requireDistance=[&](Reg higher,Reg lower,Reg count,std::size_t width){
+                const Reg distance=bin("-",higher,lower);
+                const Reg elements=bin("/",distance,castUnsigned(scalar(static_cast<std::int64_t>(width))));
+                const Reg disjoint=bin(">=",elements,count);
+                NirInstruction guard;guard.op=NirOp::CheckBounds;
+                guard.args={rangeZero,castUnsigned(disjoint)};emit(fn,guard);
+            };
+            requireDistance(outputAddress,inputAddress,inputCount,e->mapInputType.size());
+            NirInstruction skipOther;skipOther.op=NirOp::Jump;
+            const auto skipOtherAt=fn.code.size();emit(fn,skipOther);
+            fn.code[sourceAfter].target=fn.code.size();
+            requireDistance(inputAddress,outputAddress,outputCount,e->mapOutputType.size());
+            const auto rangesDone=fn.code.size();
+            fn.code[skipInput].target=rangesDone;fn.code[skipOutput].target=rangesDone;
+            fn.code[skipOtherAt].target=rangesDone;
             const std::string suffix=std::to_string(e->span.source)+"_"+
                 std::to_string(e->span.start)+"_"+std::to_string(fn.nextReg);
             const std::string indexName="$nq_map_index_"+suffix;
@@ -633,8 +686,11 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             input.dest=fn.nextReg++;input.args={*inputPtr.dest};
             input.width=e->mapInputType.size();input.type=e->mapInputType;
             emit(fn,input);
-            storeLocal(lambda->parameter,*input.dest);
-            const Reg mapped=lowerExpr(fn,lambda->body);
+            pushBindings();
+            bind(e->closureParameter);
+            storeLocal(binding(e->closureParameter),*input.dest);
+            const Reg mapped=lowerExpr(fn,e->closureBody);
+            popBindings();
             const Reg destination=filter?loadLocal(writtenName):index;
             std::size_t skipAt=0;
             if(filter){
