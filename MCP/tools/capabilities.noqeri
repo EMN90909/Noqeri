@@ -1,0 +1,13 @@
+module noqeri.mcp.tools.capabilities
+
+export function capabilities_tool_name(): string {
+    return "capabilities.read"
+}
+
+export function capabilities_are_versioned(): bool {
+    return true
+}
+
+export function capabilities_must_distinguish_proposed(): bool {
+    return true
+}
