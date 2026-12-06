@@ -381,6 +381,13 @@ static int nq_http_read_request(nq_http_client* client){
 
 const char* runtimeHttp=R"C(
 
+static uint64_t textEquals(uint64_t left_bits,uint64_t right_bits){
+    const char* left=(const char*)(uintptr_t)left_bits;
+    const char* right=(const char*)(uintptr_t)right_bits;
+    if(!left||!right)return (uint64_t)(left==right);
+    return (uint64_t)(strcmp(left,right)==0);
+}
+
 static uint64_t intToString(uint64_t value){
     static char buffer[64];
     int n=snprintf(buffer,sizeof(buffer),"%" PRId64,(int64_t)value);
@@ -763,6 +770,7 @@ struct NativeAbiProvider {
 const NativeAbiProvider* nativeAbiProvider(const std::string& name){
     static const std::vector<NativeAbiProvider> providers={
         {"intToString",nullptr,nullptr,true,nullptr,{}},
+        {"textEquals",nullptr,nullptr,true,nullptr,{}},
         {"httpServerListen",nullptr,nullptr,true,nullptr,{}},
         {"httpServerAccept",nullptr,nullptr,true,nullptr,{}},
         {"httpServerRespondTyped",nullptr,nullptr,true,nullptr,{}},
