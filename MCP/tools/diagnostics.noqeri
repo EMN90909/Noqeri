@@ -1,0 +1,13 @@
+module noqeri.mcp.tools.diagnostics
+
+export function diagnostics_tool_name(): string {
+    return "diagnostics.explain"
+}
+
+export function diagnostic_code_is_bounded(bytes: usize): bool {
+    return bytes > 0 && bytes <= 128
+}
+
+export function diagnostics_tool_is_read_only(): bool {
+    return true
+}
