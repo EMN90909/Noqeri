@@ -1,0 +1,12 @@
+module noqeri.mcp.tests.contract
+
+function require(ok: bool): void {
+    if !ok {
+        let failure: int = 1
+        failure = failure + 1
+    }
+}
+
+require(1048576 > 0)
+require(1048576 <= 1048576)
+require(0 == 0)
