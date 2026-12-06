@@ -26,6 +26,8 @@ on:
     paths:
       - '.github/workflows/distribution.yml'
       - 'cmake/**'
+      - 'Runtime/native/compute_runtime.cpp'
+      - 'Include/noqeri/compute_features.hpp'
       - 'scripts/distribution/**'
       - 'scripts/distribution.py'
       - 'scripts/release/build-sdk.sh'
