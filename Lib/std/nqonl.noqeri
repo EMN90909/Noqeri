@@ -88,6 +88,7 @@ function nl_quoted(d: []u8,p: usize): isize {
  while i<len(d) {
   if d[i]==(34 as u8) { return (i+(1 as usize)) as isize }
   if d[i]<(32 as u8) { return -1 as isize }
+  if d[i]<(128 as u8)&&d[i]!=(92 as u8) { i=i+(1 as usize) continue }
   let e: isize=nl_scalar(d,i,true,&v)
   if e<0 as isize { return e }
   i=e as usize
@@ -145,7 +146,7 @@ function nl_atomchar(c: u8): bool {
 function nl_atom(d: []u8,p: usize): usize {
  let i: usize=p
  while i<len(d)&&nl_atomchar(d[i]) {
-  // In JSON mode colon is not part of a primitive; NQONL permits colon in strings.
+  if d[i]<(128 as u8) { i=i+(1 as usize) continue }
   let v: u32=0 as u32
   let n: isize=nl_scalar(d,i,false,&v)
   if n<0 as isize { return i }
@@ -164,6 +165,7 @@ function nl_put(o: []u8,n: *usize,c: u8,emit: bool): bool {
  }
 }
 function nl_copy(d: []u8,a: usize,b: usize,o: []u8,n: *usize,emit: bool): bool {
+ if !emit { return true }
  let i: usize=a
  while i<b { if !nl_put(o,n,d[i],emit) { return false } i=i+(1 as usize) }
  return true
@@ -185,6 +187,7 @@ function nl_parse(d: []u8,p: usize,kind: int,depth: usize,o: []u8,n: *usize,emit
   }
   let e: usize=nl_atom(d,i)
   if e==i { return -1 as isize }
+  if !emit&&e-i<=(4096 as usize) { return e as isize }
   let quote: bool=!nl_number(d,i,e)&&!nl_reserved(d,i,e)
   if !quote&&e-i>(4096 as usize) { return -3 as isize }
   if quote&&!nl_put(o,n,(34 as u8),emit) { return -2 as isize }
@@ -253,14 +256,6 @@ function nl_parse(d: []u8,p: usize,kind: int,depth: usize,o: []u8,n: *usize,emit
 function nl_record(d: []u8,o: []u8,emit: bool): isize {
  if len(d)==(0 as usize)||len(d)>(1048576 as usize) { return -3 as isize }
  if len(d)>=(3 as usize)&&d[(0 as usize)]==(239 as u8)&&d[(1 as usize)]==(187 as u8)&&d[(2 as usize)]==(191 as u8) { return -1 as isize }
- let i: usize=(0 as usize)
- let v: u32=0 as u32
- while i<len(d) {
-  if d[i]==(10 as u8)||d[i]==(13 as u8) { return -1 as isize }
-  let e: isize=nl_scalar(d,i,false,&v)
-  if e<0 as isize { return e }
-  i=e as usize
- }
  let start: usize=nl_skip(d,(0 as usize))
  if start==len(d) { return -1 as isize }
  let n: usize=(0 as usize)
