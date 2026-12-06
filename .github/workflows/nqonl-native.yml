@@ -1,0 +1,19 @@
+name: Strict native NQONL qualification
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build-nqonl -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+      - run: cmake --build build-nqonl --target noqeri --parallel 2
+      - run: |
+          set -euo pipefail
+          build-nqonl/noqeri check tests/nqonl_native.noqeri
+          test "$(build-nqonl/noqeri run tests/nqonl_native.noqeri -O0)" = 0
