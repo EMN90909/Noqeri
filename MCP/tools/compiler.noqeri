@@ -1,0 +1,17 @@
+module noqeri.mcp.tools.compiler
+
+export function compiler_check_tool_name(): string {
+    return "compiler.check"
+}
+
+export function compiler_format_tool_name(): string {
+    return "compiler.format"
+}
+
+export function compiler_target_tool_name(): string {
+    return "compiler.targets"
+}
+
+export function compiler_input_is_bounded(bytes: usize): bool {
+    return bytes > 0 && bytes <= 1048576
+}
