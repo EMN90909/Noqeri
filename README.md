@@ -82,6 +82,19 @@ binary add-ons are shipped separately from the immutable v0.1.4 original.
 
 ## Native web app preview (v0.1.4)
 
+For the shortest native web workflow:
+
+```sh
+noqeri web frontend app.noqeri dist
+noqeri web app app.noqeri
+NOQERI_WEB_HOST=0.0.0.0 PORT=8080 noqeri web backend app.noqeri
+```
+
+`frontend` emits static HTML/CSS without Node.js or JavaScript. `app` and
+`backend` run the one-file/full-stack native server. See `llms.txt`,
+`llms-full.txt`, and `llms-quickstart.txt` for AI-facing documentation; the
+compiler-aware MCP contract lives in `MCP/`.
+
 Use the **single Noqeri CLI** for native static sites, JS-free full-stack
 applications and database-driver discovery. `noqeri web <file.noqeri>`
 continues to emit a browser ES module for backward compatibility.
