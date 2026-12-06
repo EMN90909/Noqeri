@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.std.nqonl_file
+import "nqonl.noqeri"
+extern function fileOpen(path: string, flags: u32): isize
+extern function fileClose(handle: usize): isize
+extern function fileRead(handle: usize, data: *u8, count: usize): isize
+extern function fileWrite(handle: usize, data: *u8, count: usize): isize
+
+export function nqonl_open(path: string): isize { return fileOpen(path,1 as u32) }
+export function nqonl_create(path: string): isize { return fileOpen(path,14 as u32) }
+export function nqonl_close(handle: usize): isize { return fileClose(handle) }
+// Pull iterator with caller-owned reusable record buffer. 0 = EOF; positive
+// = validated record size. Negative = terminal error. Do not reuse after error.
+// Read one byte at a time to avoid losing unread bytes between calls.
+export function nqonl_next(handle: usize, buffer: []u8): isize {
+ let one: [u8; 1]
+ let used: usize=0 as usize
+ while true {
+  let got: isize=fileRead(handle,&one[0 as usize],1 as usize)
+  if got<0 as isize { return -5 as isize }
+  if got==0 as isize {
+   if used==0 as usize { return 0 as isize }
+   let status: isize=nqonl_validate_record(slice(buffer,used))
+   if status<0 as isize { return status }
+   return used as isize
+  }
+  let status: isize=nqonl_stream_byte(buffer,used,one[0 as usize],&used)
+  if status<0 as isize { return status }
+  if status==1 as isize {
+   let valid: isize=nqonl_validate_record(slice(buffer,used))
+   if valid<0 as isize { return valid }
+   return used as isize
+  }
+ }
+ return -5 as isize
+}
+export function nqonl_write_record(handle: usize,data: []u8): isize {
+ let valid: isize=nqonl_validate_record(data)
+ if valid<0 as isize { return valid }
+ let i: usize=0 as usize
+ while i<len(data) {
+  let n: isize=fileWrite(handle,&data[i],len(data)-i)
+  if n<=0 as isize { return -5 as isize }
+  i=i+n as usize
+ }
+ let lf: [u8; 1]=[10 as u8]
+ if fileWrite(handle,&lf[0 as usize],1 as usize)!=1 as isize { return -5 as isize }
+ return (i+1 as usize) as isize
+}
