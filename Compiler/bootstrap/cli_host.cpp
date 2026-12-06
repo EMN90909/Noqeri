@@ -89,8 +89,11 @@ void usage() {
               << "  ai train|predict|agent ...          offline CPU training and bounded agent tools\n"
               << "  web compile <app-dir> <binary>     compile JS-free full-stack native executable\n"
               << "  web build <app-dir> <output>       emit static HTML/CSS routes\n"
+              << "  web frontend <app-dir> <output>    short static frontend build\n"
               << "  web build-app <app> <output>       emit an application frontend bundle\n"
               << "  web serve-app <app-dir> [port]     launch native form/action server (local only)\n"
+              << "  web app <file.noqeri> [port]       short full-stack app command\n"
+              << "  web backend <file.noqeri> [port]   short backend command\n"
               << "  web drivers                       inspect native database adapter availability\n"
               << "  shader [file] [out.wgsl] --stage=compute|fragment|vertex  emit WebGPU WGSL\n"
               << "  db <script.nqd> [data.nqdb]       legacy NoqeriDB compatibility (not NoeSQL)\n"
@@ -598,7 +601,8 @@ int main(int argc, char** argv) {
     if (cmd == "web" && argc >= 3) {
         const std::string operation=argv[2];
         if(operation=="compile"||operation=="build"||operation=="build-app"||operation=="build-client"||
-           operation=="serve"||operation=="serve-app"||operation=="run"||operation=="drivers") {
+           operation=="frontend"||operation=="app"||operation=="backend"||operation=="serve"||
+           operation=="serve-app"||operation=="run"||operation=="drivers") {
 #if !defined(_WIN32)
             const char* configured=std::getenv("NOQERI_WEB_BIN");
             std::filesystem::path sibling=std::filesystem::absolute(argv[0]).parent_path()/"noqeri-web";
