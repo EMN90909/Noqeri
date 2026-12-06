@@ -82,14 +82,17 @@ private:
         auto it=collectNames_.find(name);
         return it==collectNames_.end()?0:it->second;
     }
-    void collectExpression(const ExprPtr& expr) {
+    void recordRead(BindingId id,Span span) {
+        if(!id)return;
+        const auto position=usePosition(span);
+        if(position>=lastUse_[id]){lastUse_[id]=position;lastUseSpan_[id]=span;}
+    }
+    void collectExpression(const ExprPtr& expr,bool referenceRead=false) {
         if(!expr)return;
         if(auto name=std::dynamic_pointer_cast<NameExpr>(expr)) {
             const auto id=collectLookup(name->name);
-            if(id){
-                const auto position=usePosition(name->span);
-                if(position>=lastUse_[id]){lastUse_[id]=position;lastUseSpan_[id]=name->span;}
-            }
+            recordRead(id,name->span);
+            if(id&&!referenceRead)referenceValueUses_.insert(id);
         }
         if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(expr)) {
             collectExpression(binary->left);collectExpression(binary->right);
@@ -98,20 +101,43 @@ private:
         } else if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr)) {
             collectExpression(index->object);collectExpression(index->index);
         } else if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr)) collectExpression(member->object);
-        else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expr)) collectExpression(unary->operand);
+        else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expr)) {
+            if(unary->op==TokenKind::Ampersand){
+                if(auto name=std::dynamic_pointer_cast<NameExpr>(unary->operand)){
+                    const auto id=collectLookup(name->name);if(id)++addressExposures_[id];
+                }else if(auto dereference=std::dynamic_pointer_cast<UnaryExpr>(unary->operand);
+                         dereference&&dereference->op==TokenKind::Star){
+                    if(auto name=std::dynamic_pointer_cast<NameExpr>(dereference->operand))
+                        referenceValueUses_.insert(collectLookup(name->name));
+                }
+            }
+            collectExpression(unary->operand,unary->op==TokenKind::Star&&
+                std::dynamic_pointer_cast<NameExpr>(unary->operand)!=nullptr);
+        }
         else if(auto cast=std::dynamic_pointer_cast<CastExpr>(expr)) collectExpression(cast->value);
         else if(auto cond=std::dynamic_pointer_cast<ConditionalExpr>(expr)){collectExpression(cond->condition);collectExpression(cond->thenExpr);collectExpression(cond->elseExpr);}
         else if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(expr)){collectExpression(comp->source);collectExpression(comp->filter);collectExpression(comp->body);}
         else if(auto array=std::dynamic_pointer_cast<ArrayExpr>(expr))for(const auto& value:array->elements)collectExpression(value);
         else if(auto record=std::dynamic_pointer_cast<AnonymousRecordExpr>(expr))for(const auto& field:record->fields)collectExpression(field.initializer);
         else if(auto interpolation=std::dynamic_pointer_cast<InterpolatedStringExpr>(expr))for(const auto& part:interpolation->parts)collectExpression(part);
-        else if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(expr))collectExpression(lambda->body);
+        else if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(expr)){
+            for(const auto& [original,slot]:lambda->captures)recordRead(collectLookup(original),lambda->span);
+            for(const auto& name:lambda->borrowedCaptureSources)
+                if(auto id=collectLookup(name))capturedReferences_.insert(id);
+            collectExpression(lambda->body);
+        }
     }
     void collectStatement(const StmtPtr& stmt) {
         if(!stmt)return;
         if(auto let=std::dynamic_pointer_cast<LetStmt>(stmt)) {
             collectExpression(let->initializer);
-            const auto id=identity(let.get());collectNames_[let->name]=id;
+            const auto id=identity(let.get());
+            if(let->isClosureSharedBorrowSource){
+                auto address=std::dynamic_pointer_cast<UnaryExpr>(let->initializer);
+                auto owner=address?std::dynamic_pointer_cast<NameExpr>(address->operand):nullptr;
+                if(owner)if(auto origin=collectLookup(owner->name))referenceOrigins_[id]=origin;
+            }
+            collectNames_[let->name]=id;
             if(!collectLocals_.empty())collectLocals_.back().push_back(id);
         } else if(auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)) {
             const auto saved=collectNames_;collectLocals_.emplace_back();
@@ -130,6 +156,9 @@ private:
         const auto at=usePosition(target?target->span:Span{});
         if(!at)return;
         for(const auto id:flow_.borrowers()) {
+            // The closure's lexical environment owns this shared loan. A
+            // textual last use of the original reference cannot release it.
+            if(closureLoans_.count(id))continue;
             const auto it=lastUse_.find(id);
             if(it==lastUse_.end()||it->second<=at)flow_.leave(id);
         }
@@ -212,7 +241,27 @@ private:
             if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee);
                method&&(method->member=="reset"||method->member=="rewind"))
                 write(method->object);
-            if(call->inlineLambdaCollection&&call->args.size()>1)write(call->args[1]);
+            if(call->inlineLambdaCollection&&call->args.size()>1){
+                auto rootsFor=[&](const ExprPtr& argument){
+                    auto roots=source(argument);
+                    if(roots.empty())roots=flow_.roots(root(argument));
+                    return roots;
+                };
+                const auto input=rootsFor(call->args[0]),output=rootsFor(call->args[1]);
+                bool overlap=false;
+                for(auto id:input)if(output.count(id)){overlap=true;break;}
+                if(overlap&&report_)diagnostics_.error("NQR-A4205",call->span,
+                    "collection lambda source and destination borrow the same storage",
+                    "use separate backing buffers; map_into and filter_into do not permit overlapping loans");
+                ExprPtr target=call->args[1];
+                if(auto view=std::dynamic_pointer_cast<CallExpr>(target)){
+                    if(auto name=std::dynamic_pointer_cast<NameExpr>(view->callee);
+                       name&&name->name=="slice"&&!view->args.empty())target=view->args.front();
+                    else if(auto member=std::dynamic_pointer_cast<MemberExpr>(view->callee);
+                            member&&(view->builtinText=="borrow"||view->builtinText=="mut_borrow"))target=member->object;
+                }
+                write(target);
+            }
         } else if(auto index=std::dynamic_pointer_cast<IndexExpr>(expr)) {expression(index->object);expression(index->index);}
         else if(auto member=std::dynamic_pointer_cast<MemberExpr>(expr))expression(member->object);
         else if(auto unary=std::dynamic_pointer_cast<UnaryExpr>(expr))expression(unary->operand);
@@ -229,7 +278,7 @@ private:
     }
     void scoped(const StmtPtr& stmt) {
         auto saved=names_;locals_.emplace_back();statement(stmt);
-        for(auto id:locals_.back())flow_.leave(id);
+        for(auto id:locals_.back()){flow_.leave(id);closureLoans_.erase(id);}
         locals_.pop_back();names_=std::move(saved);
     }
     void loopPass(const WhileStmt& loop) {
@@ -249,7 +298,31 @@ private:
         if(!stmt)return;
         if(auto let=std::dynamic_pointer_cast<LetStmt>(stmt)) {
             expression(let->initializer);auto origins=source(let->initializer);
-            auto id=identity(let.get());names_[let->name]=id;
+            const auto id=identity(let.get());
+            if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(let->initializer)){
+                // Bounded shared capture: require one direct const &scalar
+                // origin, no other address exposure of the owner anywhere
+                // in this function, and no first-class use of the reference.
+                // This deliberately conservative proof excludes hidden raw
+                // aliases, reference rebinding, argument/aggregate escape.
+                for(const auto& original:lambda->borrowedCaptureSources){
+                    const auto reference=lookup(original);
+                    auto origin=referenceOrigins_.find(reference);
+                    if(origin==referenceOrigins_.end()||addressExposures_[origin->second]!=1||
+                       referenceValueUses_.count(reference)){
+                        if(report_)diagnostics_.error("NQR-A4206",lambda->span,
+                            "borrowed closure capture lacks a unique local shared scalar origin",
+                            "declare const view: &int = &local; use view only through read-only dereference and do not expose another address of local");
+                        continue;
+                    }
+                    origins.insert(origin->second);
+                }
+                if(!origins.empty())closureLoans_.insert(id);
+            }else if(let->isClosureSharedBorrowSource&&capturedReferences_.count(id)){
+                if(auto origin=referenceOrigins_.find(id);origin!=referenceOrigins_.end())
+                    origins.insert(origin->second);
+            }
+            names_[let->name]=id;
             if(functionScope_)functionLocals_.insert(id);
             if(!locals_.empty())locals_.back().push_back(id);
             if(sliceType(let->annotation)||!origins.empty())slices_.insert(id);
@@ -257,7 +330,7 @@ private:
         } else if(auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)) {
             auto saved=names_;locals_.emplace_back();
             for(const auto& child:block->statements)statement(child);
-            for(auto id:locals_.back())flow_.leave(id);
+            for(auto id:locals_.back()){flow_.leave(id);closureLoans_.erase(id);}
             locals_.pop_back();names_=std::move(saved);
         } else if(auto branch=std::dynamic_pointer_cast<IfStmt>(stmt)) {
             expression(branch->condition);const auto before=flow_;
@@ -303,6 +376,9 @@ private:
     std::vector<std::vector<BindingId>> collectLocals_;
     std::unordered_map<BindingId,std::size_t> lastUse_;
     std::unordered_map<BindingId,Span> lastUseSpan_;
+    std::unordered_map<BindingId,BindingId> referenceOrigins_;
+    std::unordered_map<BindingId,std::size_t> addressExposures_;
+    std::unordered_set<BindingId> referenceValueUses_,capturedReferences_,closureLoans_;
     struct LoopState { std::size_t boundary;LoanFlow abrupt; };
     std::vector<LoopState> loops_;
     BindingId nextIdentity_=1;

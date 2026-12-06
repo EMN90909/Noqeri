@@ -520,8 +520,8 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
                     "local expression closures infer their call signature and cannot use a value annotation",
                     "write let transform = |value| expression, then call transform(argument)");
             // Resolve free variables where the closure is declared, not where
-            // it is invoked. Only Copy numeric/bool scalars are captured until
-            // a typed, ownership-aware closure environment ABI exists.
+            // it is invoked. Copy scalars and bounded shared scalar references
+            // have private immutable slots; Leash independently proves the loan.
             std::unordered_map<std::string,std::string> snapshots,callableSnapshots;
             std::function<void(const ExprPtr&)> capture;
             capture=[&](const ExprPtr& expr){
@@ -530,22 +530,34 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
                     if(std::find(lambda->parameters.begin(),lambda->parameters.end(),n->name)!=lambda->parameters.end())return;
                     if(auto it=snapshots.find(n->name);it!=snapshots.end()){n->name=it->second;return;}
                     const auto t=resolve(n->name);
-                    if(!t||resolveLambda(n->name)||isMovedSymbol(n->name)||
-                       !(t->isNumeric()||t->kind==TypeKind::Bool)||t->size()==0||t->size()>8){
-                        diagnostics_.error("NQR-T3118",n->span,"closure capture must be a live numeric or bool scalar declared before the lambda");
+                    const bool scalar=t&&(t->isNumeric()||t->kind==TypeKind::Bool)&&t->size()>0&&t->size()<=8;
+                    const bool borrowed=t&&n->closureBorrowRead&&isConstSymbol(n->name)&&
+                        t->kind==TypeKind::Pointer&&t->isReference&&!t->isMutableReference&&
+                        !t->isVolatile&&t->pointee&&(t->pointee->isNumeric()||t->pointee->kind==TypeKind::Bool)&&
+                        t->pointee->size()>0&&t->pointee->size()<=8;
+                    if(!t||resolveLambda(n->name)||isMovedSymbol(n->name)||(!scalar&&!borrowed)){
+                        diagnostics_.error("NQR-T3118",n->span,"capture requires a live Copy scalar or a const shared scalar reference used only by dereference");
                         return;
                     }
                     const std::string old=n->name;
                     const std::string slot="$nq_capture_"+std::to_string(lambda->span.source)+"_"+
                         std::to_string(lambda->span.start)+"_"+std::to_string(snapshots.size());
                     snapshots.emplace(old,slot);lambda->captures.push_back({old,slot});
+                    if(borrowed)lambda->borrowedCaptureSources.push_back(old);
                     define(slot,*t,true,n->span);n->name=slot;
                 }else if(auto b=std::dynamic_pointer_cast<BinaryExpr>(expr)){
                     if(b->op==TokenKind::Equal)diagnostics_.error("NQR-T3118",b->span,"assignment inside a scalar closure is unsupported");
                     capture(b->left);capture(b->right);
                 }else if(auto u=std::dynamic_pointer_cast<UnaryExpr>(expr)){
-                    if(u->op==TokenKind::Ampersand||u->op==TokenKind::Star||u->op==TokenKind::Try||u->op==TokenKind::Question)
-                        diagnostics_.error("NQR-T3118",u->span,"address, dereference and error propagation inside scalar closures are unsupported");
+                    if(u->op==TokenKind::Star){
+                        auto name=std::dynamic_pointer_cast<NameExpr>(u->operand);
+                        if(!name||std::find(lambda->parameters.begin(),lambda->parameters.end(),name->name)!=lambda->parameters.end()){
+                            diagnostics_.error("NQR-T3118",u->span,"borrowed capture reads require a named const shared scalar reference");
+                            return;
+                        }
+                        name->closureBorrowRead=true;
+                    }else if(u->op==TokenKind::Ampersand||u->op==TokenKind::Try||u->op==TokenKind::Question)
+                        diagnostics_.error("NQR-T3118",u->span,"address creation and error propagation inside scalar closures are unsupported");
                     capture(u->operand);
                 }else if(auto c=std::dynamic_pointer_cast<CallExpr>(expr)){
                     const auto name=calleeName(c->callee);
@@ -665,6 +677,15 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
             }
             Type init=checkExpr(s->initializer);
             if(!canAssignValue(declared,init,s->initializer))diagnostics_.error("NOE-T3001",s->span,"cannot assign "+init.name()+" to "+declared.name(),"use an explicit 'as' cast for narrowing or signedness-changing integer conversions");
+            if(s->isConst&&declared.kind==TypeKind::Pointer&&declared.isReference&&
+               !declared.isMutableReference&&!declared.isVolatile&&declared.pointee&&
+               (declared.pointee->isNumeric()||declared.pointee->kind==TypeKind::Bool)&&
+               declared.pointee->size()>0&&declared.pointee->size()<=8){
+                if(auto address=std::dynamic_pointer_cast<UnaryExpr>(s->initializer);
+                   address&&address->op==TokenKind::Ampersand&&!address->isMutableAddress&&
+                   std::dynamic_pointer_cast<NameExpr>(address->operand))
+                    s->isClosureSharedBorrowSource=true;
+            }
             define(s->name,declared,s->isConst,s->span);return;
         }
         if(s->inferredGrowableIntList){
@@ -882,12 +903,14 @@ Type TypeChecker::checkLambdaBody(const ExprPtr& expr){
 }
 Type TypeChecker::checkExpr(const ExprPtr&expr){
     if(lambdaDepth_){
-        if(auto u=std::dynamic_pointer_cast<UnaryExpr>(expr);
-           u&&(u->op==TokenKind::Try||u->op==TokenKind::Question||
-               u->op==TokenKind::Ampersand||u->op==TokenKind::Star)){
-            diagnostics_.error("NQR-T3118",expr->span,
-                "scalar lambda bodies cannot create references, dereference pointers or propagate a caller return");
-            return simple(TypeKind::Unknown);
+        if(auto u=std::dynamic_pointer_cast<UnaryExpr>(expr)){
+            const auto read=std::dynamic_pointer_cast<NameExpr>(u->operand);
+            if(u->op==TokenKind::Try||u->op==TokenKind::Question||u->op==TokenKind::Ampersand||
+               (u->op==TokenKind::Star&&(!read||!read->closureBorrowRead))){
+                diagnostics_.error("NQR-T3118",expr->span,
+                    "scalar lambda bodies cannot create references, dereference raw pointers or propagate a caller return");
+                return simple(TypeKind::Unknown);
+            }
         }
         if(auto b=std::dynamic_pointer_cast<BinaryExpr>(expr);b&&b->op==TokenKind::Equal){
             diagnostics_.error("NQR-T3118",expr->span,"assignment inside scalar lambda expressions is unsupported");
@@ -1020,7 +1043,7 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
         for(std::size_t i=1;i<e->elements.size();++i){Type t=checkExpr(e->elements[i]);if(!canAssignValue(element,t,e->elements[i]))diagnostics_.error("NOE-T3035",e->elements[i]->span,"array literal elements must have one compatible type");}
         e->elementSize=std::max<std::size_t>(1,element.size());Type out;out.kind=TypeKind::Array;out.element=std::make_shared<Type>(element);out.count=e->elements.size();return out;
     }
-    if(auto e=std::dynamic_pointer_cast<NameExpr>(expr)){if(resolveLambda(e->name)){diagnostics_.error("NQR-T3118",e->span,"closure values cannot escape or be stored as ordinary values; invoke locally or pass to map_into/filter_into");return simple(TypeKind::Unknown);}auto t=resolve(e->name);if(t){if(lambdaDepth_&&!(t->isNumeric()||t->kind==TypeKind::Bool)){diagnostics_.error("NQR-T3118",e->span,"scalar lambda captures require numeric or bool values");return simple(TypeKind::Unknown);}if(isMovedSymbol(e->name))diagnostics_.error("NQR-T3119",e->span,"use of moved or dropped owned value '"+e->name+"'","bind the result of .move() to its new owner or clone before consuming the original");e->aggregateStorage=t->kind==TypeKind::Array||t->kind==TypeKind::Record||t->kind==TypeKind::Slice;return*t;}if(functions_.count(e->name)||e->name=="host"||e->name=="abi")return simple(TypeKind::Unknown);diagnostics_.error("NOE-T3002",e->span,"unknown symbol '"+e->name+"'");return simple(TypeKind::Unknown);}
+    if(auto e=std::dynamic_pointer_cast<NameExpr>(expr)){if(resolveLambda(e->name)){diagnostics_.error("NQR-T3118",e->span,"closure values cannot escape or be stored as ordinary values; invoke locally or pass to map_into/filter_into");return simple(TypeKind::Unknown);}auto t=resolve(e->name);if(t){if(lambdaDepth_&&!(t->isNumeric()||t->kind==TypeKind::Bool)&&!(e->closureBorrowRead&&t->kind==TypeKind::Pointer&&t->isReference&&!t->isMutableReference&&!t->isVolatile)){diagnostics_.error("NQR-T3118",e->span,"lambda capture must be a scalar or a proven read-only reference dereference");return simple(TypeKind::Unknown);}if(isMovedSymbol(e->name))diagnostics_.error("NQR-T3119",e->span,"use of moved or dropped owned value '"+e->name+"'","bind the result of .move() to its new owner or clone before consuming the original");e->aggregateStorage=t->kind==TypeKind::Array||t->kind==TypeKind::Record||t->kind==TypeKind::Slice;return*t;}if(functions_.count(e->name)||e->name=="host"||e->name=="abi")return simple(TypeKind::Unknown);diagnostics_.error("NOE-T3002",e->span,"unknown symbol '"+e->name+"'");return simple(TypeKind::Unknown);}
     if(auto e=std::dynamic_pointer_cast<UnaryExpr>(expr)){
         Type t=checkExpr(e->operand);
         if(e->op==TokenKind::Ampersand){

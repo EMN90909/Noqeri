@@ -42,3 +42,7 @@ Leash eliminates spatial and temporal memory bugs in safe Noqeri code (removing 
 
 > **Benchmark Timing Note (`build-exe` vs. `median_gate.py`):**
 > Standalone `build-exe` Sorting measured `0.000887–0.000973 s` via `harness_rss` (`vfork` + `execvp` + `wait4`), which includes ~0.3 ms of OS process spawn/exit overhead, whereas `median_gate.py` (`0.000586 s`) measures only the internal `noqeri_entry` execution window via `harness_timed.c`.
+
+## 5. Local closure capture loans (qualification candidate)
+
+Copy scalar snapshots are independent of their original storage. A named closure may also capture a const shared reference to a local numeric/bool scalar through direct dereference. Leash validates a single direct origin, excludes other address exposure and first-class reference uses, and keeps a shared loan pinned through the lexical closure scope even when the source reference has no later textual read. Rebinding the owner during that scope fails; mutation after scope exit is permitted. No dynamic closure escape or general `&mut` capture is admitted. Known overlapping map/filter storage roots fail before lowering. This restricted proof is not a claim of complete reference, arena or thread ownership soundness.

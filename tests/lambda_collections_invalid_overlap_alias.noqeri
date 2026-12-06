@@ -1,0 +1,6 @@
+fn invalid(): void {
+    values: [3]int := [1, 2, 3]
+    left := slice(values)
+    right := slice(values)
+    filter_into(left, right, |x| x > 1)
+}

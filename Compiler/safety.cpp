@@ -54,6 +54,8 @@ private:
             expression(comp->source);expression(comp->filter);expression(comp->body);
         } else if(auto call=std::dynamic_pointer_cast<CallExpr>(e)) {
             expression(call->callee);for(const auto& arg:call->args)expression(arg);
+            // An inlined body also executes under the invocation's unsafe context.
+            if(call->closureBody){expression(call->closureBody);return;}
             const auto name=calleeName(call->callee);
             // SendSyncChecker performs the type-aware thread-boundary proof.
             // Do not reject a safe value transfer before that pass runs.
