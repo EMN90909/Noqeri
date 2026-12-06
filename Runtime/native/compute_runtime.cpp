@@ -10,6 +10,7 @@
 #include <new>
 #if defined(_MSC_VER)
 #include <malloc.h>
+#include <intrin.h>
 #endif
 struct nq_compute_event { std::atomic<size_t> references{1}; std::mutex mutex; std::condition_variable condition; bool signaled=false; };
 #include "noqeri/compute_features.hpp"
@@ -63,10 +64,16 @@ class WorkerPool {
     std::atomic<bool> atomicStopping{false};
     ParallelJob* current=nullptr;
     static inline void spinRelax() noexcept {
-#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+        _mm_pause();
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+        __yield();
+#elif (defined(__GNUC__) || defined(__clang__)) && (defined(__x86_64__) || defined(__i386__))
         __asm__ __volatile__("pause" ::: "memory");
-#elif defined(__aarch64__) || defined(_M_ARM64)
+#elif (defined(__GNUC__) || defined(__clang__)) && defined(__aarch64__)
         __asm__ __volatile__("yield" ::: "memory");
+#else
+        std::atomic_signal_fence(std::memory_order_acq_rel);
 #endif
     }
     void worker(){
