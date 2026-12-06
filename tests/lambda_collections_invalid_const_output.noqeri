@@ -1,0 +1,5 @@
+fn invalid(): void {
+    source: [2]int := [1,2]
+    const target: [2]int = [0,0]
+    map_into(slice(source), slice(target), |x| x)
+}

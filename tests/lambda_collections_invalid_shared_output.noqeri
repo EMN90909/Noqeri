@@ -1,0 +1,3 @@
+fn invalid(source: []int, target: []int): usize {
+    return map_into(source, target, |x| x)
+}

@@ -1268,14 +1268,26 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                    (member->member=="borrow"||member->member=="mut_borrow") &&
                    e->args.empty()) {
                     e->builtinText=member->member;
+                    const bool mutableBorrow=member->member=="mut_borrow";
+                    if(mutableBorrow&&(receiver.kind==TypeKind::Array||receiver.kind==TypeKind::Slice)){
+                        const auto owner=std::dynamic_pointer_cast<NameExpr>(member->object);
+                        if(!owner||isConstSymbol(owner->name)||
+                           (receiver.kind==TypeKind::Slice&&!receiver.isMutableSlice)){
+                            diagnostics_.error("NQR-A4207",e->span,
+                                "mut_borrow requires a writable named array or an existing mutable slice");
+                            return simple(TypeKind::Unknown);
+                        }
+                    }
                     if(receiver.kind==TypeKind::Array&&receiver.element) {
                         e->borrowReceiverAsSlice=true;
                         e->builtinCount=receiver.count;
                         e->builtinCountKnown=true;
                         e->builtinWidth=std::max<std::size_t>(1,receiver.element->size());
                         Type result;result.kind=TypeKind::Slice;result.element=receiver.element;
+                        result.isMutableSlice=mutableBorrow;e->builtinResultType=result;
                         return result;
                     }
+                    if(receiver.kind==TypeKind::Slice)receiver.isMutableSlice=mutableBorrow;
                     return receiver;
                 }
                 if(receiver.kind==TypeKind::List&&e->args.empty()&&
@@ -1375,6 +1387,22 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                !source.element||!target.element){
                 diagnostics_.error("NQR-T3098",e->span,
                     name+" requires two typed slices, not owned or raw pointer inputs");
+                return simple(TypeKind::Unknown);
+            }
+            // Legacy slice(array) remains a valid direct output spelling,
+            // but an ordinary shared slice parameter or a stored shared
+            // alias is not writable. Named views use .mut_borrow()/[]mut T.
+            bool writable=target.isMutableSlice;
+            if(auto direct=std::dynamic_pointer_cast<CallExpr>(e->args[1]);
+               direct&&calleeName(direct->callee)=="slice"&&direct->builtinCountKnown&&
+               !direct->args.empty()&&!direct->rawSliceSource){
+                if(auto owner=std::dynamic_pointer_cast<NameExpr>(direct->args[0]);owner&&!isConstSymbol(owner->name))
+                    writable=true;
+            }
+            if(!writable){
+                diagnostics_.error("NQR-A4207",e->args[1]->span,
+                    "collection callback destination must be a writable array view or []mut slice",
+                    "pass slice(writableArray) directly, or use writableArray.mut_borrow() for a named mutable view");
                 return simple(TypeKind::Unknown);
             }
             const Type input=*source.element,output=*target.element;
@@ -1571,8 +1599,14 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                         diagnostics_.error("NOE-T3054",e->args[i]->span,"generic argument does not match parameter "+sig.params[i].name());
                 }else if(sig.params[i].kind==TypeKind::Slice && a.kind==TypeKind::Array &&
                          sig.params[i].element && a.element && *sig.params[i].element==*a.element){
-                    // A []T parameter is a shared-borrow boundary by default.
-                    // The proof is recorded so every backend lowers it alike.
+                    // A mutable slice cannot be manufactured from const or
+                    // anonymous storage at an implicit borrow boundary.
+                    if(sig.params[i].isMutableSlice){
+                        const auto owner=std::dynamic_pointer_cast<NameExpr>(e->args[i]);
+                        if(!owner||isConstSymbol(owner->name))
+                            diagnostics_.error("NQR-A4207",e->args[i]->span,
+                                "implicit mutable slice borrow requires a writable named array");
+                    }
                     e->implicitSharedBorrowArgs[i]=true;
                     e->implicitBorrowCounts[i]=a.count;
                     e->implicitBorrowWidths[i]=std::max<std::size_t>(1,a.element->size());

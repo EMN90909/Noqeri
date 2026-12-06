@@ -248,6 +248,10 @@ private:
                     return roots;
                 };
                 const auto input=rootsFor(call->args[0]),output=rootsFor(call->args[1]);
+                if(report_)for(auto id:output)if(constBindings_.count(id)){
+                    diagnostics_.error("NQR-A4207",call->span,"collection callback cannot write constant backing storage");
+                    break;
+                }
                 bool overlap=false;
                 for(auto id:input)if(output.count(id)){overlap=true;break;}
                 if(overlap&&report_)diagnostics_.error("NQR-A4205",call->span,
@@ -323,6 +327,7 @@ private:
                     origins.insert(origin->second);
             }
             names_[let->name]=id;
+            if(let->isConst)constBindings_.insert(id);
             if(functionScope_)functionLocals_.insert(id);
             if(!locals_.empty())locals_.back().push_back(id);
             if(sliceType(let->annotation)||!origins.empty())slices_.insert(id);
@@ -378,7 +383,7 @@ private:
     std::unordered_map<BindingId,Span> lastUseSpan_;
     std::unordered_map<BindingId,BindingId> referenceOrigins_;
     std::unordered_map<BindingId,std::size_t> addressExposures_;
-    std::unordered_set<BindingId> referenceValueUses_,capturedReferences_,closureLoans_;
+    std::unordered_set<BindingId> referenceValueUses_,capturedReferences_,closureLoans_,constBindings_;
     struct LoopState { std::size_t boundary;LoanFlow abrupt; };
     std::vector<LoopState> loops_;
     BindingId nextIdentity_=1;

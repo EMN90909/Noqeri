@@ -21,11 +21,12 @@ jobs:
         run: |
           set -euo pipefail
           for level in O0 O3; do
-            for fixture in closure_values_smoke closure_lexical_smoke closure_ownership_smoke lambda_collections_smoke; do
+            for fixture in closure_values_smoke closure_lexical_smoke closure_ownership_smoke closure_collection_ranges_smoke lambda_collections_smoke; do
               case "$fixture" in
                 closure_values_smoke) expected=82 ;;
                 closure_lexical_smoke) expected="$(printf '%s\n' 1273 24)" ;;
                 closure_ownership_smoke) expected="$(printf '%s\n' 46 12)" ;;
+                closure_collection_ranges_smoke) expected=11 ;;
                 lambda_collections_smoke) expected="$(printf '%s\n' 4 4 19 2 12 19 3)" ;;
               esac
               actual="$(build-lambda/noqeri run "tests/$fixture.noqeri" "-$level")"
@@ -48,4 +49,18 @@ jobs:
               echo "invalid closure accepted: $file" >&2
               exit 1
             fi
+          done
+      - name: Trap overlapping runtime slice ranges before callback writes
+        if: success() || failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture=tests/lambda_collections_overlap_runtime.noqeri
+          build-lambda/noqeri check "$fixture"
+          for level in O0 O3; do
+            if build-lambda/noqeri run "$fixture" "-$level"; then echo 'reference accepted overlapping ranges'; exit 1; fi
+            node scripts/native-build.mjs "$fixture" "build-lambda/overlap-$level" --compiler=build-lambda/noqeri "--opt=-$level"
+            if (ulimit -c 0; "build-lambda/overlap-$level"); then echo 'native accepted overlapping ranges'; exit 1; fi
+            build-lambda/noqeri nqri "$fixture" "build-lambda/overlap-$level.nqri" "-$level"
+            if build-lambda/noqeri-nqri "build-lambda/overlap-$level.nqri" __entry; then echo 'NQRI accepted overlapping ranges'; exit 1; fi
           done

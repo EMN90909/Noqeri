@@ -603,6 +603,48 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             const Reg targetLength=instruction(NirOp::SliceLen,{target},usizeType);
             const Reg sourceData=instruction(NirOp::SliceData,{source});
             const Reg targetData=instruction(NirOp::SliceData,{target});
+            // Check actual byte-range disjointness before the first callback
+            // or write. Separate descriptors can alias the same allocation.
+            // Divide the ordered address difference by element size instead
+            // of forming end pointers or multiplying untrusted lengths.
+            // Empty ranges never overlap. All operations are existing typed
+            // NIR primitives shared by reference, portable C and NQRI.
+            auto castUnsigned=[&](Reg value)->Reg{
+                NirInstruction i;i.op=NirOp::Cast;i.dest=fn.nextReg++;
+                i.text="u64";i.args={value};emit(fn,i);return *i.dest;
+            };
+            auto bin=[&](const std::string& op,Reg lhs,Reg rhs)->Reg{
+                NirInstruction i;i.op=NirOp::Binary;i.dest=fn.nextReg++;
+                i.text=op;i.args={lhs,rhs};emit(fn,i);return *i.dest;
+            };
+            auto skipIfFalse=[&](Reg condition)->std::size_t{
+                NirInstruction i;i.op=NirOp::JumpIfFalse;i.args={condition};
+                const auto pc=fn.code.size();emit(fn,i);return pc;
+            };
+            const Reg rangeZero=castUnsigned(scalar(0));
+            const Reg inputCount=castUnsigned(sourceLength),outputCount=castUnsigned(targetLength);
+            const auto skipInput=skipIfFalse(bin("!=",inputCount,rangeZero));
+            const auto skipOutput=skipIfFalse(bin("!=",outputCount,rangeZero));
+            for(Reg data:{sourceData,targetData}){
+                NirInstruction valid;valid.op=NirOp::CheckNonNull;valid.args={data};emit(fn,valid);
+            }
+            const Reg inputAddress=castUnsigned(sourceData),outputAddress=castUnsigned(targetData);
+            const auto sourceAfter=skipIfFalse(bin("<",inputAddress,outputAddress));
+            auto requireDistance=[&](Reg higher,Reg lower,Reg count,std::size_t width){
+                const Reg distance=bin("-",higher,lower);
+                const Reg elements=bin("/",distance,castUnsigned(scalar(static_cast<std::int64_t>(width))));
+                const Reg disjoint=bin(">=",elements,count);
+                NirInstruction guard;guard.op=NirOp::CheckBounds;
+                guard.args={rangeZero,castUnsigned(disjoint)};emit(fn,guard);
+            };
+            requireDistance(outputAddress,inputAddress,inputCount,e->mapInputType.size());
+            NirInstruction skipOther;skipOther.op=NirOp::Jump;
+            const auto skipOtherAt=fn.code.size();emit(fn,skipOther);
+            fn.code[sourceAfter].target=fn.code.size();
+            requireDistance(inputAddress,outputAddress,outputCount,e->mapOutputType.size());
+            const auto rangesDone=fn.code.size();
+            fn.code[skipInput].target=rangesDone;fn.code[skipOutput].target=rangesDone;
+            fn.code[skipOtherAt].target=rangesDone;
             const std::string suffix=std::to_string(e->span.source)+"_"+
                 std::to_string(e->span.start)+"_"+std::to_string(fn.nextReg);
             const std::string indexName="$nq_map_index_"+suffix;

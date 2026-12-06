@@ -265,7 +265,9 @@ print(f"next={values[0] + 1}, square={values[1] * values[1]}")
 `filter_into(input, output, |item| predicate)` are non-escaping, allocation-free
 slice operations. Inline callbacks read scalar captures synchronously; named
 local scalar closures use declaration-time snapshots. General escaping
-runtime closure values remain unsupported.
+runtime closure values remain unsupported. Collection destinations require
+`[]mut T` or a direct `slice(writableArray)` compatibility view; known
+aliasing is rejected statically and runtime ranges are checked before writes.
 
 ## Systems built-ins
 

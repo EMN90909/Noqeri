@@ -1,6 +1,6 @@
 fn invalid(): void {
-    values: [3]int := [1, 2, 3]
+    values: [3]int := [1,2,3]
     left := slice(values)
-    right := slice(values)
+    right := values.mut_borrow()
     filter_into(left, right, |x| x > 1)
 }
