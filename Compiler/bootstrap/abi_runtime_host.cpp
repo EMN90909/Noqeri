@@ -471,6 +471,12 @@ std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& n
         if (args.empty()) return std::nullopt;
         return NirValue(std::to_string(getI64(args[0])));
     }
+    if (name == "textEquals") {
+        if (args.size() < 2) return std::nullopt;
+        const std::string left = getString(args[0]);
+        const std::string right = getString(args[1]);
+        return NirValue(left == right);
+    }
     if (name == "nq_compute_monotonic_ns") {
         const auto now = std::chrono::steady_clock::now().time_since_epoch();
         return NirValue(static_cast<std::int64_t>(
