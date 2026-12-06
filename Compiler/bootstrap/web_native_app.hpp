@@ -1224,8 +1224,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         Parser(uiOverride?*uiOverride:readText(uiSource(executable)),app.project,true).parse();
     promoteStandaloneView(app.project);
     if(!app.project.clientLoads.empty()||!app.project.clientSubscriptions.empty()||
-       app.project.hasClientMount||!app.project.clientMotions.empty()||
-       !app.project.clientTimelines.empty())
+       app.project.hasClientMount)
         throw std::runtime_error("browser load/subscribe/mount requires build-client, not serve-app");
     if(app.project.routes.empty())throw std::runtime_error("serve-app requires a view or route");
     if(app.project.databaseConfigured)verifyDbConfig(app.project.database);
@@ -1272,7 +1271,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                 throw std::runtime_error("route parameter conflicts with application state: "+name);
         }
     }
-    app.styles=css(app.project.theme,app.project.styles);
+    app.styles=css(app.project.theme,app.project.styles)+motionCss(app.project);
     for(const auto& [name,_]:app.project.components) {
         std::map<std::string,const Node*> found;
         validateActions(app.project.components.at(name).children,app.project,found);
