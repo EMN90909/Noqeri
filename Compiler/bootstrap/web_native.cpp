@@ -1282,6 +1282,14 @@ void respond(int fd,int status,const std::string& mime,const std::string& data,b
     sendAll(fd,header);
     if (!head) sendAll(fd,data);
 }
+std::string nativeStaticHost() {
+    const char* configured=std::getenv("NOQERI_WEB_HOST");
+    const std::string host=configured&&*configured?configured:"127.0.0.1";
+    in_addr parsed{};
+    if(host!="localhost"&&::inet_pton(AF_INET,host.c_str(),&parsed)!=1)
+        throw std::runtime_error("NOQERI_WEB_HOST must be localhost or an IPv4 address");
+    return host=="localhost"?"127.0.0.1":host;
+}
 void serve(const fs::path& input,int port) {
     if (port<1024||port>65535) throw std::runtime_error("port must be 1024..65535");
     const auto root=fs::canonical(input);
@@ -1291,14 +1299,16 @@ void serve(const fs::path& input,int port) {
     ::setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse));
     sockaddr_in addr{};
     addr.sin_family=AF_INET; addr.sin_port=htons(static_cast<unsigned short>(port));
-    addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    const auto host=nativeStaticHost();
+    if(::inet_pton(AF_INET,host.c_str(),&addr.sin_addr)!=1)
+        throw std::runtime_error("invalid native web bind address");
     if (::bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0 ||
         ::listen(server,16)!=0) {
         ::close(server);
         throw std::runtime_error("cannot bind localhost HTTP port");
     }
     ::signal(SIGPIPE,SIG_IGN);
-    std::cout<<"noqeri-web: serving http://127.0.0.1:"<<port<<" (Ctrl+C to stop)\n"<<std::flush;
+    std::cout<<"noqeri-web: serving http://"<<host<<":"<<port<<" (Ctrl+C to stop)\n"<<std::flush;
     for (;;) {
         const int client=::accept(server,nullptr,nullptr);
         if (client<0) continue;
@@ -1365,6 +1375,17 @@ void serve(const fs::path& input,int port) {
 #if !defined(NOQERI_WEB_BUNDLED)
 int main(int argc,char** argv) {
     try {
+        auto configuredPort=[](int fallback) {
+            const char* value=std::getenv("PORT");
+            if(!value||!*value) return fallback;
+            const std::string supplied=value;
+            if(supplied.empty()||!std::all_of(supplied.begin(),supplied.end(),
+                [](char c){return c>='0'&&c<='9';}))
+                throw std::runtime_error("PORT must be a numeric HTTP port");
+            const int port=std::stoi(supplied);
+            if(port<1024||port>65535) throw std::runtime_error("PORT must be 1024..65535");
+            return port;
+        };
         if (argc==2 && std::string(argv[1])=="drivers") {
             const char* noesql=std::getenv("NOESQL_BIN");
             const char* provider=std::getenv("NOESQL_NATIVE_PROVIDER");
@@ -1412,9 +1433,11 @@ int main(int argc,char** argv) {
             throw std::runtime_error("native app compiler requires a POSIX host");
 #endif
         }
-        if (argc>=2 && (std::string(argv[1])=="serve-app" || std::string(argv[1])=="run") && (argc==3||argc==4||argc==5)) {
+        if (argc>=2 && (std::string(argv[1])=="serve-app" || std::string(argv[1])=="run" ||
+                        std::string(argv[1])=="app" || std::string(argv[1])=="backend") &&
+            (argc==3||argc==4||argc==5)) {
 #if !defined(_WIN32)
-            int port=8080;
+            int port=configuredPort(8080);
             if (argc>=4) {
                 const std::string supplied=argv[3];
                 if (supplied.empty()||!std::all_of(supplied.begin(),supplied.end(),
@@ -1430,12 +1453,13 @@ int main(int argc,char** argv) {
         if (argc>=2 && std::string(argv[1])=="build-client" && argc==4) {
             buildClient(argv[2],argv[3],argv[0]); return 0;
         }
-        if (argc>=2 && (std::string(argv[1])=="build"||std::string(argv[1])=="build-app") && argc==4) {
+        if (argc>=2 && (std::string(argv[1])=="build"||std::string(argv[1])=="build-app"||
+                        std::string(argv[1])=="frontend") && argc==4) {
             build(argv[2],argv[3],argv[0],std::string(argv[1])=="build-app"); return 0;
         }
         if (argc>=2 && std::string(argv[1])=="serve" && (argc==3||argc==4)) {
 #if !defined(_WIN32)
-            int port=8080;
+            int port=configuredPort(8080);
             if (argc==4) { const std::string supplied=argv[3];
                 if (supplied.empty()||!std::all_of(supplied.begin(),supplied.end(),[](char c){return c>='0'&&c<='9';}))
                     throw std::runtime_error("invalid HTTP port");
@@ -1448,10 +1472,13 @@ int main(int argc,char** argv) {
 #endif
         }
         std::cerr<<"Usage: noqeri-web build <project-dir> <output-dir>\n"
+                 <<"       noqeri-web frontend <project-dir> <output-dir> (short static frontend build)\n"
                  <<"       noqeri-web build-app <project-dir|file.noqeri> <output-dir> (application frontend bundle)\n"
                  <<"       noqeri-web build-client <project-dir> <output-dir>  (native browser ESM, no Node)\n"
-                 <<"       noqeri-web serve <output-dir> [port]  (localhost-only, POSIX)\n"
+                 <<"       noqeri-web serve <output-dir> [port]  (native static server, POSIX)\n"
                  <<"       noqeri-web serve-app <source-dir|file.noqeri> [port] [state-file]  (server actions, POSIX)\n"
+                 <<"       noqeri-web app <file.noqeri> [port] [state-file]  (short full-stack app command)\n"
+                 <<"       noqeri-web backend <file.noqeri> [port] [state-file]  (short backend command)\n"
                  <<"       noqeri-web run <file.noqeri> [port] [state-file]  (standalone one-file app, POSIX)\n"
                  <<"       noqeri-web drivers      show available external DB provider status\n"
                  <<"       noqeri-web compile <source-dir> <native-executable> (POSIX, bootstrap)\n";
