@@ -272,13 +272,22 @@ export function createRouter(root,onChange) {
     const path=raw.replace(/\/+$/,'')||'/';
     return valid(path)?path:'';
   };
+  const commit=()=>{
+    const reduced=typeof win?.matchMedia==='function'&&win.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(!reduced&&typeof win?.document?.startViewTransition==='function'){
+      const transition=win.document.startViewTransition(()=>onChange());
+      transition.finished.catch(()=>{});
+    }else onChange();
+  };
   const navigate=path=>{
     if(!valid(path)||!win?.history?.pushState)return false;
-    if(path!==current())win.history.pushState(null,'',path);
-    onChange();
+    const changed=path!==current();
+    if(changed)win.history.pushState(null,'',path);
+    commit();
+    if(changed)win.scrollTo?.(0,0);
     return true;
   };
-  const pop=()=>onChange();
+  const pop=()=>commit();
   const click=event=>{
     if(event.defaultPrevented||event.button>0||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey)return;
     const anchor=event.target?.closest?.('a[href]');
