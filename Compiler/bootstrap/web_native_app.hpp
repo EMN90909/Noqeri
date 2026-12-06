@@ -1093,6 +1093,15 @@ std::string reactiveClientScript() {
     if (mode !== "replace" && mode !== "initial") window.scrollTo(0, 0);
     document.dispatchEvent(new CustomEvent("noqeri:updated"));
   }
+  async function showWithTransition(response, mode, requestedUrl, ticket) {
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced && document.startViewTransition) {
+      const transition = document.startViewTransition(() => show(response, mode, requestedUrl, ticket));
+      await transition.finished;
+      return;
+    }
+    await show(response, mode, requestedUrl, ticket);
+  }
   async function navigate(url, mode) {
     if (!sameOrigin(url)) return false;
     const ticket = ++sequence;
@@ -1104,7 +1113,7 @@ std::string reactiveClientScript() {
         method: "GET", credentials: "same-origin", redirect: "follow",
         headers: {Accept: "text/html"}, signal: controller.signal
       });
-      await show(response, mode, url, ticket);
+      await showWithTransition(response, mode, url, ticket);
     } catch (error) {
       if (error.name !== "AbortError" && ticket === sequence) location.assign(url);
     } finally {
@@ -1143,7 +1152,7 @@ std::string reactiveClientScript() {
         headers: {Accept: "text/html"},
         body: new URLSearchParams(data)
       });
-      await show(response, "replace", form.action, ticket);
+      await showWithTransition(response, "replace", form.action, ticket);
     } catch (_) {
       // Never repeat the POST automatically: the server may already have committed it.
       if (ticket === sequence) location.assign(form.action);
@@ -1271,7 +1280,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                 throw std::runtime_error("route parameter conflicts with application state: "+name);
         }
     }
-    app.styles=css(app.project.theme,app.project.styles)+motionCss(app.project);
+    app.styles=css(app.project.theme,app.project.styles)+motionCss(app.project)+navigationCss(app.project);
     for(const auto& [name,_]:app.project.components) {
         std::map<std::string,const Node*> found;
         validateActions(app.project.components.at(name).children,app.project,found);
@@ -1477,7 +1486,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         const auto content=app.project.hasFallback?
                             htmlPage(app.project.hasLayout?
                                 render(app.project.layout,app.project,{},0,&app.project.fallback):
-                                render(app.project.fallback,app.project),"/theme.css"):"Page not found";
+                                render(app.project.fallback,app.project),"/theme.css",false,&app.project):"Page not found";
                         appReply(client,404,content,"","",head);
                     } else if(!page.nodes->empty() && (page.nodes->front().kind=="json" || page.nodes->front().tag=="json")) {
                         const std::string jsonContent = renderJsonRouteNode(page.nodes->front(), page.params, app.project.globals);
@@ -1557,7 +1566,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                                 const auto content=htmlPage(
                                     "<main class=\"nq-page\"><h1>Input validation failed</h1><p role=\"alert\">"+
                                     escaped(validationError)+"</p><a href=\""+escaped(path)+"\">Return</a></main>",
-                                    "/theme.css");
+                                    "/theme.css",false,&app.project);
                                 appReply(client,422,content);
                             } else {
                             auto updated=currentValues(app,session->second);
@@ -1672,7 +1681,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         renderApp(rendered.layout,rendered,context,{},0,false,page.nodes):
                         renderApp(*page.nodes,rendered,context);
                     if(body.size()>1024*1024)throw std::runtime_error("generated HTML too large");
-                    appReply(client,200,htmlPage(body,"/theme.css",reactive),newCookie,"",head);
+                    appReply(client,200,htmlPage(body,"/theme.css",reactive,&app.project),newCookie,"",head);
                 }
             }
             }
