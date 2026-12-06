@@ -1,12 +1,15 @@
 #include "noe.hpp"
 #include "targets.hpp"
+#include "noqeri/compute_runtime.h"
 
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -650,6 +653,57 @@ fn main(): int {
 }
 )", true)) return 1;
 #endif
+    }
+
+    // 15. Tiled/packed/fused AI GEMM kernels (f32, f64, bf16, f16, transpose, bias+ReLU, batched)
+    {
+        const size_t M = 70, N = 75, K = 67;
+        std::vector<float> A(M * K), B(K * N), C(M * N, 0.0f), bias(N);
+        for (size_t i = 0; i < M * K; ++i) A[i] = static_cast<float>((i % 13) - 6) * 0.25f;
+        for (size_t i = 0; i < K * N; ++i) B[i] = static_cast<float>((i % 11) - 5) * 0.25f;
+        for (size_t j = 0; j < N; ++j) bias[j] = static_cast<float>(j % 5) - 1.5f;
+        if (nq_compute_gemm_f32(M, N, K, 1.0f, A.data(), K, 0, B.data(), N, 0, 0.0f, C.data(), N, bias.data(), NQ_ACT_RELU) != 0)
+            return fail("gemm_f32", "nq_compute_gemm_f32 failed");
+        for (size_t i = 0; i < M; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                float ref = bias[j];
+                for (size_t k = 0; k < K; ++k) ref += A[i * K + k] * B[k * N + j];
+                if (ref < 0.0f) ref = 0.0f;
+                if (std::fabs(C[i * N + j] - ref) > 1e-3f)
+                    return fail("gemm_f32_diff", "mismatch at (" + std::to_string(i) + "," + std::to_string(j) + ")");
+            }
+        }
+
+        // f64 with transB = 1
+        std::vector<double> Ad(M * K), Bd(N * K), Cd(M * N, 0.0);
+        for (size_t i = 0; i < M * K; ++i) Ad[i] = static_cast<double>((i % 7) - 3) * 0.5;
+        for (size_t i = 0; i < N * K; ++i) Bd[i] = static_cast<double>((i % 9) - 4) * 0.5;
+        if (nq_compute_gemm_f64(M, N, K, 1.0, Ad.data(), K, 0, Bd.data(), K, 1, 0.0, Cd.data(), N, nullptr, NQ_ACT_NONE) != 0)
+            return fail("gemm_f64_transB", "nq_compute_gemm_f64 failed");
+        for (size_t i = 0; i < M; ++i) {
+            for (size_t j = 0; j < N; ++j) {
+                double ref = 0.0;
+                for (size_t k = 0; k < K; ++k) ref += Ad[i * K + k] * Bd[j * K + k];
+                if (std::fabs(Cd[i * N + j] - ref) > 1e-9)
+                    return fail("gemm_f64_diff", "f64 transB mismatch");
+            }
+        }
+
+        // bf16 & f16 -> f32 accumulation
+        auto f32_to_bf16 = [](float f) -> uint16_t {
+            uint32_t u = 0; std::memcpy(&u, &f, 4); return static_cast<uint16_t>(u >> 16);
+        };
+        std::vector<uint16_t> Ab(4 * 4, f32_to_bf16(2.0f)), Bb(4 * 4, f32_to_bf16(3.0f));
+        std::vector<float> Cb(16, 0.0f);
+        if (nq_compute_gemm_bf16_f32(4, 4, 4, 1.0f, Ab.data(), 4, 0, Bb.data(), 4, 0, 0.0f, Cb.data(), 4, nullptr, NQ_ACT_NONE) != 0)
+            return fail("gemm_bf16", "nq_compute_gemm_bf16_f32 failed");
+        if (std::fabs(Cb[0] - 24.0f) > 1e-3f) return fail("gemm_bf16_val", "expected 24.0");
+
+        std::vector<uint16_t> Ah(16, 0x3C00u), Bh(16, 0x4000u); // 1.0 * 2.0 in IEEE f16
+        std::fill(Cb.begin(), Cb.end(), 0.0f);
+        if (nq_compute_gemm_f16_f32(4, 4, 4, 1.0f, Ah.data(), 4, 0, Bh.data(), 4, 0, 0.0f, Cb.data(), 4, nullptr, NQ_ACT_NONE) != 0)
+            return fail("gemm_f16", "nq_compute_gemm_f16_f32 failed");
+        if (std::fabs(Cb[0] - 8.0f) > 1e-3f) return fail("gemm_f16_val", "expected 8.0");
     }
 
     std::cout << "grammar_1_5_test: all assertions passed\n";

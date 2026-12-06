@@ -1,4 +1,4 @@
 function bench_boot(): int {
     return 0
 }
-print(bench_boot())
+let _: int = bench_boot()

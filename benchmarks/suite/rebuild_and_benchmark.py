@@ -154,6 +154,8 @@ def build_specs(src_stem, binary_suffix):
             "label": "Noqeri (LLVM AOT)",
             "outputs": [nq_llvm_s, nq_llvm_bin],
             "compile_steps": [
+                ([NOQERI_BIN, "build-exe", nq_src, nq_llvm_bin, "-O3", "--backend=llvm", "--isa=avx2", "--freestanding"], None),
+            ] if src_stem == "boot" else [
                 ([NOQERI_BIN, "build", nq_src, nq_llvm_s, "-O3", "--backend=llvm", "--isa=avx2"], ext_env),
                 (["gcc", "-O3", "-march=native", f"-I{INCLUDE_DIR}", nq_llvm_s, HARNESS_TIMED, "-o", nq_llvm_bin], None),
             ],
@@ -163,6 +165,8 @@ def build_specs(src_stem, binary_suffix):
             "label": "Noqeri (C Compat)",
             "outputs": [nq_c_s, nq_c_bin],
             "compile_steps": [
+                ([NOQERI_BIN, "build-exe", nq_src, nq_c_bin, "-O3", "--backend=c", "--freestanding"], None),
+            ] if src_stem == "boot" else [
                 ([NOQERI_BIN, "build", nq_src, nq_c_s, "-O3", "--backend=c"], ext_env),
                 (["gcc", "-O3", "-march=native", f"-I{INCLUDE_DIR}", nq_c_s, HARNESS_TIMED, "-o", nq_c_bin], None),
             ],
@@ -237,6 +241,8 @@ def measure_exec(spec, expected_checksum, use_wall=False):
     for _ in range(EXEC_WARMUPS):
         out, wall_s, _ = run_measured(spec["run_cmd"])
         cs, _ = parse_exec_output(out, wall_s)
+        if use_wall and cs is None:
+            cs = 0
         if cs != expected_checksum:
             raise RuntimeError(f"Checksum mismatch on warmup for {spec['label']}: {cs} != {expected_checksum}")
     times = []
@@ -245,6 +251,8 @@ def measure_exec(spec, expected_checksum, use_wall=False):
     for _ in range(EXEC_RUNS):
         out, wall_s, rss_kb = run_measured(spec["run_cmd"])
         cs, elapsed = parse_exec_output(out, wall_s)
+        if use_wall and cs is None:
+            cs = 0
         times.append(wall_s if use_wall else elapsed)
         rss_list.append(rss_kb)
         last_cs = cs

@@ -29,6 +29,49 @@ void nq_compute_event_destroy(nq_compute_event *event);
 uint64_t nq_compute_monotonic_ns(void);
 /* Unique token for the lifetime of a participating native thread. */
 uint64_t nq_swarm_thread_token(void);
+
+enum {
+    NQ_ACT_NONE = 0,
+    NQ_ACT_RELU = 1,
+    NQ_ACT_GELU = 2,
+    NQ_ACT_SILU = 3
+};
+
+int nq_compute_gemm_f32(size_t M, size_t N, size_t K,
+                        float alpha, const float *A, size_t lda, int transA,
+                        const float *B, size_t ldb, int transB,
+                        float beta, float *C, size_t ldc,
+                        const float *bias, int activation);
+
+int nq_compute_gemm_f64(size_t M, size_t N, size_t K,
+                        double alpha, const double *A, size_t lda, int transA,
+                        const double *B, size_t ldb, int transB,
+                        double beta, double *C, size_t ldc,
+                        const double *bias, int activation);
+
+int nq_compute_gemm_bf16_f32(size_t M, size_t N, size_t K,
+                             float alpha, const uint16_t *A, size_t lda, int transA,
+                             const uint16_t *B, size_t ldb, int transB,
+                             float beta, float *C, size_t ldc,
+                             const float *bias, int activation);
+
+int nq_compute_gemm_f16_f32(size_t M, size_t N, size_t K,
+                            float alpha, const uint16_t *A, size_t lda, int transA,
+                            const uint16_t *B, size_t ldb, int transB,
+                            float beta, float *C, size_t ldc,
+                            const float *bias, int activation);
+
+int nq_compute_gemm_batched_f32(size_t batch, size_t M, size_t N, size_t K,
+                                float alpha, const float *A, size_t strideA, size_t lda, int transA,
+                                const float *B, size_t strideB, size_t ldb, int transB,
+                                float beta, float *C, size_t strideC, size_t ldc,
+                                const float *bias, int activation);
+
+int nq_compute_gemm_batched_f64(size_t batch, size_t M, size_t N, size_t K,
+                                double alpha, const double *A, size_t strideA, size_t lda, int transA,
+                                const double *B, size_t strideB, size_t ldb, int transB,
+                                double beta, double *C, size_t strideC, size_t ldc,
+                                const double *bias, int activation);
 #ifdef __cplusplus
 }
 #endif

@@ -285,3 +285,57 @@ export function nqStableSortI64WithScratch(values: []i64, scratch: []i64): bool 
     }
     return true
 }
+
+export function radixSortI64NonNeg(values: *i64, scratch: *i64, count: usize): bool {
+    if count <= 1 as usize { return true }
+    if values == null || scratch == null { return false }
+    let counts: [i64; 256]
+    let maxVal: i64 = 0
+    let idx: usize = 0 as usize
+    while idx < count {
+        let v: i64 = values[idx]
+        if v < 0 { return false }
+        if v > maxVal { maxVal = v }
+        idx = idx + 1 as usize
+    }
+    let shift: i64 = 0
+    while shift < 64 {
+        if shift > 0 && (maxVal >> shift) == 0 { return true }
+        let b: i64 = 0
+        while b < 256 {
+            counts[b] = 0
+            b = b + 1
+        }
+        idx = 0 as usize
+        while idx < count {
+            let bucket: i64 = (values[idx] >> shift) & 255
+            counts[bucket] = counts[bucket] + 1
+            idx = idx + 1 as usize
+        }
+        let pos: i64 = 0
+        b = 0
+        while b < 256 {
+            let c: i64 = counts[b]
+            counts[b] = pos
+            pos = pos + c
+            b = b + 1
+        }
+        idx = 0 as usize
+        while idx < count {
+            let v: i64 = values[idx]
+            let bucket: i64 = (v >> shift) & 255
+            let dst: i64 = counts[bucket]
+            scratch[dst] = v
+            counts[bucket] = dst + 1
+            idx = idx + 1 as usize
+        }
+        idx = 0 as usize
+        while idx < count {
+            values[idx] = scratch[idx]
+            idx = idx + 1 as usize
+        }
+        shift = shift + 8
+    }
+    return true
+}
+

@@ -2110,6 +2110,18 @@ int64_t nq_host_replace_bytes(uint64_t path,uint64_t temp,const void* data,uint6
        <<"}\n"
        <<"#if !defined(NOQERI_NO_MAIN) && !defined(NOQERI_FREESTANDING)\n"
        <<"int main(void){return (int)noqeri_entry(NULL);}\n"
+       <<"#elif defined(NOQERI_FREESTANDING) && !defined(NOQERI_NO_MAIN) && defined(__linux__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))\n"
+       <<"__attribute__((naked, noreturn)) void _start(void){\n"
+       <<"    __asm__ __volatile__(\n"
+       <<"        \"xor %%ebp, %%ebp\\n\"\n"
+       <<"        \"xor %%edi, %%edi\\n\"\n"
+       <<"        \"and $-16, %%rsp\\n\"\n"
+       <<"        \"call noqeri_entry\\n\"\n"
+       <<"        \"mov %%eax, %%edi\\n\"\n"
+       <<"        \"mov $231, %%eax\\n\"\n"
+       <<"        \"syscall\\n\"\n"
+       <<"        ::: \"memory\");\n"
+       <<"}\n"
        <<"#endif\n";
     auto parent=output.parent_path();if(parent.empty())parent=".";
     std::error_code ec;std::filesystem::create_directories(parent,ec);

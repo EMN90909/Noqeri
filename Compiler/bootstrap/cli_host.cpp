@@ -1242,7 +1242,11 @@ int main(int argc, char** argv) {
                     compileArgs.emplace_back("-nostdlib");
                     compileArgs.emplace_back("-static");
 #if !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64))
+                    compileArgs.emplace_back("-Wl,-e,_start");
+#else
                     compileArgs.emplace_back("-Wl,-e,noqeri_entry");
+#endif
                     if (!options.linkerScript.empty()) compileArgs.emplace_back("-Wl,-T," + options.linkerScript.string());
 #endif
                 } else if (options.staticLink) compileArgs.emplace_back("-static");

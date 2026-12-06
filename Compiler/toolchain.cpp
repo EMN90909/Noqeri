@@ -1059,7 +1059,11 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
         args.emplace_back("-nostdlib");
         args.emplace_back("-static");
 #if !defined(__APPLE__) && !defined(_WIN32)
+#if defined(__linux__) && (defined(__x86_64__) || defined(_M_X64))
+        args.emplace_back("-Wl,-e,_start");
+#else
         args.emplace_back("-Wl,-e,noqeri_entry");
+#endif
         if(!linkerScript.empty()) args.emplace_back("-Wl,-T," + linkerScript.string());
 #endif
     } else if(staticLink) args.emplace_back("-static");
