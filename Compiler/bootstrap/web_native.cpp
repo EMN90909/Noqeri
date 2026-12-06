@@ -1242,7 +1242,7 @@ int main(int argc,char** argv) {
             throw std::runtime_error("native app compiler requires a POSIX host");
 #endif
         }
-        if (argc>=2 && std::string(argv[1])=="serve-app" && (argc==3||argc==4||argc==5)) {
+        if (argc>=2 && (std::string(argv[1])=="serve-app" || std::string(argv[1])=="run") && (argc==3||argc==4||argc==5)) {
 #if !defined(_WIN32)
             int port=8080;
             if (argc>=4) {
@@ -1281,6 +1281,7 @@ int main(int argc,char** argv) {
                  <<"       noqeri-web build-client <project-dir> <output-dir>  (native browser ESM, no Node)\n"
                  <<"       noqeri-web serve <output-dir> [port]  (localhost-only, POSIX)\n"
                  <<"       noqeri-web serve-app <source-dir|file.noqeri> [port] [state-file]  (server actions, POSIX)\n"
+                 <<"       noqeri-web run <file.noqeri> [port] [state-file]  (standalone one-file app, POSIX)\n"
                  <<"       noqeri-web drivers      show available external DB provider status\n"
                  <<"       noqeri-web compile <source-dir> <native-executable> (POSIX, bootstrap)\n";
         return 2;
