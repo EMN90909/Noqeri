@@ -272,7 +272,95 @@ function nl_record(d: []u8,o: []u8,emit: bool): isize {
  }
  return n as isize
 }
+// Flat ASCII object fast path. False means defer to the complete parser,
+// never reject a record based on this path alone. All pointer reads below
+// are bounded by the explicit input length; no allocation or host call.
+function nl_fast_ascii(data: []u8): bool {
+ unsafe {
+ let n: usize=len(data)
+ if n==(0 as usize)||n>(1048576 as usize) { return false }
+ let p: *u8=&data[(0 as usize)]
+ let i: usize=(0 as usize)
+ let starts: [usize; 16]
+ let widths: [usize; 16]
+ let count: usize=(0 as usize)
+ while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+ while i<n {
+  if count==(16 as usize) { return false }
+  let start: usize=i
+  let c: u8=p[i]
+  if !((c>=(65 as u8)&&c<=(90 as u8))||(c>=(97 as u8)&&c<=(122 as u8))||c==(95 as u8)) { return false }
+  i=i+(1 as usize)
+  while i<n {
+   c=p[i]
+   if !((c>=(65 as u8)&&c<=(90 as u8))||(c>=(97 as u8)&&c<=(122 as u8))||(c>=(48 as u8)&&c<=(57 as u8))||c==(95 as u8)||c==(45 as u8)||c==(46 as u8)) { break }
+   i=i+(1 as usize)
+  }
+  let width: usize=i-start
+  let k: usize=(0 as usize)
+  while k<count {
+   if widths[k]==width {
+    let j: usize=(0 as usize)
+    while j<width&&p[starts[k]+j]==p[start+j] { j=j+(1 as usize) }
+    if j==width { return false }
+   }
+   k=k+(1 as usize)
+  }
+  starts[count]=start
+  widths[count]=width
+  count=count+(1 as usize)
+  while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+  if i==n||p[i]!=(61 as u8) { return false }
+  i=i+(1 as usize)
+  while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+  if i==n { return false }
+  let array: bool=p[i]==(91 as u8)
+  let done: bool=false
+  if array {
+   i=i+(1 as usize)
+   while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+   if i<n&&p[i]==(93 as u8) { i=i+(1 as usize) done=true }
+  }
+  while !done {
+   if i==n { return false }
+   if p[i]==(34 as u8) {
+    i=i+(1 as usize)
+    let closed: bool=false
+    while i<n {
+     c=p[i]
+     i=i+(1 as usize)
+     if c==(34 as u8) { closed=true break }
+     if c<(32 as u8)||c>=(128 as u8)||c==(92 as u8) { return false }
+    }
+    if !closed { return false }
+   } else {
+    let a: usize=i
+    while i<n {
+     c=p[i]
+     if c<=(32 as u8)||c>=(127 as u8)||c==(34 as u8)||c==(92 as u8)||c==(44 as u8)||c==(61 as u8)||c==(123 as u8)||c==(125 as u8)||c==(91 as u8)||c==(93 as u8) { break }
+     i=i+(1 as usize)
+    }
+    if i==a||i-a>(4096 as usize) { return false }
+   }
+   if !array { done=true }
+   else {
+    let before: usize=i
+    while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+    if i<n&&p[i]==(93 as u8) { i=i+(1 as usize) done=true }
+    else if i==before||i==n { return false }
+   }
+  }
+  let before: usize=i
+  while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+  if i==n { return true }
+  if i==before { return false }
+ }
+ return false
+ }
+}
+
 export function nqonl_validate_record(data: []u8): isize {
+ if nl_fast_ascii(data) { return 0 as isize }
  let dummy: [u8; 1]
  return nl_record(data,slice(dummy),false)
 }
