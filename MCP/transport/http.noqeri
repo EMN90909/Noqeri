@@ -1,0 +1,19 @@
+module noqeri.mcp.transport.http
+
+record HttpTransportPolicy {
+    host: string
+    port: usize
+    authenticated: bool
+    tlsAtIngress: bool
+}
+
+export function http_transport_is_safe(port: usize, authenticated: bool, tlsAtIngress: bool): bool {
+    if port < 1024 || port > 65535 { return false }
+    if !authenticated { return false }
+    if !tlsAtIngress { return false }
+    return true
+}
+
+export function http_transport_name(): string {
+    return "streamable-http"
+}
