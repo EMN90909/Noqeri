@@ -57,6 +57,17 @@ class ReleaseSecurity(unittest.TestCase):
             second["sha256_first"]=hashes; second["run_attempt"]="1"; b.write_text(json.dumps(second))
             with self.assertRaises(RuntimeError): security.verify_independent(root,(target,))
 
+    def test_android_signing_evidence_rejects_tampering(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{"GITHUB_SHA":"test-sha","ANDROID_SIGNER_SHA256":"a"*64}):
+            root=Path(d); apk=root/"noqeri-0.1.5.6-android-universal-release.apk"
+            apk.write_bytes(b"test")
+            report={"publisher":"Noethric","application_id":"org.noqeri.mobile","certificate_sha256":"a"*64,
+                    "apk_sha256":security.digest(apk),"source_commit":"test-sha","signature_schemes":["v2","v3"]}
+            (root/"noqeri-android-signing-evidence.json").write_text(json.dumps(report))
+            security.verify_android_signature(root)
+            apk.write_bytes(b"changed")
+            with self.assertRaises(RuntimeError): security.verify_android_signature(root)
+
     @unittest.skipUnless(shutil.which("gpg"),"GPG required")
     def test_sign_release_and_detect_tamper(self):
         with tempfile.TemporaryDirectory() as d:

@@ -188,6 +188,20 @@ def scan(root):
         (root / "malware-scan.json").write_text(json.dumps({"engine": output(["clamscan", "--version"]),
             "native_reproducibility_targets": evidence, "results": scans}, indent=2) + "\n", encoding="utf-8")
 
+def verify_android_signature(root):
+    report=load_report(root/"noqeri-android-signing-evidence.json")
+    expected=os.environ.get("ANDROID_SIGNER_SHA256","").replace(":","").lower()
+    apks=list(root.glob("noqeri-*-android-universal-release.apk"))
+    if (not re.fullmatch(r"[a-f0-9]{64}",expected) or len(apks)!=1
+        or report.get("publisher")!="Noethric" or report.get("application_id")!="org.noqeri.mobile"
+        or report.get("source_commit")!=os.environ.get("GITHUB_SHA")
+        or report.get("certificate_sha256")!=expected
+        or report.get("apk_sha256")!=digest(apks[0])
+        or report.get("signature_schemes")!=["v2","v3"]
+        or list(root.glob("noqeri-*-android-universal-unsigned.apk"))
+        or list(root.glob("noqeri-*-android-universal-debug.apk"))):
+        raise RuntimeError("Invalid Noethric Android signing evidence")
+
 def main():
     mode = sys.argv[1]
     if mode == "compare":
@@ -198,6 +212,8 @@ def main():
         verify_independent(P(sys.argv[2]))
     elif mode == "seal":
         seal(P(sys.argv[2]), P(sys.argv[3]), sys.argv[4])
+    elif mode == "android-signature":
+        verify_android_signature(P(sys.argv[2]))
     elif mode == "scan":
         scan(P(sys.argv[2]))
     elif mode == "verify-download":

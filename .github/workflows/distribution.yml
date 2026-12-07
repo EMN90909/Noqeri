@@ -703,16 +703,16 @@ jobs:
             test -s stage/share/noqeri/Lib/std/render2d.noqeri
             test -d stage/include/noqeri
             mkdir -p artifacts
-            python3 scripts/release/native_dependencies.py stage build-openbsd "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
+            python3.12 scripts/release/native_dependencies.py stage build-openbsd "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
             if [ "$NOQERI_REBUILD_ROLE" = independent ]; then
-              python3 scripts/release/release_security.py record stage "artifacts/noqeri-independent-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-openbsd/CMakeCache.txt
+              python3.12 scripts/release/release_security.py record stage "artifacts/noqeri-independent-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-openbsd/CMakeCache.txt
               exit 0
             fi
             cmake --build build-openbsd --target clean
             cmake --build build-openbsd --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel 1
             cmake --install build-openbsd --prefix stage-repro
-            python3 scripts/release/release_security.py compare stage stage-repro "artifacts/noqeri-build-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-openbsd/CMakeCache.txt
-            python3 scripts/release/release_security.py seal stage "artifacts/noqeri-payload-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET"
+            python3.12 scripts/release/release_security.py compare stage stage-repro "artifacts/noqeri-build-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-openbsd/CMakeCache.txt
+            python3.12 scripts/release/release_security.py seal stage "artifacts/noqeri-payload-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET"
             bash scripts/distribution/archive-sdk.sh
             version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
             test -n "$version"
@@ -868,6 +868,11 @@ jobs:
           merge-multiple: true
       - name: Verify independent native build evidence
         run: python3 scripts/release/release_security.py independent artifacts
+      - name: Verify production APK signing evidence
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          ANDROID_SIGNER_SHA256: ${{ vars.ANDROID_SIGNER_SHA256 }}
+        run: python3 scripts/release/release_security.py android-signature artifacts
       - name: Verify source version, release coverage and artifact integrity
         id: verify
         shell: bash
