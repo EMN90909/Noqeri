@@ -156,6 +156,34 @@ def scan(root):
                     if sealed.get("files") != inventory(stage):
                         raise RuntimeError(f"Archived SDK differs from sealed post-signing payload: {target}")
                 clam(stage)
+                # The repacked release archive has a different root; compare
+                # every original staged file against every shipped format.
+                if candidates[0].name.startswith("noqeri-stage-"):
+                    import tarfile, zipfile
+                    prefix=candidates[0].name.replace("noqeri-stage-","noqeri-",1)
+                    prefix=prefix.removesuffix(".tar.gz").removesuffix(".zip")
+                    formats=[root/(prefix+".zip")]
+                    if not target.startswith("windows-"): formats.append(root/(prefix+".tar.gz"))
+                    staged=inventory(stage)
+                    for packed in formats:
+                        seen={}
+                        def add(name,stream):
+                            if not name.startswith(prefix+"/"): raise RuntimeError("Wrong portable archive root")
+                            rel=name[len(prefix)+1:]
+                            if rel in seen: raise RuntimeError("Duplicate portable member")
+                            seen[rel]=hashlib.file_digest(stream,"sha256").hexdigest()
+                        if packed.suffix==".zip":
+                            with zipfile.ZipFile(packed) as z:
+                                for member in z.infolist():
+                                    if not member.is_dir():
+                                        with z.open(member) as stream: add(member.filename,stream)
+                        else:
+                            with tarfile.open(packed,"r:gz") as tar:
+                                for member in tar:
+                                    if not member.isfile(): raise RuntimeError("Unexpected portable archive member")
+                                    with tar.extractfile(member) as stream: add(member.name,stream)
+                        if any(seen.get(k)!=v for k,v in staged.items()) or set(seen)-set(staged)-{"README.txt","LICENSE","sdk-components.json"}:
+                            raise RuntimeError("Portable archive does not preserve exact staged bytes: "+packed.name)
     finally:
         (root / "malware-scan.json").write_text(json.dumps({"engine": output(["clamscan", "--version"]),
             "native_reproducibility_targets": evidence, "results": scans}, indent=2) + "\n", encoding="utf-8")

@@ -261,14 +261,17 @@ jobs:
       - name: Verify signed Windows SDK payload
         if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
+        env:
+          NOETHRIC_WINDOWS_PUBLISHER: ${{ vars.NOETHRIC_WINDOWS_PUBLISHER }}
         run: |
+          if (!$env:NOETHRIC_WINDOWS_PUBLISHER) { throw 'Trusted Noethric certificate subject required' }
           cmake --install build --config Release --prefix stage
           if ($LASTEXITCODE -ne 0) { throw 'Signed SDK installation failed' }
           $files = Get-ChildItem stage -Recurse -File | Where-Object { $_.Extension -in '.exe','.dll' }
           if (!$files) { throw 'No PE payload' }
           foreach ($file in $files) {
             $sig = Get-AuthenticodeSignature $file.FullName
-            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw "Untrusted or untimestamped signature: $file" }
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -ne $env:NOETHRIC_WINDOWS_PUBLISHER) { throw "Untrusted, wrong publisher or untimestamped signature: $file" }
           }
       - name: Sign macOS SDK with Developer ID
         if: matrix.replica == 'primary' && runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
@@ -361,12 +364,15 @@ jobs:
       - name: Verify Windows installer signatures
         if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
+        env:
+          NOETHRIC_WINDOWS_PUBLISHER: ${{ vars.NOETHRIC_WINDOWS_PUBLISHER }}
         run: |
+          if (!$env:NOETHRIC_WINDOWS_PUBLISHER) { throw 'Trusted Noethric certificate subject required' }
           $files = Get-ChildItem artifacts -File | Where-Object { $_.Extension -in '.exe','.msi' }
           if (!$files) { throw 'No Windows installers' }
           foreach ($file in $files) {
             $sig = Get-AuthenticodeSignature $file.FullName
-            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw "Untrusted or untimestamped installer: $file" }
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -ne $env:NOETHRIC_WINDOWS_PUBLISHER) { throw "Untrusted, wrong publisher or untimestamped installer: $file" }
           }
       - name: Sign and notarize macOS installer
         if: matrix.replica == 'primary' && runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
@@ -618,6 +624,7 @@ jobs:
           envs: RELEASE_TARGET NOQERI_REBUILD_ROLE GITHUB_SHA GITHUB_RUN_ID GITHUB_RUN_ATTEMPT ZERO_AR_DATE
           prepare: |
             pkg install -y cmake bash python3
+            pkg audit -F
           run: |
             set -eu
             export ZERO_AR_DATE=1 TZ=UTC

@@ -65,8 +65,14 @@ def format_of(path):
 
 def imports(path, fmt, cache):
     if fmt == "ELF":
-        raw = run(["readelf","-d",str(path)])
-        return sorted(set(re.findall(r"\(NEEDED\).*?\[([^]]+)\]",raw)))
+        reader=shutil.which("readelf") or shutil.which("llvm-readelf")
+        if reader:
+            raw=run([reader,"-d",str(path)])
+            return sorted(set(re.findall(r"\(NEEDED\).*?\[([^]]+)\]",raw)))
+        reader=shutil.which("objdump") or shutil.which("llvm-objdump")
+        if not reader: raise RuntimeError("ELF import inspector unavailable")
+        raw=run([reader,"-p",str(path)])
+        return sorted(set(re.findall(r"(?m)^\s*NEEDED\s+(\S+)",raw)))
     if fmt == "Mach-O":
         raw = run(["otool","-L",str(path)])
         return sorted(set(x.strip().split(" (",1)[0] for x in raw.splitlines()[1:] if x.startswith(("\t"," "))))
@@ -80,13 +86,25 @@ def imports(path, fmt, cache):
     return []
 
 def owner(path):
-    if platform.system() != "Linux":
+    system=platform.system()
+    if system=="FreeBSD":
+        value=maybe(["pkg","which","-q",str(path)])
+        if value:
+            version=maybe(["pkg","query","%n\t%v",value])
+            if version and "\t" in version:
+                name,ver=version.split("\t",1)
+                return {"name":name,"version":ver,"ecosystem":"FreeBSD"}
+        return None
+    if system=="Darwin":
+        match=re.search(r"/Cellar/([^/]+)/([^/]+)/",str(path))
+        return {"name":match[1],"version":match[2],"ecosystem":"Homebrew"} if match else None
+    if system!="Linux":
         return None
     answer=maybe(["dpkg-query","-S",str(path)])
     if not answer: return None
     package=answer.splitlines()[0].split(": ",1)[0]
     version=maybe(["dpkg-query","-W","-f=${Version}",package])
-    if version: return {"name":package,"version":version}
+    if version: return {"name":package,"version":version,"ecosystem":"Debian"}
     return None
 
 def inventory(stage,build,target):
@@ -151,27 +169,86 @@ def inventory(stage,build,target):
                "compiler_version":maybe([compiler,"--version"]) if compiler and os.name!="nt" else None}
     for key in ("CMAKE_CXX_COMPILER","CMAKE_C_COMPILER","CMAKE_LINKER","CMAKE_AR","CMAKE_RANLIB"):
         if cache.get(key): register(cache[key])
-    if compiler and platform.system()=="Linux":
+    if compiler and target.startswith("linux-"):
         flags=["-m32"] if target=="linux-x86" else []
         for library in ("libc.a","libstdc++.a","libgcc.a","libgcc_s.so.1","libm.a","libpthread.a","libdl.a"):
             value=maybe([compiler,*flags,"-print-file-name="+library])
             if value and Path(value).is_file(): register(value)
             else: unknown.add(library)
-        # Resolve observed dynamic dependencies via loader's cache, without ldd
-        # or loading any candidate binary. Record architecture ambiguity.
-        lookup=maybe(["ldconfig","-p"]) or ""
-        for item in installed.values():
-            for library in item["imports"]:
-                matches=[x.rsplit(" => ",1)[1] for x in lookup.splitlines()
-                         if x.strip().startswith(library+" ") and " => " in x]
-                if not matches: unknown.add(library)
-                for match in matches: register(match)
+    # Recursively inspect resolved native libraries; never execute candidates.
+    lookup=(maybe(["ldconfig","-p"]) or "") if target.startswith("linux-") else ""
+    search_dirs=sorted({Path(p).parent for p in dependencies},key=str)+[stage/"bin",stage/"lib",stage/"lib64"]
+    if target.startswith(("freebsd-","openbsd-")):
+        search_dirs.extend(map(Path,("/lib","/usr/lib","/usr/local/lib")))
+    if target.startswith("windows-"):
+        base=Path(os.environ.get("SystemRoot",r"C:\Windows"))
+        search_dirs.append(base/("SysWOW64" if target=="windows-x86" else "System32"))
+    if target.startswith("android-"):
+        ndk=Path(os.environ.get("ANDROID_HOME",""))/"ndk"/os.environ.get("NDK_VERSION","")
+        triples={"android-armv7":"arm-linux-androideabi","android-aarch64":"aarch64-linux-android",
+                 "android-x86":"i686-linux-android","android-x86_64":"x86_64-linux-android"}
+        search_dirs.extend(ndk.glob("toolchains/llvm/prebuilt/*/sysroot/usr/lib/"+triples[target]+"/24"))
+        search_dirs.extend(ndk.glob("toolchains/llvm/prebuilt/*/sysroot/usr/lib/"+triples[target]))
+    def resolve_import(name,parent):
+        if name.startswith("@loader_path/"):
+            candidates=[parent.parent/name[len("@loader_path/"):]]
+        elif name.startswith("@executable_path/"):
+            candidates=[stage/"bin"/name[len("@executable_path/"):]]
+        elif name.startswith("@rpath/"):
+            candidates=[d/name[len("@rpath/"):] for d in search_dirs]
+        elif Path(name).is_absolute():
+            candidates=[Path(name)]
+        else:
+            candidates=[parent.parent/name,*[d/name for d in search_dirs]]
+            candidates.extend(Path(x.rsplit(" => ",1)[1]) for x in lookup.splitlines()
+                if x.strip().startswith(name+" ") and " => " in x)
+        return sorted({p.resolve() for p in candidates if p.is_file()},key=str)
+    def arch(path,fmt):
+        if fmt=="ELF":
+            with path.open("rb") as src: h=src.read(20)
+            if len(h)>=20 and h[5] in (1,2):
+                return (h[4],int.from_bytes(h[18:20],"little" if h[5]==1 else "big"))
+        return None
+    graph={}
+    pending=[(stage/k,v["format"],v["imports"]) for k,v in installed.items() if v["format"]!="archive"]
+    visited=set()
+    while pending:
+        path,fmt,needed=pending.pop()
+        key=str(path.resolve())
+        if key in visited: continue
+        visited.add(key)
+        if len(visited)>4096: raise RuntimeError("Native dependency graph budget exceeded")
+        edges=[]
+        for name in needed:
+            resolved=[]
+            for dep in resolve_import(name,path):
+                depfmt=format_of(dep)
+                if depfmt!=fmt: continue
+                if fmt=="ELF" and arch(dep,depfmt)!=arch(path,fmt): continue
+                register(str(dep))
+                resolved.append(str(dep))
+                if str(dep) not in visited:
+                    pending.append((dep,depfmt,imports(dep,depfmt,cache)))
+            if not resolved: unknown.add(name)
+            edges.append({"import":name,"resolved_candidates":resolved})
+        graph[key]=edges
+    target_graph={m["id"]:{"name":m["name"],"dependencies":[d["id"] for d in m.get("dependencies",[])]} for m in models}
+    static_archives={}
+    for path in [stage/k for k,v in installed.items() if v["format"]=="archive"] + [Path(k) for k in dependencies if format_of(Path(k))=="archive"]:
+        ar=cache.get("CMAKE_AR") or shutil.which("ar")
+        if ar:
+            args=[ar,"/LIST",str(path)] if Path(ar).name.lower()=="lib.exe" else [ar,"t",str(path)]
+            members=maybe(args)
+            if members is not None: static_archives[str(path)]=members.splitlines()
+            else: unknown.add("archive members:"+str(path))
+        else: unknown.add("archive members:"+str(path))
     return {"schema":1,"target":target,"source_commit":os.environ.get("GITHUB_SHA"),
             "run_id":os.environ.get("GITHUB_RUN_ID"),"run_attempt":os.environ.get("GITHUB_RUN_ATTEMPT"),
             "role":os.environ.get("NOQERI_REBUILD_ROLE"),"toolchain":toolchain,
             "installed":installed,"cmake_link_targets":selected,"external_files":dependencies,
+            "dependency_graph":graph,"cmake_target_graph":target_graph,"static_archive_members":static_archives,
             "unresolved":sorted(unknown),"unowned_external_files":sorted(k for k,v in dependencies.items() if not v["package"]),
-            "scope":"Native binary imports, CMake direct linker inputs and selected implicit GNU libraries; static transitive coverage and non-Linux advisory review remain incomplete."}
+            "scope":"Recursive native imports, CMake target graph, direct linker inputs, static archive membership and selected implicit libraries; unknown inputs and vendor OS advisories require review."}
 
 def package_root(report, root):
     """A minimal package database for Trivy's Ubuntu advisory scanner.
@@ -183,9 +260,39 @@ def package_root(report, root):
     (root/"etc").mkdir(parents=True,exist_ok=True)
     (root/"var/lib/dpkg").mkdir(parents=True,exist_ok=True)
     shutil.copyfile("/etc/os-release",root/"etc/os-release")
-    raw=run(["dpkg-query","-s",*packages])
+    # Resolve installed Depends/Pre-Depends recursively. Record missing or
+    # virtual alternatives, rather than silently claiming complete coverage.
+    raw=run(["dpkg-query","-W","-f=${binary:Package}\t${Version}\t${Pre-Depends}\t${Depends}\n"])
+    installed={}
+    for line in raw.splitlines():
+        fields=line.split("\t")
+        if len(fields)!=4: continue
+        name,version,pre,dep=fields
+        installed[name]=(version,pre+","+dep)
+    closure=set(packages); pending=list(packages); edges={}; unresolved=set()
+    while pending:
+        package=pending.pop()
+        record=installed.get(package)
+        if not record:
+            unresolved.add(package); continue
+        edges[package]=[]
+        for group in record[1].split(","):
+            if not group.strip(): continue
+            candidates=set()
+            for option in group.split("|"):
+                match=re.match(r"\s*([a-z0-9][a-z0-9+.-]*)(?::([a-z0-9-]+))?",option)
+                if not match: continue
+                name=match[1]; qualifier=match[2]
+                candidates.update(k for k in installed if k==name or k.startswith(name+":") and (qualifier in (None,"any","native") or k==name+":"+qualifier))
+            if not candidates: unresolved.add(group.strip())
+            edges[package].extend(sorted(candidates))
+            for candidate in candidates-closure:
+                closure.add(candidate); pending.append(candidate)
+    report["package_dependency_graph"]=edges
+    report["unresolved_package_relationships"]=sorted(unresolved)
+    raw=run(["dpkg-query","-s",*sorted(closure)])
     (root/"var/lib/dpkg/status").write_text(raw+"\n",encoding="utf-8")
-    return packages
+    return sorted(closure)
 
 def verify_audit(inventory_path, audit_path):
     evidence=json.loads(inventory_path.read_text(encoding="utf-8"))
