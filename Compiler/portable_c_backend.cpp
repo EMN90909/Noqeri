@@ -407,21 +407,6 @@ static uint64_t textEquals(uint64_t left_bits,uint64_t right_bits){
     return (uint64_t)(strcmp(left,right)==0);
 }
 
-static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
-    const char* left=(const char*)(uintptr_t)left_bits;
-    const char* right=(const char*)(uintptr_t)right_bits;
-    if(!left)left="";
-    if(!right)right="";
-    size_t left_len=strlen(left);
-    size_t right_len=strlen(right);
-    if(right_len>SIZE_MAX-left_len-1u)abort();
-    char* out=(char*)malloc(left_len+right_len+1u);
-    if(!out)abort();
-    memcpy(out,left,left_len);
-    memcpy(out+left_len,right,right_len);
-    out[left_len+right_len]='\0';
-    return (uint64_t)(uintptr_t)out;
-}
 
 static uint64_t intToString(uint64_t value){
     static char buffer[64];
@@ -732,6 +717,22 @@ static inline uint64_t nq_clock_millis(void){
 static inline uint64_t nq_bits(double x){uint64_t b=0;memcpy(&b,&x,sizeof b);return b;}
 static inline double nq_double(uint64_t b){double x=0;memcpy(&x,&b,sizeof x);return x;}
 NQ_COLD_NORETURN static void nq_trap(void){abort();}
+static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
+    const char* left=(const char*)(uintptr_t)left_bits;
+    const char* right=(const char*)(uintptr_t)right_bits;
+    if(!left)left="";
+    if(!right)right="";
+    size_t left_len=strlen(left);
+    size_t right_len=strlen(right);
+    if(right_len>SIZE_MAX-left_len-1u)nq_trap();
+    char* out=(char*)malloc(left_len+right_len+1u);
+    if(!out)nq_trap();
+    memcpy(out,left,left_len);
+    memcpy(out+left_len,right,right_len);
+    out[left_len+right_len]='\0';
+    return (uint64_t)(uintptr_t)out;
+}
+
 NQ_COLD_NORETURN static void nq_bounds_trap(uint64_t index, uint64_t length){
     char buf[128];
     int n = snprintf(buf, sizeof(buf), "NQR-R4000: runtime error: index out of bounds: index=%" PRIu64 ", length=%" PRIu64 "\n", index, length);
