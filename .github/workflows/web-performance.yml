@@ -1,0 +1,40 @@
+name: Native web performance budgets
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  budgets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build standalone native web application
+        run: |
+          cmake -S . -B build-perf -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build-perf --target noqeri-web --parallel 2
+          ./build-perf/noqeri-web compile examples/native_web_performance.noqeri build-perf/perf-app
+      - name: Install test-only browser tools
+        run: |
+          npm install --no-save --no-package-lock playwright@1.51.1 lighthouse@12.6.0
+          npx playwright install --with-deps chromium
+      - name: Measure actual native executable and browser budgets
+        run: |
+          NOQERI_WEB_PUBLIC_CACHE=1 ./build-perf/perf-app 18765 build-perf/perf-state.nqkv > build-perf/server.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python3 tests/web_performance.py 18765 "$pid"
+          node tests/web_browser_performance.mjs http://127.0.0.1:18765 build-perf/reports
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-web-performance
+          path: |
+            build-perf/reports/
+            build-perf/server.log

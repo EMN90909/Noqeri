@@ -1,0 +1,24 @@
+style """
+body { font: 16px system-ui, sans-serif; margin: 0; background: #fff; color: #17202a; }
+main { max-width: 42rem; margin: auto; padding: 2rem 1rem; }
+a, summary { display: inline-block; padding: .75rem; color: #17458c; }
+"""
+route "/" {
+    main {
+        h1 { "Noqeri native performance" }
+        p { "Server rendered HTML with no browser runtime." }
+        a href: "/about" { "About" }
+        details {
+            summary { "Details" }
+            p { "An interactive disclosure without JavaScript." }
+        }
+    }
+}
+route "/about" {
+    main {
+        h1 { "About Noqeri" }
+        a href: "/" { "Home" }
+        details { summary { "Details" } p { "Native HTML." } }
+    }
+}
+api get "/health" { json { status: "ok" } }
