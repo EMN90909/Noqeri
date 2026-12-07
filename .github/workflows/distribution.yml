@@ -8,6 +8,8 @@ on:
       - '.github/workflows/attach-v014-platforms.yml'
       - 'scripts/distribution/verify_v014_assets.py'
       - 'AndroidApp/app/build.gradle'
+      - 'scripts/release/**'
+      - 'InternalDocs/RELEASE_PROCESS.md'
   workflow_dispatch:
     inputs:
       publish_release:
@@ -20,7 +22,7 @@ on:
       - main
     tags:
       - 'v*'
-    # Pushes of workflow changes can launch a single qualified prerelease.
+    # Main pushes qualify only; publication requires explicit dispatch or a version tag.
     # GitHub does not apply paths filters to tag pushes.
     paths:
       - '.github/workflows/distribution.yml'
@@ -37,27 +39,51 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: distribution-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   native:
-    name: Native / ${{ matrix.target }}
+    name: Native / ${{ matrix.target }} / ${{ matrix.replica }}
     runs-on: ${{ matrix.runner }}
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.replica == 'primary' && 'release-platform-signing' || 'release-build' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {runner: ubuntu-24.04, target: linux-x86_64}
-          - {runner: ubuntu-24.04, target: linux-x86}
-          - {runner: ubuntu-24.04-arm, target: linux-aarch64}
-          - {runner: windows-2022, target: windows-x86_64}
-          - {runner: windows-2022, target: windows-x86}
-          - {runner: windows-11-vs2026-arm, target: windows-aarch64}
-          - {runner: macos-15-intel, target: macos-x86_64}
-          - {runner: macos-15, target: macos-aarch64}
+          - {runner: ubuntu-24.04, target: linux-x86_64, replica: primary}
+          - {runner: ubuntu-24.04, target: linux-x86_64, replica: independent}
+          - {runner: ubuntu-24.04, target: linux-x86, replica: primary}
+          - {runner: ubuntu-24.04, target: linux-x86, replica: independent}
+          - {runner: ubuntu-24.04-arm, target: linux-aarch64, replica: primary}
+          - {runner: ubuntu-24.04-arm, target: linux-aarch64, replica: independent}
+          - {runner: windows-2022, target: windows-x86_64, replica: primary}
+          - {runner: windows-2022, target: windows-x86_64, replica: independent}
+          - {runner: windows-2022, target: windows-x86, replica: primary}
+          - {runner: windows-2022, target: windows-x86, replica: independent}
+          - {runner: windows-11-vs2026-arm, target: windows-aarch64, replica: primary}
+          - {runner: windows-11-vs2026-arm, target: windows-aarch64, replica: independent}
+          - {runner: macos-15-intel, target: macos-x86_64, replica: primary}
+          - {runner: macos-15-intel, target: macos-x86_64, replica: independent}
+          - {runner: macos-15, target: macos-aarch64, replica: primary}
+          - {runner: macos-15, target: macos-aarch64, replica: independent}
     env:
       RELEASE_REF: ${{ github.ref_name }}
       RELEASE_TARGET: ${{ matrix.target }}
+      NOQERI_REBUILD_ROLE: ${{ matrix.replica }}
+      ZERO_AR_DATE: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set reproducible build environment
+        shell: bash
+        run: |
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+          echo "TZ=UTC" >> "$GITHUB_ENV"
+          mkdir -p build/.cmake/api/v1/query
+          touch build/.cmake/api/v1/query/codemodel-v2
       - name: Install Linux packaging and 32-bit toolchains
         if: runner.os == 'Linux'
         shell: bash
@@ -80,6 +106,7 @@ jobs:
             -DNOQERI_ENABLE_SDL2=OFF
             -DNOQERI_WEB_SQL_DRIVERS=OFF
             -DNOQERI_THINLTO=ON
+            -DNOQERI_REPRODUCIBLE_RELEASE=ON
             -DBUILD_TESTING=ON
             -DCMAKE_BUILD_TYPE=Release
             "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET"
@@ -104,6 +131,7 @@ jobs:
           }
           cmake -S . -B build -G $generator -A $architecture `
             -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF `
+            -DNOQERI_REPRODUCIBLE_RELEASE=ON `
             -DNOQERI_WEB_SQL_DRIVERS=OFF -DBUILD_TESTING=ON "-DNOQERI_PACKAGE_TARGET=$env:RELEASE_TARGET"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build toolchain and portability test
@@ -168,11 +196,105 @@ jobs:
             'windows-aarch64' { 0xaa64 }
           }
           if ($machine -ne $expected) { throw "Incorrect Windows PE machine type: $machine (expected $expected)" }
+      - name: Record native dependency linkage and SBOM before signing
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          python3 scripts/release/native_dependencies.py stage build "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
+      - name: Audit resolved Ubuntu native build packages
+        if: runner.os == 'Linux' && matrix.replica == 'primary'
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: rootfs
+          scan-ref: native-audit-root
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+          format: json
+          output: artifacts/noqeri-native-vulnerabilities-${{ matrix.target }}.json
+          cache: false
+      - name: Require actual Ubuntu advisory coverage
+        if: runner.os == 'Linux' && matrix.replica == 'primary'
+        shell: bash
+        run: python3 scripts/release/native_dependencies.py verify-audit "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-primary.json" "artifacts/noqeri-native-vulnerabilities-$RELEASE_TARGET.json"
+      - name: Rebuild unsigned native SDK from clean objects
+        if: matrix.replica == 'primary'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build --config Release --target clean
+          cmake --build build --config Release --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath noqeri-graphics-portability-test --parallel 2
+          if [[ "$RELEASE_TARGET" == linux-* ]]; then
+            cmake --build build --config Release --target noqeri-ai --parallel 2
+          fi
+          cmake --install build --config Release --prefix stage-repro
+          mkdir -p artifacts
+          python3 scripts/release/release_security.py compare stage stage-repro "artifacts/noqeri-build-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build/CMakeCache.txt
+      - name: Record independent unsigned build
+        if: matrix.replica == 'independent'
+        shell: bash
+        run: python3 scripts/release/release_security.py record stage "artifacts/noqeri-independent-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build/CMakeCache.txt
+      - name: Retain native evidence even on rebuild failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-diagnostics-${{ matrix.target }}-${{ matrix.replica }}
+          path: artifacts/*.json
+          if-no-files-found: ignore
+      - name: Windows production signing of native binaries
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        uses: Azure/artifact-signing-action@b443cf8ea4124818d2ea9f043cba29fc3ec47b16 # v1
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_SIGNING_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_SIGNING_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\build\Release
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-digest: SHA256
+          cache-dependencies: false
+      - name: Verify signed Windows SDK payload
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          NOETHRIC_WINDOWS_PUBLISHER: ${{ vars.NOETHRIC_WINDOWS_PUBLISHER }}
+        run: |
+          if (!$env:NOETHRIC_WINDOWS_PUBLISHER) { throw 'Trusted Noethric certificate subject required' }
+          cmake --install build --config Release --prefix stage
+          if ($LASTEXITCODE -ne 0) { throw 'Signed SDK installation failed' }
+          $files = Get-ChildItem stage -Recurse -File | Where-Object { $_.Extension -in '.exe','.dll' }
+          if (!$files) { throw 'No PE payload' }
+          foreach ($file in $files) {
+            $sig = Get-AuthenticodeSignature $file.FullName
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -ne $env:NOETHRIC_WINDOWS_PUBLISHER) { throw "Untrusted, wrong publisher or untimestamped signature: $file" }
+          }
+      - name: Sign macOS SDK with Developer ID
+        if: matrix.replica == 'primary' && runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
+          APPLE_INSTALL_IDENTITY: ${{ vars.APPLE_INSTALL_IDENTITY }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER }}
+        run: bash scripts/release/macos-sign.sh payload stage
+      - name: Seal exact post-signing native payload
+        if: matrix.replica == 'primary'
+        shell: bash
+        run: python3 scripts/release/release_security.py seal stage "artifacts/noqeri-payload-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET"
       - name: Export verified complete portable SDK archives
+        if: matrix.replica == 'primary'
         shell: bash
         run: bash scripts/distribution/archive-sdk.sh
       - name: Generate Linux DEB / RPM installers
-        if: runner.os == 'Linux'
+        if: matrix.replica == 'primary' && runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -190,7 +312,7 @@ jobs:
           done
           rm -rf artifacts/_CPack_Packages
       - name: Generate macOS native PKG installer
-        if: runner.os == 'macOS'
+        if: matrix.replica == 'primary' && runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
@@ -209,7 +331,7 @@ jobs:
           cmp stage/bin/noqeri "$payload_bin"
           "$payload_bin" --version
       - name: Generate Windows native NSIS setup and MSI installer
-        if: runner.os == 'Windows'
+        if: matrix.replica == 'primary' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $match = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(noqeri VERSION ([0-9.]+)')
@@ -226,31 +348,77 @@ jobs:
           if (Test-Path 'artifacts/_CPack_Packages') {
             Remove-Item -Recurse -Force 'artifacts/_CPack_Packages'
           }
-      - uses: actions/upload-artifact@v7
+      - name: Sign Windows installers
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        uses: Azure/artifact-signing-action@b443cf8ea4124818d2ea9f043cba29fc3ec47b16 # v1
         with:
-          name: noqeri-${{ matrix.target }}
+          azure-tenant-id: ${{ secrets.AZURE_SIGNING_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_SIGNING_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_SIGNING_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\artifacts
+          files-folder-filter: exe,msi
+          cache-dependencies: false
+      - name: Verify Windows installer signatures
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          NOETHRIC_WINDOWS_PUBLISHER: ${{ vars.NOETHRIC_WINDOWS_PUBLISHER }}
+        run: |
+          if (!$env:NOETHRIC_WINDOWS_PUBLISHER) { throw 'Trusted Noethric certificate subject required' }
+          $files = Get-ChildItem artifacts -File | Where-Object { $_.Extension -in '.exe','.msi' }
+          if (!$files) { throw 'No Windows installers' }
+          foreach ($file in $files) {
+            $sig = Get-AuthenticodeSignature $file.FullName
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or $sig.SignerCertificate.Subject -ne $env:NOETHRIC_WINDOWS_PUBLISHER) { throw "Untrusted, wrong publisher or untimestamped installer: $file" }
+          }
+      - name: Sign and notarize macOS installer
+        if: matrix.replica == 'primary' && runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ vars.APPLE_SIGN_IDENTITY }}
+          APPLE_INSTALL_IDENTITY: ${{ vars.APPLE_INSTALL_IDENTITY }}
+          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER }}
+        run: bash scripts/release/macos-sign.sh installer artifacts/*.pkg
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: noqeri-${{ matrix.target }}-${{ matrix.replica }}
           path: artifacts/*
           if-no-files-found: error
 
   android:
-    name: Android NDK / ${{ matrix.target }}
+    name: Android NDK / ${{ matrix.target }} / ${{ matrix.replica }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {abi: arm64-v8a, target: android-aarch64, elf_machine: AArch64}
-          - {abi: armeabi-v7a, target: android-armv7, elf_machine: ARM}
-          - {abi: x86_64, target: android-x86_64, elf_machine: X86-64}
-          - {abi: x86, target: android-x86, elf_machine: Intel 80386}
+          - {abi: arm64-v8a, target: android-aarch64, elf_machine: AArch64, replica: primary}
+          - {abi: arm64-v8a, target: android-aarch64, elf_machine: AArch64, replica: independent}
+          - {abi: armeabi-v7a, target: android-armv7, elf_machine: ARM, replica: primary}
+          - {abi: armeabi-v7a, target: android-armv7, elf_machine: ARM, replica: independent}
+          - {abi: x86_64, target: android-x86_64, elf_machine: X86-64, replica: primary}
+          - {abi: x86_64, target: android-x86_64, elf_machine: X86-64, replica: independent}
+          - {abi: x86, target: android-x86, elf_machine: Intel 80386, replica: primary}
+          - {abi: x86, target: android-x86, elf_machine: Intel 80386, replica: independent}
     env:
       RELEASE_REF: ${{ github.ref_name }}
       RELEASE_TARGET: ${{ matrix.target }}
+      NOQERI_REBUILD_ROLE: ${{ matrix.replica }}
+      ZERO_AR_DATE: "1"
       ANDROID_ABI: ${{ matrix.abi }}
       ELF_MACHINE: ${{ matrix.elf_machine }}
       NDK_VERSION: '27.2.12479018'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
       - name: Install pinned Android NDK
         shell: bash
@@ -259,6 +427,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p build-android/.cmake/api/v1/query
+          touch build-android/.cmake/api/v1/query/codemodel-v2
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          echo "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" >> "$GITHUB_ENV"
           ndk="${ANDROID_HOME}/ndk/${NDK_VERSION}"
           test -f "${ndk}/build/cmake/android.toolchain.cmake"
           cmake -S . -B build-android -G Ninja \
@@ -266,7 +438,7 @@ jobs:
             "-DANDROID_ABI=${ANDROID_ABI}" -DANDROID_PLATFORM=android-24 \
             -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release \
             -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF \
-            -DNOQERI_WEB_SQL_DRIVERS=OFF "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET" -DBUILD_TESTING=OFF
+            -DNOQERI_REPRODUCIBLE_RELEASE=ON -DNOQERI_WEB_SQL_DRIVERS=OFF "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET" -DBUILD_TESTING=OFF
       - name: Cross-compile Android SDK
         run: cmake --build build-android --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel 2
       - name: Install Android SDK
@@ -289,19 +461,36 @@ jobs:
           test -d stage/include/noqeri
           # Cross-built Android executables are not runnable on the Linux host.
           # Device/emulator execution remains a separate qualification gate.
+      - name: Record and compare Android SDK build evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          python3 scripts/release/native_dependencies.py stage build-android "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
+          if [[ "$NOQERI_REBUILD_ROLE" == primary ]]; then
+            cmake --build build-android --target clean
+            cmake --build build-android --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel 2
+            cmake --install build-android --prefix stage-repro
+            python3 scripts/release/release_security.py compare stage stage-repro "artifacts/noqeri-build-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-android/CMakeCache.txt
+            python3 scripts/release/release_security.py seal stage "artifacts/noqeri-payload-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET"
+          else
+            python3 scripts/release/release_security.py record stage "artifacts/noqeri-independent-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-android/CMakeCache.txt
+          fi
       - name: Export complete native Android SDK archive
+        if: matrix.replica == 'primary'
         shell: bash
         run: bash scripts/distribution/archive-sdk.sh
       - name: Build installable Termux DEB
+        if: matrix.replica == 'primary'
         shell: bash
         run: |
           set -euo pipefail
           version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
           test -n "$version"
           bash scripts/distribution/termux-deb.sh stage artifacts "$RELEASE_TARGET" "$version"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: noqeri-${{ matrix.target }}
+          name: noqeri-${{ matrix.target }}-${{ matrix.replica }}
           path: artifacts/*
           if-no-files-found: error
 
@@ -309,8 +498,10 @@ jobs:
     name: Android APK / 32+64-bit universal app
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: '17'
@@ -324,16 +515,25 @@ jobs:
           set -euo pipefail
           sdkmanager --install "platforms;android-35" "build-tools;35.0.0" \
             "cmake;3.22.1" "ndk;27.2.12479018"
-      - name: Compile debug-signed installable Noqeri APK
+      - name: Compile Android APK without production signing secrets
         shell: bash
-        run: gradle -p AndroidApp :app:assembleDebug --no-daemon --stacktrace
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            gradle -p AndroidApp :app:assembleRelease --no-daemon --stacktrace
+          else
+            gradle -p AndroidApp :app:assembleDebug --no-daemon --stacktrace
+          fi
       - name: Verify APK signature and native ABI coverage
         shell: bash
         run: |
           set -euo pipefail
-          apk=AndroidApp/app/build/outputs/apk/debug/app-debug.apk
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            apk=AndroidApp/app/build/outputs/apk/release/app-release-unsigned.apk
+          else
+            apk=AndroidApp/app/build/outputs/apk/debug/app-debug.apk
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          fi
           test -s "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
           for abi in armeabi-v7a arm64-v8a x86 x86_64; do
             unzip -l "$apk" | grep -F "lib/$abi/libnoqeri_android.so"
             native="$(mktemp)"
@@ -351,15 +551,51 @@ jobs:
           version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
           grep -F "versionName '$version'" AndroidApp/app/build.gradle
           mkdir -p artifacts
-          cp "$apk" "artifacts/noqeri-$version-android-universal-debug.apk"
-      - uses: actions/upload-artifact@v7
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            cp "$apk" "artifacts/noqeri-$version-android-universal-unsigned.apk"
+          else
+            cp "$apk" "artifacts/noqeri-$version-android-universal-debug.apk"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && 'android-unsigned-candidate' || 'noqeri-android-apk' }}
+          path: artifacts/*
+          if-no-files-found: error
+
+  android-sign:
+    name: Noethric production Android signing
+    needs: [android-app]
+    if: startsWith(github.ref, 'refs/tags/v')
+    environment: release-platform-signing
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+      - run: sdkmanager --install "build-tools;35.0.0"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: android-unsigned-candidate
+          path: unsigned
+      - name: Sign and verify production APK against pinned certificate
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_KEY_ALIAS }}
+          ANDROID_SIGNER_SHA256: ${{ vars.ANDROID_SIGNER_SHA256 }}
+        run: bash scripts/release/android-sign.sh unsigned artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: noqeri-android-apk
           path: artifacts/*
           if-no-files-found: error
 
   freebsd:
-    name: FreeBSD VM / ${{ matrix.target }}
+    name: FreeBSD VM / ${{ matrix.target }} / ${{ matrix.replica }}
     # vmactions recommends x86_64 hosts for its QEMU AArch64 guests.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -367,24 +603,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, target: freebsd-x86_64}
-          - {arch: aarch64, target: freebsd-aarch64}
+          - {arch: x86_64, target: freebsd-x86_64, replica: primary}
+          - {arch: x86_64, target: freebsd-x86_64, replica: independent}
+          - {arch: aarch64, target: freebsd-aarch64, replica: primary}
+          - {arch: aarch64, target: freebsd-aarch64, replica: independent}
     env:
       RELEASE_TARGET: ${{ matrix.target }}
+      NOQERI_REBUILD_ROLE: ${{ matrix.replica }}
+      ZERO_AR_DATE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build, run and package in FreeBSD
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
         with:
           release: '14.4'
           usesh: true
           arch: ${{ matrix.arch }}
-          envs: RELEASE_TARGET
+          envs: RELEASE_TARGET NOQERI_REBUILD_ROLE GITHUB_SHA GITHUB_RUN_ID GITHUB_RUN_ATTEMPT ZERO_AR_DATE
           prepare: |
-            pkg install -y cmake bash
+            pkg install -y cmake bash python3
+            pkg audit -F
           run: |
             set -eu
-            cmake -S . -B build-freebsd -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET"
+            export ZERO_AR_DATE=1 TZ=UTC
+            mkdir -p build-freebsd/.cmake/api/v1/query
+            touch build-freebsd/.cmake/api/v1/query/codemodel-v2
+            cmake -S . -B build-freebsd -DNOQERI_REPRODUCIBLE_RELEASE=ON -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET"
             cmake --build build-freebsd --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel 1
             cmake --install build-freebsd --prefix stage
             ./stage/bin/noqeri --version
@@ -392,18 +638,29 @@ jobs:
             ./stage/bin/noqeri-nqri --selftest
             test -s stage/share/noqeri/Lib/std/render2d.noqeri
             test -d stage/include/noqeri
+            mkdir -p artifacts
+            python3 scripts/release/native_dependencies.py stage build-freebsd "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
+            if [ "$NOQERI_REBUILD_ROLE" = independent ]; then
+              python3 scripts/release/release_security.py record stage "artifacts/noqeri-independent-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-freebsd/CMakeCache.txt
+              exit 0
+            fi
+            cmake --build build-freebsd --target clean
+            cmake --build build-freebsd --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel 1
+            cmake --install build-freebsd --prefix stage-repro
+            python3 scripts/release/release_security.py compare stage stage-repro "artifacts/noqeri-build-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-freebsd/CMakeCache.txt
+            python3 scripts/release/release_security.py seal stage "artifacts/noqeri-payload-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET"
             bash scripts/distribution/archive-sdk.sh
             cpack --config build-freebsd/CPackConfig.cmake -G FREEBSD -B artifacts
             for pkgfile in artifacts/*.pkg; do pkg info -F "$pkgfile"; done
             rm -rf artifacts/_CPack_Packages build-freebsd stage
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: noqeri-${{ matrix.target }}
+          name: noqeri-${{ matrix.target }}-${{ matrix.replica }}
           path: artifacts/*
           if-no-files-found: error
 
   openbsd:
-    name: OpenBSD VM / ${{ matrix.target }}
+    name: OpenBSD VM / ${{ matrix.target }} / ${{ matrix.replica }}
     # vmactions recommends x86_64 hosts for its QEMU AArch64 guests.
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -411,24 +668,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x86_64, target: openbsd-x86_64}
-          - {arch: aarch64, target: openbsd-aarch64}
+          - {arch: x86_64, target: openbsd-x86_64, replica: primary}
+          - {arch: x86_64, target: openbsd-x86_64, replica: independent}
+          - {arch: aarch64, target: openbsd-aarch64, replica: primary}
+          - {arch: aarch64, target: openbsd-aarch64, replica: independent}
     env:
       RELEASE_TARGET: ${{ matrix.target }}
+      NOQERI_REBUILD_ROLE: ${{ matrix.replica }}
+      ZERO_AR_DATE: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build, run and package in OpenBSD
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1
         with:
           release: '7.9'
           usesh: true
           arch: ${{ matrix.arch }}
-          envs: RELEASE_TARGET
+          envs: RELEASE_TARGET NOQERI_REBUILD_ROLE GITHUB_SHA GITHUB_RUN_ID GITHUB_RUN_ATTEMPT ZERO_AR_DATE
           prepare: |
-            pkg_add -I cmake bash
+            pkg_add -I cmake bash python%3.12
           run: |
             set -eu
-            cmake -S . -B build-openbsd -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET"
+            export ZERO_AR_DATE=1 TZ=UTC
+            mkdir -p build-openbsd/.cmake/api/v1/query
+            touch build-openbsd/.cmake/api/v1/query/codemodel-v2
+            cmake -S . -B build-openbsd -DNOQERI_REPRODUCIBLE_RELEASE=ON -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET"
             cmake --build build-openbsd --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel 1
             cmake --install build-openbsd --prefix stage
             ./stage/bin/noqeri --version
@@ -436,14 +702,25 @@ jobs:
             ./stage/bin/noqeri-nqri --selftest
             test -s stage/share/noqeri/Lib/std/render2d.noqeri
             test -d stage/include/noqeri
+            mkdir -p artifacts
+            python3.12 scripts/release/native_dependencies.py stage build-openbsd "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
+            if [ "$NOQERI_REBUILD_ROLE" = independent ]; then
+              python3.12 scripts/release/release_security.py record stage "artifacts/noqeri-independent-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-openbsd/CMakeCache.txt
+              exit 0
+            fi
+            cmake --build build-openbsd --target clean
+            cmake --build build-openbsd --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel 1
+            cmake --install build-openbsd --prefix stage-repro
+            python3.12 scripts/release/release_security.py compare stage stage-repro "artifacts/noqeri-build-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build-openbsd/CMakeCache.txt
+            python3.12 scripts/release/release_security.py seal stage "artifacts/noqeri-payload-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET"
             bash scripts/distribution/archive-sdk.sh
             version=$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)
             test -n "$version"
             sh scripts/distribution/openbsd-package.sh stage artifacts "$RELEASE_TARGET" "$version"
             rm -rf build-openbsd stage
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: noqeri-${{ matrix.target }}
+          name: noqeri-${{ matrix.target }}-${{ matrix.replica }}
           path: artifacts/*
           if-no-files-found: error
 
@@ -451,7 +728,11 @@ jobs:
     name: Installer and binary packaging unit tests
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Test release evidence and detached signature
+        run: python3 -m unittest discover -s tests -p test_release_security.py -v
       - name: Qualify exact architecture, SDK and release provenance verification
         run: python3 -m unittest discover -s tests -p test_v014_assets.py -v
       - name: Test artifact creation, SDK archives and CPack DEB metadata
@@ -461,241 +742,137 @@ jobs:
         shell: bash
         run: python3 -m unittest discover -s tests/scripts -p repackage_archive_test.py -v
 
-  publish-available:
-    name: Publish verified desktop and Android downloads
-    if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-    needs: [native, android, android-app, packaging-tests]
+  dependency-audit:
+    name: Audit release source dependencies
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Generate source dependency SBOM
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          format: cyclonedx
+          output: source-dependencies.cdx.json
+          cache: false
+      - name: Scan recognized dependency manifests
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+          format: json
+          output: dependency-audit.json
+          cache: false
+      - name: Scan source secrets without publishing raw findings
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          exit-code: '1'
+          format: json
+          output: /tmp/noqeri-secret-scan.json
+          cache: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: noqeri-dependency-audit
+          path: |
+            dependency-audit.json
+            source-dependencies.cdx.json
+          if-no-files-found: error
+
+  native-evidence:
+    name: Verify independent builds and native dependency inventory
+    needs: [native, android, freebsd, openbsd]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: evidence
+          pattern: noqeri-*
+          merge-multiple: true
+      - run: python3 scripts/release/release_security.py independent evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: independent-native-verification
+          path: evidence/independent-rebuild-verification.json
+          if-no-files-found: error
+
+  candidate-malware-scan:
+    name: Scan candidate SDK and installer bytes without signing credentials
+    needs: [native, android, android-app, android-sign, freebsd, openbsd, native-evidence]
+    if: >-
+      !cancelled() && needs.native.result == 'success' && needs.android.result == 'success' &&
+      needs.android-app.result == 'success' && needs.freebsd.result == 'success' &&
+      needs.openbsd.result == 'success' && needs.native-evidence.result == 'success' &&
+      (needs.android-sign.result == 'success' || (!startsWith(github.ref, 'refs/tags/v') && needs.android-sign.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
           pattern: noqeri-*
           merge-multiple: true
-      - name: Verify all desktop and Android assets before publishing the SDK
-        id: verify
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Refresh malware signatures
         run: |
-          set -euo pipefail
-          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
-          test -n "$version"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            [[ "$GITHUB_REF_NAME" == "v$version" ]] || exit 1
-            release_tag="$GITHUB_REF_NAME"
-          else
-            release_tag="v$version-platform-preview.$GITHUB_RUN_NUMBER"
-          fi
-          # gh api can print 'null' for missing refs even when it fails.
-          # Query explicitly; only a successful lookup can conflict.
-          existing=""
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$release_tag" --jq '.object.sha' > existing-ref.txt 2>/dev/null; then
-            existing="$(cat existing-ref.txt)"
-          fi
-          if [[ -n "$existing" && "$existing" != "null" && "$existing" != "$GITHUB_SHA" ]]; then
-            echo "Tag already points to a different source commit" >&2; exit 1
-          fi
-          echo "tag=$release_tag" >> "$GITHUB_OUTPUT"
-          require() {
-            [[ -s "artifacts/$1" ]] || { echo "Missing verified SDK archive or installer: $1" >&2; exit 1; }
-          }
-          for target in linux-x86 linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64 \
-                        windows-x86 windows-x86_64 windows-aarch64 \
-                        android-armv7 android-aarch64 android-x86 android-x86_64; do
-            case "$target" in
-              windows-*)
-                require "noqeri-sdk-v$version-$target.zip"
-                require "noqeri-sdk-$version-$target-setup.exe"
-                case "$target" in
-                  windows-x86|windows-x86_64) require "noqeri-sdk-$version-$target.msi" ;;
-                esac
-                ;;
-              *)
-                require "noqeri-sdk-v$version-$target.tar.gz"
-                ;;
-            esac
-            case "$target" in
-              linux-*) require "noqeri-sdk-$version-$target.deb"; require "noqeri-sdk-$version-$target.rpm" ;;
-              macos-*) require "noqeri-sdk-$version-$target.pkg" ;;
-              android-*) require "noqeri-sdk-$version-$target-termux.deb" ;;
-            esac
-          done
-          require "noqeri-$version-android-universal-debug.apk"
-          (cd artifacts && sha256sum noqeri-* > SHA256SUMS-available && sha256sum -c SHA256SUMS-available)
-      - name: Sign build provenance for verified desktop and Android assets
-        uses: actions/attest-build-provenance@v2
+          sudo apt-get update
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+      - name: Inspect exact SDK and installer artifacts
+        run: python3 scripts/release/release_security.py scan artifacts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
         with:
-          subject-path: artifacts/*
-      - name: Publish verified desktop and Android targets
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
-        with:
-          tag_name: ${{ steps.verify.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: Noqeri ${{ steps.verify.outputs.tag }} SDK
-          prerelease: ${{ contains(steps.verify.outputs.tag, '-platform-preview.') }}
-          make_latest: ${{ !contains(steps.verify.outputs.tag, '-platform-preview.') }}
-          fail_on_unmatched_files: true
-          generate_release_notes: true
-          body: |
-            Complete Noqeri SDK release payload, with
-            verified CI-built Windows, Linux, macOS and Android targets.
-            Android APK is debug signed; installers are not production signed.
-            FreeBSD and OpenBSD assets are attached by the VM jobs after their
-            package checks pass. Exact version tags publish a stable GitHub
-            release; main-branch runs remain platform previews.
-            SDK archives and installers require the matching host OS and CPU architecture.
-          files: artifacts/*
-      - name: Verify published early download assets
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.verify.outputs.tag }}
-        run: |
-          set -euo pipefail
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > uploaded.txt
-          for file in artifacts/*; do
-            test -f "$file"
-            grep -Fxq "$(basename "$file")" uploaded.txt || {
-              echo "Release missing $(basename "$file")" >&2
-              exit 1
-            }
-          done
-          echo "Verified initial Noqeri Release downloads at $RELEASE_TAG"
-
-
-  publish-openbsd:
-    name: Attach verified OpenBSD packages
-    if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-    needs: [openbsd, publish-available]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: noqeri-openbsd-*
-          merge-multiple: true
-          path: bsd-assets
-      - name: Check both OpenBSD architecture archives, packages and binaries
-        id: verify
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
-          test -n "$version"
-          for arch in x86_64 aarch64; do
-            prefix="noqeri-sdk-v$version-openbsd-$arch"
-            test -s "bsd-assets/$prefix.tar.gz"
-            test -s "bsd-assets/noqeri-sdk-$version-openbsd-$arch.pkg.tgz"
-          done
-          (cd bsd-assets && sha256sum noqeri-* > SHA256SUMS-openbsd && sha256sum -c SHA256SUMS-openbsd)
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; else tag="v$version-platform-preview.$GITHUB_RUN_NUMBER"; fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Upload verified OpenBSD ARM64 and x86-64 artifacts
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
-        with:
-          tag_name: ${{ steps.verify.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
-          fail_on_unmatched_files: true
-          files: bsd-assets/*
-      - name: Verify published OpenBSD package downloads
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.verify.outputs.tag }}
-        run: |
-          set -euo pipefail
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > remote-files.txt
-          for file in bsd-assets/*; do
-            grep -Fxq "$(basename "$file")" remote-files.txt
-          done
-
-  publish-freebsd:
-    name: Attach verified FreeBSD packages
-    if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-    needs: [freebsd, publish-available, publish-openbsd]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: noqeri-freebsd-*
-          merge-multiple: true
-          path: bsd-assets
-      - name: Check both FreeBSD architecture archives, packages and binaries
-        id: verify
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(sed -nE 's/^project\(noqeri VERSION (([0-9]+\.){2,3}[0-9]+).*/\1/p' CMakeLists.txt)"
-          test -n "$version"
-          for arch in x86_64 aarch64; do
-            prefix="noqeri-sdk-v$version-freebsd-$arch"
-            test -s "bsd-assets/$prefix.tar.gz"
-            test -s "bsd-assets/noqeri-sdk-$version-freebsd-$arch.pkg"
-          done
-          (cd bsd-assets && sha256sum noqeri-* > SHA256SUMS-freebsd && sha256sum -c SHA256SUMS-freebsd)
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then tag="$GITHUB_REF_NAME"; else tag="v$version-platform-preview.$GITHUB_RUN_NUMBER"; fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      - name: Upload verified FreeBSD ARM64 and x86-64 artifacts
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
-        with:
-          tag_name: ${{ steps.verify.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          prerelease: true
-          make_latest: false
-          fail_on_unmatched_files: true
-          files: bsd-assets/*
-      - name: Verify published FreeBSD package downloads
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.verify.outputs.tag }}
-        run: |
-          set -euo pipefail
-          gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name' > remote-files.txt
-          for file in bsd-assets/*; do
-            grep -Fxq "$(basename "$file")" remote-files.txt
-          done
+          name: candidate-malware-scan
+          path: artifacts/malware-scan.json
+          if-no-files-found: error
 
   publish:
     name: Publish SDK installers, SDK archives, companion APK and checksums
     if: >-
-      startsWith(github.ref, 'refs/tags/v') ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish_release)
-    needs: [native, android, android-app, freebsd, openbsd, packaging-tests, publish-openbsd, publish-freebsd]
+      !cancelled() && needs.candidate-malware-scan.result == 'success' &&
+      needs.packaging-tests.result == 'success' && needs.dependency-audit.result == 'success' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release))
+    needs: [native, android, android-app, freebsd, openbsd, packaging-tests, dependency-audit, native-evidence, candidate-malware-scan]
+    environment: release-publish
     runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
+          pattern: noqeri-*
           merge-multiple: true
+      - name: Verify independent native build evidence
+        run: python3 scripts/release/release_security.py independent artifacts
+      - name: Verify production APK signing evidence
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          ANDROID_SIGNER_SHA256: ${{ vars.ANDROID_SIGNER_SHA256 }}
+        run: python3 scripts/release/release_security.py android-signature artifacts
       - name: Verify source version, release coverage and artifact integrity
         id: verify
         shell: bash
@@ -757,7 +934,7 @@ jobs:
               openbsd-*) require "noqeri-sdk-$version-$target.pkg.tgz" ;;
             esac
           done
-          require "noqeri-$version-android-universal-debug.apk"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then require "noqeri-$version-android-universal-release.apk"; else require "noqeri-$version-android-universal-debug.apk"; fi
           sha256sum noqeri-* > SHA256SUMS
           sha256sum -c SHA256SUMS
       - name: Repackage all real SDKs into verified portable tar.gz and zip
@@ -768,40 +945,84 @@ jobs:
           test -n "$version"
           # Every one of the 16 native/NDK/VM build jobs must already have
           # succeeded. The repacker refuses missing, symlinked or unsafe SDKs.
+          apk_channel=debug
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then apk_channel=release; fi
           python3 scripts/distribution/repackage_release.py \
             --input artifacts --output dist --version "$version" \
-            --source-commit "$GITHUB_SHA" --license LICENSE --include-installers
+            --source-commit "$GITHUB_SHA" --license LICENSE --include-installers --apk-channel "$apk_channel"
           python3 scripts/distribution.py combine --input dist \
             --version "$version" --source-commit "$GITHUB_SHA" \
             --require linux-x86,linux-x86_64,linux-aarch64,windows-x86,windows-x86_64,windows-aarch64,macos-x86_64,macos-aarch64,android-armv7,android-aarch64,android-x86,android-x86_64,freebsd-x86_64,freebsd-aarch64,openbsd-x86_64,openbsd-aarch64
           # The standardized formats become real release assets; release
           # manifest paths remain stable inside dist, URLs use flat filenames.
+          for archive in artifacts/noqeri-sdk-v*.zip artifacts/noqeri-sdk-v*.tar.gz; do
+            [[ -f "$archive" ]] || continue
+            mv "$archive" "artifacts/noqeri-stage-${archive##*/noqeri-}"
+          done
           cp dist/release-manifest.json artifacts/release-manifest.json
           while IFS= read -r -d '' file; do
             cp -f "$file" "artifacts/$(basename "$file")"
           done < <(find dist -mindepth 2 -maxdepth 2 -type f ! -name fragment.json -print0)
           (cd artifacts && sha256sum noqeri-* > SHA256SUMS && sha256sum -c SHA256SUMS)
           cp artifacts/SHA256SUMS artifacts/checksums.txt
+      - name: Install malware scanner and refresh signature database
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam
+          clamscan --version
+      - name: Scan exact release payloads and extracted SDK binaries
+        run: python3 scripts/release/release_security.py scan artifacts
+      - name: Retain malware scan evidence even if publication is blocked
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-malware-report
+          path: artifacts/malware-scan.json
+          if-no-files-found: ignore
+      - name: Create signed complete release digest manifest
+        env:
+          NOQERI_RELEASE_GPG_PRIVATE_KEY: ${{ secrets.NOQERI_RELEASE_GPG_PRIVATE_KEY }}
+          NOQERI_RELEASE_GPG_PASSPHRASE: ${{ secrets.NOQERI_RELEASE_GPG_PASSPHRASE }}
+          NOQERI_RELEASE_GPG_FINGERPRINT: ${{ vars.NOQERI_RELEASE_GPG_FINGERPRINT }}
+        run: bash scripts/release/sign-release.sh artifacts
       - name: Sign build provenance for every release asset
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: artifacts/*
-      - name: Publish verified SDK assets to GitHub Releases
+      - name: Verify signed provenance before publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify artifacts/SHA256SUMS --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/distribution.yml"
+      - name: Ensure the release does not already exist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" > /dev/null 2> release-lookup.txt; then
+            echo "Refusing to modify an existing release"; exit 1
+          fi
+          grep -qi 'release not found' release-lookup.txt
+      - name: Upload verified SDK assets to a draft GitHub Release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           tag_name: ${{ steps.verify.outputs.tag }}
           target_commitish: ${{ github.sha }}
-          name: Noqeri ${{ steps.verify.outputs.tag }} SDK
+          draft: true
+          name: Noqeri ${{ steps.verify.outputs.tag }} SDK — Noethric
           body: |
             Experimental Noqeri SDK with native compiler, NQRI runtime,
             standard library, registry package manager and build tools.
             Includes x86/ARM64 Linux, Windows, macOS, FreeBSD and OpenBSD;
-            four Android CLI ABIs, a debug-signed Android APK, installers,
+            four Android CLI ABIs, an Android APK (production-signed on version tags), installers,
             portable SDK archives and SHA256SUMS; no compiler-only downloads.
             Match your operating system AND CPU architecture when downloading.
             Every asset has GitHub keyless build-provenance attestation.
-            Platform-native installer signing remains a separate qualification.
-            Android APK is debug signed; device testing and GPU driver
+            SHA256SUMS has a detached OpenPGP signature; verify the trusted fingerprint.
+            Exact version tags require Windows Authenticode and macOS Developer ID signing/notarization; main-branch previews may be platform unsigned.
+            Preview APK uses a separate debug application ID; device testing and GPU driver
             qualification remain outstanding. Noqeri native code generation
             is not automatically 32-bit or cross-OS just because its compiler
             runs on additional host architectures.
@@ -829,3 +1050,16 @@ jobs:
           done
           if (( count < 16 )); then echo "Unexpectedly few files on Release" >&2; exit 1; fi
           echo "Confirmed $count downloadable assets on $RELEASE_TAG"
+      - name: Download and verify draft assets byte for byte
+        env:
+          NOQERI_RELEASE_GPG_FINGERPRINT: ${{ vars.NOQERI_RELEASE_GPG_FINGERPRINT }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir downloaded
+          gh release download "$RELEASE_TAG" --dir downloaded --pattern '*'
+          python3 scripts/release/release_security.py verify-download artifacts downloaded
+          bash scripts/release/verify-release.sh downloaded "$NOQERI_RELEASE_GPG_FINGERPRINT"
+          gh release edit "$RELEASE_TAG" --draft=false
+

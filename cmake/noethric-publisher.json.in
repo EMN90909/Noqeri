@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "product": "Noqeri SDK",
+  "publisher": "Noethric",
+  "version": "@PROJECT_VERSION@",
+  "homepage": "https://github.com/EMN90909/Noqeri",
+  "security_contact": "noqeri-report@noethric.xyz",
+  "identity_note": "Publisher metadata is not a code-signing certificate; verify trusted release signatures."
+}

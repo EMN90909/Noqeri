@@ -8,10 +8,11 @@ on:
 
 permissions:
   actions: read
-  contents: write
+  contents: read
 
 jobs:
   upload-bsd-arm64:
+    if: ${{ false }} # Historical publication frozen
     name: Attach verified FreeBSD and OpenBSD ARM64 downloads
     runs-on: ubuntu-24.04
     timeout-minutes: 20

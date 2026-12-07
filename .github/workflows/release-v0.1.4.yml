@@ -85,11 +85,12 @@ jobs:
     name: Publish exact v0.1.4 tag (clearly marked prerelease)
     # An existing immutable v0.1.4 tag cannot be republished by arbitrary
     # main pushes. Publication is an explicit maintainer operation.
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Historical publication frozen; use the signed distribution workflow.
+    if: ${{ false }}
     needs: qualify
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v8

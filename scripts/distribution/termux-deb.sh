@@ -29,7 +29,7 @@ cat > "$root/DEBIAN/control" <<EOF
 Package: noqeri-sdk
 Version: $version
 Architecture: $arch
-Maintainer: Noethric contributors
+Maintainer: Noethric <noqeri-report@noethric.xyz>
 Section: devel
 Priority: optional
 Homepage: https://github.com/EMN90909/Noqeri

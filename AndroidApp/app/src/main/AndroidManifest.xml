@@ -6,6 +6,7 @@
         android:label="Noqeri"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <meta-data android:name="xyz.noethric.publisher" android:value="Noethric" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

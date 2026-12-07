@@ -7,6 +7,18 @@ option(NOQERI_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(NOQERI_THINLTO "Enable ThinLTO for the native SDK build" OFF)
 option(NOQERI_STATIC_RUNTIME "Prefer static host executables for the native SDK build" OFF)
 option(NOQERI_RELEASE_SECTIONS "Use function/data sections and dead-section elimination in Release builds" ON)
+option(NOQERI_REPRODUCIBLE_RELEASE "Require deterministic release toolchain flags" OFF)
+if(NOQERI_REPRODUCIBLE_RELEASE)
+ if(MSVC)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/Brepro>")
+  add_link_options(/Brepro /INCREMENTAL:NO)
+  string(APPEND CMAKE_STATIC_LINKER_FLAGS " /Brepro")
+ elseif(APPLE)
+  if(NOT "$ENV{ZERO_AR_DATE}" STREQUAL "1")
+   message(FATAL_ERROR "Reproducible Apple builds require ZERO_AR_DATE=1")
+  endif()
+ endif()
+endif()
 set(NOQERI_COMPILER_PROFILE "balanced" CACHE STRING "Host compiler profile: balanced, size or speed")
 set_property(CACHE NOQERI_COMPILER_PROFILE PROPERTY STRINGS balanced size speed)
 if(NOQERI_THINLTO)
@@ -28,6 +40,20 @@ endif()
 if(DEFINED CMAKE_BUILD_TYPE AND CMAKE_CONFIGURATION_TYPES)
  message(STATUS "Multi-config generator detected; cmake --build --config selects the active configuration (${CMAKE_BUILD_TYPE}).")
 endif()
+# GCC LTO objects can otherwise contain per-compilation random symbol names.
+# Each translation unit gets a stable, distinct seed; never edit produced bytes
+# or normalize away a mismatch in the verifier.
+if(NOQERI_REPRODUCIBLE_RELEASE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+ file(GLOB_RECURSE NOQERI_REPRO_SOURCES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Compiler/*.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/native/*.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Tools/ai/*.cpp")
+ foreach(source IN LISTS NOQERI_REPRO_SOURCES)
+  string(SHA256 seed "${source}")
+  set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS "-frandom-seed=${seed}")
+ endforeach()
+endif()
+
 # C++ is restricted to the compiler/bootstrap and public embedding ABI layer.
 # Reusable language-facing modules, parser helpers, runtime helpers, platform
 # policy, security and data structures live in .noqeri. Bootstrap C++ remains until
@@ -532,6 +558,23 @@ if(NOT NOQERI_GRAPHICS_PORTABLE_BUILD OR NOQERI_INSTALL_AI)
  install(TARGETS noqeri_ai ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
 
+# Publisher metadata is informational; only trusted signatures establish identity.
+configure_file(cmake/noethric-publisher.json.in "${CMAKE_CURRENT_BINARY_DIR}/publisher.json" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/publisher.json" DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
+if(WIN32 AND NOT ANDROID)
+ enable_language(RC)
+ foreach(tool IN ITEMS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri-ai)
+  if(TARGET ${tool})
+   set(NOQERI_RESOURCE_NAME "${tool}")
+   set(NOQERI_RESOURCE_TYPE VFT_APP)
+   if(tool STREQUAL "noqeri_abi")
+    set(NOQERI_RESOURCE_TYPE VFT_DLL)
+   endif()
+   configure_file(cmake/noethric-version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/${tool}-version.rc" @ONLY)
+   target_sources(${tool} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${tool}-version.rc")
+  endif()
+ endforeach()
+endif()
 # Supply both options of the project dual license within archives and installers.
 install(FILES LICENSE LICENSE-MIT LICENSES.md LICENSES/Apache-2.0.txt
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
@@ -875,3 +918,4 @@ if(NOQERI_ENABLE_VULKAN_RENDER)
   target_link_libraries(noqeri_vulkan_render PUBLIC Vulkan::Vulkan Threads::Threads)
   install(TARGETS noqeri_vulkan_render ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
+

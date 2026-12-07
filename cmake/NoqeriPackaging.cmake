@@ -3,10 +3,11 @@
 # Each release asset names its host ABI, not the compiler's codegen targets.
 set(CPACK_PACKAGE_NAME "noqeri-sdk")
 set(CPACK_PACKAGE_VENDOR "Noethric")
+set(CPACK_RPM_PACKAGE_VENDOR "Noethric")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Noqeri SDK compiler, runtime, stdlib, registry manager and build tools")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/EMN90909/Noqeri")
-set(CPACK_PACKAGE_CONTACT "Noethric contributors")
+set(CPACK_PACKAGE_CONTACT "Noethric <noqeri-report@noethric.xyz>")
 # Apple productbuild requires license resources to have a recognized suffix
 # (.txt/.rtf/.html), while the repository's canonical file is LICENSE.
 configure_file("${CMAKE_SOURCE_DIR}/LICENSE"
@@ -30,7 +31,7 @@ set(CPACK_PACKAGE_FILE_NAME "noqeri-sdk-${PROJECT_VERSION}-${NOQERI_PACKAGE_TARG
 # install() DESTINATION allows --prefix / custom staging and CPack packaging.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
-  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Noethric contributors")
+  set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Noethric <noqeri-report@noethric.xyz>")
   set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
   set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
   set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/EMN90909/Noqeri")
@@ -51,7 +52,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr/local")
   set(CPACK_FREEBSD_PACKAGE_ORIGIN "devel/noqeri")
-  set(CPACK_FREEBSD_PACKAGE_MAINTAINER "Noethric contributors")
+  set(CPACK_FREEBSD_PACKAGE_MAINTAINER "Noethric <noqeri-report@noethric.xyz>")
   set(CPACK_FREEBSD_PACKAGE_LICENSE "MIT OR APACHE20")
 elseif(APPLE)
   set(CPACK_PACKAGING_INSTALL_PREFIX "/usr/local")
@@ -61,6 +62,8 @@ elseif(WIN32)
   # x86/x64 natively and ARM64 with a new enough toolset.
   set(CPACK_NSIS_DISPLAY_NAME "Noqeri SDK ${PROJECT_VERSION}")
   set(CPACK_NSIS_PACKAGE_NAME "Noqeri SDK")
+  set(CPACK_NSIS_URL_INFO_ABOUT "https://github.com/EMN90909/Noqeri")
+  set(CPACK_NSIS_CONTACT "noqeri-report@noethric.xyz")
   set(CPACK_NSIS_MODIFY_PATH ON)
   set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
   set(CPACK_WIX_VERSION "3")
