@@ -1049,6 +1049,11 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     return true;
 }
 bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets,bool freestanding,const std::filesystem::path& linkerScript,const std::filesystem::path& mapFile) const {
+#if defined(__APPLE__) || defined(_WIN32)
+    // GNU linker scripts and map switches are not emitted on these hosts.
+    (void)linkerScript;
+    (void)mapFile;
+#endif
     if (objects.empty()) { d.error("NQR-L5301",{},"Loom requires at least one object file"); return false; }
     if(output.empty()) { d.error("NQR-L5300",{},"Loom output path is empty"); return false; }
     std::error_code mkdirError;

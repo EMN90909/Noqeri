@@ -1,0 +1,7 @@
+// Exercise hosted C11 concatenation without loading the HTTP runtime.
+function join(left: string, right: string): string {
+    return left + right
+}
+print(join("Noqeri ", "language"))
+print(join("", "language"))
+print(join("Noqeri ", ""))

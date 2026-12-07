@@ -62,7 +62,7 @@ jobs:
               exit 1
             }
           done
-      - name: Qualify aggregate lowering and reject unsupported text arithmetic
+      - name: Qualify aggregate lowering, text concatenation and unsupported text comparison
         shell: bash
         run: |
           set -euo pipefail
@@ -71,8 +71,16 @@ jobs:
           expected="$(./build-portable/noqeri run tests/portable_native_unsupported.noqeri)"
           actual="$(build-portable/aggregate)"
           test "$actual" = "$expected"
-          if ./build-portable/noqeri emit-c tests/portable_native_unsupported_text.noqeri build-portable/rejected_text.c; then
-            echo "unsupported text arithmetic was incorrectly emitted"; exit 1
+          for level in O0 O3; do
+            ./build-portable/noqeri emit-c tests/portable_native_text_concat.noqeri "build-portable/text-$level.c" "-$level"
+            cc -std=c11 -O2 -Werror "build-portable/text-$level.c" -lm -o "build-portable/text-$level"
+            expected="$(printf '%s\n' 'Noqeri language' 'language' 'Noqeri ')"
+            test "$(./build-portable/noqeri run tests/portable_native_text_concat.noqeri "-$level")" = "$expected"
+            test "$("build-portable/text-$level")" = "$expected"
+          done
+          ./build-portable/noqeri check tests/portable_native_unsupported_text.noqeri
+          if ./build-portable/noqeri emit-c tests/portable_native_unsupported_text.noqeri build-portable/rejected_text.c -O0; then
+            echo "unsupported text comparison was incorrectly emitted"; exit 1
           fi
           test ! -e build-portable/rejected_text.c
       - name: Trap invalid float conversion on the C11 native path

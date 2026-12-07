@@ -1,4 +1,5 @@
-// Text concatenation is valid Noqeri, but not portable scalar NIR.
-let first = "Noqeri"
-let second = "language"
-print(first + second)
+// Text equality is valid Noqeri but is not supported as a C11 binary NIR operation.
+function same(left: string, right: string): bool {
+    return left == right
+}
+print(same("Noqeri", "language"))

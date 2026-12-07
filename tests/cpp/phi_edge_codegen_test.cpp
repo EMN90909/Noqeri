@@ -124,7 +124,9 @@ noe::NirFunction swapLoop(const std::string& name,std::int64_t limit){
         if(*in.dest==4||*in.dest==5)++writes;
         if(*in.dest>=14)++saves;
     }
-    if(saves!=4||writes!=4){
+    // The entry edge is acyclic and requires no scratch registers.
+    // The swapping backedge must stage both sources before writing either.
+    if(saves!=2||writes!=4){
         std::cerr<<"parallel Phi cycle lacks staging\n";
         std::exit(1);
     }
