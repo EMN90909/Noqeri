@@ -214,6 +214,7 @@ const char* runtimeNetPrelude=R"C(
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/time.h>
+#include <poll.h>
 #include <unistd.h>
 #endif
 
@@ -263,7 +264,11 @@ static int nq_send_all(nq_socket_t socket,const void* data,size_t length){
     const char* bytes=(const char*)data;
     size_t sent=0;
     while(sent<length){
-        int n=send(socket,bytes+sent,(int)((length-sent)>INT_MAX?INT_MAX:length-sent),0);
+        int flags=0;
+#if defined(MSG_NOSIGNAL)
+        flags=MSG_NOSIGNAL;
+#endif
+        int n=send(socket,bytes+sent,(int)((length-sent)>INT_MAX?INT_MAX:length-sent),flags);
         if(n<=0)return -1;
         sent+=(size_t)n;
     }
@@ -467,6 +472,38 @@ static uint64_t httpServerRequestHeader(uint64_t client_bits,uint64_t name_bits)
     if(!client)return 0;
     if(!nq_header_value(client->request,client->header_length,(const char*)(uintptr_t)name_bits,client->header_value,sizeof(client->header_value)))return 0;
     return (uint64_t)(uintptr_t)client->header_value;
+}
+
+// Cooperative cancellation for an active HTTP handler. Never consumes data.
+static uint64_t httpServerCancelled(uint64_t client_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    if(!client)return 1;
+    char byte;
+#if defined(_WIN32)
+    fd_set reads,errors;FD_ZERO(&reads);FD_ZERO(&errors);
+    FD_SET(client->socket,&reads);FD_SET(client->socket,&errors);
+    struct timeval tv={0,0};
+    int ready=select(0,&reads,NULL,&errors,&tv);
+    if(ready==0)return 0;
+    if(ready<0||FD_ISSET(client->socket,&errors))return 1;
+    int n=recv(client->socket,&byte,1,MSG_PEEK);
+    if(n<0){int e=WSAGetLastError();return e!=WSAEWOULDBLOCK&&e!=WSAEINTR;}
+#else
+    struct pollfd p={client->socket,POLLIN,0};
+    int ready=poll(&p,1,0);
+    if(ready==0)return 0;
+    if(ready<0)return errno!=EINTR;
+    if(p.revents&(POLLERR|POLLHUP|POLLNVAL))return 1;
+    if(!(p.revents&POLLIN))return 0;
+    int n=recv(client->socket,&byte,1,MSG_PEEK|MSG_DONTWAIT);
+    if(n<0)return errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR;
+#endif
+    return n==0;
+}
+static uint64_t httpServerAbortRequest(uint64_t client_bits){
+    nq_http_client* client=nq_find_client(client_bits);
+    if(!client)return 0;
+    nq_client_release(client);return 1;
 }
 
 static const char* nq_status_reason(int status){
@@ -820,6 +857,8 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
         {"httpServerRequestPath",nullptr,nullptr,true,nullptr,{}},
         {"httpServerRequestBody",nullptr,nullptr,true,nullptr,{}},
         {"httpServerRequestHeader",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerCancelled",nullptr,nullptr,true,nullptr,{}},
+        {"httpServerAbortRequest",nullptr,nullptr,true,nullptr,{}},
         {"httpServerClose",nullptr,nullptr,true,nullptr,{}},
         {"websocketUpgrade",nullptr,nullptr,true,nullptr,{}},
         {"websocketSendText",nullptr,nullptr,true,nullptr,{}},
