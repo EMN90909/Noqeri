@@ -133,7 +133,7 @@ std::string hashBytes(const std::string& value){Sha256 sha;sha.update(value);ret
 const std::string coordinateRx="[A-Za-z0-9_-]+/[A-Za-z0-9_-]+";
 const std::string versionRx="[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?";
 std::pair<std::string,std::string> splitSpec(std::string s){auto a=s.rfind('@');std::string version=a==std::string::npos?"":s.substr(a+1);if(a!=std::string::npos)s.resize(a);
- if(!valid(s,coordinateRx)||(!version.empty()&&!valid(version,versionRx)))fail("expected namespace/name[@semantic-version]");return {s,version};}
+ if(!valid(s,coordinateRx)||(!version.empty()&&version!=">"&&!valid(version,versionRx)))fail("expected namespace/name[@semantic-version|>]");return {s,version};}
 std::string alias(const std::string& coordinate){auto a=coordinate.substr(coordinate.find('/')+1);std::replace(a.begin(),a.end(),'-','_');return a;}
 std::string versionKey(const std::string& v){std::ostringstream o;std::istringstream in(v);std::string n;for(int i=0;i<3;++i){std::getline(in,n,'.');o<<std::setw(12)<<std::setfill('0')<<std::stoull(n);}return o.str()+((v.find('-')==std::string::npos)?"z":"a"+v);}
 std::string registryApi(){return env("NOQERI_REGISTRY_API_URL","https://api-nodules.onrender.com");}
@@ -149,12 +149,13 @@ std::string archiveUrl(const std::string& path){
 struct Release{std::string version,path,integrity;};
 Release release(const std::string& coordinate,const std::string& requested){
  const auto [ns,name]=splitSpec(coordinate);(void)ns;(void)name;
+ const std::string effective=(requested==">")?"":requested;
  auto index=Parser(get(indexUrl())).parse();std::string best,base,integrity;
  for(auto& pkg:index.at("packages").array){
   if(pkg.at("namespace").str()+"/"+pkg.at("name").str()!=coordinate)continue;
   for(auto& ver:pkg.at("versions").array){
-   std::string v=ver.at("version").str();if(!valid(v,versionRx)||(!requested.empty()&&v!=requested))continue;
-   auto yank=ver.object.find("yanked");if(requested.empty()&&yank!=ver.object.end()&&yank->second.boolean())continue;
+   std::string v=ver.at("version").str();if(!valid(v,versionRx)||(!effective.empty()&&v!=effective))continue;
+   auto yank=ver.object.find("yanked");if(effective.empty()&&yank!=ver.object.end()&&yank->second.boolean())continue;
    if(best.empty()||versionKey(v)>versionKey(best)){
     best=v;
     auto download=ver.object.find("download"), archive=ver.object.find("archive"), path=ver.object.find("path");
@@ -256,8 +257,28 @@ std::vector<Dep> dependencies(const std::string& source,const std::string& proje
  auto open=source.find('{',block);auto end=source.find('}',open);
  if(open==std::string::npos||end==std::string::npos)fail("invalid package dependency block");
  const auto body=source.substr(open+1,end-open-1);
- const std::regex rx(project=="project.nqon"?R"re(([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*"?([A-Za-z0-9_/-]+@[0-9A-Za-z.+-]+)"?)re":R"re(([A-Za-z_][A-Za-z0-9_]*)\s*:\s*"([^"]+)")re");
- for(auto p=std::sregex_iterator(body.begin(),body.end(),rx);p!=std::sregex_iterator();++p){auto [coord,ver]=splitSpec((*p)[2].str());if(ver.empty())fail("dependency version must be pinned");out.push_back({(*p)[1].str(),coord,ver,""});}
+ if(project=="project.nqon"){
+  const std::regex rx(R"re(([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(?:"([^"]*)"|([^\s,}]+)))re");
+  for(auto p=std::sregex_iterator(body.begin(),body.end(),rx);p!=std::sregex_iterator();++p){
+   const std::string aliasName=(*p)[1].str();
+   const std::string raw=(*p)[2].matched?(*p)[2].str():(*p)[3].str();
+   const auto at=raw.rfind('@');
+   std::string coord,ver;
+   if(at!=std::string::npos&&at>0&&at+1<raw.size()){
+    coord=raw.substr(0,at);ver=raw.substr(at+1);
+   }else{
+    coord=(aliasName.find('/')!=std::string::npos)?aliasName:("noqeri/"+aliasName);
+    ver=raw;
+   }
+   if(!valid(coord,coordinateRx))fail("invalid package coordinate: "+coord);
+   if(ver.empty())fail("dependency version must be pinned or '>'");
+   if(ver!=">"&&!valid(ver,versionRx))fail("invalid dependency version: "+ver);
+   out.push_back({aliasName,coord,ver,""});
+  }
+ }else{
+  const std::regex rx(R"re(([A-Za-z_][A-Za-z0-9_]*)\s*:\s*"([^"]+)")re");
+  for(auto p=std::sregex_iterator(body.begin(),body.end(),rx);p!=std::sregex_iterator();++p){auto [coord,ver]=splitSpec((*p)[2].str());if(ver.empty())fail("dependency version must be pinned");out.push_back({(*p)[1].str(),coord,ver,""});}
+ }
  return out;
 }
 std::vector<Dep> packageDeps(const Package& p){return dependencies(read(p.path/"package.noqeri"),"package.noqeri");}

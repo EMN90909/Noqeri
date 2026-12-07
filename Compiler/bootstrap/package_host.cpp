@@ -156,32 +156,6 @@ private:
     std::vector<ManifestToken>tokens_;Diagnostics&diagnostics_;std::size_t current_=0;
 };
 
-std::string trimNqon(std::string value){
-    const auto first=value.find_first_not_of(" \t\r\n");
-    if(first==std::string::npos)return{};
-    const auto last=value.find_last_not_of(" \t\r\n");
-    return value.substr(first,last-first+1);
-}
-std::string stripNqonComment(const std::string&line){
-    bool inString=false,escape=false;
-    for(std::size_t i=0;i+1<line.size();++i){
-        const char c=line[i];
-        if(inString){if(escape){escape=false;continue;}if(c=='\\'){escape=true;continue;}if(c=='"')inString=false;continue;}
-        if(c=='"'){inString=true;continue;}
-        if(c=='/'&&line[i+1]=='/')return line.substr(0,i);
-    }
-    return line;
-}
-std::optional<std::string> nqonScalar(std::string value,Diagnostics&diagnostics){
-    value=trimNqon(value);
-    if(value.empty()){diagnostics.error("NQR-PKG6030",{},"NQON manifest value is empty");return std::nullopt;}
-    if(value.front()!='"')return value;
-    if(value.size()<2||value.back()!='"'){diagnostics.error("NQR-PKG6031",{},"unterminated string in project.nqon");return std::nullopt;}
-    std::string out;bool escape=false;
-    for(std::size_t i=1;i+1<value.size();++i){const char c=value[i];if(escape){switch(c){case'n':out+='\n';break;case'r':out+='\r';break;case't':out+='\t';break;case'\\':out+='\\';break;case'"':out+='"';break;default:out+=c;break;}escape=false;}else if(c=='\\')escape=true;else out+=c;}
-    if(escape){diagnostics.error("NQR-PKG6032",{},"unterminated escape in project.nqon");return std::nullopt;}
-    return out;
-}
 bool nqonBareStringSafe(const std::string&value){
     if(value.empty()||value=="true"||value=="false"||value=="null")return false;
     const auto first=static_cast<unsigned char>(value.front());
@@ -219,17 +193,205 @@ void applyNqonProjectField(ProjectManifest&manifest,const std::string&key,const 
     else if(key=="target")manifest.target=value;
     else if(key=="registry")manifest.registry=value;
 }
-std::optional<ProjectManifest> parseNqonProjectManifest(const std::string&source,Diagnostics&diagnostics){
-    ProjectManifest manifest;std::istringstream input(source);std::string raw;bool packages=false;std::size_t line=0;
-    while(std::getline(input,raw)){++line;auto text=trimNqon(stripNqonComment(raw));if(text.empty())continue;
-        if(text=="packages {"||text=="dependencies {"){if(packages){diagnostics.error("NQR-PKG6033",{},"nested package blocks are not allowed in project.nqon");return std::nullopt;}packages=true;continue;}
-        if(text=="}"){if(!packages){diagnostics.error("NQR-PKG6034",{},"unexpected '}' in project.nqon");return std::nullopt;}packages=false;continue;}
-        const auto equals=text.find('=');if(equals==std::string::npos){diagnostics.error("NQR-PKG6035",{},"expected key = value in project.nqon at line "+std::to_string(line));return std::nullopt;}
-        const auto key=trimNqon(text.substr(0,equals));auto value=nqonScalar(text.substr(equals+1),diagnostics);if(!value)return std::nullopt;
-        if(packages){DependencySpec spec;const auto at=value->rfind('@');if(at==std::string::npos||at==0||at+1>=value->size()){diagnostics.error("NQR-PKG6036",{},"package '"+key+"' must use namespace/name@version in project.nqon");return std::nullopt;}spec.package=value->substr(0,at);spec.version=value->substr(at+1);manifest.dependencySpecs[key]=spec;manifest.dependencies[key]=spec.version;}
-        else applyNqonProjectField(manifest,key,*value);
+struct NqonManifestReader {
+    const std::string& s;
+    std::size_t i=0;
+    Diagnostics& diagnostics;
+
+    bool skipTrivia() {
+        while(i<s.size()){
+            const unsigned char c=static_cast<unsigned char>(s[i]);
+            if(c==' '||c=='\t'||c=='\r'||c=='\n'||c=='\v'||c=='\f'){++i;continue;}
+            if(c=='/'&&i+1<s.size()&&s[i+1]=='/'){i+=2;while(i<s.size()&&s[i]!='\n')++i;continue;}
+            if(c=='/'&&i+1<s.size()&&s[i+1]=='*'){
+                i+=2;bool closed=false;
+                while(i+1<s.size()){if(s[i]=='*'&&s[i+1]=='/'){i+=2;closed=true;break;}++i;}
+                if(!closed){diagnostics.error("NQR-PKG6039",{},"unterminated block comment in project.nqon");return false;}
+                continue;
+            }
+            break;
+        }
+        return true;
     }
-    if(packages){diagnostics.error("NQR-PKG6037",{},"unterminated packages block in project.nqon");return std::nullopt;}
+    static bool isBareStop(char c, char nxt) {
+        const unsigned char u=static_cast<unsigned char>(c);
+        if(u<=0x20||u==0x7f)return true;
+        if(c=='"'||c=='\\'||c==','||c=='='||c=='{'||c=='}'||c=='['||c==']')return true;
+        if(c=='/'&&(nxt=='/'||nxt=='*'))return true;
+        return false;
+    }
+    std::optional<std::string> parseString() {
+        ++i; // '"'
+        std::string out;
+        while(i<s.size()){
+            char c=s[i++];
+            if(c=='"')return out;
+            if(static_cast<unsigned char>(c)<0x20){diagnostics.error("NQR-PKG6031",{},"unescaped control character in project.nqon string");return std::nullopt;}
+            if(c=='\\'){
+                if(i>=s.size()){diagnostics.error("NQR-PKG6032",{},"unterminated escape in project.nqon");return std::nullopt;}
+                char e=s[i++];
+                switch(e){
+                    case '"':out+='"';break; case '\\':out+='\\';break; case '/':out+='/';break;
+                    case 'b':out+='\b';break; case 'f':out+='\f';break; case 'n':out+='\n';break;
+                    case 'r':out+='\r';break; case 't':out+='\t';break;
+                    default:out+=e;break;
+                }
+            } else out+=c;
+        }
+        diagnostics.error("NQR-PKG6031",{},"unterminated string in project.nqon");
+        return std::nullopt;
+    }
+    std::optional<std::string> parseKey() {
+        if(!skipTrivia())return std::nullopt;
+        if(i>=s.size())return std::nullopt;
+        if(s[i]=='"')return parseString();
+        const unsigned char first=static_cast<unsigned char>(s[i]);
+        if(!std::isalpha(first)&&s[i]!='_'){diagnostics.error("NQR-PKG6035",{},"expected key in project.nqon");return std::nullopt;}
+        const std::size_t start=i++;
+        while(i<s.size()){
+            const unsigned char c=static_cast<unsigned char>(s[i]);
+            if(std::isalnum(c)||s[i]=='_'||s[i]=='-')++i;
+            else break;
+        }
+        return s.substr(start,i-start);
+    }
+    std::optional<std::string> parseScalar() {
+        if(!skipTrivia())return std::nullopt;
+        if(i>=s.size()){diagnostics.error("NQR-PKG6030",{},"unexpected end of project.nqon value");return std::nullopt;}
+        if(s[i]=='"')return parseString();
+        const std::size_t start=i;
+        while(i<s.size()){
+            char nxt=(i+1<s.size())?s[i+1]:'\0';
+            if(isBareStop(s[i],nxt))break;
+            ++i;
+        }
+        if(i==start){diagnostics.error("NQR-PKG6030",{},"NQON manifest value is empty");return std::nullopt;}
+        return s.substr(start,i-start);
+    }
+    bool skipArray() {
+        ++i; // '['
+        for(;;){
+            if(!skipTrivia())return false;
+            if(i>=s.size()){diagnostics.error("NQR-PKG6040",{},"unterminated array in project.nqon");return false;}
+            if(s[i]==']'){++i;return true;}
+            if(!skipValue())return false;
+            if(!skipTrivia())return false;
+            if(i<s.size()&&s[i]==',')++i;
+        }
+    }
+    bool skipObject() {
+        ++i; // '{'
+        for(;;){
+            if(!skipTrivia())return false;
+            if(i>=s.size()){diagnostics.error("NQR-PKG6037",{},"unterminated object in project.nqon");return false;}
+            if(s[i]=='}'){++i;return true;}
+            if(!parseKey())return false;
+            if(!skipTrivia())return false;
+            if(i<s.size()&&s[i]=='='){++i;if(!skipValue())return false;}
+            else if(i<s.size()&&s[i]=='{'){if(!skipObject())return false;}
+            else{diagnostics.error("NQR-PKG6035",{},"expected '=' or '{' in project.nqon");return false;}
+            if(!skipTrivia())return false;
+            if(i<s.size()&&s[i]==',')++i;
+        }
+    }
+    bool skipValue() {
+        if(!skipTrivia())return false;
+        if(i>=s.size()){diagnostics.error("NQR-PKG6030",{},"expected value in project.nqon");return false;}
+        if(s[i]=='[')return skipArray();
+        if(s[i]=='{')return skipObject();
+        return parseScalar().has_value();
+    }
+    bool parsePackagesBlock(ProjectManifest& manifest) {
+        ++i; // '{'
+        for(;;){
+            if(!skipTrivia())return false;
+            if(i>=s.size()){diagnostics.error("NQR-PKG6037",{},"unterminated packages block in project.nqon");return false;}
+            if(s[i]=='}'){++i;return true;}
+            auto key=parseKey();
+            if(!key)return false;
+            if(!skipTrivia())return false;
+            if(i>=s.size()){diagnostics.error("NQR-PKG6035",{},"expected '=' or '{' after package '"+*key+"' in project.nqon");return false;}
+            DependencySpec spec;
+            if(s[i]=='{'){
+                ++i;
+                while(true){
+                    if(!skipTrivia())return false;
+                    if(i>=s.size()){diagnostics.error("NQR-PKG6037",{},"unterminated package object in project.nqon");return false;}
+                    if(s[i]=='}'){++i;break;}
+                    auto fk=parseKey();if(!fk)return false;
+                    if(!skipTrivia()||i>=s.size()||s[i]!='='){diagnostics.error("NQR-PKG6035",{},"expected '=' in package object");return false;}
+                    ++i;
+                    auto fv=parseScalar();if(!fv)return false;
+                    if(*fk=="package")spec.package=*fv;
+                    else if(*fk=="version")spec.version=*fv;
+                    else if(*fk=="checksum")spec.checksum=*fv;
+                    else if(*fk=="path"){spec.source=DependencySource::Path;spec.location=*fv;}
+                    else if(*fk=="git"){spec.source=DependencySource::Git;spec.location=*fv;}
+                    else if(*fk=="registry"){spec.source=DependencySource::Registry;spec.location=*fv;}
+                    if(!skipTrivia())return false;
+                    if(i<s.size()&&s[i]==',')++i;
+                }
+                if(spec.package.empty())spec.package=(key->find('/')!=std::string::npos)?*key:("noqeri/"+*key);
+            } else if(s[i]=='='){
+                ++i;
+                auto val=parseScalar();
+                if(!val)return false;
+                const auto at=val->rfind('@');
+                if(at!=std::string::npos&&at>0&&at+1<val->size()){
+                    spec.package=val->substr(0,at);
+                    spec.version=val->substr(at+1);
+                } else {
+                    spec.package=(key->find('/')!=std::string::npos)?*key:("noqeri/"+*key);
+                    spec.version=*val;
+                }
+            } else {
+                diagnostics.error("NQR-PKG6035",{},"expected '=' or '{' after package '"+*key+"'");
+                return false;
+            }
+            manifest.dependencySpecs[*key]=spec;
+            manifest.dependencies[*key]=spec.version;
+            if(!skipTrivia())return false;
+            if(i<s.size()&&s[i]==',')++i;
+        }
+    }
+};
+std::optional<ProjectManifest> parseNqonProjectManifest(const std::string&source,Diagnostics&diagnostics){
+    ProjectManifest manifest;
+    NqonManifestReader reader{source,0,diagnostics};
+    if(!reader.skipTrivia())return std::nullopt;
+    bool explicitTop=false;
+    if(reader.i<source.size()&&source[reader.i]=='{'){explicitTop=true;++reader.i;}
+    for(;;){
+        if(!reader.skipTrivia())return std::nullopt;
+        if(!explicitTop&&reader.i>=source.size())break;
+        if(explicitTop&&reader.i<source.size()&&source[reader.i]=='}'){++reader.i;break;}
+        if(reader.i>=source.size()){diagnostics.error("NQR-PKG6037",{},"unterminated root object in project.nqon");return std::nullopt;}
+        auto key=reader.parseKey();
+        if(!key)return std::nullopt;
+        if(!reader.skipTrivia()||reader.i>=source.size()){diagnostics.error("NQR-PKG6035",{},"expected '=' or '{' after '"+*key+"' in project.nqon");return std::nullopt;}
+        if(source[reader.i]=='{'){
+            if(*key=="packages"||*key=="dependencies"){if(!reader.parsePackagesBlock(manifest))return std::nullopt;}
+            else{if(!reader.skipObject())return std::nullopt;}
+        } else if(source[reader.i]=='='){
+            ++reader.i;
+            if(!reader.skipTrivia())return std::nullopt;
+            if(reader.i<source.size()&&source[reader.i]=='{'){
+                if(*key=="packages"||*key=="dependencies"){if(!reader.parsePackagesBlock(manifest))return std::nullopt;}
+                else{if(!reader.skipObject())return std::nullopt;}
+            } else if(reader.i<source.size()&&source[reader.i]=='['){
+                if(!reader.skipArray())return std::nullopt;
+            } else {
+                auto val=reader.parseScalar();
+                if(!val)return std::nullopt;
+                applyNqonProjectField(manifest,*key,*val);
+            }
+        } else {
+            diagnostics.error("NQR-PKG6035",{},"expected '=' or '{' in project.nqon");
+            return std::nullopt;
+        }
+        if(!reader.skipTrivia())return std::nullopt;
+        if(reader.i<source.size()&&source[reader.i]==',')++reader.i;
+    }
     if(manifest.name.empty()){diagnostics.error("NQR-PKG6038",{},"project.nqon requires a name");return std::nullopt;}
     return manifest;
 }

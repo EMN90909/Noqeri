@@ -59,7 +59,7 @@ export function parseCoordinate(input) {
   let coordinate = input, version = ''
   if (at > 0) { coordinate = input.slice(0, at); version = input.slice(at + 1) }
   if (!coordinatePattern.test(coordinate)) throw new Error('package must be namespace/name')
-  if (version && !versionPattern.test(version)) throw new Error('invalid semantic version')
+  if (version && version !== '>' && !versionPattern.test(version)) throw new Error('invalid semantic version')
   return { coordinate, version }
 }
 
@@ -179,10 +179,11 @@ export function createPackageManager(options = {}) {
   }
 
   async function fetchPackage(coordinate, requested = '') {
+    const resolvedRequested = requested === '>' ? '' : requested
     const [namespace, name] = coordinate.split('/')
-    if (requested) {
-      const target = join(cacheRoot, namespace, name, requested)
-      try { return await verifyCachedPackage(target, coordinate, requested) } catch (error) { if (offline) throw error }
+    if (resolvedRequested) {
+      const target = join(cacheRoot, namespace, name, resolvedRequested)
+      try { return await verifyCachedPackage(target, coordinate, resolvedRequested) } catch (error) { if (offline) throw error }
     }
     if (offline) {
       const versionsRoot = join(cacheRoot, namespace, name)
@@ -191,7 +192,7 @@ export function createPackageManager(options = {}) {
       return verifyCachedPackage(join(versionsRoot, names[0]), coordinate, names[0])
     }
     const index = await registryIndex()
-    const { release } = chooseRelease(index, coordinate, requested)
+    const { release } = chooseRelease(index, coordinate, resolvedRequested)
     const target = join(cacheRoot, namespace, name, release.version)
     try { return await verifyCachedPackage(target, coordinate, release.version) } catch {}
     const files = [], state = { files: 0, bytes: 0 }
@@ -263,10 +264,19 @@ export function createPackageManager(options = {}) {
     for (const [alias, raw] of Object.entries(block)) {
       if (typeof raw !== 'string') throw new Error(`project.nqon package '${alias}' must be a package coordinate string`)
       const at = raw.lastIndexOf('@')
-      const coordinate = at > 0 ? raw.slice(0, at) : raw
-      const version = at > 0 ? raw.slice(at + 1) : ''
+      let coordinate, version
+      if (at > 0) {
+        coordinate = raw.slice(0, at)
+        version = raw.slice(at + 1)
+      } else if (raw === '>' || versionPattern.test(raw)) {
+        coordinate = alias.includes('/') ? alias : `noqeri/${alias}`
+        version = raw
+      } else {
+        coordinate = raw
+        version = ''
+      }
       if (!coordinatePattern.test(coordinate)) throw new Error(`invalid package coordinate for '${alias}': ${coordinate}`)
-      if (version && !versionPattern.test(version)) throw new Error(`invalid package version for '${alias}': ${version}`)
+      if (version && version !== '>' && !versionPattern.test(version)) throw new Error(`invalid package version for '${alias}': ${version}`)
       result.push({ alias, coordinate, version })
     }
     return result
