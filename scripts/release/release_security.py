@@ -36,7 +36,8 @@ def output(command):
         return None
 
 def compare(first, second, report, target, cache):
-    a, b = inventory(first, True), inventory(second, True)
+    a = inventory(first, True)
+    b = inventory(second, True) if second is not None else None
     names = ["noqeri", "noqeri-nqri", "noqeri-web", "noqeri-pkg"]
     for name in names:
         if f"bin/{name}" not in a and f"bin/{name}.exe" not in a:
@@ -59,14 +60,52 @@ def compare(first, second, report, target, cache):
     if platform.system() == "Windows":
         commands["visual_studio"] = [r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe", "-all", "-format", "json"]
     tools = {k: output(v) for k, v in commands.items()}
-    mismatches = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
+    mismatches = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k)) if b is not None else []
     report.write_text(json.dumps({"schema": 1, "target": target, "source_commit": tools["git"],
         "runner": platform.platform(), "runner_image": os.environ.get("ImageVersion"),
-        "method": "clean rebuild on same runner and toolchain; unsigned installed bin/lib files",
-        "byte_identical": not mismatches, "mismatches": mismatches, "sha256_first": a,
+        "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "role": os.environ.get("NOQERI_REBUILD_ROLE"),
+        "method": "clean rebuild on same runner and toolchain; unsigned installed bin/lib files" if b is not None else "independent runner; unsigned installed bin/lib files",
+        "byte_identical": not mismatches if b is not None else None, "mismatches": mismatches, "sha256_first": a,
         "sha256_second": b, "configuration": config, "build_environment": tools}, indent=2) + "\n", encoding="utf-8")
     if mismatches:
         raise RuntimeError("Non-reproducible installed binaries: " + ", ".join(mismatches))
+
+DESKTOP_TARGETS = ("linux-x86", "linux-x86_64", "linux-aarch64", "windows-x86", "windows-x86_64",
+                   "windows-aarch64", "macos-x86_64", "macos-aarch64")
+
+def load_report(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def verify_identity(report, target):
+    if (report.get("target") != target or report.get("source_commit") != os.environ.get("GITHUB_SHA")
+        or report.get("run_id") != os.environ.get("GITHUB_RUN_ID")
+        or report.get("run_attempt") != os.environ.get("GITHUB_RUN_ATTEMPT")):
+        raise RuntimeError(f"Stale or mismatched evidence: {target}")
+
+def verify_independent(root, targets=DESKTOP_TARGETS):
+    results = []
+    for target in targets:
+        primary = load_report(root / f"noqeri-build-evidence-{target}.json")
+        second = load_report(root / f"noqeri-independent-evidence-{target}.json")
+        for report in (primary, second):
+            verify_identity(report, target)
+        if primary.get("role") != "primary" or second.get("role") != "independent":
+            raise RuntimeError(f"Invalid rebuild roles: {target}")
+        hashes = primary.get("sha256_first")
+        if (not hashes or primary.get("byte_identical") is not True
+            or hashes != primary.get("sha256_second") or hashes != second.get("sha256_first")
+            or second.get("sha256_second") is not None):
+            raise RuntimeError(f"Independent raw byte comparison failed: {target}")
+        results.append({"target": target, "files": len(hashes), "byte_identical": True,
+            "primary_runner_image": primary.get("runner_image"), "independent_runner_image": second.get("runner_image")})
+    (root / "independent-rebuild-verification.json").write_text(json.dumps({
+        "source_commit": os.environ.get("GITHUB_SHA"), "targets": results}, indent=2)+"\n", encoding="utf-8")
+
+def seal(stage, report, target):
+    report.write_text(json.dumps({"target":target,"source_commit":os.environ.get("GITHUB_SHA"),
+        "run_id":os.environ.get("GITHUB_RUN_ID"),"run_attempt":os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "files":inventory(stage)}, indent=2)+"\n", encoding="utf-8")
 
 def scan(root):
     spec = importlib.util.spec_from_file_location("repackage", P(__file__).resolve().parents[1] / "distribution/repackage_release.py")
@@ -100,6 +139,11 @@ def scan(root):
                 raise RuntimeError(f"Missing or ambiguous original SDK archive: {target}")
             with tempfile.TemporaryDirectory(prefix="noqeri-scan-") as tmp:
                 stage, compiler = repackage.extract_sdk(candidates[0], target, P(tmp))
+                if target in DESKTOP_TARGETS:
+                    sealed = load_report(root / f"noqeri-payload-evidence-{target}.json")
+                    verify_identity(sealed, target)
+                    if sealed.get("files") != inventory(stage):
+                        raise RuntimeError(f"Archived SDK differs from sealed post-signing payload: {target}")
                 clam(stage)
     finally:
         (root / "malware-scan.json").write_text(json.dumps({"engine": output(["clamscan", "--version"]),
@@ -109,6 +153,12 @@ def main():
     mode = sys.argv[1]
     if mode == "compare":
         compare(P(sys.argv[2]), P(sys.argv[3]), P(sys.argv[4]), sys.argv[5], P(sys.argv[6]))
+    elif mode == "record":
+        compare(P(sys.argv[2]), None, P(sys.argv[3]), sys.argv[4], P(sys.argv[5]))
+    elif mode == "independent":
+        verify_independent(P(sys.argv[2]))
+    elif mode == "seal":
+        seal(P(sys.argv[2]), P(sys.argv[3]), sys.argv[4])
     elif mode == "scan":
         scan(P(sys.argv[2]))
     elif mode == "verify-download":

@@ -45,31 +45,45 @@ concurrency:
 
 jobs:
   native:
-    name: Native / ${{ matrix.target }}
+    name: Native / ${{ matrix.target }} / ${{ matrix.replica }}
     runs-on: ${{ matrix.runner }}
-    environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release-platform-signing' || 'release-build' }}
+    environment: ${{ startsWith(github.ref, 'refs/tags/v') && matrix.replica == 'primary' && 'release-platform-signing' || 'release-build' }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {runner: ubuntu-24.04, target: linux-x86_64}
-          - {runner: ubuntu-24.04, target: linux-x86}
-          - {runner: ubuntu-24.04-arm, target: linux-aarch64}
-          - {runner: windows-2022, target: windows-x86_64}
-          - {runner: windows-2022, target: windows-x86}
-          - {runner: windows-11-vs2026-arm, target: windows-aarch64}
-          - {runner: macos-15-intel, target: macos-x86_64}
-          - {runner: macos-15, target: macos-aarch64}
+          - {runner: ubuntu-24.04, target: linux-x86_64, replica: primary}
+          - {runner: ubuntu-24.04, target: linux-x86_64, replica: independent}
+          - {runner: ubuntu-24.04, target: linux-x86, replica: primary}
+          - {runner: ubuntu-24.04, target: linux-x86, replica: independent}
+          - {runner: ubuntu-24.04-arm, target: linux-aarch64, replica: primary}
+          - {runner: ubuntu-24.04-arm, target: linux-aarch64, replica: independent}
+          - {runner: windows-2022, target: windows-x86_64, replica: primary}
+          - {runner: windows-2022, target: windows-x86_64, replica: independent}
+          - {runner: windows-2022, target: windows-x86, replica: primary}
+          - {runner: windows-2022, target: windows-x86, replica: independent}
+          - {runner: windows-11-vs2026-arm, target: windows-aarch64, replica: primary}
+          - {runner: windows-11-vs2026-arm, target: windows-aarch64, replica: independent}
+          - {runner: macos-15-intel, target: macos-x86_64, replica: primary}
+          - {runner: macos-15-intel, target: macos-x86_64, replica: independent}
+          - {runner: macos-15, target: macos-aarch64, replica: primary}
+          - {runner: macos-15, target: macos-aarch64, replica: independent}
     env:
       RELEASE_REF: ${{ github.ref_name }}
       RELEASE_TARGET: ${{ matrix.target }}
+      NOQERI_REBUILD_ROLE: ${{ matrix.replica }}
+      ZERO_AR_DATE: '1'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Set reproducible build environment
         shell: bash
         run: |
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           echo "TZ=UTC" >> "$GITHUB_ENV"
+          mkdir -p build/.cmake/api/v1/query
+          touch build/.cmake/api/v1/query/codemodel-v2
       - name: Install Linux packaging and 32-bit toolchains
         if: runner.os == 'Linux'
         shell: bash
@@ -92,6 +106,7 @@ jobs:
             -DNOQERI_ENABLE_SDL2=OFF
             -DNOQERI_WEB_SQL_DRIVERS=OFF
             -DNOQERI_THINLTO=ON
+            -DNOQERI_REPRODUCIBLE_RELEASE=ON
             -DBUILD_TESTING=ON
             -DCMAKE_BUILD_TYPE=Release
             "-DNOQERI_PACKAGE_TARGET=$RELEASE_TARGET"
@@ -116,7 +131,7 @@ jobs:
           }
           cmake -S . -B build -G $generator -A $architecture `
             -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF `
-            '-DCMAKE_EXE_LINKER_FLAGS=/Brepro' '-DCMAKE_SHARED_LINKER_FLAGS=/Brepro' `
+            -DNOQERI_REPRODUCIBLE_RELEASE=ON `
             -DNOQERI_WEB_SQL_DRIVERS=OFF -DBUILD_TESTING=ON "-DNOQERI_PACKAGE_TARGET=$env:RELEASE_TARGET"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build toolchain and portability test
@@ -181,7 +196,13 @@ jobs:
             'windows-aarch64' { 0xaa64 }
           }
           if ($machine -ne $expected) { throw "Incorrect Windows PE machine type: $machine (expected $expected)" }
+      - name: Record native dependency linkage and SBOM before signing
+        shell: bash
+        run: |
+          mkdir -p artifacts
+          python3 scripts/release/native_dependencies.py stage build "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
       - name: Rebuild unsigned native SDK from clean objects
+        if: matrix.replica == 'primary'
         shell: bash
         run: |
           set -euo pipefail
@@ -193,8 +214,19 @@ jobs:
           cmake --install build --config Release --prefix stage-repro
           mkdir -p artifacts
           python3 scripts/release/release_security.py compare stage stage-repro "artifacts/noqeri-build-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build/CMakeCache.txt
+      - name: Record independent unsigned build
+        if: matrix.replica == 'independent'
+        shell: bash
+        run: python3 scripts/release/release_security.py record stage "artifacts/noqeri-independent-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET" build/CMakeCache.txt
+      - name: Retain native evidence even on rebuild failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-diagnostics-${{ matrix.target }}-${{ matrix.replica }}
+          path: artifacts/*.json
+          if-no-files-found: ignore
       - name: Windows production signing of native binaries
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         uses: Azure/artifact-signing-action@b443cf8ea4124818d2ea9f043cba29fc3ec47b16 # v1
         with:
           azure-tenant-id: ${{ secrets.AZURE_SIGNING_TENANT_ID }}
@@ -210,7 +242,7 @@ jobs:
           timestamp-digest: SHA256
           cache-dependencies: false
       - name: Verify signed Windows SDK payload
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           cmake --install build --config Release --prefix stage
@@ -222,7 +254,7 @@ jobs:
             if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw "Untrusted or untimestamped signature: $file" }
           }
       - name: Sign macOS SDK with Developer ID
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.replica == 'primary' && runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
@@ -233,11 +265,16 @@ jobs:
           APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
           APPLE_NOTARY_ISSUER: ${{ vars.APPLE_NOTARY_ISSUER }}
         run: bash scripts/release/macos-sign.sh payload stage
+      - name: Seal exact post-signing native payload
+        if: matrix.replica == 'primary'
+        shell: bash
+        run: python3 scripts/release/release_security.py seal stage "artifacts/noqeri-payload-evidence-$RELEASE_TARGET.json" "$RELEASE_TARGET"
       - name: Export verified complete portable SDK archives
+        if: matrix.replica == 'primary'
         shell: bash
         run: bash scripts/distribution/archive-sdk.sh
       - name: Generate Linux DEB / RPM installers
-        if: runner.os == 'Linux'
+        if: matrix.replica == 'primary' && runner.os == 'Linux'
         shell: bash
         run: |
           set -euo pipefail
@@ -255,7 +292,7 @@ jobs:
           done
           rm -rf artifacts/_CPack_Packages
       - name: Generate macOS native PKG installer
-        if: runner.os == 'macOS'
+        if: matrix.replica == 'primary' && runner.os == 'macOS'
         shell: bash
         run: |
           set -euo pipefail
@@ -274,7 +311,7 @@ jobs:
           cmp stage/bin/noqeri "$payload_bin"
           "$payload_bin" --version
       - name: Generate Windows native NSIS setup and MSI installer
-        if: runner.os == 'Windows'
+        if: matrix.replica == 'primary' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $match = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(noqeri VERSION ([0-9.]+)')
@@ -292,7 +329,7 @@ jobs:
             Remove-Item -Recurse -Force 'artifacts/_CPack_Packages'
           }
       - name: Sign Windows installers
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         uses: Azure/artifact-signing-action@b443cf8ea4124818d2ea9f043cba29fc3ec47b16 # v1
         with:
           azure-tenant-id: ${{ secrets.AZURE_SIGNING_TENANT_ID }}
@@ -305,7 +342,7 @@ jobs:
           files-folder-filter: exe,msi
           cache-dependencies: false
       - name: Verify Windows installer signatures
-        if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
           $files = Get-ChildItem artifacts -File | Where-Object { $_.Extension -in '.exe','.msi' }
@@ -315,7 +352,7 @@ jobs:
             if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate) { throw "Untrusted or untimestamped installer: $file" }
           }
       - name: Sign and notarize macOS installer
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
+        if: matrix.replica == 'primary' && runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
@@ -328,7 +365,7 @@ jobs:
         run: bash scripts/release/macos-sign.sh installer artifacts/*.pkg
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: noqeri-${{ matrix.target }}
+          name: noqeri-${{ matrix.target }}-${{ matrix.replica }}
           path: artifacts/*
           if-no-files-found: error
 
@@ -351,6 +388,8 @@ jobs:
       NDK_VERSION: '27.2.12479018'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
       - name: Install pinned Android NDK
         shell: bash
@@ -410,6 +449,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
@@ -473,6 +514,8 @@ jobs:
       RELEASE_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build, run and package in FreeBSD
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1
         with:
@@ -517,6 +560,8 @@ jobs:
       RELEASE_TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Build, run and package in OpenBSD
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1
         with:
@@ -552,6 +597,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Test release evidence and detached signature
         run: python3 -m unittest discover -s tests -p test_release_security.py -v
       - name: Qualify exact architecture, SDK and release provenance verification
@@ -579,17 +626,27 @@ jobs:
           format: cyclonedx
           output: source-dependencies.cdx.json
           cache: false
-      - name: Scan recognized dependency manifests and secrets
+      - name: Scan recognized dependency manifests
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
         with:
           scan-type: fs
           scan-ref: .
-          scanners: vuln,secret
+          scanners: vuln
           severity: HIGH,CRITICAL
           ignore-unfixed: false
           exit-code: '1'
           format: json
           output: dependency-audit.json
+          cache: false
+      - name: Scan source secrets without publishing raw findings
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: secret
+          exit-code: '1'
+          format: json
+          output: /tmp/noqeri-secret-scan.json
           cache: false
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -614,10 +671,15 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: artifacts
+          pattern: noqeri-*
           merge-multiple: true
+      - name: Verify independent native build evidence
+        run: python3 scripts/release/release_security.py independent artifacts
       - name: Verify source version, release coverage and artifact integrity
         id: verify
         shell: bash
