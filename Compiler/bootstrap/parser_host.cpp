@@ -111,6 +111,30 @@ StmtPtr Parser::declaration(){
             if(n==0||(n&(n-1))!=0){diagnostics_.error("NQR-P2040",count.span,"@align requires a positive power-of-two byte alignment");throw ParseError("parse");}
             consume(TokenKind::RParen,"expected ')' after @align");
             attrAlign=n;hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="cc"){
+            consume(TokenKind::LParen,"expected '(' after @cc");
+            const Token& val=consume(TokenKind::String,"expected quoted calling convention");
+            consume(TokenKind::RParen,"expected ')' after @cc");
+            attrAbi=decodeStringLiteral(val.lexeme);hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="naked"){
+            if(match({TokenKind::LParen}))consume(TokenKind::RParen,"expected ')' after @naked");
+            attrAbi="naked";hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="repr"){
+            consume(TokenKind::LParen,"expected '(' after @repr");
+            if(check(TokenKind::String))advance(); else consumeName("expected repr kind (e.g. C, packed)");
+            consume(TokenKind::RParen,"expected ')' after @repr");
+            hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="inline"||attribute.lexeme=="noinline"){
+            if(match({TokenKind::LParen})){
+                if(check(TokenKind::String))advance(); else if(!check(TokenKind::RParen))advance();
+                consume(TokenKind::RParen,"expected ')' after @inline");
+            }
+            hasFnOrRecAttr=true;
+        }else if(attribute.lexeme=="target_feature"){
+            consume(TokenKind::LParen,"expected '(' after @target_feature");
+            const Token& val=consume(TokenKind::String,"expected quoted target_feature ISA name");
+            consume(TokenKind::RParen,"expected ')' after @target_feature");
+            (void)val;hasFnOrRecAttr=true;
         }else if(attribute.lexeme=="bits"){
             std::string order="lsb0";
             std::optional<std::string> backing;

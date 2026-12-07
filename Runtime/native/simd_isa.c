@@ -1,7 +1,5 @@
 /* SPDX-License-Identifier: MIT OR Apache-2.0 */
 #include "noqeri/simd_isa.hpp"
-#include <ctype.h>
-#include <string.h>
 
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
 #include <cpuid.h>
@@ -78,11 +76,13 @@ static const NqSimdIsaInfo kSimdIsas[] = {
     {"wasm_simd128", "wasm-simd", NQ_ARCH_DSP_WASM, 128, 16, 0, 0, 0, 0, "-msimd128"},
 };
 
+static char ascii_lower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c; }
+
 static int eq_nocase(const char *a, const char *b) {
     if (!a || !b) return 0;
     while (*a && *b) {
-        char ca = (char)tolower((unsigned char)*a++);
-        char cb = (char)tolower((unsigned char)*b++);
+        char ca = ascii_lower(*a++);
+        char cb = ascii_lower(*b++);
         if (ca == '-') ca = '_';
         if (cb == '-') cb = '_';
         if (ca != cb) return 0;

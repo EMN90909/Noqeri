@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Tests low-level systems attributes & primitives from Noqeri via @abi("C")
+
+@abi("C") extern function nq_rdtsc(): u64
+@abi("C") extern function nq_mfence()
+@abi("C") extern function nq_cpu_pause()
+@abi("C") extern function nq_volatile_write_u32(ptr: *u32, val: u32)
+@abi("C") extern function nq_volatile_read_u32(ptr: *u32): u32
+@abi("C") extern function nq_likely(cond: i32): i32
+
+@repr(C)
+@align(64)
+record CacheLine {
+    value: u64
+}
+
+@section(".text")
+@inline("always")
+@target_feature("sse2")
+function verify_systems(): int {
+    let reg: u32 = 0 as u32
+    nq_volatile_write_u32(&reg, 1337 as u32)
+    nq_mfence()
+    nq_cpu_pause()
+    let got: u32 = nq_volatile_read_u32(&reg)
+    let ok: i32 = if got == 1337 as u32 then 1 as i32 else 0 as i32
+    if nq_likely(ok) == 0 as i32 { return 1 }
+    let _tsc: u64 = nq_rdtsc()
+    return 0
+}
+
+print(verify_systems())
