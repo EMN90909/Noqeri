@@ -1,0 +1,7 @@
+name = ffi_project
+version = "0.1.0"
+entry = "src/main.noqeri"
+native {
+    sources = ["../ffi_cpp_lib.cpp", "../ffi_zig_lib.zig", "../../../NQSV/bindings/c/nqsv.c"]
+    include = ["../../../NQSV/bindings/c"]
+}

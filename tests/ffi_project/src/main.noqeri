@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Multi-language C + C++ + Zig interoperability via project.nqon native { ... }
+
+@abi("C") extern function cpp_weighted_sum(data: *i64, len: usize, factor: i64): i64
+@abi("C") extern function zig_dot_i64(a: *i64, b: *i64, len: usize): i64
+@abi("C") extern function nqsv_abi_version(): u32
+
+function main_check(): int {
+    let a: [i64; 3] = [2 as i64, 3 as i64, 4 as i64]
+    let b: [i64; 3] = [5 as i64, 6 as i64, 7 as i64]
+
+    let cpp_res: i64 = cpp_weighted_sum(&a[0 as usize], 3 as usize, 10 as i64)
+    if cpp_res != 90 as i64 { return 1 }
+
+    let zig_res: i64 = zig_dot_i64(&a[0 as usize], &b[0 as usize], 3 as usize)
+    if zig_res != 56 as i64 { return 2 }
+
+    let c_ver: u32 = nqsv_abi_version()
+    if c_ver != 2 as u32 { return 3 }
+
+    return 0
+}
+
+print(main_check())

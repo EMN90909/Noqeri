@@ -354,6 +354,42 @@ struct NqonManifestReader {
             if(i<s.size()&&s[i]==',')++i;
         }
     }
+    bool parseStringArray(std::vector<std::string>& out) {
+        if(!skipTrivia()||i>=s.size()||s[i]!='['){diagnostics.error("NQR-PKG6040",{},"expected '[' in native array");return false;}
+        ++i;
+        for(;;){
+            if(!skipTrivia())return false;
+            if(i>=s.size()){diagnostics.error("NQR-PKG6040",{},"unterminated array in project.nqon");return false;}
+            if(s[i]==']'){++i;return true;}
+            auto val=parseScalar();
+            if(!val)return false;
+            out.push_back(*val);
+            if(!skipTrivia())return false;
+            if(i<s.size()&&s[i]==',')++i;
+        }
+    }
+    bool parseNativeBlock(ProjectManifest& manifest) {
+        ++i; // '{'
+        for(;;){
+            if(!skipTrivia())return false;
+            if(i>=s.size()){diagnostics.error("NQR-PKG6037",{},"unterminated native block in project.nqon");return false;}
+            if(s[i]=='}'){++i;return true;}
+            auto key=parseKey();
+            if(!key)return false;
+            if(!skipTrivia()||i>=s.size()||s[i]!='='){diagnostics.error("NQR-PKG6035",{},"expected '=' after '"+*key+"' in native block");return false;}
+            ++i;
+            if(!skipTrivia())return false;
+            std::vector<std::string> vals;
+            if(i<s.size()&&s[i]=='['){if(!parseStringArray(vals))return false;}
+            else{auto v=parseScalar();if(!v)return false;vals.push_back(*v);}
+            if(*key=="sources"||*key=="link")manifest.native.sources.insert(manifest.native.sources.end(),vals.begin(),vals.end());
+            else if(*key=="include"||*key=="includes")manifest.native.include.insert(manifest.native.include.end(),vals.begin(),vals.end());
+            else if(*key=="libs"||*key=="libraries")manifest.native.libs.insert(manifest.native.libs.end(),vals.begin(),vals.end());
+            else if(*key=="lib_dirs"||*key=="libdirs")manifest.native.libDirs.insert(manifest.native.libDirs.end(),vals.begin(),vals.end());
+            if(!skipTrivia())return false;
+            if(i<s.size()&&s[i]==',')++i;
+        }
+    }
 };
 std::optional<ProjectManifest> parseNqonProjectManifest(const std::string&source,Diagnostics&diagnostics){
     ProjectManifest manifest;
@@ -371,12 +407,14 @@ std::optional<ProjectManifest> parseNqonProjectManifest(const std::string&source
         if(!reader.skipTrivia()||reader.i>=source.size()){diagnostics.error("NQR-PKG6035",{},"expected '=' or '{' after '"+*key+"' in project.nqon");return std::nullopt;}
         if(source[reader.i]=='{'){
             if(*key=="packages"||*key=="dependencies"){if(!reader.parsePackagesBlock(manifest))return std::nullopt;}
+            else if(*key=="native"){if(!reader.parseNativeBlock(manifest))return std::nullopt;}
             else{if(!reader.skipObject())return std::nullopt;}
         } else if(source[reader.i]=='='){
             ++reader.i;
             if(!reader.skipTrivia())return std::nullopt;
             if(reader.i<source.size()&&source[reader.i]=='{'){
                 if(*key=="packages"||*key=="dependencies"){if(!reader.parsePackagesBlock(manifest))return std::nullopt;}
+                else if(*key=="native"){if(!reader.parseNativeBlock(manifest))return std::nullopt;}
                 else{if(!reader.skipObject())return std::nullopt;}
             } else if(reader.i<source.size()&&source[reader.i]=='['){
                 if(!reader.skipArray())return std::nullopt;
