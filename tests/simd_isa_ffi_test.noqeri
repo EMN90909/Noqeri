@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Tests querying all SIMD/Vector ISAs & CPU capabilities from Noqeri via @abi("C")
+
+@abi("C") extern function nq_simd_width_bits(name: string): u32
+@abi("C") extern function nq_simd_is_scalable(name: string): u32
+@abi("C") extern function nq_simd_has_predication(name: string): u32
+@abi("C") extern function nq_simd_is_matrix_tile(name: string): u32
+@abi("C") extern function nq_cpu_has_feature(name: string): i32
+
+function verify_simd_ffi(): int {
+    if nq_simd_width_bits("avx512bw") != 512 as u32 { return 1 }
+    if nq_simd_width_bits("avx2") != 256 as u32 { return 2 }
+    if nq_simd_width_bits("neon") != 128 as u32 { return 3 }
+    if nq_simd_width_bits("wasm_simd128") != 128 as u32 { return 4 }
+    if nq_simd_is_scalable("rvv") != 1 as u32 { return 5 }
+    if nq_simd_has_predication("sve2") != 1 as u32 { return 6 }
+    if nq_simd_is_matrix_tile("amx_bf16") != 1 as u32 { return 7 }
+    if nq_simd_is_matrix_tile("sme2") != 1 as u32 { return 8 }
+    let _has_sse2: i32 = nq_cpu_has_feature("sse2")
+    return 0
+}
+
+print(verify_simd_ffi())
