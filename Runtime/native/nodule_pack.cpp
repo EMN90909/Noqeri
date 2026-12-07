@@ -288,7 +288,7 @@ PackageInfo pack(const fs::path& requestedRoot, const fs::path& requestedOutput)
     const auto archive = gzipStored(tar(files));
     if (archive.size() > kMaxArchiveBytes) fail("nodule archive exceeds 8 MiB");
     auto output = requestedOutput;
-    if (output.empty()) output = fs::path("target") / (info.coordinate.substr(info.coordinate.find('/')+1) + "-" + info.version + ".ndl");
+    if (output.empty()) output = fs::path("target") / (info.coordinate.substr(info.coordinate.find('/')+1) + "-" + info.version + ".stash");
     writeFile(output, archive);
     std::cout << "packed " << info.coordinate << "@" << info.version << " -> " << output.string() << "\n"
               << "archive-sha256: sha256:" << sha256(archive) << "\n";
@@ -296,7 +296,7 @@ PackageInfo pack(const fs::path& requestedRoot, const fs::path& requestedOutput)
 }
 
 int publish(const fs::path& root, const fs::path& output, const std::string& registry_url, const std::string& token) {
-    const auto info = pack(root, output); const auto archive = readFile(output.empty() ? fs::path("target") / (info.coordinate.substr(info.coordinate.find('/')+1) + "-" + info.version + ".ndl") : output);
+    const auto info = pack(root, output); const auto archive = readFile(output.empty() ? fs::path("target") / (info.coordinate.substr(info.coordinate.find('/')+1) + "-" + info.version + ".stash") : output);
 #if defined(NOQERI_REGISTRY_NETWORK)
     if (registry_url.empty() || token.empty()) fail("publish requires NOQERI_PRIVATE_REGISTRY_URL and NOQERI_REGISTRY_TOKEN");
     publishJson(registry_url, token, info, archive);

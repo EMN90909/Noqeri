@@ -891,7 +891,7 @@ int main(int argc, char** argv) {
     }
     // Dispatch package commands to the SDK's native registry executable.
     // The executable uses Noqeri's native bootstrap transport; no Node/JS.
-    if (cmd == "pkg" || cmd == "add" || cmd == "install" || cmd == "vendor") {
+    if (cmd == "pkg" || cmd == "stash" || cmd == "stashes" || cmd == "pack" || cmd == "publish" || cmd == "add" || cmd == "install" || cmd == "vendor") {
         std::filesystem::path packageTool;
         if (const char* explicitTool = std::getenv("NOQERI_PACKAGE_CLI"); explicitTool && *explicitTool)
             packageTool = explicitTool;
@@ -921,26 +921,31 @@ int main(int argc, char** argv) {
             }
         }
 #if defined(_WIN32)
+        constexpr const char* cliName = "cli.exe";
         constexpr const char* packageName = "noqeri-pkg.exe";
 #else
+        constexpr const char* cliName = "cli";
         constexpr const char* packageName = "noqeri-pkg";
 #endif
         if (packageTool.empty()) {
             std::vector<std::filesystem::path> candidates{
+                std::filesystem::absolute(executable).parent_path() / cliName,
                 std::filesystem::absolute(executable).parent_path() / packageName
             };
-            if (const char* sdk = std::getenv("NOQERI_SDK_ROOT"); sdk && *sdk)
+            if (const char* sdk = std::getenv("NOQERI_SDK_ROOT"); sdk && *sdk) {
+                candidates.emplace_back(std::filesystem::path(sdk) / "bin" / cliName);
                 candidates.emplace_back(std::filesystem::path(sdk) / "bin" / packageName);
+            }
             for (const auto& candidate : candidates) {
                 if (std::filesystem::is_regular_file(candidate)) { packageTool = candidate; break; }
             }
         }
         if (packageTool.empty() || !std::filesystem::is_regular_file(packageTool)) {
-            std::cerr << "NQR-PKG7001: native registry executable missing: reinstall Noqeri SDK (no Node.js required)\n";
+            std::cerr << "NQR-PKG7001: native Stashes CLI executable missing: reinstall Noqeri SDK\n";
             return 2;
         }
         const std::string program = packageTool.string();
-        const std::string operation = cmd == "pkg" ? "" : cmd;
+        const std::string operation = (cmd == "pkg" || cmd == "stash" || cmd == "stashes") ? "" : cmd;
         std::vector<char*> forwarded{const_cast<char*>(program.c_str())};
         if (cmd != "pkg") forwarded.push_back(const_cast<char*>(operation.c_str()));
         for (int i = 2; i < argc; ++i) forwarded.push_back(argv[i]);

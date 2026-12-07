@@ -238,6 +238,7 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
     std::filesystem::path lockFilePath;
     for(auto dir=canon;!dir.empty();){
         ndlSearchRoots_.push_back(dir);
+        ndlSearchRoots_.push_back(dir/"stashes");
         ndlSearchRoots_.push_back(dir/"nodules");
         ndlSearchRoots_.push_back(dir/".noqeri"/"cache");
         ndlSearchRoots_.push_back(dir/".noqeri"/"cache"/"registry-v1");
@@ -338,6 +339,7 @@ std::filesystem::path ModuleGraph::resolveNdlArchiveCandidate(const std::string&
     std::vector<std::filesystem::path> dirs;
     if(!fromDir.empty()){
         dirs.push_back(fromDir);
+        dirs.push_back(fromDir/"stashes");
         dirs.push_back(fromDir/"nodules");
         dirs.push_back(fromDir/".noqeri"/"cache");
     }

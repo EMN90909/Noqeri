@@ -136,7 +136,7 @@ std::pair<std::string,std::string> splitSpec(std::string s){auto a=s.rfind('@');
  if(!valid(s,coordinateRx)||(!version.empty()&&version!=">"&&!valid(version,versionRx)))fail("expected namespace/name[@semantic-version|>]");return {s,version};}
 std::string alias(const std::string& coordinate){auto a=coordinate.substr(coordinate.find('/')+1);std::replace(a.begin(),a.end(),'-','_');return a;}
 std::string versionKey(const std::string& v){std::ostringstream o;std::istringstream in(v);std::string n;for(int i=0;i<3;++i){std::getline(in,n,'.');o<<std::setw(12)<<std::setfill('0')<<std::stoull(n);}return o.str()+((v.find('-')==std::string::npos)?"z":"a"+v);}
-std::string registryApi(){return env("NOQERI_REGISTRY_API_URL","https://api-nodules.onrender.com");}
+std::string registryApi(){const auto s=env("NOQERI_STASHES_URL");return !s.empty()?s:env("NOQERI_REGISTRY_API_URL","https://stashes.noqeri.dev");}
 std::string indexUrl(){auto api=registryApi();return env("NOQERI_REGISTRY_INDEX",api+"/v1/index");}
 std::string contentBase(){return env("NOQERI_REGISTRY_CONTENTS","https://api.github.com/repos/EMN90909/noqeri-registry/contents/");}
 std::string archiveBase(){return env("NOQERI_REGISTRY_ARCHIVE_BASE",registryApi()+"/");}
