@@ -22,6 +22,7 @@
 #include <regex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace noe;
@@ -988,6 +989,8 @@ int main(int argc, char** argv) {
             ? std::getenv("NOEMCP_URL") : "https://mcp.noqeri.noethric.xyz";
         std::string domainOpt, providerOpt = "noqeri", userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
         std::string portOpt = "8765";
+        bool deviceFlow = false, insecureTls = false, serveLoop = false;
+        int maxPolls = 0;
         for (int i = 2; i < argc; ++i) {
             std::string a = argv[i];
             if (a.rfind("--url=", 0) == 0) serverUrl = a.substr(6);
@@ -1000,14 +1003,66 @@ int main(int argc, char** argv) {
             else if (a == "--user" && i + 1 < argc) userOpt = argv[++i];
             else if (a.rfind("--port=", 0) == 0) portOpt = a.substr(7);
             else if (a == "--port" && i + 1 < argc) portOpt = argv[++i];
+            else if (a == "--device") deviceFlow = true;
+            else if (a == "--insecure" || a == "-k") insecureTls = true;
+            else if (a == "--serve" || a == "--foreground") serveLoop = true;
+            else if (a.rfind("--max-polls=", 0) == 0) maxPolls = std::max(0, std::atoi(a.substr(12).c_str()));
         }
         while (!serverUrl.empty() && serverUrl.back() == '/') serverUrl.pop_back();
+        const auto curlArgs = [&](std::vector<std::string> base) {
+            if (insecureTls) base.insert(base.begin(), "-k");
+            return base;
+        };
 
         if (sub == "--login" || sub == "login") {
+            if (deviceFlow) {
+                const std::string devOut = (stateDir / "device_resp.json").string();
+                Diagnostics d;
+                const std::string body = "{\"username\":\"" + userOpt + "\"}";
+                const auto res = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", body, "-o", devOut, serverUrl + "/api/v1/auth/device"}), d);
+                std::ifstream in(devOut);
+                std::ostringstream ss; ss << in.rdbuf();
+                std::error_code ec; std::filesystem::remove(devOut, ec);
+                if (!res.launched || res.exitCode != 0) {
+                    std::cerr << "NQR-MCP8002: failed to start device login with NoeMCP at " << serverUrl << "\n";
+                    return 1;
+                }
+                const std::string devCode = extractJson(ss.str(), "device_code");
+                const std::string userCode = extractJson(ss.str(), "user_code");
+                const std::string verifyUri = extractJson(ss.str(), "verification_uri");
+                if (devCode.empty() || userCode.empty()) {
+                    std::cerr << "NQR-MCP8003: invalid NoeMCP device response\n";
+                    return 1;
+                }
+                std::cout << "device_code=" << devCode << "\nuser_code=" << userCode
+                          << "\nverification_uri=" << verifyUri << "\n" << std::flush;
+                const int pollLimit = maxPolls > 0 ? maxPolls : 60;
+                const std::string tokOut = (stateDir / "device_token.json").string();
+                std::string tok;
+                for (int attempt = 0; attempt < pollLimit; ++attempt) {
+                    const auto pres = ProcessRunner{}.run("curl", curlArgs({"-sS", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"device_code\":\"" + devCode + "\"}", "-o", tokOut, serverUrl + "/api/v1/auth/device/token"}), d);
+                    std::ifstream tin(tokOut);
+                    std::ostringstream tss; tss << tin.rdbuf();
+                    std::filesystem::remove(tokOut, ec);
+                    if (pres.launched && pres.exitCode == 0) {
+                        tok = extractJson(tss.str(), "token");
+                        if (!tok.empty()) break;
+                    }
+                    if (attempt + 1 < pollLimit) std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                }
+                if (tok.empty()) {
+                    std::cerr << "NQR-MCP8005: device login timed out awaiting approval at " << verifyUri << "\n";
+                    return 1;
+                }
+                std::ofstream out(authPath, std::ios::trunc);
+                out << "url=" << serverUrl << "\ntoken=" << tok << "\nuser=" << userOpt << "\n";
+                std::cout << "authenticated NoeMCP (" << serverUrl << ") as " << userOpt << " via device-flow\n";
+                return 0;
+            }
             const std::string body = "{\"username\":\"" + userOpt + "\"}";
             const std::string tmpOut = (stateDir / "login_resp.json").string();
             Diagnostics d;
-            const auto res = ProcessRunner{}.run("curl", {"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", body, "-o", tmpOut, serverUrl + "/api/v1/auth/login"}, d);
+            const auto res = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", body, "-o", tmpOut, serverUrl + "/api/v1/auth/login"}), d);
             std::ifstream in(tmpOut);
             std::ostringstream ss; ss << in.rdbuf();
             std::error_code ec; std::filesystem::remove(tmpOut, ec);
@@ -1053,10 +1108,10 @@ int main(int argc, char** argv) {
                 : ("{\"provider\":\"custom\",\"domain\":\"" + domainOpt + "\"}");
             const std::string tmpOut = (stateDir / "tunnel_resp.json").string();
             Diagnostics d;
-            const auto res = ProcessRunner{}.run("curl", {"-sS", "-f", "-X", "POST",
+            const auto res = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST",
                 "-H", "Authorization: Bearer " + savedTok,
                 "-H", "Content-Type: application/json",
-                "-d", payload, "-o", tmpOut, serverUrl + "/api/v1/tunnels"}, d);
+                "-d", payload, "-o", tmpOut, serverUrl + "/api/v1/tunnels"}), d);
             std::ifstream in(tmpOut);
             std::ostringstream ss; ss << in.rdbuf();
             std::error_code ec; std::filesystem::remove(tmpOut, ec);
@@ -1071,7 +1126,42 @@ int main(int argc, char** argv) {
             std::ofstream out(statePath, std::ios::trunc);
             out << "mode=live\nserver=" << serverUrl << "\ntoken_id=" << tokenId << "\nendpoint=" << endpoint << "\nexpires_at=" << expiresAt << "\n";
             std::cout << "mode=live\ntoken_id=" << tokenId << "\nendpoint=" << endpoint
-                      << "\nttl_seconds=7200\nrate_limit_rpm=60\nmax_concurrent=4\nidle_timeout_seconds=600\nmax_request_bytes=262144\n";
+                      << "\nbearer_auth=required\nttl_seconds=7200\nrate_limit_rpm=60\nmax_concurrent=4\nidle_timeout_seconds=600\nmax_request_bytes=262144\n"
+                      << std::flush;
+            if (serveLoop) {
+                const std::string pollOut = (stateDir / "poll_resp.json").string();
+                const std::string replyOut = (stateDir / "reply_resp.json").string();
+                int polls = 0;
+                while (maxPolls == 0 || polls < maxPolls) {
+                    ++polls;
+                    const auto pres = ProcessRunner{}.run("curl", curlArgs({"-sS", "-H", "Authorization: Bearer " + savedTok, "-o", pollOut, serverUrl + "/api/v1/tunnels/" + tokenId + "/poll"}), d);
+                    std::ifstream pin(pollOut);
+                    std::ostringstream pss; pss << pin.rdbuf();
+                    std::filesystem::remove(pollOut, ec);
+                    const std::string pbody = pss.str();
+                    if (pres.launched && pres.exitCode == 0 && pbody.find("\"has_request\":true") != std::string::npos) {
+                        const std::string reqId = extractJson(pbody, "request_id");
+                        const std::string method = extractJson(pbody, "method");
+                        const std::string toolName = extractJson(pbody, "name");
+                        std::string rpcId = "1";
+                        {
+                            std::regex idRe("\"id\"\\s*:\\s*([0-9]+|\"[^\"]*\")");
+                            std::smatch m;
+                            if (std::regex_search(pbody, m, idRe)) rpcId = m[1].str();
+                        }
+                        std::string resultJson = "{\"ok\":true,\"sdk\":\"noqeri-1.0\"}";
+                        if (method == "tools/call" && toolName == "noqeri_version") {
+                            resultJson = "{\"content\":[{\"type\":\"text\",\"text\":\"noqeri 1.0.0 (NoeMCP SDK)\"}]}";
+                        } else if (method == "ping") {
+                            resultJson = "{}";
+                        }
+                        const std::string repPayload = "{\"request_id\":\"" + reqId + "\",\"payload\":{\"jsonrpc\":\"2.0\",\"id\":" + rpcId + ",\"result\":" + resultJson + "}}";
+                        (void)ProcessRunner{}.run("curl", curlArgs({"-sS", "-X", "POST", "-H", "Authorization: Bearer " + savedTok, "-H", "Content-Type: application/json", "-d", repPayload, "-o", replyOut, serverUrl + "/api/v1/tunnels/" + tokenId + "/reply"}), d);
+                        std::filesystem::remove(replyOut, ec);
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+            }
             return 0;
         }
         if (sub == "status") {
