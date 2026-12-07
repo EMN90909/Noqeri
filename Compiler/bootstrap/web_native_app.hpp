@@ -846,15 +846,16 @@ std::string getSid(const std::string& cookie) {
 }
 void appReply(int fd,int status,const std::string& data,const std::string& cookie="",
               const std::string& redirect="",bool head=false,const std::string& mime="text/html; charset=utf-8",
-              const std::string& extraHeader="") {
+              const std::string& extraHeader="",bool publicPage=false) {
     const auto reason=status==200?"OK":status==303?"See Other":status==400?"Bad Request":
         status==401?"Unauthorized":status==403?"Forbidden":status==404?"Not Found":status==405?"Method Not Allowed":
         status==413?"Payload Too Large":
         status==422?"Unprocessable Content":status==429?"Too Many Requests":status==503?"Service Unavailable":"Internal Server Error";
     std::string header="HTTP/1.1 "+std::to_string(status)+" "+reason+"\r\n"
         "Content-Type: "+mime+"\r\nContent-Length: "+std::to_string(data.size())+
-        "\r\nCache-Control: "+(mime.rfind("text/css",0)==0 || mime.rfind("text/javascript",0)==0 ?
-             "private, max-age=300, must-revalidate" : "no-store")+
+        "\r\nCache-Control: "+(publicPage?"public, max-age=60":
+            (mime.rfind("text/css",0)==0 || mime.rfind("text/javascript",0)==0 ?
+             "private, max-age=300, must-revalidate" : "no-store"))+
         "\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
         "Cross-Origin-Opener-Policy: same-origin\r\n"
@@ -1301,6 +1302,31 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         validateActions(nodes,app.project,found);
     }
     loadPersisted(app);
+    // Explicit public caching is permitted only for an entirely stateless,
+    // unauthenticated application. Never cache dynamic routes, API or CSRF HTML.
+    std::map<std::string,std::string> publicPages;
+    const char* cacheSetting=std::getenv("NOQERI_WEB_PUBLIC_CACHE");
+    if(cacheSetting&&std::string(cacheSetting)=="1"&&!reactive&&
+       basicExpected.empty()&&bearerExpected.empty()&&routePermissions.empty()&&
+       app.project.mutableState.empty()&&app.project.persistentState.empty()&&
+       !app.project.databaseConfigured&&app.project.queries.empty()&&
+       app.project.nextActionId==0&&!std::getenv("NOQERI_WEB_SESSION_SQLITE")) {
+        std::size_t total=0;
+        for(const auto& [path,nodes]:app.project.routes) {
+            if(dynamicRoute(path)||(!nodes.empty()&&(nodes.front().kind=="json"||nodes.front().tag=="json")))continue;
+            if(std::any_of(app.project.apiRoutes.begin(),app.project.apiRoutes.end(),
+                [&](const ApiRoute& route){std::map<std::string,std::string> params;return matchPath(route.path,path,params);}))continue;
+            if(publicPages.size()>=128)break;
+            const AppRenderContext context{path,""};
+            const auto body=app.project.hasLayout?renderApp(app.project.layout,app.project,context,{},0,false,&nodes):
+                renderApp(nodes,app.project,context);
+            if(body.size()>1024*1024)continue;
+            auto page=htmlPage(body,"/theme.css",false,&app.project);
+            if(page.size()>2u*1024u*1024u-total)break;
+            total+=page.size();
+            publicPages.emplace(path,std::move(page));
+        }
+    }
 #if defined(NOQERI_WEB_SQLITE)
     std::unique_ptr<NativeSqliteSessions> sqliteSessions;
     if(const char* path=std::getenv("NOQERI_WEB_SESSION_SQLITE")) {
@@ -1322,7 +1348,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     if(::inet_pton(AF_INET,host.c_str(),&addr.sin_addr)!=1)
         throw std::runtime_error("invalid native web bind address");
     if(::bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0||
-       ::listen(server,16)!=0) {
+       ::listen(server,128)!=0) {
         ::close(server);throw std::runtime_error("cannot bind native app port");
     }
     ::signal(SIGPIPE,SIG_IGN);
@@ -1371,6 +1397,8 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     for (;;) {
         const int client=::accept(server,nullptr,nullptr);
         if(client<0)continue;
+        int noDelay=1;
+        (void)::setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&noDelay,sizeof(noDelay));
         if(activeClients.fetch_add(1)>=maxConcurrentClients) {
             appReply(client,503,"Server at capacity");
             ::close(client);
@@ -1408,6 +1436,9 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                 appReply(client,200,app.styles,"","",head,"text/css; charset=utf-8");
             } else if(reactive&&path=="/__nq/reactive.js"&&req.method!="POST") {
                 appReply(client,200,reactiveClientScript(),"","",head,"text/javascript; charset=utf-8");
+            } else if((req.method=="GET"||head)&&req.authorization.empty()&&
+                      req.cookie.empty()&&req.path.find('?')==std::string::npos&&publicPages.count(path)) {
+                appReply(client,200,publicPages.at(path),"","",head,"text/html; charset=utf-8","",true);
             } else {
                 std::vector<const ApiRoute*> matchingPathApiRoutes;
                 std::map<std::string, std::string> apiParams;

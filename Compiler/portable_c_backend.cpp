@@ -211,6 +211,7 @@ const char* runtimeNetPrelude=R"C(
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/time.h>
@@ -241,13 +242,18 @@ typedef struct nq_http_client {
     nq_socket_t socket;
     char* request;
     size_t request_length;
+    size_t request_capacity;
     size_t header_length;
     size_t body_length;
     int websocket;
     char method[16];
     char path[2048];
     char header_value[4096];
-    char websocket_text[NQ_WS_MAX_MESSAGE + 1u];
+    char content_type_value[4096];
+    char authorization_value[4096];
+    char user_agent_value[4096];
+    char* websocket_text;
+    size_t websocket_capacity;
 } nq_http_client;
 
 static nq_http_client* nq_clients[NQ_HTTP_MAX_CLIENTS];
@@ -348,7 +354,7 @@ static void nq_client_release(nq_http_client* client){
     if(!client)return;
     for(size_t i=0;i<NQ_HTTP_MAX_CLIENTS;++i)if(nq_clients[i]==client){nq_clients[i]=NULL;break;}
     if(client->socket!=NQ_INVALID_SOCKET)nq_socket_close(client->socket);
-    free(client->request);free(client);
+    free(client->request);free(client->websocket_text);free(client);
 }
 
 static nq_http_client* nq_client_create(nq_socket_t socket){
@@ -358,19 +364,32 @@ static nq_http_client* nq_client_create(nq_socket_t socket){
     nq_http_client* client=(nq_http_client*)calloc(1,sizeof(*client));
     if(!client)return NULL;
     client->socket=socket;
-    client->request=(char*)malloc(NQ_HTTP_MAX_REQUEST+1u);
+    client->request_capacity=4096u;
+    client->request=(char*)malloc(client->request_capacity+1u);
     if(!client->request){free(client);return NULL;}
+    int yes=1;
+    (void)setsockopt(socket,IPPROTO_TCP,TCP_NODELAY,(const char*)&yes,(nq_socklen_t)sizeof(yes));
     nq_clients[slot]=client;return client;
 }
 
 static int nq_http_read_request(nq_http_client* client){
     size_t length=0,header_length=0,content_length=0;
     while(length<NQ_HTTP_MAX_REQUEST){
-        int n=recv(client->socket,client->request+length,(int)((NQ_HTTP_MAX_REQUEST-length)>INT_MAX?INT_MAX:NQ_HTTP_MAX_REQUEST-length),0);
+        // Grow on demand; do not reserve an 8 MiB request for each tiny GET.
+        if(length==client->request_capacity){
+            size_t limit=header_length?header_length+content_length:NQ_HTTP_MAX_HEADER;
+            if(length>=limit)return -1;
+            size_t capacity=client->request_capacity*2u;
+            if(capacity>limit)capacity=limit;
+            char* grown=(char*)realloc(client->request,capacity+1u);
+            if(!grown)return -1;
+            client->request=grown;client->request_capacity=capacity;
+        }
+        int n=recv(client->socket,client->request+length,(int)(client->request_capacity-length),0);
         if(n<=0)return -1;
         length+=(size_t)n;client->request[length]='\0';
         char* marker=strstr(client->request,"\r\n\r\n");
-        if(!marker)continue;
+        if(!marker){if(length>=NQ_HTTP_MAX_HEADER)return -1;continue;}
         header_length=(size_t)(marker-client->request)+4u;
         if(header_length>NQ_HTTP_MAX_HEADER)return -1;
         if(nq_header_count(client->request,header_length,"Host")!=1u ||
@@ -389,7 +408,7 @@ static int nq_http_read_request(nq_http_client* client){
         if(length<header_length+content_length)continue;
         break;
     }
-    if(header_length==0||length<header_length+content_length)return -1;
+    if(header_length==0||length!=header_length+content_length)return -1;
     client->request_length=length;client->header_length=header_length;client->body_length=content_length;
     char version[16];
     if(sscanf(client->request,"%15s %2047s %15s",client->method,client->path,version)!=3 || strcmp(version,"HTTP/1.1")!=0)return -1;
@@ -437,7 +456,8 @@ static uint64_t httpServerAccept(uint64_t server_bits){
     nq_socket_t client_socket=accept(server,(struct sockaddr*)&peer,&peer_length);
     if(client_socket==NQ_INVALID_SOCKET)return UINT64_MAX;
     nq_http_client* client=nq_client_create(client_socket);
-    if(!client||nq_http_read_request(client)!=0){nq_client_release(client);return UINT64_MAX;}
+    if(!client){nq_socket_close(client_socket);return UINT64_MAX;}
+    if(nq_http_read_request(client)!=0){nq_client_release(client);return UINT64_MAX;}
     return (uint64_t)(uintptr_t)client_socket;
 }
 
@@ -465,8 +485,14 @@ static uint64_t httpServerRequestBody(uint64_t client_bits){
 static uint64_t httpServerRequestHeader(uint64_t client_bits,uint64_t name_bits){
     nq_http_client* client=nq_find_client(client_bits);
     if(!client)return 0;
-    if(!nq_header_value(client->request,client->header_length,(const char*)(uintptr_t)name_bits,client->header_value,sizeof(client->header_value)))return 0;
-    return (uint64_t)(uintptr_t)client->header_value;
+    const char* name=(const char*)(uintptr_t)name_bits;
+    if(!name)return 0;
+    char* value=client->header_value;
+    if(nq_ascii_equal(name,strlen(name),"content-type",12u))value=client->content_type_value;
+    else if(nq_ascii_equal(name,strlen(name),"authorization",13u))value=client->authorization_value;
+    else if(nq_ascii_equal(name,strlen(name),"user-agent",10u))value=client->user_agent_value;
+    if(!nq_header_value(client->request,client->header_length,name,value,sizeof(client->header_value)))return 0;
+    return (uint64_t)(uintptr_t)value;
 }
 
 static const char* nq_status_reason(int status){
@@ -594,7 +620,7 @@ static uint64_t websocketSendText(uint64_t socket_bits,uint64_t text_bits){
 
 static uint64_t websocketReceiveText(uint64_t socket_bits){
     nq_http_client* client=nq_find_client(socket_bits);if(!client||!client->websocket)return 0;size_t message_length=0;int started=0;
-    for(;;){unsigned char header[2];if(nq_recv_all(client->socket,header,2)!=0)return 0;int final=(header[0]&0x80u)!=0;unsigned opcode=header[0]&0x0fu;int masked=(header[1]&0x80u)!=0;uint64_t length=header[1]&0x7fu;if(length==126u){unsigned char ext[2];if(nq_recv_all(client->socket,ext,2)!=0)return 0;length=((uint64_t)ext[0]<<8)|ext[1];}else if(length==127u){unsigned char ext[8];if(nq_recv_all(client->socket,ext,8)!=0)return 0;length=0;for(unsigned i=0;i<8;++i)length=(length<<8)|ext[i];}if(!masked||length>NQ_WS_MAX_MESSAGE)return 0;int control=opcode>=8u;if(control&&(!final||length>125u))return 0;unsigned char mask[4];if(nq_recv_all(client->socket,mask,4)!=0)return 0;unsigned char* payload=(unsigned char*)malloc((size_t)length+1u);if(!payload)return 0;if(nq_recv_all(client->socket,payload,(size_t)length)!=0){free(payload);return 0;}for(size_t i=0;i<(size_t)length;++i)payload[i]^=mask[i%4u];if(opcode==9u){unsigned char pong[2]={0x8au,(unsigned char)length};if(nq_send_all(client->socket,pong,2)!=0||nq_send_all(client->socket,payload,(size_t)length)!=0){free(payload);return 0;}free(payload);continue;}if(opcode==8u){free(payload);return 0;}if(length>NQ_WS_MAX_FRAME){free(payload);return 0;}if(opcode==1u){if(started){free(payload);return 0;}started=1;}else if(opcode!=0u){free(payload);return 0;}if(message_length+(size_t)length>NQ_WS_MAX_MESSAGE){free(payload);return 0;}memcpy(client->websocket_text+message_length,payload,(size_t)length);message_length+=(size_t)length;free(payload);if(final){if(!started){return 0;}client->websocket_text[message_length]='\0';return (uint64_t)(uintptr_t)client->websocket_text;}}
+    for(;;){unsigned char header[2];if(nq_recv_all(client->socket,header,2)!=0)return 0;int final=(header[0]&0x80u)!=0;unsigned opcode=header[0]&0x0fu;int masked=(header[1]&0x80u)!=0;uint64_t length=header[1]&0x7fu;if(length==126u){unsigned char ext[2];if(nq_recv_all(client->socket,ext,2)!=0)return 0;length=((uint64_t)ext[0]<<8)|ext[1];}else if(length==127u){unsigned char ext[8];if(nq_recv_all(client->socket,ext,8)!=0)return 0;length=0;for(unsigned i=0;i<8;++i)length=(length<<8)|ext[i];}if(!masked||length>NQ_WS_MAX_MESSAGE)return 0;int control=opcode>=8u;if(control&&(!final||length>125u))return 0;unsigned char mask[4];if(nq_recv_all(client->socket,mask,4)!=0)return 0;unsigned char* payload=(unsigned char*)malloc((size_t)length+1u);if(!payload)return 0;if(nq_recv_all(client->socket,payload,(size_t)length)!=0){free(payload);return 0;}for(size_t i=0;i<(size_t)length;++i)payload[i]^=mask[i%4u];if(opcode==9u){unsigned char pong[2]={0x8au,(unsigned char)length};if(nq_send_all(client->socket,pong,2)!=0||nq_send_all(client->socket,payload,(size_t)length)!=0){free(payload);return 0;}free(payload);continue;}if(opcode==8u){free(payload);return 0;}if(length>NQ_WS_MAX_FRAME){free(payload);return 0;}if(opcode==1u){if(started){free(payload);return 0;}started=1;}else if(opcode!=0u){free(payload);return 0;}if(message_length+(size_t)length>NQ_WS_MAX_MESSAGE){free(payload);return 0;}size_t needed=message_length+(size_t)length+1u;if(needed>client->websocket_capacity){size_t capacity=client->websocket_capacity?client->websocket_capacity:4096u;while(capacity<needed){capacity*=2u;if(capacity>NQ_WS_MAX_MESSAGE+1u)capacity=NQ_WS_MAX_MESSAGE+1u;}char* grown=(char*)realloc(client->websocket_text,capacity);if(!grown){free(payload);return 0;}client->websocket_text=grown;client->websocket_capacity=capacity;}memcpy(client->websocket_text+message_length,payload,(size_t)length);message_length+=(size_t)length;free(payload);if(final){if(!started){return 0;}client->websocket_text[message_length]='\0';return (uint64_t)(uintptr_t)client->websocket_text;}}
 }
 
 static uint64_t websocketClose(uint64_t socket_bits,uint64_t code_bits,uint64_t reason_bits){
