@@ -961,6 +961,236 @@ int main(int argc, char** argv) {
     }
     if (cmd == "stress" || cmd == "--stress") return runStress(argc, argv);
     if (cmd == "bindgen") return runBindgen(argc, argv);
+    if (cmd == "mcp") {
+        std::string sub = argc >= 3 ? argv[2] : "status";
+        if (sub.rfind("--provider", 0) == 0 || sub.rfind("--domain", 0) == 0) sub = "live";
+        const char* homeEnv = std::getenv("HOME");
+        const char* stateEnv = std::getenv("NOQERI_STATE_DIR");
+        const std::filesystem::path stateDir = (stateEnv && *stateEnv) ? std::filesystem::path(stateEnv)
+            : (std::filesystem::path(homeEnv && *homeEnv ? homeEnv : "/tmp") / ".noqeri");
+        std::filesystem::create_directories(stateDir);
+        const auto authPath = stateDir / "mcp_auth.nqon";
+        const auto statePath = stateDir / "mcp_state.nqon";
+        const auto readKv = [](const std::filesystem::path& p, const std::string& k) -> std::string {
+            std::ifstream in(p);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (line.rfind(k + "=", 0) == 0) return line.substr(k.size() + 1);
+            }
+            return "";
+        };
+        const auto extractJson = [](const std::string& json, const std::string& key) -> std::string {
+            std::regex re("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+            std::smatch m;
+            return std::regex_search(json, m, re) ? m[1].str() : "";
+        };
+        std::string serverUrl = (std::getenv("NOEMCP_URL") && *std::getenv("NOEMCP_URL"))
+            ? std::getenv("NOEMCP_URL") : "https://mcp.noqeri.noethric.xyz";
+        std::string domainOpt, providerOpt = "noqeri", userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
+        std::string portOpt = "8765";
+        for (int i = 2; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a.rfind("--url=", 0) == 0) serverUrl = a.substr(6);
+            else if (a == "--url" && i + 1 < argc) serverUrl = argv[++i];
+            else if (a.rfind("--domain=", 0) == 0) domainOpt = a.substr(9);
+            else if (a == "--domain" && i + 1 < argc) domainOpt = argv[++i];
+            else if (a.rfind("--provider=", 0) == 0) providerOpt = a.substr(11);
+            else if (a == "--provider" && i + 1 < argc) providerOpt = argv[++i];
+            else if (a.rfind("--user=", 0) == 0) userOpt = a.substr(7);
+            else if (a == "--user" && i + 1 < argc) userOpt = argv[++i];
+            else if (a.rfind("--port=", 0) == 0) portOpt = a.substr(7);
+            else if (a == "--port" && i + 1 < argc) portOpt = argv[++i];
+        }
+        while (!serverUrl.empty() && serverUrl.back() == '/') serverUrl.pop_back();
+
+        if (sub == "--login" || sub == "login") {
+            const std::string body = "{\"username\":\"" + userOpt + "\"}";
+            const std::string tmpOut = (stateDir / "login_resp.json").string();
+            Diagnostics d;
+            const auto res = ProcessRunner{}.run("curl", {"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", body, "-o", tmpOut, serverUrl + "/api/v1/auth/login"}, d);
+            std::ifstream in(tmpOut);
+            std::ostringstream ss; ss << in.rdbuf();
+            std::error_code ec; std::filesystem::remove(tmpOut, ec);
+            if (!res.launched || res.exitCode != 0) {
+                std::cerr << "NQR-MCP8002: failed to authenticate with NoeMCP at " << serverUrl << "\n";
+                return 1;
+            }
+            const std::string tok = extractJson(ss.str(), "token");
+            if (tok.empty()) { std::cerr << "NQR-MCP8003: invalid NoeMCP login response\n"; return 1; }
+            std::ofstream out(authPath, std::ios::trunc);
+            out << "url=" << serverUrl << "\ntoken=" << tok << "\nuser=" << userOpt << "\n";
+            std::cout << "authenticated NoeMCP (" << serverUrl << ") as " << userOpt << "\n";
+            return 0;
+        }
+        if (sub == "start") {
+            const std::filesystem::path home = homeEnv && *homeEnv ? homeEnv : "/tmp";
+            std::vector<std::string> agents;
+            if (std::filesystem::exists(home / ".claude.json") || std::filesystem::exists(home / ".claude")) agents.push_back("claude-code");
+            if (std::filesystem::exists(home / ".cursor")) agents.push_back("cursor");
+            if (std::filesystem::exists(home / ".gemini")) agents.push_back("antigravity");
+            if (std::filesystem::exists(home / ".vscode")) agents.push_back("vscode");
+            if (std::filesystem::exists(home / ".windsurf")) agents.push_back("windsurf");
+            if (std::filesystem::exists(home / ".config" / "zed")) agents.push_back("zed");
+            const std::string localUrl = "http://127.0.0.1:" + portOpt + "/mcp";
+            std::ofstream out(statePath, std::ios::trunc);
+            out << "mode=local\nendpoint=" << localUrl << "\nport=" << portOpt << "\n";
+            std::cout << "mode=local\nendpoint=" << localUrl << "\nagents=";
+            if (agents.empty()) std::cout << "none-detected";
+            else for (size_t i = 0; i < agents.size(); ++i) std::cout << (i ? "," : "") << agents[i];
+            std::cout << "\nmcp_config={\"mcpServers\":{\"noqeri\":{\"url\":\"" << localUrl << "\"}}}\n";
+            return 0;
+        }
+        if (sub == "live") {
+            const std::string savedTok = readKv(authPath, "token");
+            const std::string savedUrl = readKv(authPath, "url");
+            if (!savedUrl.empty() && serverUrl == "https://mcp.noqeri.noethric.xyz") serverUrl = savedUrl;
+            if (savedTok.empty()) {
+                std::cerr << "NQR-MCP8001: authentication required; run `noqeri mcp --login` first\n";
+                return 1;
+            }
+            const std::string payload = domainOpt.empty()
+                ? ("{\"provider\":\"" + providerOpt + "\"}")
+                : ("{\"provider\":\"custom\",\"domain\":\"" + domainOpt + "\"}");
+            const std::string tmpOut = (stateDir / "tunnel_resp.json").string();
+            Diagnostics d;
+            const auto res = ProcessRunner{}.run("curl", {"-sS", "-f", "-X", "POST",
+                "-H", "Authorization: Bearer " + savedTok,
+                "-H", "Content-Type: application/json",
+                "-d", payload, "-o", tmpOut, serverUrl + "/api/v1/tunnels"}, d);
+            std::ifstream in(tmpOut);
+            std::ostringstream ss; ss << in.rdbuf();
+            std::error_code ec; std::filesystem::remove(tmpOut, ec);
+            if (!res.launched || res.exitCode != 0) {
+                std::cerr << "NQR-MCP8004: failed to create NoeMCP tunnel at " << serverUrl << "\n";
+                return 1;
+            }
+            const std::string resp = ss.str();
+            const std::string tokenId = extractJson(resp, "token_id");
+            const std::string endpoint = extractJson(resp, "endpoint_url");
+            const std::string expiresAt = extractJson(resp, "expires_at");
+            std::ofstream out(statePath, std::ios::trunc);
+            out << "mode=live\nserver=" << serverUrl << "\ntoken_id=" << tokenId << "\nendpoint=" << endpoint << "\nexpires_at=" << expiresAt << "\n";
+            std::cout << "mode=live\ntoken_id=" << tokenId << "\nendpoint=" << endpoint
+                      << "\nttl_seconds=7200\nrate_limit_rpm=60\nmax_concurrent=4\nidle_timeout_seconds=600\nmax_request_bytes=262144\n";
+            return 0;
+        }
+        if (sub == "status") {
+            if (!std::filesystem::exists(statePath)) { std::cout << "state=stopped\n"; return 0; }
+            std::cout << "state=active\n";
+            std::ifstream in(statePath);
+            std::cout << in.rdbuf();
+            return 0;
+        }
+        if (sub == "kill") {
+            const std::string tokenId = readKv(statePath, "token_id");
+            const std::string srv = readKv(statePath, "server");
+            const std::string tok = readKv(authPath, "token");
+            if (!tokenId.empty() && !srv.empty() && !tok.empty()) {
+                Diagnostics d;
+                (void)ProcessRunner{}.run("curl", {"-sS", "-X", "DELETE", "-H", "Authorization: Bearer " + tok, srv + "/api/v1/tunnels/" + tokenId}, d);
+            }
+            std::error_code ec; std::filesystem::remove(statePath, ec);
+            std::cout << "state=killed\n";
+            return 0;
+        }
+        std::cerr << "usage: noqeri mcp [start|live|--login|status|kill]\n";
+        return 2;
+    }
+    if (cmd == "gantry") {
+        std::string sub = argc >= 3 ? argv[2] : "status";
+        const char* homeEnv = std::getenv("HOME");
+        const char* stateEnv = std::getenv("NOQERI_STATE_DIR");
+        const std::filesystem::path stateDir = (stateEnv && *stateEnv) ? std::filesystem::path(stateEnv)
+            : (std::filesystem::path(homeEnv && *homeEnv ? homeEnv : "/tmp") / ".noqeri");
+        std::filesystem::create_directories(stateDir);
+        const auto authPath = stateDir / "gantry_auth.nqon";
+        const auto readKv = [](const std::filesystem::path& p, const std::string& k) -> std::string {
+            std::ifstream in(p);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (line.rfind(k + "=", 0) == 0) return line.substr(k.size() + 1);
+            }
+            return "";
+        };
+        const auto extractJson = [](const std::string& json, const std::string& key) -> std::string {
+            std::regex re("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"");
+            std::smatch m;
+            return std::regex_search(json, m, re) ? m[1].str() : "";
+        };
+        std::string gantryUrl = (std::getenv("GANTRY_URL") && *std::getenv("GANTRY_URL"))
+            ? std::getenv("GANTRY_URL") : "https://gantry.noqeri.noethric.xyz";
+        std::string userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
+        std::string domainOpt, fileArg;
+        for (int i = 2; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a.rfind("--url=", 0) == 0) gantryUrl = a.substr(6);
+            else if (a == "--url" && i + 1 < argc) gantryUrl = argv[++i];
+            else if (a.rfind("--domain=", 0) == 0) domainOpt = a.substr(9);
+            else if (a == "--domain" && i + 1 < argc) domainOpt = argv[++i];
+            else if (a.rfind("--user=", 0) == 0) userOpt = a.substr(7);
+            else if (a == "--user" && i + 1 < argc) userOpt = argv[++i];
+            else if (i >= 3 && a[0] != '-' && fileArg.empty()) fileArg = a;
+        }
+        while (!gantryUrl.empty() && gantryUrl.back() == '/') gantryUrl.pop_back();
+        if (sub == "--login" || sub == "login") {
+            const std::string tmpOut = (stateDir / "gantry_login.json").string();
+            Diagnostics d;
+            const auto res = ProcessRunner{}.run("curl", {"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json",
+                "-d", "{\"username\":\"" + userOpt + "\"}", "-o", tmpOut, gantryUrl + "/api/v1/auth/login"}, d);
+            std::ifstream in(tmpOut); std::ostringstream ss; ss << in.rdbuf();
+            std::error_code ec; std::filesystem::remove(tmpOut, ec);
+            if (!res.launched || res.exitCode != 0) { std::cerr << "NQR-G9001: Gantry login failed\n"; return 1; }
+            const std::string tok = extractJson(ss.str(), "token");
+            if (tok.empty()) { std::cerr << "NQR-G9002: invalid Gantry login response\n"; return 1; }
+            std::ofstream out(authPath, std::ios::trunc);
+            out << "url=" << gantryUrl << "\ntoken=" << tok << "\nuser=" << userOpt << "\n";
+            std::cout << "authenticated Gantry (" << gantryUrl << ") as " << userOpt << "\n";
+            return 0;
+        }
+        if (sub == "status") {
+            const std::string savedUrl = readKv(authPath, "url");
+            if (!savedUrl.empty()) gantryUrl = savedUrl;
+            const std::string tok = readKv(authPath, "token");
+            std::cout << "url=" << gantryUrl << "\nauthenticated=" << (tok.empty() ? "false" : "true") << "\n";
+            return 0;
+        }
+        if (sub == "check" || sub == "build" || sub == "build-exe" || sub == "test") {
+            const std::string tok = readKv(authPath, "token");
+            const std::string savedUrl = readKv(authPath, "url");
+            if (!savedUrl.empty() && gantryUrl == "https://gantry.noqeri.noethric.xyz") gantryUrl = savedUrl;
+            if (tok.empty()) { std::cerr << "NQR-G9003: run `noqeri gantry --login` first\n"; return 1; }
+            if (fileArg.empty()) fileArg = "src/main.noqeri";
+            std::ifstream fin(fileArg, std::ios::binary);
+            if (!fin) { std::cerr << "NQR-G9004: cannot open source: " << fileArg << "\n"; return 1; }
+            std::ostringstream src; src << fin.rdbuf();
+            std::string esc;
+            for (char c : src.str()) {
+                if (c == '"') esc += "\\\"";
+                else if (c == '\\') esc += "\\\\";
+                else if (c == '\n') esc += "\\n";
+                else if (c == '\r') {}
+                else esc += c;
+            }
+            const std::string payload = "{\"operation\":\"" + sub + "\",\"source\":\"" + esc + "\",\"domain\":\"" + domainOpt + "\"}";
+            const std::string tmpOut = (stateDir / "gantry_compile.json").string();
+            Diagnostics d;
+            const auto res = ProcessRunner{}.run("curl", {"-sS", "-f", "-X", "POST",
+                "-H", "Authorization: Bearer " + tok, "-H", "Content-Type: application/json",
+                "-d", payload, "-o", tmpOut, gantryUrl + "/api/v1/compile"}, d);
+            std::ifstream in(tmpOut); std::ostringstream ss; ss << in.rdbuf();
+            std::error_code ec; std::filesystem::remove(tmpOut, ec);
+            if (!res.launched || res.exitCode != 0) { std::cerr << "NQR-G9005: Gantry compile failed\n"; return 1; }
+            const std::string resp = ss.str();
+            std::cout << "job_id=" << extractJson(resp, "id")
+                      << "\nstate=" << extractJson(resp, "state")
+                      << "\npreview_domain=" << extractJson(resp, "preview_domain")
+                      << "\nendpoint_url=" << extractJson(resp, "endpoint_url")
+                      << "\nartifact_sha256=" << extractJson(resp, "artifact_sha256") << "\n";
+            return extractJson(resp, "state") == "succeeded" ? 0 : 1;
+        }
+        std::cerr << "usage: noqeri gantry [--login|status|check|build|build-exe|test <file.noqeri>]\n";
+        return 2;
+    }
     if (cmd == "targets") {
         for (const auto& target : TargetRegistry::supported()) {
             auto info = TargetRegistry::resolve(target);
