@@ -214,6 +214,10 @@ jobs:
           format: json
           output: artifacts/noqeri-native-vulnerabilities-${{ matrix.target }}.json
           cache: false
+      - name: Require actual Ubuntu advisory coverage
+        if: runner.os == 'Linux' && matrix.replica == 'primary'
+        shell: bash
+        run: python3 scripts/release/native_dependencies.py verify-audit "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-primary.json" "artifacts/noqeri-native-vulnerabilities-$RELEASE_TARGET.json"
       - name: Rebuild unsigned native SDK from clean objects
         if: matrix.replica == 'primary'
         shell: bash

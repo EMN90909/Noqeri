@@ -54,7 +54,7 @@ class ReleaseRepackingTest(unittest.TestCase):
     def run_script(self,good=True):
         r=subprocess.run([sys.executable,str(SCRIPT),
             "--input",str(self.root/"artifacts"),"--output",str(self.root/"dist"),
-            "--version","0.1.3","--source-commit","a"*40,"--license",str(self.license),
+            "--version","0.1.3","--source-commit","a"*40,"--license","MIT",
             "--targets","linux-x86_64"],capture_output=True,text=True)
         if good:self.assertEqual(r.returncode,0,r.stderr)
         else:self.assertNotEqual(r.returncode,0)
@@ -80,7 +80,7 @@ class ReleaseRepackingTest(unittest.TestCase):
         (self.root/"artifacts"/(target+".rpm")).write_bytes(b"test rpm bytes")
         result=subprocess.run([sys.executable,str(SCRIPT),
             "--input",str(self.root/"artifacts"),"--output",str(self.root/"dist"),
-            "--version","0.1.3","--source-commit","a"*40,"--license",str(self.license),
+            "--version","0.1.3","--source-commit","a"*40,"--license","MIT",
             "--targets","linux-x86_64","--include-installers"],capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         fragment=json.loads((self.root/"dist/linux-x86_64/fragment.json").read_text())
@@ -91,7 +91,7 @@ class ReleaseRepackingTest(unittest.TestCase):
         self.make_tar()
         result=subprocess.run([sys.executable,str(SCRIPT),
             "--input",str(self.root/"artifacts"),"--output",str(self.root/"dist"),
-            "--version","0.1.3","--source-commit","a"*40,"--license",str(self.license),
+            "--version","0.1.3","--source-commit","a"*40,"--license","MIT",
             "--targets","linux-x86_64","--include-installers"],capture_output=True,text=True)
         self.assertNotEqual(result.returncode,0)
         self.assertIn("missing, empty or unsafe native installer",result.stderr)

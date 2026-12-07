@@ -64,7 +64,7 @@ def extract_sdk(archive, target, dest):
         if target.startswith("windows-"):
             reserved={"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
             if any(p.endswith((".", " ")) or p.split(".")[0].upper() in reserved or
-                   re.search(r'[:*?"<>|\\x00-\\x1f]',p) for p in parts):
+                   re.search(r'[:*?"<>|\x00-\x1f]',p) for p in parts):
                 fail("unsafe Windows archive filename")
         key="/".join(parts)
         if target.startswith(("windows-","macos-")): key=key.casefold()

@@ -187,7 +187,22 @@ def package_root(report, root):
     (root/"var/lib/dpkg/status").write_text(raw+"\n",encoding="utf-8")
     return packages
 
+def verify_audit(inventory_path, audit_path):
+    evidence=json.loads(inventory_path.read_text(encoding="utf-8"))
+    audit=json.loads(audit_path.read_text(encoding="utf-8"))
+    operating_system=audit.get("Metadata",{}).get("OS",{})
+    if operating_system.get("Family")!="ubuntu" or not evidence.get("ubuntu_advisory_packages"):
+        raise RuntimeError("Ubuntu package advisory scan did not recognize the package database")
+    results=[r for r in audit.get("Results",[]) if r.get("Class")=="os-pkgs" and r.get("Type")=="ubuntu"]
+    if not results:
+        raise RuntimeError("No Ubuntu operating-system package results")
+    if any(v.get("Severity") in ("HIGH","CRITICAL") for r in results for v in r.get("Vulnerabilities",[])):
+        raise RuntimeError("Unresolved high/critical native package advisory")
+
 if __name__=="__main__":
+    if sys.argv[1]=="verify-audit":
+        verify_audit(Path(sys.argv[2]),Path(sys.argv[3]))
+        raise SystemExit(0)
     stage,build,target,report=sys.argv[1:]
     evidence=inventory(Path(stage),Path(build),target)
     if target.startswith("linux-"):
