@@ -355,28 +355,7 @@ jobs:
         run: |
           $setup = @(Get-ChildItem artifacts -Filter '*-setup.exe')
           if ($setup.Count -ne 1) { throw 'Expected exactly one setup executable' }
-          $testRoot = Join-Path $env:RUNNER_TEMP 'Noqeri installer smoke'
-          $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Noethric.NoqeriSDK'
-          if (Test-Path $testRoot) { throw 'Smoke test destination must be new' }
-          try {
-            $p = Start-Process -FilePath $setup[0].FullName -ArgumentList "/S /D=$testRoot" -Wait -PassThru
-            if ($p.ExitCode -ne 0) { throw "Setup exit code $($p.ExitCode)" }
-            foreach ($source in Get-ChildItem stage -Recurse -File) {
-              $rel = [IO.Path]::GetRelativePath((Resolve-Path stage).Path,$source.FullName)
-              $dest = Join-Path $testRoot $rel
-              if (!(Test-Path -LiteralPath $dest -PathType Leaf)) { throw "Missing installed file $rel" }
-              if ((Get-FileHash $source.FullName).Hash -ne (Get-FileHash $dest).Hash) { throw "Installed bytes differ: $rel" }
-            }
-            if ((Get-ItemProperty $reg).Publisher -ne 'Noethric') { throw 'Uninstall publisher mismatch' }
-            & "$testRoot/bin/noqeri.exe" --version
-            if ($LASTEXITCODE -ne 0) { throw 'Installed compiler failed' }
-            Set-Content -LiteralPath "$testRoot/keep-user-data.txt" -Value 'must survive uninstall'
-            $p = Start-Process -FilePath "$testRoot/Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
-            if ($p.ExitCode -ne 0 -or !(Test-Path "$testRoot/keep-user-data.txt") -or (Test-Path "$testRoot/bin/noqeri.exe") -or (Test-Path $reg)) { throw 'Uninstall qualification failed' }
-          } finally {
-            if (Test-Path $reg) { Remove-Item -LiteralPath $reg -Force }
-            if (Test-Path $testRoot) { Remove-Item -LiteralPath $testRoot -Recurse -Force }
-          }
+          & ./scripts/installer/test-windows.ps1 -Stage stage -Setup $setup[0].FullName -ExecuteCompiler
       - name: Sign Windows installers
         if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         uses: Azure/artifact-signing-action@b443cf8ea4124818d2ea9f043cba29fc3ec47b16 # v1

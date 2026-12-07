@@ -3,6 +3,8 @@ Unicode true
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "StrFunc.nsh"
+${StrStr}
 
 !ifndef SDK_VERSION
  !error "SDK_VERSION required"
@@ -155,6 +157,7 @@ Function ValidateFolder
  ${GetRoot} "$INSTDIR" $0
  ${If} $0 == ""
  ${OrIf} $INSTDIR == $0
+ ${OrIf} $INSTDIR == "$0\"
    StrCpy $ErrorText "Choose a folder, not a drive root."
    Return
  ${EndIf}
@@ -164,6 +167,28 @@ Function ValidateFolder
    StrCpy $ErrorText "Choose a local installation folder."
    Return
  ${EndIf}
+ ${StrStr} $1 "$INSTDIR" "%"
+ ${If} $1 != ""
+   StrCpy $ErrorText "Choose a folder without a percent sign."
+   Return
+ ${EndIf}
+ ; Reject reparse points in the installation path (including existing parents).
+ StrCpy $2 $INSTDIR
+ ${DoWhile} $2 != ""
+   System::Call 'kernel32::GetFileAttributesW(w r2)i.r3'
+   ${If} $3 != -1
+     IntOp $3 $3 & 0x400
+     ${If} $3 != 0
+       StrCpy $ErrorText "Choose a folder without a symbolic link or junction."
+       Return
+     ${EndIf}
+   ${EndIf}
+   ${GetParent} "$2" $3
+   ${If} $3 == $2
+     ${ExitDo}
+   ${EndIf}
+   StrCpy $2 $3
+ ${Loop}
  ; Never merge into a directory that may contain unrelated user data.
  FindFirst $0 $1 "$INSTDIR\*"
  ${If} $0 != ""
@@ -216,7 +241,7 @@ Section "Complete Noqeri SDK" SDK
  IfErrors failed
  ${If} $MakeShortcut == ${BST_CHECKED}
    CreateDirectory "$SMPROGRAMS\Noethric"
-   CreateShortCut "$SMPROGRAMS\Noethric\Noqeri SDK Terminal.lnk" "$SYSDIR\cmd.exe" '/K $"$INSTDIR\share\noqeri\noqeri-shell.cmd$"' "$INSTDIR\bin\noqeri.exe"
+   CreateShortCut "$SMPROGRAMS\Noethric\Noqeri SDK Terminal.lnk" "$SYSDIR\cmd.exe" '/K $""$INSTDIR\share\noqeri\noqeri-shell.cmd"$"' "$INSTDIR\bin\noqeri.exe"
  ${EndIf}
  Goto done
  failed:
@@ -252,7 +277,7 @@ FunctionEnd
 
 Function OpenTerminal
  Pop $0
- ExecShell "open" "$SYSDIR\cmd.exe" '/K $"$INSTDIR\share\noqeri\noqeri-shell.cmd$"'
+ ExecShell "open" "$SYSDIR\cmd.exe" '/K $""$INSTDIR\share\noqeri\noqeri-shell.cmd"$"'
 FunctionEnd
 
 Function un.onInit
