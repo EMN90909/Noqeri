@@ -35,3 +35,5 @@ Record submission ID, date, exact digest and vendor disposition in the private s
 Historical specialized publishing jobs have been frozen (read-only permissions and false job conditions). Their historical artifacts are not rewritten. Use the secure distribution workflow for all new SDK publications.
 
 Each release SDK archive must match the post-signing staged payload inventory byte for byte. Secret scan reports are not uploaded to public artifacts. The independent-build and native dependency comparison runs for PR qualification as well as release runs; signing remains confined to primary release-tag jobs.
+
+Ubuntu builds also gate on Trivy high/critical advisories for the resolved, package-owned native build inputs using a minimal package database. This does not cover unowned libraries, all statically linked transitive inputs, or macOS/Windows vendor advisories. The credential-free candidate scan runs before the protected release publisher rescans the final repackaged payload. The downloaded release verifier rejects unexpected unsigned files and a public key bundle that does not match the independently trusted fingerprint.

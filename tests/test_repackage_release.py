@@ -104,6 +104,14 @@ class ReleaseRepackingTest(unittest.TestCase):
         self.make_tar(malicious=True)
         self.run_script(False)
 
+    def test_duplicate_archive_member_is_rejected(self):
+        with tarfile.open(self.archive,"w:gz") as tar:
+            for payload in (b"first",b"second"):
+                info=tarfile.TarInfo("stage/bin/noqeri"); info.size=len(payload)
+                tar.addfile(info,io.BytesIO(payload))
+        result=self.run_script(False)
+        self.assertIn("duplicate",result.stderr)
+
     def test_missing_artifacts_fail_closed(self):
         self.run_script(False)
 

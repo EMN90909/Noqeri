@@ -49,22 +49,36 @@ def extract_sdk(archive, target, dest):
     expected=".zip" if target.startswith("windows-") else ".tar.gz"
     if not archive.name.endswith(expected): fail("wrong archive format for OS")
     entries, consumed = 0, 0
+    seen=set()
+    root_seen=False
 
     def extract_one(name, size, open_file, directory=False):
-        nonlocal entries, consumed
+        nonlocal entries, consumed, root_seen
         # cmake -E tar includes the stage/ root directory itself. Accept it
         # only as an actual directory; reject a stage file or out-of-root path.
         if directory and name in ("stage", "stage/"):
+            if root_seen: fail("duplicate archive root")
+            root_seen=True
             return
         parts=checked_path(name)
-        if directory: return
+        if target.startswith("windows-"):
+            reserved={"CON","PRN","AUX","NUL",*(f"COM{i}" for i in range(1,10)),*(f"LPT{i}" for i in range(1,10))}
+            if any(p.endswith((".", " ")) or p.split(".")[0].upper() in reserved or
+                   re.search(r'[:*?"<>|\\x00-\\x1f]',p) for p in parts):
+                fail("unsafe Windows archive filename")
+        key="/".join(parts)
+        if target.startswith(("windows-","macos-")): key=key.casefold()
+        if key in seen: fail("duplicate or case-colliding archive member")
+        seen.add(key)
         entries+=1
+        if entries>MAX_FILES: fail("SDK extraction member budget exceeded")
+        if directory: return
         consumed+=size
         if entries>MAX_FILES or size>MAX_FILE or consumed>MAX_TOTAL:
             fail("SDK extraction resource budget exceeded")
         output=dest.joinpath(*parts)
         output.parent.mkdir(parents=True,exist_ok=True)
-        with open_file() as src,output.open("wb") as out:
+        with open_file() as src,output.open("xb") as out:
             transferred=0
             while True:
                 data=src.read(1024 * 1024)

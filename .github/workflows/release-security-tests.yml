@@ -22,5 +22,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: bash -n scripts/release/sign-release.sh scripts/release/macos-sign.sh
+      - run: bash -n scripts/release/sign-release.sh scripts/release/macos-sign.sh scripts/release/verify-release.sh
       - run: python3 -m unittest discover -s tests -p test_release_security.py -v
+      - run: python3 -m unittest discover -s tests -p test_repackage_release.py -v

@@ -72,6 +72,12 @@ class ReleaseSecurity(unittest.TestCase):
             subprocess.run(["bash",str(ROOT/"scripts/release/sign-release.sh"),str(artifacts)],env=env,check=True)
             subprocess.run(["gpg","--batch","--verify",str(artifacts/"SHA256SUMS.asc"),str(artifacts/"SHA256SUMS")],env=env,check=True)
             subprocess.run(["sha256sum","-c","SHA256SUMS"],cwd=artifacts,check=True)
+            verifier=["bash",str(ROOT/"scripts/release/verify-release.sh"),str(artifacts),fpr]
+            subprocess.run(verifier,check=True)
+            (artifacts/"unsigned.bin").write_bytes(b"not signed")
+            self.assertNotEqual(subprocess.run(verifier).returncode,0)
+            (artifacts/"unsigned.bin").unlink()
+            self.assertNotEqual(subprocess.run(verifier[:-1]+["A"*40]).returncode,0)
             (artifacts/"sdk.bin").write_bytes(b"tampered")
             self.assertNotEqual(subprocess.run(["sha256sum","-c","SHA256SUMS"],cwd=artifacts).returncode,0)
 

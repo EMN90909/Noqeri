@@ -149,6 +149,8 @@ def inventory(stage,build,target):
     compiler=cache.get("CMAKE_CXX_COMPILER")
     toolchain={"compiler":compiler,"compiler_sha256":digest(Path(compiler)) if compiler and Path(compiler).is_file() else None,
                "compiler_version":maybe([compiler,"--version"]) if compiler and os.name!="nt" else None}
+    for key in ("CMAKE_CXX_COMPILER","CMAKE_C_COMPILER","CMAKE_LINKER","CMAKE_AR","CMAKE_RANLIB"):
+        if cache.get(key): register(cache[key])
     if compiler and platform.system()=="Linux":
         flags=["-m32"] if target=="linux-x86" else []
         for library in ("libc.a","libstdc++.a","libgcc.a","libgcc_s.so.1","libm.a","libpthread.a","libdl.a"):
@@ -171,9 +173,25 @@ def inventory(stage,build,target):
             "unresolved":sorted(unknown),"unowned_external_files":sorted(k for k,v in dependencies.items() if not v["package"]),
             "scope":"Native binary imports, CMake direct linker inputs and selected implicit GNU libraries; static transitive coverage and non-Linux advisory review remain incomplete."}
 
+def package_root(report, root):
+    """A minimal package database for Trivy's Ubuntu advisory scanner.
+    No unrelated runner packages or unowned files are relabelled as audited.
+    """
+    packages=sorted({v["package"]["name"] for v in report["external_files"].values() if v["package"]})
+    if not packages:
+        raise RuntimeError("No owned native dependency packages to audit")
+    (root/"etc").mkdir(parents=True,exist_ok=True)
+    (root/"var/lib/dpkg").mkdir(parents=True,exist_ok=True)
+    shutil.copyfile("/etc/os-release",root/"etc/os-release")
+    raw=run(["dpkg-query","-s",*packages])
+    (root/"var/lib/dpkg/status").write_text(raw+"\n",encoding="utf-8")
+    return packages
+
 if __name__=="__main__":
     stage,build,target,report=sys.argv[1:]
     evidence=inventory(Path(stage),Path(build),target)
+    if target.startswith("linux-"):
+        evidence["ubuntu_advisory_packages"]=package_root(evidence,Path("native-audit-root"))
     Path(report).write_text(json.dumps(evidence,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({"target":target,"native_files":len(evidence["installed"]),
         "external_inputs":len(evidence["external_files"]),"unresolved":evidence["unresolved"]}))
