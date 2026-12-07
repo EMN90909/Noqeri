@@ -148,6 +148,7 @@ private:
                 // lets reset/rewind participate in the same alias proof as a
                 // slice mutation, including at branch and loop joins.
                 if(call->builtinText=="borrow"||call->builtinText=="mut_borrow"||
+                   member->member=="borrow"||member->member=="mut_borrow"||
                    member->member=="alloc"||member->member=="allocate")
                     return flow_.roots(root(member->object));
             }
@@ -179,26 +180,90 @@ private:
             diagnostics_.error("NQR-A4201",target->span,std::move(message),std::move(help));
         }
     }
+    static bool isMoveOrReleaseCall(const CallExpr& call) {
+        if(auto n=std::dynamic_pointer_cast<NameExpr>(call.callee)) {
+            return n->name=="move"||n->name=="free"||n->name=="destroy"||n->name=="close";
+        }
+        if(auto m=std::dynamic_pointer_cast<MemberExpr>(call.callee)) {
+            return m->member=="destroy"||m->member=="close"||m->member=="free";
+        }
+        return false;
+    }
+    static bool isExclusiveBorrowExpr(const ExprPtr& expr) {
+        if(auto call=std::dynamic_pointer_cast<CallExpr>(expr)) {
+            if(call->builtinText=="mut_borrow")return true;
+            if(auto m=std::dynamic_pointer_cast<MemberExpr>(call->callee);m&&m->member=="mut_borrow")return true;
+        }
+        return false;
+    }
+    void checkReadable(const NameExpr& nameExpr) {
+        const auto id=lookup(nameExpr.name);
+        if(!id)return;
+        if(report_&&flow_.isMoved(id)) {
+            diagnostics_.error("NQR-L4109",nameExpr.span,
+                "use of moved or released value '"+nameExpr.name+"'",
+                "clone/copy before moving, or rebind '"+nameExpr.name+"' before reading it again");
+        }
+    }
     void expression(const ExprPtr& expr) {
         if(!expr)return;
+        if(auto name=std::dynamic_pointer_cast<NameExpr>(expr)) {
+            checkReadable(*name);
+            return;
+        }
         if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(expr)) {
             if(binary->op==TokenKind::Equal) {
                 expression(binary->right);
                 const auto id=root(binary->left);
                 auto origins=source(binary->right);
+                const bool exclusive=isExclusiveBorrowExpr(binary->right);
                 const bool directBinding=std::dynamic_pointer_cast<NameExpr>(binary->left)!=nullptr||
                     std::dynamic_pointer_cast<MemberExpr>(binary->left)!=nullptr;
                 const bool rebind=id&&directBinding&&
                     (slices_.count(id)||flow_.isView(id)||!origins.empty());
                 write(binary->left,rebind);
-                if(rebind)flow_.bind(id,std::move(origins));
-                expression(binary->left);
+                if(directBinding&&id) flow_.markOwned(id);
+                if(rebind) {
+                    if(report_&&!origins.empty()) {
+                        if(exclusive&&flow_.conflictsWithExclusiveBorrow(origins,id)) {
+                            diagnostics_.error("NQR-A4206",binary->span,
+                                "cannot mutably borrow storage while another borrow is live",
+                                "finish the active borrow before taking an exclusive mutable borrow");
+                        } else if(!exclusive&&flow_.conflictsWithSharedBorrow(origins,id)) {
+                            diagnostics_.error("NQR-A4205",binary->span,
+                                "cannot immutably borrow storage while it is mutably borrowed",
+                                "finish the active mutable borrow before taking a shared borrow");
+                        }
+                    }
+                    flow_.bind(id,std::move(origins),exclusive);
+                }
+                if(!directBinding) expression(binary->left);
             } else {
                 expression(binary->left);
                 auto before=flow_;expression(binary->right);
                 if(binary->op==TokenKind::AndAnd||binary->op==TokenKind::OrOr||binary->op==TokenKind::QuestionQuestion)flow_.merge(before);
             }
         } else if(auto call=std::dynamic_pointer_cast<CallExpr>(expr)) {
+            if(isMoveOrReleaseCall(*call)) {
+                ExprPtr targetExpr;
+                if(!call->args.empty()) targetExpr=call->args.front();
+                else if(auto m=std::dynamic_pointer_cast<MemberExpr>(call->callee)) targetExpr=m->object;
+                const auto tid=root(targetExpr);
+                if(tid) {
+                    expireNonLexicalLoans(call);
+                    if(report_&&flow_.isMoved(tid)) {
+                        diagnostics_.error("NQR-L4110",call->span,
+                            "value was already moved or released (double-move/double-free)",
+                            "remove the duplicate move/release or re-initialize the binding");
+                    } else if(report_&&flow_.conflicts(tid,false)) {
+                        diagnostics_.error("NQR-A4207",call->span,
+                            "cannot move or release storage while a borrow is still live",
+                            "ensure all borrowed views finish their last read before moving or releasing");
+                    }
+                    flow_.markMoved(tid);
+                }
+                return;
+            }
             expression(call->callee);for(const auto& arg:call->args)expression(arg);
             if(call->growableListMethod)
                 if(auto method=std::dynamic_pointer_cast<MemberExpr>(call->callee);method&&(method->member=="append"||method->member=="pop"||method->member=="clear"||method->member=="set"))write(method->object);
@@ -249,11 +314,23 @@ private:
         if(!stmt)return;
         if(auto let=std::dynamic_pointer_cast<LetStmt>(stmt)) {
             expression(let->initializer);auto origins=source(let->initializer);
+            const bool exclusive=isExclusiveBorrowExpr(let->initializer);
             auto id=identity(let.get());names_[let->name]=id;
             if(functionScope_)functionLocals_.insert(id);
             if(!locals_.empty())locals_.back().push_back(id);
             if(sliceType(let->annotation)||!origins.empty())slices_.insert(id);
-            flow_.bind(id,std::move(origins));
+            if(report_&&!origins.empty()) {
+                if(exclusive&&flow_.conflictsWithExclusiveBorrow(origins,id)) {
+                    diagnostics_.error("NQR-A4206",let->span,
+                        "cannot mutably borrow storage while another borrow is live",
+                        "finish the active borrow before taking an exclusive mutable borrow");
+                } else if(!exclusive&&flow_.conflictsWithSharedBorrow(origins,id)) {
+                    diagnostics_.error("NQR-A4205",let->span,
+                        "cannot immutably borrow storage while it is mutably borrowed",
+                        "finish the active mutable borrow before taking a shared borrow");
+                }
+            }
+            flow_.bind(id,std::move(origins),exclusive);
         } else if(auto block=std::dynamic_pointer_cast<BlockStmt>(stmt)) {
             auto saved=names_;locals_.emplace_back();
             for(const auto& child:block->statements)statement(child);

@@ -52,5 +52,28 @@ int main(){
     Diagnostics parameterDiagnostics;
     detail::LexicalLoanChecker(parameterDiagnostics).function(borrowedParameter);
     expect(!parameterDiagnostics.hasErrors());
+
+    // Rust-grade move, use-after-move, double-move, and move-while-borrowed checks:
+    auto moveCall=[&](const std::string& v){
+        auto c=std::make_shared<CallExpr>();c->callee=name("move");c->args={name(v)};return c;
+    };
+    auto mutBorrowCall=[&](const std::string& obj){
+        return methodCall(obj,"mut_borrow");
+    };
+    // 1. Use-after-move is rejected
+    expect(rejected({let("x",lit()),expr(moveCall("x")),expr(name("x"))}));
+    // 2. Double-move is rejected
+    expect(rejected({let("x",lit()),expr(moveCall("x")),expr(moveCall("x"))}));
+    // 3. Re-initializing after move restores ownership
+    expect(!rejected({let("x",lit()),expr(moveCall("x")),assign(name("x"),lit()),expr(name("x"))}));
+    // 4. Move in one branch -> MaybeMoved -> use after branch rejected
+    expect(rejected({let("x",lit()),branch(block({expr(moveCall("x"))})),expr(name("x"))}));
+    // 5. Move while borrow is still live is rejected
+    expect(rejected({let("x",lit()),let("v",slice("x")),expr(moveCall("x")),expr(name("v"))}));
+    // 6. Two simultaneous exclusive mutable borrows are rejected
+    expect(rejected({let("x",lit()),let("m1",mutBorrowCall("x")),let("m2",mutBorrowCall("x")),expr(name("m1")),expr(name("m2"))}));
+    // 7. Shared borrow while exclusive mutable borrow is live is rejected
+    expect(rejected({let("x",lit()),let("m1",mutBorrowCall("x")),let("s1",slice("x")),expr(name("m1")),expr(name("s1"))}));
+
     std::cout<<"loan checker AST tests passed\n";
 }

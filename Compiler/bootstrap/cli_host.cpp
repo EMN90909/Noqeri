@@ -1319,7 +1319,48 @@ int main(int argc, char** argv) {
             }
             compileArgs.push_back(std::filesystem::absolute(tempC).string());
             for (const auto& inc : extraIncludeDirs) compileArgs.push_back(inc);
-            for (const auto& inp : extraCInputs) compileArgs.push_back(inp);
+            std::vector<std::filesystem::path> tempObjects;
+            bool needsStdCpp = !requiredLibs.empty();
+            for (const auto& inp : extraCInputs) {
+                const std::filesystem::path inpPath(inp);
+                const auto ext = inpPath.extension().string();
+                if (ext == ".zig") {
+                    const char* zigEnv = std::getenv("NOQERI_ZIG");
+                    std::string zigTool = (zigEnv && *zigEnv) ? zigEnv : "zig";
+                    if (ProcessRunner{}.run("sh", {"-c", "command -v " + zigTool + " >/dev/null 2>&1"}, d).exitCode != 0) {
+                        if (std::filesystem::exists("/tmp/toolchains/zig-linux-x86_64-0.13.0/zig"))
+                            zigTool = "/tmp/toolchains/zig-linux-x86_64-0.13.0/zig";
+                    }
+                    const auto zigObj = output.parent_path() / ("." + output.stem().string() + "." + inpPath.stem().string() + ".zig.o");
+                    std::vector<std::string> zigArgs{"build-obj", std::filesystem::absolute(inpPath).string(), "-OReleaseFast", "-femit-bin=" + std::filesystem::absolute(zigObj).string()};
+                    const auto zproc = ProcessRunner{}.run(zigTool, zigArgs, d);
+                    if (!zproc.launched || zproc.exitCode != 0) {
+                        std::error_code ec; std::filesystem::remove(tempC, ec);
+                        std::cerr << "NQR-K5126: Zig library compilation failed for " << inp << "\n";
+                        return 1;
+                    }
+                    tempObjects.push_back(zigObj);
+                    compileArgs.push_back(std::filesystem::absolute(zigObj).string());
+                } else if (ext == ".cpp" || ext == ".cc" || ext == ".cxx") {
+                    const auto cppObj = output.parent_path() / ("." + output.stem().string() + "." + inpPath.stem().string() + ".cpp.o");
+                    std::vector<std::string> cppArgs{"-std=c++17", optLevel, "-c"};
+                    for (const auto& inc : extraIncludeDirs) cppArgs.push_back(inc);
+                    cppArgs.push_back(std::filesystem::absolute(inpPath).string());
+                    cppArgs.emplace_back("-o");
+                    cppArgs.push_back(std::filesystem::absolute(cppObj).string());
+                    const auto cproc = ProcessRunner{}.run("g++", cppArgs, d);
+                    if (!cproc.launched || cproc.exitCode != 0) {
+                        std::error_code ec; std::filesystem::remove(tempC, ec);
+                        std::cerr << "NQR-K5127: C++ library compilation failed for " << inp << "\n";
+                        return 1;
+                    }
+                    tempObjects.push_back(cppObj);
+                    compileArgs.push_back(std::filesystem::absolute(cppObj).string());
+                    needsStdCpp = true;
+                } else {
+                    compileArgs.push_back(inp);
+                }
+            }
             for (const auto& ldir : extraLinkDirs) compileArgs.push_back(ldir);
             for (const auto& lib : requiredLibs) {
                 const auto candidateA = exeDir / ("lib" + lib + ".a");
@@ -1328,12 +1369,13 @@ int main(int argc, char** argv) {
                 else if (std::filesystem::is_regular_file(candidateLib)) compileArgs.push_back(candidateLib.string());
                 else compileArgs.push_back("-l" + lib);
             }
-            if (!requiredLibs.empty()) compileArgs.emplace_back("-lstdc++");
+            if (needsStdCpp) compileArgs.emplace_back("-lstdc++");
             for (const auto& llib : extraLinkLibs) compileArgs.push_back(llib);
             compileArgs.emplace_back("-o"); compileArgs.push_back(std::filesystem::absolute(output).string());
             const auto process=ProcessRunner{}.run(compilerTool,compileArgs,d);
             const int ret=process.launched?process.exitCode:-1;
             std::error_code ec; std::filesystem::remove(tempC,ec);
+            for (const auto& obj : tempObjects) std::filesystem::remove(obj, ec);
             if (ret != 0) { d.print(path.string()); std::cerr << "NQR-K5121: portable C compatibility backend failed with exit code " << ret << "\n"; return 1; }
             std::cout << "emitted portable C compatibility artifact: " << output << "\nbackend=c\nopt=" << optLevel << "\n";
             return 0;

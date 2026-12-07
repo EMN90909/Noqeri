@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Tests Noqeri <-> C++ library interoperability via @abi("C") and --link=ffi_cpp_lib.cpp
+
+@abi("C") extern function cpp_weighted_sum(data: *i64, len: usize, factor: i64): i64
+@abi("C") extern function cpp_string_hash_len(s: string): i64
+
+function verify_cpp_ffi(): int {
+    let arr: [i64; 4] = [10 as i64, 20 as i64, 30 as i64, 40 as i64]
+    let sum: i64 = cpp_weighted_sum(&arr[0 as usize], 4 as usize, 3 as i64)
+    if sum != 300 as i64 { return 1 }
+
+    let slen: i64 = cpp_string_hash_len("noqeri-cpp")
+    if slen != 10 as i64 { return 2 }
+
+    return 0
+}
+
+print(verify_cpp_ffi())

@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Tests Noqeri <-> Zig library interoperability via @abi("C") and --link=ffi_zig_lib.zig
+
+@abi("C") extern function zig_dot_i64(a: *i64, b: *i64, len: usize): i64
+@abi("C") extern function zig_fma_f64(a: float, b: float, c: float): float
+
+function verify_zig_ffi(): int {
+    let a: [i64; 3] = [2 as i64, 3 as i64, 4 as i64]
+    let b: [i64; 3] = [5 as i64, 6 as i64, 7 as i64]
+    let dot: i64 = zig_dot_i64(&a[0 as usize], &b[0 as usize], 3 as usize)
+    // 2*5 + 3*6 + 4*7 = 10 + 18 + 28 = 56
+    if dot != 56 as i64 { return 1 }
+
+    let res: float = zig_fma_f64(2.5, 4.0, 1.5)
+    if res < 11.49 || res > 11.51 { return 2 }
+
+    return 0
+}
+
+print(verify_zig_ffi())
