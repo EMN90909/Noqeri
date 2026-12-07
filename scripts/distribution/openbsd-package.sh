@@ -30,7 +30,7 @@ printf '%s\n' "Noqeri SDK: compiler, NQRI VM, standard library, registry manager
 pkg_create -B "$work/root" -p /usr/local -f "$work/PLIST" \
   -D 'COMMENT=Noqeri SDK compiler and runtime' \
   -D 'FULLPKGPATH=devel/noqeri' \
-  -D 'MAINTAINER=Noethric contributors' \
+  -D 'MAINTAINER=Noethric <noqeri-report@noethric.xyz>' \
   -d "$work/DESCR" "$work/noqeri-sdk-$version.tgz"
 dest="$artifacts/noqeri-sdk-$version-$target.pkg.tgz"
 mv "$work/noqeri-sdk-$version.tgz" "$dest"

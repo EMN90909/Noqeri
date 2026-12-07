@@ -124,7 +124,7 @@ def extract_sdk(archive, target, dest):
             fail("SDK archive missing required component: " + name)
     return stage,compiler
 
-def include_native_installers(source_dir, release_dir, version, target):
+def include_native_installers(source_dir, release_dir, version, target, apk_channel='debug'):
     """Only accept the exact installer names qualified by the native matrix."""
     os_name,_=target.split("-",1)
     assets=[]
@@ -141,7 +141,7 @@ def include_native_installers(source_dir, release_dir, version, target):
         assets=[(base+".pkg.tgz","pkg.tgz")]
     elif os_name=="android":
         assets=[(base+"-termux.deb","termux.deb"),
-                (f"noqeri-{version}-android-universal-debug.apk","apk")]
+                (f"noqeri-{version}-android-universal-{apk_channel}.apk","apk")]
     if not assets:
         fail("no native installers expected for "+target)
     manifest=release_dir/"fragment.json"
@@ -171,6 +171,7 @@ def main():
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--license", default="LICENSE")
     parser.add_argument("--targets", default=",".join(TARGETS))
+    parser.add_argument("--apk-channel", choices=("debug","release"), default="debug")
     parser.add_argument("--include-installers", action="store_true",
                         help="Require and hash actual OS-native package artifacts too")
     args=parser.parse_args()
@@ -180,8 +181,8 @@ def main():
         fail("invalid version format")
     if not re.fullmatch(r"[0-9a-fA-F]{7,40}", args.source_commit):
         fail("invalid source_commit SHA")
-    if not re.fullmatch(r"[0-9A-Za-z._-]+", args.license):
-        fail("invalid license identifier")
+    if not Path(args.license).is_file():
+        fail("license file missing")
     expected=[x.strip() for x in args.targets.split(",") if x.strip()]
     if not expected or len(set(expected))!=len(expected) or any(x not in TARGETS for x in expected):
         fail("invalid target matrix")
@@ -203,7 +204,7 @@ def main():
             ]
             subprocess.run(cmd,check=True)
             if args.include_installers:
-                include_native_installers(root,output/(os_name+"-"+cpu),args.version,target)
+                include_native_installers(root,output/(os_name+"-"+cpu),args.version,target,args.apk_channel)
     print("Repackaged real complete native SDKs: "+", ".join(expected))
 
 if __name__=="__main__":

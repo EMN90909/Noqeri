@@ -40,6 +40,19 @@ endif()
 if(DEFINED CMAKE_BUILD_TYPE AND CMAKE_CONFIGURATION_TYPES)
  message(STATUS "Multi-config generator detected; cmake --build --config selects the active configuration (${CMAKE_BUILD_TYPE}).")
 endif()
+# GCC LTO objects can otherwise contain per-compilation random symbol names.
+# Each translation unit gets a stable, distinct seed; never edit produced bytes
+# or normalize away a mismatch in the verifier.
+if(NOQERI_REPRODUCIBLE_RELEASE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+ file(GLOB_RECURSE NOQERI_REPRO_SOURCES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Compiler/*.cpp"
+      "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/native/*.cpp")
+ foreach(source IN LISTS NOQERI_REPRO_SOURCES)
+  string(SHA256 seed "${source}")
+  set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS "-frandom-seed=${seed}")
+ endforeach()
+endif()
+
 # C++ is restricted to the compiler/bootstrap and public embedding ABI layer.
 # Reusable language-facing modules, parser helpers, runtime helpers, platform
 # policy, security and data structures live in .noqeri. Bootstrap C++ remains until
@@ -544,6 +557,19 @@ if(NOT NOQERI_GRAPHICS_PORTABLE_BUILD OR NOQERI_INSTALL_AI)
  install(TARGETS noqeri_ai ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
 
+# Publisher metadata is informational; only trusted signatures establish identity.
+configure_file(cmake/noethric-publisher.json.in "${CMAKE_CURRENT_BINARY_DIR}/publisher.json" @ONLY)
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/publisher.json" DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
+if(WIN32 AND NOT ANDROID)
+ enable_language(RC)
+ foreach(tool IN ITEMS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri-ai)
+  if(TARGET ${tool})
+   set(NOQERI_RESOURCE_NAME "${tool}")
+   configure_file(cmake/noethric-version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/${tool}-version.rc" @ONLY)
+   target_sources(${tool} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${tool}-version.rc")
+  endif()
+ endforeach()
+endif()
 # Supply both options of the project dual license within archives and installers.
 install(FILES LICENSE LICENSE-MIT LICENSES.md LICENSES/Apache-2.0.txt
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
@@ -888,15 +914,3 @@ if(NOQERI_ENABLE_VULKAN_RENDER)
   install(TARGETS noqeri_vulkan_render ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
 
-# GCC LTO objects can otherwise contain per-compilation random symbol names.
-# Each translation unit gets a stable, distinct seed; never edit produced bytes
-# or normalize away a mismatch in the verifier.
-if(NOQERI_REPRODUCIBLE_RELEASE AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
- file(GLOB_RECURSE NOQERI_REPRO_SOURCES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
-      "${CMAKE_CURRENT_SOURCE_DIR}/Compiler/*.cpp"
-      "${CMAKE_CURRENT_SOURCE_DIR}/Runtime/native/*.cpp")
- foreach(source IN LISTS NOQERI_REPRO_SOURCES)
-  string(SHA256 seed "${source}")
-  set_property(SOURCE "${source}" APPEND PROPERTY COMPILE_OPTIONS "-frandom-seed=${seed}")
- endforeach()
-endif()

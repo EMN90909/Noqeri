@@ -61,7 +61,7 @@ def compare(first, second, report, target, cache):
         commands["visual_studio"] = [r"C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe", "-all", "-format", "json"]
     tools = {k: output(v) for k, v in commands.items()}
     mismatches = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k)) if b is not None else []
-    report.write_text(json.dumps({"schema": 1, "target": target, "source_commit": tools["git"],
+    report.write_text(json.dumps({"schema": 1, "target": target, "source_commit": tools["git"] or os.environ.get("GITHUB_SHA"),
         "runner": platform.platform(), "runner_image": os.environ.get("ImageVersion"),
         "run_id": os.environ.get("GITHUB_RUN_ID"), "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
         "role": os.environ.get("NOQERI_REBUILD_ROLE"),
@@ -74,6 +74,9 @@ def compare(first, second, report, target, cache):
 DESKTOP_TARGETS = ("linux-x86", "linux-x86_64", "linux-aarch64", "windows-x86", "windows-x86_64",
                    "windows-aarch64", "macos-x86_64", "macos-aarch64")
 
+ALL_TARGETS = DESKTOP_TARGETS + ("android-armv7", "android-aarch64", "android-x86", "android-x86_64",
+                               "freebsd-x86_64", "freebsd-aarch64", "openbsd-x86_64", "openbsd-aarch64")
+
 def load_report(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -83,7 +86,7 @@ def verify_identity(report, target):
         or report.get("run_attempt") != os.environ.get("GITHUB_RUN_ATTEMPT")):
         raise RuntimeError(f"Stale or mismatched evidence: {target}")
 
-def verify_independent(root, targets=DESKTOP_TARGETS):
+def verify_independent(root, targets=ALL_TARGETS):
     results = []
     for target in targets:
         primary = load_report(root / f"noqeri-build-evidence-{target}.json")
@@ -120,8 +123,9 @@ def scan(root):
     spec.loader.exec_module(repackage)
     scans = []
     evidence = []
+    verify_independent(root)
     for target in repackage.TARGETS:
-        if target.startswith(("linux-", "windows-", "macos-")):
+        if target in ALL_TARGETS:
             report = root / f"noqeri-build-evidence-{target}.json"
             item = json.loads(report.read_text(encoding="utf-8"))
             if item.get("target") != target or not item.get("byte_identical") or item.get("source_commit") != os.environ.get("GITHUB_SHA"):
@@ -141,12 +145,12 @@ def scan(root):
         clam(root)
         for target in repackage.TARGETS:
             suffix = ".zip" if target.startswith("windows-") else ".tar.gz"
-            candidates = sorted(root.glob(f"noqeri-sdk-v*-{target}{suffix}"))
+            candidates = sorted(root.glob(f"noqeri-stage-sdk-v*-{target}{suffix}")) or sorted(root.glob(f"noqeri-sdk-v*-{target}{suffix}"))
             if len(candidates) != 1:
                 raise RuntimeError(f"Missing or ambiguous original SDK archive: {target}")
             with tempfile.TemporaryDirectory(prefix="noqeri-scan-") as tmp:
                 stage, compiler = repackage.extract_sdk(candidates[0], target, P(tmp))
-                if target in DESKTOP_TARGETS:
+                if target in ALL_TARGETS:
                     sealed = load_report(root / f"noqeri-payload-evidence-{target}.json")
                     verify_identity(sealed, target)
                     if sealed.get("files") != inventory(stage):

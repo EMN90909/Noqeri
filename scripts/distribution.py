@@ -20,7 +20,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-VERSION = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?$")
+VERSION = re.compile(r"^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?(?:-[0-9A-Za-z.-]+)?$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
 SAFE_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
 OS = {"linux", "windows", "macos", "android", "freebsd", "openbsd"}
@@ -78,7 +78,7 @@ def bundle(args):
     base = f"noqeri-sdk-v{args.version}-{target}"
     exe = "noqeri.exe" if args.os == "windows" else "noqeri"
     payload = binary.read_bytes()
-    note = (f"Noqeri v{args.version}\nTarget: {target}\nQualification: {args.qualification}\n"
+    note = (f"Noqeri v{args.version}\nPublisher: Noethric\nTarget: {target}\nQualification: {args.qualification}\n"
             "Stage-0 bootstrap compiler. Not native Stage-2 self-hosted.\n"
             "GPU driver qualification is separate from WGSL shader emission.\n"
             "Extract, add bin/ to PATH, and run noqeri --version.\n").encode()
@@ -122,7 +122,7 @@ def bundle(args):
             if copied>MAX_BYTES: fail("SDK archive uncompressed limit exceeded")
             members.append((f"{base}/{relative}",data,relative.startswith("bin/")))
     members.append((f"{base}/sdk-components.json", canonical_json({
-        "schema": 1, "product": "noqeri-sdk", "version": args.version,
+        "schema": 1, "product": "noqeri-sdk", "publisher": "Noethric", "version": args.version,
         "target": target, "components": [
             "compiler-cli", "nqri-runtime", "standard-library",
             "registry-package-manager", "native-build-tools"
@@ -244,7 +244,7 @@ def combine(args):
     if args.stable and any(t["qualification"] != "executed" for t in targets):
         fail("stable release cannot include cross-build-only targets")
     output = {
-        "schema": 1, "product": "noqeri-sdk", "version": args.version,
+        "schema": 1, "product": "noqeri-sdk", "publisher": "Noethric", "version": args.version,
         "source_commit": targets[0]["source_commit"],
         "channel": "stable" if args.stable else "preview",
         "targets": sorted(targets, key=lambda t: (t["os"], t["cpu"])),
