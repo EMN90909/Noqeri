@@ -657,12 +657,32 @@ jobs:
             source-dependencies.cdx.json
           if-no-files-found: error
 
+  native-evidence:
+    name: Verify independent builds and native dependency inventory
+    needs: [native]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          path: evidence
+          pattern: native-diagnostics-*
+          merge-multiple: true
+      - run: python3 scripts/release/release_security.py independent evidence
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: independent-native-verification
+          path: evidence/independent-rebuild-verification.json
+          if-no-files-found: error
+
   publish:
     name: Publish SDK installers, SDK archives, companion APK and checksums
     if: >-
       startsWith(github.ref, 'refs/tags/v') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release)
-    needs: [native, android, android-app, freebsd, openbsd, packaging-tests, dependency-audit]
+    needs: [native, android, android-app, freebsd, openbsd, packaging-tests, dependency-audit, native-evidence]
     environment: release-publish
     runs-on: ubuntu-24.04
     permissions:

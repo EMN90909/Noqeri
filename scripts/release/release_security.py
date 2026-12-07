@@ -97,6 +97,13 @@ def verify_independent(root, targets=DESKTOP_TARGETS):
             or hashes != primary.get("sha256_second") or hashes != second.get("sha256_first")
             or second.get("sha256_second") is not None):
             raise RuntimeError(f"Independent raw byte comparison failed: {target}")
+        for role in ("primary", "independent"):
+            deps = load_report(root / f"noqeri-native-dependencies-{target}-{role}.json")
+            verify_identity(deps, target)
+            if deps.get("role") != role or not deps.get("installed") or not deps.get("cmake_link_targets"):
+                raise RuntimeError(f"Missing native dependency evidence: {target}/{role}")
+            if {k:v["sha256"] for k,v in deps["installed"].items()} != hashes:
+                raise RuntimeError(f"Dependency inventory does not describe compared binaries: {target}/{role}")
         results.append({"target": target, "files": len(hashes), "byte_identical": True,
             "primary_runner_image": primary.get("runner_image"), "independent_runner_image": second.get("runner_image")})
     (root / "independent-rebuild-verification.json").write_text(json.dumps({
