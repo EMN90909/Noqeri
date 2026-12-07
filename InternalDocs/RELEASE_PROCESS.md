@@ -1,10 +1,10 @@
 # Release process
 
-A Noqeri release is evidence-backed. A tag, archive upload or green marketing page is not sufficient by itself.
+Official SDK releases must follow [the secure distribution runbook](RELEASE_SECURITY.md) and the GitHub Actions distribution workflow. A Noqeri release is evidence-backed. A tag, archive upload or green marketing page is not sufficient by itself.
 
 ## 1. Freeze the candidate
 
-Record the exact source commit, compiler/bootstrap provenance, supported language/edition/ABI/registry protocol, and supported target matrix. Release work may run on local or self-managed machines; GitHub Actions is not required. Whatever executes a release gate must retain enough command/output metadata to reproduce the result.
+Record the exact source commit, compiler/bootstrap provenance, supported language/edition/ABI/registry protocol, and supported target matrix. Local builds may be used for investigation; official publication requires GitHub Actions qualification. Whatever executes a release gate must retain enough command/output metadata to reproduce the result.
 
 Every gate is reported as one of: `passed`, `failed`, `unsupported`, or `not-run`. Do not turn an unavailable runner into a pass.
 
