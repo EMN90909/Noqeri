@@ -1,0 +1,61 @@
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+spec=importlib.util.spec_from_file_location("release_security",ROOT/"scripts/release/release_security.py")
+security=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(security)
+
+class ReleaseSecurity(unittest.TestCase):
+    def test_inventory_detects_tampering_and_symlink(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=Path(d)/"a"; b=Path(d)/"b"
+            a.mkdir(); b.mkdir()
+            (a/"payload").write_bytes(b"abc"); (b/"payload").write_bytes(b"abc")
+            self.assertEqual(security.inventory(a),security.inventory(b))
+            (b/"payload").write_bytes(b"abd")
+            self.assertNotEqual(security.inventory(a),security.inventory(b))
+            (a/"link").symlink_to(a/"payload")
+            with self.assertRaises(RuntimeError): security.inventory(a)
+
+    def test_compare_fails_when_native_bytes_differ(self):
+        with tempfile.TemporaryDirectory() as d:
+            r=Path(d); a=r/"a"; b=r/"b"
+            for p in (a,b):
+                (p/"bin").mkdir(parents=True)
+                for name in ("noqeri","noqeri-nqri","noqeri-web","noqeri-pkg"):
+                    (p/"bin"/name).write_bytes(b"native")
+            cache=r/"CMakeCache.txt"; cache.write_text("CMAKE_CXX_COMPILER:FILEPATH=/usr/bin/c++\n")
+            report=r/"report.json"
+            security.compare(a,b,report,"linux-x86_64",cache)
+            self.assertTrue(json.loads(report.read_text())["byte_identical"])
+            (b/"bin/noqeri").write_bytes(b"changed")
+            with self.assertRaises(RuntimeError): security.compare(a,b,report,"linux-x86_64",cache)
+            self.assertFalse(json.loads(report.read_text())["byte_identical"])
+
+    @unittest.skipUnless(shutil.which("gpg"),"GPG required")
+    def test_sign_release_and_detect_tamper(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d); home=root/"keyring"; home.mkdir(mode=0o700)
+            artifacts=root/"assets"; artifacts.mkdir()
+            (artifacts/"sdk.bin").write_bytes(b"test artifact")
+            env={**os.environ,"GNUPGHOME":str(home)}
+            subprocess.run(["gpg","--batch","--pinentry-mode","loopback","--passphrase","","--quick-generate-key","Noqeri CI test <test@example.invalid>","ed25519","sign","1d"],env=env,check=True)
+            keys=subprocess.check_output(["gpg","--batch","--with-colons","--fingerprint"],env=env,text=True)
+            fpr=next(line.split(":")[9] for line in keys.splitlines() if line.startswith("fpr:"))
+            key=subprocess.check_output(["gpg","--batch","--armor","--export-secret-keys",fpr],env=env,text=True)
+            env.update(NOQERI_RELEASE_GPG_PRIVATE_KEY=key,NOQERI_RELEASE_GPG_FINGERPRINT=fpr,NOQERI_RELEASE_GPG_PASSPHRASE="")
+            subprocess.run(["bash",str(ROOT/"scripts/release/sign-release.sh"),str(artifacts)],env=env,check=True)
+            subprocess.run(["gpg","--batch","--verify",str(artifacts/"SHA256SUMS.asc"),str(artifacts/"SHA256SUMS")],env=env,check=True)
+            subprocess.run(["sha256sum","-c","SHA256SUMS"],cwd=artifacts,check=True)
+            (artifacts/"sdk.bin").write_bytes(b"tampered")
+            self.assertNotEqual(subprocess.run(["sha256sum","-c","SHA256SUMS"],cwd=artifacts).returncode,0)
+
+if __name__=="__main__":
+    unittest.main()

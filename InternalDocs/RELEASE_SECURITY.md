@@ -32,4 +32,4 @@ Stop publication. Retain the exact detected file, SHA-256, source commit, build 
 
 Record submission ID, date, exact digest and vendor disposition in the private security incident tracker; never claim vendor clearance before written confirmation. Rerun fresh-signature scans and qualification on the exact release bytes before publishing. The CI gate never uploads binaries to third-party portals automatically. Use SECURITY.md for confirmed vulnerabilities. No certificate or scanner result is fabricated.
 
-Historical specialized release workflows must be reviewed separately and must not be used to bypass this workflow.
+Historical specialized publishing jobs have been frozen (read-only permissions and false job conditions). Their historical artifacts are not rewritten. Use the secure distribution workflow for all new SDK publications.

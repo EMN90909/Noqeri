@@ -5,11 +5,12 @@ permissions:
   contents: read
 jobs:
   attach-verified-ai:
+    if: ${{ false }} # Historical publication frozen
     name: Attach five tested native AI patches to v0.1.4
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
-      contents: write
+      contents: read
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}

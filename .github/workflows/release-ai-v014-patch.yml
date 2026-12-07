@@ -72,10 +72,11 @@ jobs:
           if-no-files-found: error
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    # Historical publication frozen; use the signed distribution workflow.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     permissions:
-      contents: write
+      contents: read
       actions: read
     env:
       GH_TOKEN: ${{ github.token }}
