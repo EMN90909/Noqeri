@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Real C ABI FFI test calling NQON's C11 library (nqon_c_validate) from Noqeri
+
+@abi("C") extern function nqon_c_validate(src: *u8, len: usize): i32
+
+function verify_nqon_c_ffi(): int {
+    // "name=demo version=> private=true" (32 bytes)
+    let valid: [u8; 32] = [
+        110 as u8, 97 as u8, 109 as u8, 101 as u8, 61 as u8, 100 as u8, 101 as u8, 109 as u8, 111 as u8, 32 as u8,
+        118 as u8, 101 as u8, 114 as u8, 115 as u8, 105 as u8, 111 as u8, 110 as u8, 61 as u8, 62 as u8, 32 as u8,
+        112 as u8, 114 as u8, 105 as u8, 118 as u8, 97 as u8, 116 as u8, 101 as u8, 61 as u8, 116 as u8, 114 as u8, 117 as u8, 101 as u8
+    ]
+    let bad: [u8; 2] = [97 as u8, 61 as u8]
+
+    let rc1: i32 = nqon_c_validate(&valid[0 as usize], 32 as usize)
+    if rc1 != 0 as i32 { return 1 }
+
+    let rc2: i32 = nqon_c_validate(&bad[0 as usize], 2 as usize)
+    if rc2 == 0 as i32 { return 2 }
+
+    return 0
+}
+
+print(verify_nqon_c_ffi())

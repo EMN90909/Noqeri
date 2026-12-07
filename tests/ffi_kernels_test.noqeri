@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+import "../Lib/ai/kernels.noqeri"
+
+function abs_diff(a: float, b: float): float {
+    if a > b { return a - b }
+    return b - a
+}
+
+function verify_kernels(): int {
+    let isa: u64 = kernel_detect_isa()
+    let backend: i64 = kernel_select_backend(1 as i64)
+    if backend < 0 as i64 { return 1 }
+
+    // 1. FP16 0x3c00 == 1.0, BF16 0x3f80 == 1.0
+    if abs_diff(kernel_f16_to_f32(15360 as u16), 1.0) > 0.0001 { return 2 }
+    if abs_diff(kernel_bf16_to_f32(16256 as u16), 1.0) > 0.0001 { return 3 }
+
+    // 2. FP8 E4M3 0x38 (exp=7, mant=0 -> 1.0)
+    if abs_diff(kernel_fp8_e4m3_to_f32(56 as u8), 1.0) > 0.0001 { return 4 }
+
+    // 3. NF4 nibble 15 == +1.0 * scale, MXFP4 nibble 2 (0b0010 -> 1.0) with exp 127 (scale 1.0)
+    if abs_diff(kernel_nf4_to_f32(15 as u8, 2.5), 2.5) > 0.0001 { return 5 }
+    if abs_diff(kernel_mxfp4_to_f32(2 as u8, 127 as u8), 1.0) > 0.0001 { return 6 }
+
+    // 4. Cache-aligned allocation (64-byte)
+    let buf: *u8 = kernel_aligned_alloc(64 as usize, 256 as usize)
+    if buf == null { return 7 }
+    kernel_aligned_free(buf)
+
+    let t0: u64 = kernel_now_ns()
+    if t0 == 0 as u64 { return 8 }
+    let _unused: u64 = isa
+    return 0
+}
+
+print(verify_kernels())

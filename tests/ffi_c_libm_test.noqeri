@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+// Real C ABI FFI test calling standard C libm functions directly from Noqeri
+
+@abi("C") extern function sqrt(x: float): float
+@abi("C") extern function cos(x: float): float
+@abi("C") extern function pow(base: float, exp: float): float
+@abi("C") extern function fabs(x: float): float
+
+function verify_libm(): int {
+    let s: float = sqrt(144.0)
+    if fabs(s - 12.0) > 0.0001 { return 1 }
+    let c: float = cos(0.0)
+    if fabs(c - 1.0) > 0.0001 { return 2 }
+    let p: float = pow(2.0, 10.0)
+    if fabs(p - 1024.0) > 0.0001 { return 3 }
+    return 0
+}
+
+print(verify_libm())

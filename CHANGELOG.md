@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5.6 — 2026-12-07 (stable)
+
+- **Stable Release `v0.1.5.6`**: Production-track compiler, ABI v2, and NQON manifest tooling qualified.
+- **C ABI & FFI Library Linking**: Added `-l<lib>`, `-L<dir>`, `-I<dir>`, and `--link=<file.c|.o|.a|.so>` support to `noqeri build` / `build-exe` compatibility mode so Noqeri programs can import and link external C libraries (`libm`, `NQON` C11, BLAS/vendor libraries) directly via `@abi("C") extern function`.
+- **AI & Low-Level Kernel Families**: Added `Include/noqeri/kernel_families.h`, `Runtime/native/kernel_families.c`, and `Lib/ai/kernels.noqeri` covering cache-blocked tiled GEMM + vendor BLAS dispatch hooks, low-bit quantization (`F16`/`BF16`/`FP8`/`NF4`/`MXFP4`/`INT8`/`INT4`), GGML-style block/ternary dot products (`Q8_0`/`Q4_0`/`TQ1_0`), and T-MAC/TL1-style lookup-table ternary GEMV.
+- **NQON `>` Latest Version Resolution**: Upgraded `project.nqon` parser (`Compiler/bootstrap/package_host.cpp`), `sdk_registry.cpp`, and `Runtime/package-manager.mjs` to resolve `>` to the latest non-yanked version in the Nodules registry.
+
 ## 0.1.5.2 — development candidate
 
 - Add opt-in direct LLVM scalar NIR lowering, without the C bridge for the supported subset.

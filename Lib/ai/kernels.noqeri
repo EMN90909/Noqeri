@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+module noqeri.ai.kernels
+
+// Native C ABI bindings for the 4 AI / low-level kernel families:
+//   1. Vendor BLAS & SIMD-tiled GEMM dispatch
+//   2. Low-bit quantization formats (FP16, BF16, FP8 E4M3, NF4, MXFP4, INT8, INT4)
+//   3. GGML-style block-scaled & ternary dot products (Q8_0, Q4_0, TQ1_0)
+//   4. Lookup-table / weight-regrouped kernels (T-MAC / TL1 / I2_S)
+
+@abi("C") extern function nq_kernel_detect_isa(): u64
+@abi("C") extern function nq_kernel_select_backend(requested: i64): i64
+@abi("C") extern function nq_kf_aligned_alloc(alignment: usize, bytes: usize): *u8
+@abi("C") extern function nq_kf_aligned_free(ptr: *u8): void
+@abi("C") extern function nq_kf_now_ns(): u64
+
+@abi("C") extern function nq_f16_to_f32(bits: u16): float
+@abi("C") extern function nq_bf16_to_f32(bits: u16): float
+@abi("C") extern function nq_fp8_e4m3_to_f32(bits: u8): float
+@abi("C") extern function nq_nf4_to_f32(nibble: u8, scale: float): float
+@abi("C") extern function nq_mxfp4_to_f32(nibble: u8, e8m0_exp: u8): float
+
+@abi("C") extern function nq_vec_dot_q8_0(n_blocks: usize, a_scales: *u8, a_qs: *u8, b_scales: *u8, b_qs: *u8): float
+@abi("C") extern function nq_vec_dot_q4_0(n_blocks: usize, w_scales: *u8, w_qs: *u8, x: *u8): float
+@abi("C") extern function nq_vec_dot_tq1_0(n_blocks: usize, w_scales: *u8, w_trits: *u8, x: *u8): float
+
+@abi("C") extern function nq_lut_ternary_gemv(m: usize, k: usize, w_packed: *u8, scales: *u8, x: *u8, y: *u8): i64
+
+export function kernel_detect_isa(): u64 { return nq_kernel_detect_isa() }
+export function kernel_select_backend(requested: i64): i64 { return nq_kernel_select_backend(requested) }
+export function kernel_aligned_alloc(alignment: usize, bytes: usize): *u8 { return nq_kf_aligned_alloc(alignment, bytes) }
+export function kernel_aligned_free(ptr: *u8): void { nq_kf_aligned_free(ptr) }
+export function kernel_now_ns(): u64 { return nq_kf_now_ns() }
+export function kernel_f16_to_f32(bits: u16): float { return nq_f16_to_f32(bits) }
+export function kernel_bf16_to_f32(bits: u16): float { return nq_bf16_to_f32(bits) }
+export function kernel_fp8_e4m3_to_f32(bits: u8): float { return nq_fp8_e4m3_to_f32(bits) }
+export function kernel_nf4_to_f32(nibble: u8, scale: float): float { return nq_nf4_to_f32(nibble, scale) }
+export function kernel_mxfp4_to_f32(nibble: u8, e8m0_exp: u8): float { return nq_mxfp4_to_f32(nibble, e8m0_exp) }
+export function kernel_lut_ternary_gemv(m: usize, k: usize, w_packed: *u8, scales: *u8, x: *u8, y: *u8): i64 {
+    return nq_lut_ternary_gemv(m, k, w_packed, scales, x, y)
+}

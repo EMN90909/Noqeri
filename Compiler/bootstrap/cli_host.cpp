@@ -1182,12 +1182,21 @@ int main(int argc, char** argv) {
         }
         if (cmd == "build" || cmd == "build-exe") {
             std::string backendMode = "llvm";
+            std::vector<std::string> extraCInputs;
+            std::vector<std::string> extraLinkLibs;
+            std::vector<std::string> extraLinkDirs;
+            std::vector<std::string> extraIncludeDirs;
             for (int i = 2; i < argc; ++i) {
                 const std::string arg = argv[i];
                 if (arg == "--backend=llvm") backendMode = "llvm";
                 else if (arg == "--backend=llvm-direct") backendMode = "llvm-direct";
                 else if (arg == "--backend=c") backendMode = "c";
                 else if (arg == "--backend=native") backendMode = "native";
+                else if (arg.rfind("--link=", 0) == 0) extraCInputs.push_back(arg.substr(7));
+                else if (arg == "--link" && i + 1 < argc) extraCInputs.push_back(argv[++i]);
+                else if (arg.rfind("-l", 0) == 0 && arg.size() > 2) extraLinkLibs.push_back(arg);
+                else if (arg.rfind("-L", 0) == 0 && arg.size() > 2) extraLinkDirs.push_back(arg);
+                else if (arg.rfind("-I", 0) == 0 && arg.size() > 2) extraIncludeDirs.push_back(arg);
             }
             std::filesystem::path output = argc >= 4 && argv[3][0] != '-' ? std::filesystem::path(argv[3]) :
                 std::filesystem::path("build") / (selected->projectName +
@@ -1309,6 +1318,9 @@ int main(int argc, char** argv) {
 #endif
             }
             compileArgs.push_back(std::filesystem::absolute(tempC).string());
+            for (const auto& inc : extraIncludeDirs) compileArgs.push_back(inc);
+            for (const auto& inp : extraCInputs) compileArgs.push_back(inp);
+            for (const auto& ldir : extraLinkDirs) compileArgs.push_back(ldir);
             for (const auto& lib : requiredLibs) {
                 const auto candidateA = exeDir / ("lib" + lib + ".a");
                 const auto candidateLib = exeDir / "../lib" / ("lib" + lib + ".a");
@@ -1317,6 +1329,7 @@ int main(int argc, char** argv) {
                 else compileArgs.push_back("-l" + lib);
             }
             if (!requiredLibs.empty()) compileArgs.emplace_back("-lstdc++");
+            for (const auto& llib : extraLinkLibs) compileArgs.push_back(llib);
             compileArgs.emplace_back("-o"); compileArgs.push_back(std::filesystem::absolute(output).string());
             const auto process=ProcessRunner{}.run(compilerTool,compileArgs,d);
             const int ret=process.launched?process.exitCode:-1;
