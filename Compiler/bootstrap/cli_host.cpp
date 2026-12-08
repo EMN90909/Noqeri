@@ -1289,8 +1289,11 @@ int main(int argc, char** argv) {
             std::smatch m;
             return std::regex_search(json, m, re) ? m[1].str() : "";
         };
-        std::string gantryUrl = (std::getenv("GANTRY_URL") && *std::getenv("GANTRY_URL"))
-            ? std::getenv("GANTRY_URL") : "https://gantry.noqeri.noethric.xyz";
+        const char* cloudEnv = std::getenv("NOQERI_CLOUD_URL");
+        const char* gantryEnv = std::getenv("GANTRY_URL");
+        std::string gantryUrl = (cloudEnv && *cloudEnv)
+            ? std::string(cloudEnv)
+            : ((gantryEnv && *gantryEnv) ? std::string(gantryEnv) : "https://gantry.noethric.xyz");
         std::string userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
         std::string domainOpt, fileArg;
         for (int i = 2; i < argc; ++i) {
@@ -1329,7 +1332,7 @@ int main(int argc, char** argv) {
         if (sub == "check" || sub == "build" || sub == "build-exe" || sub == "test") {
             const std::string tok = readKv(authPath, "token");
             const std::string savedUrl = readKv(authPath, "url");
-            if (!savedUrl.empty() && gantryUrl == "https://gantry.noqeri.noethric.xyz") gantryUrl = savedUrl;
+            if (!savedUrl.empty() && gantryUrl == "https://gantry.noethric.xyz") gantryUrl = savedUrl;
             if (tok.empty()) { std::cerr << "NQR-G9003: run `noqeri gantry --login` first\n"; return 1; }
             if (fileArg.empty()) fileArg = "src/main.noqeri";
             std::ifstream fin(fileArg, std::ios::binary);
