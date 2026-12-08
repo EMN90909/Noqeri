@@ -121,7 +121,7 @@ void usage() {
               << "  compute-wgsl <file> <function> <elements> <out.wgsl>  lift pure float code to Spark f32\n"
               << "  compute-run <file> <function> <elements> <input-csv>...  execute reference f64 kernel\n"
               << "  run [file] [-O...]                execute through reference runtime\n"
-              << "  build [file] [assembly] [-O...]   emit target assembly\n"
+              << "  build [file] [assembly] [-O...]   emit target assembly (add --remote for Build cloud)\n"
               << "  build-exe [file] [output] [-O...] compile a host executable via C\n"
               << "  build flags: --release --target native --embed=<file> --thinlto\n"
               << "  pkg pack|publish|add|install|resolve|vendor|audit ...  native registry package tools\n"
@@ -747,6 +747,8 @@ int main(int argc, char** argv) {
     configureInstalledStdlib(argv[0]);
     if (argc < 2) { usage(); return 0; }
     const std::string cmd = argv[1];
+    const bool cloudBuild = cmd == "build" && std::any_of(argv + 2, argv + argc,
+        [](const char* arg) { return std::string(arg) == "--remote"; });
     const bool jsonCheck = cmd == "check" && std::any_of(argv + 2, argv + argc,
         [](const char* arg) {
             const std::string flag(arg);
@@ -1003,7 +1005,7 @@ int main(int argc, char** argv) {
     if (cmd == "stress" || cmd == "--stress") return runStress(argc, argv);
     if (cmd == "bindgen") return runBindgen(argc, argv);
     if (cmd == "mcp") {
-        std::string sub = argc >= 3 ? argv[2] : "status";
+        std::string sub = cloudBuild ? "build" : (argc >= 3 ? argv[2] : "status");
         if (sub.rfind("--provider", 0) == 0 || sub.rfind("--domain", 0) == 0) sub = "live";
         if (sub == "preview" || sub == "--preview") sub = "live";
         if (sub == "--build" || sub == "build") sub = "live";
@@ -1268,7 +1270,7 @@ int main(int argc, char** argv) {
         std::cerr << "usage: noqeri mcp [start|live|--login|status|kill]\n";
         return 2;
     }
-    if (cmd == "gantry") {
+    if (cmd == "gantry" || cloudBuild) {
         std::string sub = argc >= 3 ? argv[2] : "status";
         const char* homeEnv = std::getenv("HOME");
         const char* stateEnv = std::getenv("NOQERI_STATE_DIR");
@@ -1293,7 +1295,7 @@ int main(int argc, char** argv) {
         const char* gantryEnv = std::getenv("GANTRY_URL");
         std::string gantryUrl = (cloudEnv && *cloudEnv)
             ? std::string(cloudEnv)
-            : ((gantryEnv && *gantryEnv) ? std::string(gantryEnv) : "https://gantry.noethric.xyz");
+            : ((gantryEnv && *gantryEnv) ? std::string(gantryEnv) : "https://build.noqeri.noethric.xyz");
         std::string userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
         std::string domainOpt, fileArg;
         for (int i = 2; i < argc; ++i) {
@@ -1314,12 +1316,12 @@ int main(int argc, char** argv) {
                 "-d", "{\"username\":\"" + userOpt + "\"}", "-o", tmpOut, gantryUrl + "/api/v1/auth/login"}, d);
             std::ifstream in(tmpOut); std::ostringstream ss; ss << in.rdbuf();
             std::error_code ec; std::filesystem::remove(tmpOut, ec);
-            if (!res.launched || res.exitCode != 0) { std::cerr << "NQR-G9001: Gantry login failed\n"; return 1; }
+            if (!res.launched || res.exitCode != 0) { std::cerr << "NQR-G9001: Build login failed\n"; return 1; }
             const std::string tok = extractJson(ss.str(), "token");
-            if (tok.empty()) { std::cerr << "NQR-G9002: invalid Gantry login response\n"; return 1; }
+            if (tok.empty()) { std::cerr << "NQR-G9002: invalid Build login response\n"; return 1; }
             std::ofstream out(authPath, std::ios::trunc);
             out << "url=" << gantryUrl << "\ntoken=" << tok << "\nuser=" << userOpt << "\n";
-            std::cout << "authenticated Gantry (" << gantryUrl << ") as " << userOpt << "\n";
+            std::cout << "authenticated Build (" << gantryUrl << ") as " << userOpt << "\n";
             return 0;
         }
         if (sub == "status") {
@@ -1332,8 +1334,8 @@ int main(int argc, char** argv) {
         if (sub == "check" || sub == "build" || sub == "build-exe" || sub == "test") {
             const std::string tok = readKv(authPath, "token");
             const std::string savedUrl = readKv(authPath, "url");
-            if (!savedUrl.empty() && gantryUrl == "https://gantry.noethric.xyz") gantryUrl = savedUrl;
-            if (tok.empty()) { std::cerr << "NQR-G9003: run `noqeri gantry --login` first\n"; return 1; }
+            if (!savedUrl.empty() && gantryUrl == "https://build.noqeri.noethric.xyz") gantryUrl = savedUrl;
+            if (tok.empty()) { std::cerr << "NQR-G9003: run `noqeri build --remote --login` first (or `noqeri gantry --login`)\n"; return 1; }
             if (fileArg.empty()) fileArg = "src/main.noqeri";
             std::ifstream fin(fileArg, std::ios::binary);
             if (!fin) { std::cerr << "NQR-G9004: cannot open source: " << fileArg << "\n"; return 1; }
@@ -1354,7 +1356,7 @@ int main(int argc, char** argv) {
                 "-d", payload, "-o", tmpOut, gantryUrl + "/api/v1/compile"}, d);
             std::ifstream in(tmpOut); std::ostringstream ss; ss << in.rdbuf();
             std::error_code ec; std::filesystem::remove(tmpOut, ec);
-            if (!res.launched || res.exitCode != 0) { std::cerr << "NQR-G9005: Gantry compile failed\n"; return 1; }
+            if (!res.launched || res.exitCode != 0) { std::cerr << "NQR-G9005: Build cloud compilation failed\n"; return 1; }
             const std::string resp = ss.str();
             std::cout << "job_id=" << extractJson(resp, "id")
                       << "\nstate=" << extractJson(resp, "state")
@@ -1363,7 +1365,7 @@ int main(int argc, char** argv) {
                       << "\nartifact_sha256=" << extractJson(resp, "artifact_sha256") << "\n";
             return extractJson(resp, "state") == "succeeded" ? 0 : 1;
         }
-        std::cerr << "usage: noqeri gantry [--login|status|check|build|build-exe|test <file.noqeri>]\n";
+        std::cerr << "usage: noqeri build --remote [check|build|build-exe|test] <file.noqeri>\n       noqeri gantry ... (compatibility alias)\n";
         return 2;
     }
     if (cmd == "targets") {
