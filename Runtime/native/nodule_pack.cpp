@@ -70,12 +70,12 @@ noqeri::nodule::PackageInfo readManifest(const fs::path& root) {
     const std::regex name(R"re(\bname\s*[:=]\s*"([a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*)")re");
     const std::regex version(R"re(\bversion\s*[:=]\s*"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")re");
     const std::regex entry(R"re(\bentry\s*[:=]\s*"([^"\\]+\.noqeri)")re");
-    if (!std::regex_search(source, match, name)) fail("package.noqeri has no valid name");
+    if (!std::regex_search(source, match, name)) fail("project.nqon has no valid name");
     noqeri::nodule::PackageInfo info;
     info.coordinate = match[1].str();
-    if (!std::regex_search(source, match, version)) fail("package.noqeri has no valid version");
+    if (!std::regex_search(source, match, version)) fail("project.nqon has no valid version");
     info.version = match[1].str();
-    if (!std::regex_search(source, match, entry)) fail("package.noqeri has no valid entry");
+    if (!std::regex_search(source, match, entry)) fail("project.nqon has no valid entry");
     info.entry = match[1].str();
     if (!safePath(info.entry)) fail("package entry is unsafe");
     info.manifest = source;
@@ -259,7 +259,7 @@ int publishJson(const std::string& url, const std::string& token, const noqeri::
     CURL* curl = curl_easy_init(); if (!curl) fail("libcurl initialization failed");
     const auto body = std::string("{\"namespace\":") + jsonEscape(info.coordinate.substr(0, info.coordinate.find('/'))) +
         ",\"name\":" + jsonEscape(info.coordinate.substr(info.coordinate.find('/') + 1)) +
-        ",\"version\":" + jsonEscape(info.version) + ",\"entry\":" + jsonEscape(info.entry) +
+        ",\"version\":" + jsonEscape(info.version) + ",\"license\":\"MIT OR Apache-2.0\",\"description\":" + jsonEscape("Noqeri package " + info.coordinate) + ",\"entry\":" + jsonEscape(info.entry) +
         ",\"archive_sha256\":" + jsonEscape(sha256(archive)) + ",\"archive_base64\":" + jsonEscape(base64(archive)) + "}";
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Content-Type: application/json");
