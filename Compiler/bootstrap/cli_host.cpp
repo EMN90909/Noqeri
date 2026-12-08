@@ -988,7 +988,7 @@ int main(int argc, char** argv) {
             return std::regex_search(json, m, re) ? m[1].str() : "";
         };
         std::string serverUrl = (std::getenv("NOEMCP_URL") && *std::getenv("NOEMCP_URL"))
-            ? std::getenv("NOEMCP_URL") : "https://mcp.noqeri.noethric.xyz";
+            ? std::getenv("NOEMCP_URL") : "https://noemcp-tunnel.onrender.com";
         std::string domainOpt, providerOpt = "noqeri", userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
         std::string supabaseToken = (std::getenv("NOQERI_SUPABASE_ACCESS_TOKEN") && *std::getenv("NOQERI_SUPABASE_ACCESS_TOKEN")) ? std::getenv("NOQERI_SUPABASE_ACCESS_TOKEN") : "";
         std::string supabaseEmail;
