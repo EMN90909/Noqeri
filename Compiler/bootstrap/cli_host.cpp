@@ -1181,6 +1181,7 @@ int main(int argc, char** argv) {
                 const std::string pollOut = (stateDir / "poll_resp.json").string();
                 const std::string replyOut = (stateDir / "reply_resp.json").string();
                 int polls = 0;
+                int reconnectBackoffMs = 250;
                 while (maxPolls == 0 || polls < maxPolls) {
                     ++polls;
                     const auto pres = ProcessRunner{}.run("curl", curlArgs({"-sS", "-H", "Authorization: Bearer " + savedTok, "-o", pollOut, serverUrl + "/api/v1/tunnels/" + tokenId + "/poll"}), d);
@@ -1188,6 +1189,14 @@ int main(int argc, char** argv) {
                     std::ostringstream pss; pss << pin.rdbuf();
                     std::filesystem::remove(pollOut, ec);
                     const std::string pbody = pss.str();
+                    if (!pres.launched || pres.exitCode != 0) {
+                        // Retry the same endpoint after transient network failures. The
+                        // server remains the source of truth for TTL and expiry.
+                        std::this_thread::sleep_for(std::chrono::milliseconds(reconnectBackoffMs));
+                        reconnectBackoffMs = std::min(reconnectBackoffMs * 2, 5000);
+                        continue;
+                    }
+                    reconnectBackoffMs = 250;
                     if (pres.launched && pres.exitCode == 0 && pbody.find("\"has_request\":true") != std::string::npos) {
                         const std::string reqId = extractJson(pbody, "request_id");
                         const std::string method = extractJson(pbody, "method");
@@ -1208,7 +1217,7 @@ int main(int argc, char** argv) {
                         (void)ProcessRunner{}.run("curl", curlArgs({"-sS", "-X", "POST", "-H", "Authorization: Bearer " + savedTok, "-H", "Content-Type: application/json", "-d", repPayload, "-o", replyOut, serverUrl + "/api/v1/tunnels/" + tokenId + "/reply"}), d);
                         std::filesystem::remove(replyOut, ec);
                     }
-                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                    std::this_thread::sleep_for(std::chrono::milliseconds(2000));
                 }
             }
             return 0;
