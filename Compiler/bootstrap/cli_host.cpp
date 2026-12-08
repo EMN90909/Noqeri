@@ -1005,9 +1005,7 @@ int main(int argc, char** argv) {
     if (cmd == "stress" || cmd == "--stress") return runStress(argc, argv);
     if (cmd == "bindgen") return runBindgen(argc, argv);
     if (cmd == "mcp") {
-        std::string sub = cloudBuild ? "build" : (argc >= 3 ? argv[2] : "status");
-        if (cloudBuild && std::any_of(argv + 2, argv + argc,
-            [](const char* arg) { return std::string(arg) == "--login"; })) sub = "login";
+        std::string sub = argc >= 3 ? argv[2] : "status";
         if (sub.rfind("--provider", 0) == 0 || sub.rfind("--domain", 0) == 0) sub = "live";
         if (sub == "preview" || sub == "--preview") sub = "live";
         if (sub == "--build" || sub == "build") sub = "live";
@@ -1273,7 +1271,9 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (cmd == "gantry" || cloudBuild) {
-        std::string sub = argc >= 3 ? argv[2] : "status";
+        std::string sub = cloudBuild ? "build" : (argc >= 3 ? argv[2] : "status");
+        if (cloudBuild && std::any_of(argv + 2, argv + argc,
+            [](const char* arg) { return std::string(arg) == "--login"; })) sub = "login";
         const char* homeEnv = std::getenv("HOME");
         const char* stateEnv = std::getenv("NOQERI_STATE_DIR");
         const std::filesystem::path stateDir = (stateEnv && *stateEnv) ? std::filesystem::path(stateEnv)
