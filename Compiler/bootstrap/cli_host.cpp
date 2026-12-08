@@ -990,10 +990,6 @@ int main(int argc, char** argv) {
         std::string serverUrl = (std::getenv("NOEMCP_URL") && *std::getenv("NOEMCP_URL"))
             ? std::getenv("NOEMCP_URL") : "https://noemcp-tunnel.onrender.com";
         std::string domainOpt, providerOpt = "noqeri", userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
-        std::string supabaseToken = (std::getenv("NOQERI_SUPABASE_ACCESS_TOKEN") && *std::getenv("NOQERI_SUPABASE_ACCESS_TOKEN")) ? std::getenv("NOQERI_SUPABASE_ACCESS_TOKEN") : "";
-        std::string supabaseEmail;
-        const std::string supabaseUrl = (std::getenv("NOQERI_SUPABASE_URL") && *std::getenv("NOQERI_SUPABASE_URL")) ? std::getenv("NOQERI_SUPABASE_URL") : "https://ivxsznwzxsahsgwstgcn.supabase.co";
-        const std::string supabaseAnonKey = (std::getenv("NOQERI_SUPABASE_ANON_KEY") && *std::getenv("NOQERI_SUPABASE_ANON_KEY")) ? std::getenv("NOQERI_SUPABASE_ANON_KEY") : "sb_publishable_jGQh12HCnpyUu9upcLPVRw_c_qhle-W";
         std::string portOpt = "8765";
         bool deviceFlow = false, insecureTls = false, serveLoop = false;
         int maxPolls = 0;
@@ -1010,10 +1006,6 @@ int main(int argc, char** argv) {
             else if (a.rfind("--port=", 0) == 0) portOpt = a.substr(7);
             else if (a == "--port" && i + 1 < argc) portOpt = argv[++i];
             else if (a == "--device") deviceFlow = true;
-            else if (a.rfind("--supabase-token=", 0) == 0) supabaseToken = a.substr(17);
-            else if (a == "--supabase-token" && i + 1 < argc) supabaseToken = argv[++i];
-            else if (a.rfind("--supabase-email=", 0) == 0) supabaseEmail = a.substr(17);
-            else if (a == "--supabase-email" && i + 1 < argc) supabaseEmail = argv[++i];
             else if (a == "--insecure" || a == "-k") insecureTls = true;
             else if (a == "--serve" || a == "--foreground") serveLoop = true;
             else if (a.rfind("--max-polls=", 0) == 0) maxPolls = std::max(0, std::atoi(a.substr(12).c_str()));
@@ -1033,127 +1025,45 @@ int main(int argc, char** argv) {
         };
 
         if (sub == "--login" || sub == "login") {
-            if (supabaseToken.empty() && !supabaseEmail.empty()) {
-                if (supabaseEmail.find_first_of("\\\"") != std::string::npos) {
-                    std::cerr << "NQR-MCP8006: invalid email\n";
-                    return 1;
-                }
-                Diagnostics d;
-                const std::string otpBody = "{\"email\":\"" + supabaseEmail + "\"}";
-                const std::string otpOut = (stateDir / "supabase_otp.json").string();
-                const auto otp = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "apikey: " + supabaseAnonKey, "-H", "Content-Type: application/json", "-d", otpBody, "-o", otpOut, supabaseUrl + "/auth/v1/otp"}), d);
-                std::error_code ec; std::filesystem::remove(otpOut, ec);
-                if (!otp.launched || otp.exitCode != 0) {
-                    std::cerr << "NQR-MCP8007: could not start Supabase email sign-in\n";
-                    return 1;
-                }
-                std::cout << "Enter the Supabase verification code sent to " << supabaseEmail << ": " << std::flush;
-                std::string code;
-                std::getline(std::cin, code);
-                if (code.empty() || code.find_first_of("\\\"") != std::string::npos) {
-                    std::cerr << "NQR-MCP8008: invalid verification code\n";
-                    return 1;
-                }
-                const std::string verifyBody = "{\"type\":\"email\",\"email\":\"" + supabaseEmail + "\",\"token\":\"" + code + "\"}";
-                const std::string verifyOut = (stateDir / "supabase_verify.json").string();
-                const auto verified = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "apikey: " + supabaseAnonKey, "-H", "Content-Type: application/json", "-d", verifyBody, "-o", verifyOut, supabaseUrl + "/auth/v1/verify"}), d);
-                std::ifstream vin(verifyOut); std::ostringstream vss; vss << vin.rdbuf();
-                std::filesystem::remove(verifyOut, ec);
-                if (!verified.launched || verified.exitCode != 0) {
-                    std::cerr << "NQR-MCP8009: Supabase verification failed\n";
-                    return 1;
-                }
-                supabaseToken = extractJson(vss.str(), "access_token");
-                if (supabaseToken.empty()) {
-                    std::cerr << "NQR-MCP8010: Supabase returned no access token\n";
-                    return 1;
-                }
-            }
-            if (!supabaseToken.empty()) {
-                const std::string tmpOut = (stateDir / "supabase_exchange.json").string();
-                Diagnostics d;
-                const auto res = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST",
-                    "-H", "Authorization: Bearer " + supabaseToken,
-                    "-H", "Content-Type: application/json", "-o", tmpOut,
-                    serverUrl + "/api/v1/auth/supabase"}), d);
-                std::ifstream in(tmpOut);
-                std::ostringstream ss; ss << in.rdbuf();
-                std::error_code ec; std::filesystem::remove(tmpOut, ec);
-                if (!res.launched || res.exitCode != 0) {
-                    std::cerr << "NQR-MCP8002: Supabase access-token exchange failed with NoeMCP at " << serverUrl << "\n";
-                    return 1;
-                }
-                const std::string tok = extractJson(ss.str(), "token");
-                const std::string userId = extractJson(ss.str(), "user_id");
-                if (tok.empty() || userId.empty()) {
-                    std::cerr << "NQR-MCP8003: invalid NoeMCP Supabase exchange response\n";
-                    return 1;
-                }
-                std::ofstream out(authPath, std::ios::trunc);
-                out << "url=" << serverUrl << "\ntoken=" << tok << "\nuser=" << userId << "\n";
-                std::cout << "authenticated NoeMCP (" << serverUrl << ") as Supabase user " << userId << "\n";
-                return 0;
-            }
-            if (deviceFlow) {
-                const std::string devOut = (stateDir / "device_resp.json").string();
-                Diagnostics d;
-                const std::string body = "{\"username\":\"" + userOpt + "\"}";
-                const auto res = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", body, "-o", devOut, serverUrl + "/api/v1/auth/device"}), d);
-                std::ifstream in(devOut);
-                std::ostringstream ss; ss << in.rdbuf();
-                std::error_code ec; std::filesystem::remove(devOut, ec);
-                if (!res.launched || res.exitCode != 0) {
-                    std::cerr << "NQR-MCP8002: failed to start device login with NoeMCP at " << serverUrl << "\n";
-                    return 1;
-                }
-                const std::string devCode = extractJson(ss.str(), "device_code");
-                const std::string userCode = extractJson(ss.str(), "user_code");
-                const std::string verifyUri = extractJson(ss.str(), "verification_uri");
-                if (devCode.empty() || userCode.empty()) {
-                    std::cerr << "NQR-MCP8003: invalid NoeMCP device response\n";
-                    return 1;
-                }
-                std::cout << "device_code=" << devCode << "\nuser_code=" << userCode
-                          << "\nverification_uri=" << verifyUri << "\n" << std::flush;
-                const int pollLimit = maxPolls > 0 ? maxPolls : 60;
-                const std::string tokOut = (stateDir / "device_token.json").string();
-                std::string tok;
-                for (int attempt = 0; attempt < pollLimit; ++attempt) {
-                    const auto pres = ProcessRunner{}.run("curl", curlArgs({"-sS", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"device_code\":\"" + devCode + "\"}", "-o", tokOut, serverUrl + "/api/v1/auth/device/token"}), d);
-                    std::ifstream tin(tokOut);
-                    std::ostringstream tss; tss << tin.rdbuf();
-                    std::filesystem::remove(tokOut, ec);
-                    if (pres.launched && pres.exitCode == 0) {
-                        tok = extractJson(tss.str(), "token");
-                        if (!tok.empty()) break;
-                    }
-                    if (attempt + 1 < pollLimit) std::this_thread::sleep_for(std::chrono::milliseconds(500));
-                }
-                if (tok.empty()) {
-                    std::cerr << "NQR-MCP8005: device login timed out awaiting approval at " << verifyUri << "\n";
-                    return 1;
-                }
-                std::ofstream out(authPath, std::ios::trunc);
-                out << "url=" << serverUrl << "\ntoken=" << tok << "\nuser=" << userOpt << "\n";
-                std::cout << "authenticated NoeMCP (" << serverUrl << ") as " << userOpt << " via device-flow\n";
-                return 0;
-            }
-            const std::string body = "{\"username\":\"" + userOpt + "\"}";
-            const std::string tmpOut = (stateDir / "login_resp.json").string();
             Diagnostics d;
-            const auto res = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", body, "-o", tmpOut, serverUrl + "/api/v1/auth/login"}), d);
-            std::ifstream in(tmpOut);
-            std::ostringstream ss; ss << in.rdbuf();
-            std::error_code ec; std::filesystem::remove(tmpOut, ec);
-            if (!res.launched || res.exitCode != 0) {
-                std::cerr << "NQR-MCP8002: failed to authenticate with NoeMCP at " << serverUrl << "\n";
+            std::cout << "Email: " << std::flush;
+            std::string email;
+            std::getline(std::cin, email);
+            if (email.empty() || email.find_first_of("\\\"\\r\\n") != std::string::npos) {
+                std::cerr << "NQR-MCP8006: invalid email\n";
                 return 1;
             }
-            const std::string tok = extractJson(ss.str(), "token");
-            if (tok.empty()) { std::cerr << "NQR-MCP8003: invalid NoeMCP login response\n"; return 1; }
+            const std::string startOut = (stateDir / "supabase_start.json").string();
+            const auto started = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"email\":\"" + email + "\"}", "-o", startOut, serverUrl + "/api/v1/auth/supabase/start"}), d);
+            std::error_code ec; std::filesystem::remove(startOut, ec);
+            if (!started.launched || started.exitCode != 0) {
+                std::cerr << "NQR-MCP8007: could not start cloud sign-in with NoeMCP\n";
+                return 1;
+            }
+            std::cout << "Verification code: " << std::flush;
+            std::string code;
+            std::getline(std::cin, code);
+            if (code.empty() || code.find_first_of("\\\"\\r\\n") != std::string::npos) {
+                std::cerr << "NQR-MCP8008: invalid verification code\n";
+                return 1;
+            }
+            const std::string verifyOut = (stateDir / "supabase_verify.json").string();
+            const auto verified = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"email\":\"" + email + "\",\"code\":\"" + code + "\"}", "-o", verifyOut, serverUrl + "/api/v1/auth/supabase/verify"}), d);
+            std::ifstream vin(verifyOut); std::ostringstream vss; vss << vin.rdbuf();
+            std::filesystem::remove(verifyOut, ec);
+            if (!verified.launched || verified.exitCode != 0) {
+                std::cerr << "NQR-MCP8009: cloud verification failed\n";
+                return 1;
+            }
+            const std::string tok = extractJson(vss.str(), "token");
+            const std::string userId = extractJson(vss.str(), "user_id");
+            if (tok.empty() || userId.empty()) {
+                std::cerr << "NQR-MCP8010: invalid NoeMCP verification response\n";
+                return 1;
+            }
             std::ofstream out(authPath, std::ios::trunc);
-            out << "url=" << serverUrl << "\ntoken=" << tok << "\nuser=" << userOpt << "\n";
-            std::cout << "authenticated NoeMCP (" << serverUrl << ") as " << userOpt << "\n";
+            out << "url=" << serverUrl << "\ntoken=" << tok << "\nuser=" << userId << "\n";
+            std::cout << "authenticated NoeMCP (" << serverUrl << ") as Supabase user " << userId << "\n";
             return 0;
         }
         if (sub == "start") {
@@ -1262,7 +1172,7 @@ int main(int argc, char** argv) {
             std::cout << "state=killed\n";
             return 0;
         }
-        std::cerr << "usage: noqeri mcp [start|live|--login [--device|--supabase-token TOKEN]|status|kill]\n";
+        std::cerr << "usage: noqeri mcp [start|live|--login|status|kill]\n";
         return 2;
     }
     if (cmd == "gantry") {
