@@ -60,7 +60,7 @@ export function parseCoordinate(input) {
   let coordinate = input, version = ''
   if (at > 0) { coordinate = input.slice(0, at); version = input.slice(at + 1) }
   if (!coordinatePattern.test(coordinate)) throw new Error('package must be namespace/name')
-  if (version && !versionPattern.test(version)) throw new Error('invalid semantic version')
+  if (version && version !== '>' && !versionPattern.test(version)) throw new Error('invalid semantic version')
   return { coordinate, version }
 }
 
@@ -93,12 +93,13 @@ export function createPackageManager(options = {}) {
   async function registryIndex() { return jsonFrom(registryUrl() + '/v1/index') }
 
   function chooseRelease(index, coordinate, requested) {
+    const resolvedRequested = requested === '>' || requested === 'latest' ? '' : requested
     const [namespace, name] = coordinate.split('/')
     const pkg = index.packages?.find(item => item.namespace === namespace && item.name === name)
     if (!pkg) throw new Error(`package not found: ${coordinate}`)
-    const releases = (pkg.versions || []).filter(item => versionPattern.test(item.version) && !item.yanked && (!requested || item.version === requested)).sort((a, b) => compareSemver(b.version, a.version))
-    const release = requested ? releases.find(item => item.version === requested) : releases[0]
-    if (!release) throw new Error(`no usable release for ${coordinate}${requested ? '@' + requested : ''}`)
+    const releases = (pkg.versions || []).filter(item => versionPattern.test(item.version) && !item.yanked && (!resolvedRequested || item.version === resolvedRequested)).sort((a, b) => compareSemver(b.version, a.version))
+    const release = resolvedRequested ? releases.find(item => item.version === resolvedRequested) : releases[0]
+    if (!release) throw new Error(`no usable release for ${coordinate}${resolvedRequested ? '@' + resolvedRequested : ''}`)
     return { pkg, release }
   }
 
@@ -259,7 +260,7 @@ export function createPackageManager(options = {}) {
       const coordinate = at > 0 ? raw.slice(0, at) : raw
       const version = at > 0 ? raw.slice(at + 1) : ''
       if (!coordinatePattern.test(coordinate)) throw new Error(`invalid package coordinate for '${alias}': ${coordinate}`)
-      if (version && !versionPattern.test(version)) throw new Error(`invalid package version for '${alias}': ${version}`)
+      if (version && version !== '>' && version !== 'latest' && !versionPattern.test(version)) throw new Error(`invalid package version for '${alias}': ${version}`)
       result.push({ alias, coordinate, version })
     }
     return result
