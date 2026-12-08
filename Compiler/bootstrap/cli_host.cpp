@@ -1006,6 +1006,8 @@ int main(int argc, char** argv) {
     if (cmd == "bindgen") return runBindgen(argc, argv);
     if (cmd == "mcp") {
         std::string sub = cloudBuild ? "build" : (argc >= 3 ? argv[2] : "status");
+        if (cloudBuild && std::any_of(argv + 2, argv + argc,
+            [](const char* arg) { return std::string(arg) == "--login"; })) sub = "login";
         if (sub.rfind("--provider", 0) == 0 || sub.rfind("--domain", 0) == 0) sub = "live";
         if (sub == "preview" || sub == "--preview") sub = "live";
         if (sub == "--build" || sub == "build") sub = "live";
