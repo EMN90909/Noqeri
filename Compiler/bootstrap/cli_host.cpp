@@ -6,7 +6,9 @@
 #include <locale>
 #include <cmath>
 #include <algorithm>
+#include <array>
 #include <cstdlib>
+#include <cstdint>
 #if !defined(_WIN32)
 #include <unistd.h>
 #else
@@ -28,6 +30,44 @@
 using namespace noe;
 
 namespace {
+class Sha256 {
+public:
+    Sha256() { reset(); }
+    void update(const unsigned char* data, std::size_t len) {
+        for (std::size_t i = 0; i < len; ++i) {
+            buffer_[bufferLength_++] = data[i];
+            if (bufferLength_ == 64) { transform(); bitLength_ += 512; bufferLength_ = 0; }
+        }
+    }
+    std::string finish() {
+        std::size_t i = bufferLength_;
+        buffer_[i++] = 0x80;
+        if (i > 56) { while (i < 64) buffer_[i++] = 0; transform(); i = 0; }
+        while (i < 56) buffer_[i++] = 0;
+        bitLength_ += static_cast<std::uint64_t>(bufferLength_) * 8;
+        for (int j = 7; j >= 0; --j) buffer_[i++] = static_cast<unsigned char>((bitLength_ >> (j * 8)) & 0xff);
+        transform();
+        std::ostringstream out; out << std::hex << std::setfill('0');
+        for (auto word : state_) out << std::setw(8) << word;
+        return out.str();
+    }
+private:
+    static std::uint32_t rotr(std::uint32_t x, std::uint32_t n) { return (x >> n) | (x << (32 - n)); }
+    void reset() { state_ = {0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u}; bufferLength_ = 0; bitLength_ = 0; }
+    void transform() {
+        static constexpr std::array<std::uint32_t,64> k = {0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u};
+        std::uint32_t w[64]{};
+        for (std::size_t i = 0; i < 16; ++i) w[i] = (static_cast<std::uint32_t>(buffer_[i*4])<<24) | (static_cast<std::uint32_t>(buffer_[i*4+1])<<16) | (static_cast<std::uint32_t>(buffer_[i*4+2])<<8) | buffer_[i*4+3];
+        for (std::size_t i = 16; i < 64; ++i) { auto s0=rotr(w[i-15],7)^rotr(w[i-15],18)^(w[i-15]>>3); auto s1=rotr(w[i-2],17)^rotr(w[i-2],19)^(w[i-2]>>10); w[i]=w[i-16]+s0+w[i-7]+s1; }
+        auto a=state_[0],b=state_[1],c=state_[2],d=state_[3],e=state_[4],f=state_[5],g=state_[6],h=state_[7];
+        for (std::size_t i=0;i<64;++i) { auto s1=rotr(e,6)^rotr(e,11)^rotr(e,25); auto ch=(e&f)^((~e)&g); auto t1=h+s1+ch+k[i]+w[i]; auto s0=rotr(a,2)^rotr(a,13)^rotr(a,22); auto maj=(a&b)^(a&c)^(b&c); auto t2=s0+maj; h=g;g=f;f=e;e=d+t1;d=c;c=b;b=a;a=t1+t2; }
+        state_[0]+=a;state_[1]+=b;state_[2]+=c;state_[3]+=d;state_[4]+=e;state_[5]+=f;state_[6]+=g;state_[7]+=h;
+    }
+    std::array<std::uint32_t,8> state_{}; std::array<unsigned char,64> buffer_{}; std::size_t bufferLength_=0; std::uint64_t bitLength_=0;
+};
+
+std::string sha256Hex(const std::string& value) { Sha256 sha; sha.update(reinterpret_cast<const unsigned char*>(value.data()), value.size()); return sha.finish(); }
+
 std::string nativeTarget() {
     const char* arch=nullptr;
 #if defined(_M_ARM64)||defined(__aarch64__)
@@ -972,7 +1012,7 @@ int main(int argc, char** argv) {
         const std::filesystem::path stateDir = (stateEnv && *stateEnv) ? std::filesystem::path(stateEnv)
             : (std::filesystem::path(homeEnv && *homeEnv ? homeEnv : "/tmp") / ".noqeri");
         std::filesystem::create_directories(stateDir);
-        const auto authPath = stateDir / "mcp_auth.nqon";
+        const auto authPath = stateDir / "credentials.nqon";
         const auto statePath = stateDir / "mcp_state.nqon";
         const auto readKv = [](const std::filesystem::path& p, const std::string& k) -> std::string {
             std::ifstream in(p);
@@ -1026,45 +1066,65 @@ int main(int argc, char** argv) {
 
         if (sub == "--login" || sub == "login") {
             Diagnostics d;
-            std::cout << "Email: " << std::flush;
-            std::string email;
-            std::getline(std::cin, email);
-            if (email.empty() || email.find_first_of("\\\"\\r\\n") != std::string::npos) {
-                std::cerr << "NQR-MCP8006: invalid email\n";
+            std::random_device random;
+            const char* alphabet = "0123456789abcdef";
+            std::string verifier(64, '0');
+            for (char& c : verifier) c = alphabet[random() & 15u];
+            const std::string challenge = sha256Hex(verifier);
+            const std::string initOut = (stateDir / "auth_init.json").string();
+            const auto initialized = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"challenge\":\"" + challenge + "\"}", "-o", initOut, serverUrl + "/api/v1/auth/init"}), d);
+            std::ifstream initFile(initOut); std::ostringstream initBody; initBody << initFile.rdbuf();
+            std::error_code ec; std::filesystem::remove(initOut, ec);
+            if (!initialized.launched || initialized.exitCode != 0) {
+                std::cerr << "NQR-MCP8006: could not start hosted sign-in with NoeMCP\n";
                 return 1;
             }
-            const std::string startOut = (stateDir / "supabase_start.json").string();
-            const auto started = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"email\":\"" + email + "\"}", "-o", startOut, serverUrl + "/api/v1/auth/supabase/start"}), d);
-            std::error_code ec; std::filesystem::remove(startOut, ec);
-            if (!started.launched || started.exitCode != 0) {
-                std::cerr << "NQR-MCP8007: could not start cloud sign-in with NoeMCP\n";
+            const std::string sessionId = extractJson(initBody.str(), "session_id");
+            const std::string loginUrl = extractJson(initBody.str(), "login_url");
+            if (sessionId.empty() || loginUrl.empty()) {
+                std::cerr << "NQR-MCP8007: invalid hosted sign-in response\n";
                 return 1;
             }
-            std::cout << "Verification code: " << std::flush;
-            std::string code;
-            std::getline(std::cin, code);
-            if (code.empty() || code.find_first_of("\\\"\\r\\n") != std::string::npos) {
-                std::cerr << "NQR-MCP8008: invalid verification code\n";
-                return 1;
+            std::cout << "Open this URL to sign in:\n" << loginUrl << "\n" << std::flush;
+#if defined(_WIN32)
+            (void)ProcessRunner{}.run("cmd", {"/c", "start", "", loginUrl}, d);
+#elif defined(__APPLE__)
+            (void)ProcessRunner{}.run("open", {loginUrl}, d);
+#else
+            (void)ProcessRunner{}.run("xdg-open", {loginUrl}, d);
+#endif
+            const std::string pollOut = (stateDir / "auth_poll.json").string();
+            for (int attempt = 0; attempt < 150; ++attempt) {
+                const auto polled = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"session_id\":\"" + sessionId + "\",\"verifier\":\"" + verifier + "\"}", "-o", pollOut, serverUrl + "/api/v1/auth/poll"}), d);
+                std::ifstream pollFile(pollOut); std::ostringstream pollBody; pollBody << pollFile.rdbuf();
+                std::filesystem::remove(pollOut, ec);
+                if (!polled.launched || polled.exitCode != 0) {
+                    std::cerr << "NQR-MCP8008: hosted sign-in polling failed\n";
+                    return 1;
+                }
+                const std::string response = pollBody.str();
+                const std::string status = extractJson(response, "status");
+                if (status == "complete") {
+                    const std::string tok = extractJson(response, "token");
+                    const std::string email = extractJson(response, "email");
+                    const std::string plan = extractJson(response, "plan");
+                    if (tok.empty()) {
+                        std::cerr << "NQR-MCP8009: hosted sign-in returned no credential\n";
+                        return 1;
+                    }
+                    std::ofstream out(authPath, std::ios::trunc);
+                    out << "url=" << serverUrl << "\ntoken=" << tok << "\nemail=" << email << "\nplan=" << plan << "\n";
+                    std::cout << "Logged in as " << email << " (" << plan << " plan)\n";
+                    return 0;
+                }
+                if (status != "pending") {
+                    std::cerr << "NQR-MCP8010: hosted sign-in ended unexpectedly\n";
+                    return 1;
+                }
+                std::this_thread::sleep_for(std::chrono::seconds(2));
             }
-            const std::string verifyOut = (stateDir / "supabase_verify.json").string();
-            const auto verified = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Content-Type: application/json", "-d", "{\"email\":\"" + email + "\",\"code\":\"" + code + "\"}", "-o", verifyOut, serverUrl + "/api/v1/auth/supabase/verify"}), d);
-            std::ifstream vin(verifyOut); std::ostringstream vss; vss << vin.rdbuf();
-            std::filesystem::remove(verifyOut, ec);
-            if (!verified.launched || verified.exitCode != 0) {
-                std::cerr << "NQR-MCP8009: cloud verification failed\n";
-                return 1;
-            }
-            const std::string tok = extractJson(vss.str(), "token");
-            const std::string userId = extractJson(vss.str(), "user_id");
-            if (tok.empty() || userId.empty()) {
-                std::cerr << "NQR-MCP8010: invalid NoeMCP verification response\n";
-                return 1;
-            }
-            std::ofstream out(authPath, std::ios::trunc);
-            out << "url=" << serverUrl << "\ntoken=" << tok << "\nuser=" << userId << "\n";
-            std::cout << "authenticated NoeMCP (" << serverUrl << ") as Supabase user " << userId << "\n";
-            return 0;
+            std::cerr << "NQR-MCP8011: hosted sign-in timed out after 5 minutes\n";
+            return 1;
         }
         if (sub == "start") {
             const std::filesystem::path home = homeEnv && *homeEnv ? homeEnv : "/tmp";
