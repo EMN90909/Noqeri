@@ -23,6 +23,27 @@ Planned tool names:
 - `packages.inspect` — inspect a local manifest/lockfile
 - `capabilities.read` — report working, partial and proposed capabilities
 
+## Hosted cloud operations
+
+The SDK's cloud-facing Gantry client uses:
+
+    https://gantry.noethric.xyz
+
+Use the native SDK command for operations that should run in the cloud:
+
+```text
+noqeri gantry login
+noqeri gantry check src/main.noqeri
+noqeri gantry build src/main.noqeri
+noqeri gantry build-exe src/main.noqeri
+noqeri gantry test src/main.noqeri
+```
+
+The endpoint can be overridden for staging or self-hosting with
+`NOQERI_CLOUD_URL`, `GANTRY_URL`, or `--url`. Local MCP stdio remains
+the default for workspace-confined agent operations; Gantry is the remote
+control plane for cloud compilation and related hosted work.
+
 ## Transports
 
 Local stdio is the default design because it is easiest to confine to the
