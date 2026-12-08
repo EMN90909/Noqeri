@@ -30,8 +30,8 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr std::size_t kMaxFiles = 256;
-constexpr std::size_t kMaxSourceBytes = 9 * 1024 * 1024;
-constexpr std::size_t kMaxArchiveBytes = 8 * 1024 * 1024;
+constexpr std::size_t kMaxSourceBytes = 20 * 1024 * 1024;
+constexpr std::size_t kMaxArchiveBytes = 20 * 1024 * 1024;
 
 [[noreturn]] void fail(const std::string& message) {
     throw std::runtime_error(message);
@@ -64,12 +64,12 @@ bool safePath(const std::string& path) {
 struct FileEntry { std::string name; std::string bytes; };
 
 noqeri::nodule::PackageInfo readManifest(const fs::path& root) {
-    const auto path = root / "package.noqeri";
+    const auto path = root / "project.nqon";
     const auto source = readFile(path);
     std::smatch match;
-    const std::regex name(R"re(\bname\s*:\s*"([a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*)")re");
-    const std::regex version(R"re(\bversion\s*:\s*"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")re");
-    const std::regex entry(R"re(\bentry\s*:\s*"([^"\\]+\.noqeri)")re");
+    const std::regex name(R"re(\bname\s*[:=]\s*"([a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*)")re");
+    const std::regex version(R"re(\bversion\s*[:=]\s*"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")re");
+    const std::regex entry(R"re(\bentry\s*[:=]\s*"([^"\\]+\.noqeri)")re");
     if (!std::regex_search(source, match, name)) fail("package.noqeri has no valid name");
     noqeri::nodule::PackageInfo info;
     info.coordinate = match[1].str();
@@ -282,11 +282,11 @@ PackageInfo pack(const fs::path& requestedRoot, const fs::path& requestedOutput)
     if (!fs::is_directory(root)) fail("package root is not a directory: " + root.string());
     auto info = readManifest(root);
     std::vector<FileEntry> files; std::size_t sourceBytes = 0; collectFiles(root, root, files, sourceBytes);
-    if (std::none_of(files.begin(), files.end(), [](const FileEntry& f){ return f.name == "package.noqeri"; })) fail("package.noqeri is missing");
+    if (std::none_of(files.begin(), files.end(), [](const FileEntry& f){ return f.name == "project.nqon"; })) fail("project.nqon is missing");
     if (std::none_of(files.begin(), files.end(), [&](const FileEntry& f){ return f.name == info.entry; })) fail("package entry is missing: " + info.entry);
     std::sort(files.begin(), files.end(), [](const FileEntry& a, const FileEntry& b){ return a.name < b.name; });
     const auto archive = gzipStored(tar(files));
-    if (archive.size() > kMaxArchiveBytes) fail("nodule archive exceeds 8 MiB");
+    if (archive.size() > kMaxArchiveBytes) fail("nodule archive exceeds 20 MiB");
     auto output = requestedOutput;
     if (output.empty()) output = fs::path("target") / (info.coordinate.substr(info.coordinate.find('/')+1) + "-" + info.version + ".stash");
     writeFile(output, archive);
@@ -298,7 +298,7 @@ PackageInfo pack(const fs::path& requestedRoot, const fs::path& requestedOutput)
 int publish(const fs::path& root, const fs::path& output, const std::string& registry_url, const std::string& token) {
     const auto info = pack(root, output); const auto archive = readFile(output.empty() ? fs::path("target") / (info.coordinate.substr(info.coordinate.find('/')+1) + "-" + info.version + ".stash") : output);
 #if defined(NOQERI_REGISTRY_NETWORK)
-    if (registry_url.empty() || token.empty()) fail("publish requires NOQERI_PRIVATE_REGISTRY_URL and NOQERI_REGISTRY_TOKEN");
+    if (registry_url.empty() || token.empty()) fail("publish requires NOQERI_REGISTRY_API_URL (or NOQERI_PRIVATE_REGISTRY_URL) and NOQERI_REGISTRY_TOKEN");
     publishJson(registry_url, token, info, archive);
     std::cout << "published " << info.coordinate << "@" << info.version << "\n"; return 0;
 #else
