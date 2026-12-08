@@ -1145,12 +1145,36 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (sub == "live") {
-            const std::string savedTok = readKv(authPath, "token");
+            std::string savedTok = readKv(authPath, "token");
             const std::string savedUrl = readKv(authPath, "url");
             if (!savedUrl.empty() && serverUrl == "https://mcp.noqeri.noethric.xyz") serverUrl = savedUrl;
             if (savedTok.empty()) {
                 std::cerr << "NQR-MCP8001: authentication required; run `noqeri mcp --login` first\n";
                 return 1;
+            }
+            // Rotate the saved credential before creating a tunnel. This keeps the
+            // local SDK session alive across normal use without asking the user to
+            // repeat browser sign-in every time the CLI is launched.
+            {
+                const std::string refreshOut = (stateDir / "auth_refresh.json").string();
+                Diagnostics refreshDiagnostics;
+                const auto refreshed = ProcessRunner{}.run("curl", curlArgs({"-sS", "-f", "-X", "POST", "-H", "Authorization: Bearer " + savedTok, "-o", refreshOut, serverUrl + "/api/v1/auth/refresh"}), refreshDiagnostics);
+                std::ifstream refreshFile(refreshOut); std::ostringstream refreshBody; refreshBody << refreshFile.rdbuf();
+                std::error_code refreshEc; std::filesystem::remove(refreshOut, refreshEc);
+                if (refreshed.launched && refreshed.exitCode == 0) {
+                    const std::string rotated = extractJson(refreshBody.str(), "token");
+                    if (!rotated.empty()) {
+                        savedTok = rotated;
+                        const std::string savedEmail = readKv(authPath, "email");
+                        const std::string savedPlan = readKv(authPath, "plan");
+                        std::ofstream credentials(authPath, std::ios::trunc);
+                        credentials << "url=" << serverUrl << "\ntoken=" << savedTok
+                                    << "\nemail=" << savedEmail << "\nplan=" << savedPlan << "\n";
+                    }
+                } else {
+                    std::cerr << "NQR-MCP8002: saved session expired; run `noqeri mcp --login` again\n";
+                    return 1;
+                }
             }
             const std::string payload = domainOpt.empty()
                 ? ("{\"provider\":\"" + providerOpt + "\"}")
