@@ -340,7 +340,7 @@ export function createPackageManager(options = {}) {
       const pkg = await fetchPackage(coordinate, dep.version)
       const entry = join(pkg.path, ...safeRelative(pkg.entry).split('/'))
       await stat(entry)
-      resolved.push({ coordinate, version: dep.version, entry, integrity: pkg.integrity })
+      resolved.push({ coordinate, version: pkg.version, entry, integrity: pkg.integrity })
     }
     return resolved
   }
