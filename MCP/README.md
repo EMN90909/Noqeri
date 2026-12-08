@@ -25,23 +25,23 @@ Planned tool names:
 
 ## Hosted cloud operations
 
-The SDK's cloud-facing Gantry client uses:
+The SDK's cloud-facing Build client uses:
 
-    https://gantry.noethric.xyz
+    https://build.noqeri.noethric.xyz
 
 Use the native SDK command for operations that should run in the cloud:
 
 ```text
-noqeri gantry login
-noqeri gantry check src/main.noqeri
-noqeri gantry build src/main.noqeri
-noqeri gantry build-exe src/main.noqeri
-noqeri gantry test src/main.noqeri
+noqeri build --remote --login
+noqeri build --remote check src/main.noqeri
+noqeri build --remote build src/main.noqeri
+noqeri build --remote build-exe src/main.noqeri
+noqeri build --remote test src/main.noqeri
 ```
 
 The endpoint can be overridden for staging or self-hosting with
 `NOQERI_CLOUD_URL`, `GANTRY_URL`, or `--url`. Local MCP stdio remains
-the default for workspace-confined agent operations; Gantry is the remote
+the default for workspace-confined agent operations; Build is the remote
 control plane for cloud compilation and related hosted work.
 
 ## Transports
