@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.5.6 — 2026-12-07 (production compiler preview)
+## 0.1.5.6 — 2026-12-07 (production-oriented hosted compiler)
 
 - **Hosted compiler qualification**: The C++17 hosted compiler, ABI v2 and NQON manifest tooling are production-oriented on their qualified hosted targets. Native machine-code self-hosting remains a separate, explicitly unqualified milestone.
 - **C ABI & FFI Library Linking**: Added `-l<lib>`, `-L<dir>`, `-I<dir>`, and `--link=<file.c|.o|.a|.so>` support to `noqeri build` / `build-exe` compatibility mode so Noqeri programs can import and link external C libraries (`libm`, `NQON` C11, BLAS/vendor libraries) directly via `@abi("C") extern function`.
