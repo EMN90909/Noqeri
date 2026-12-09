@@ -1,4 +1,4 @@
-# Noqeri MCP
+# Noqeri MCP and Prowl
 
 This directory is the compiler-aware MCP integration point for Noqeri. It is
 inside the compiler repository so an eventual server can use the language
@@ -7,21 +7,32 @@ duplicating them in a second project.
 
 ## Current status
 
-The `.noqeri` files and `server.json` define a small, reviewable contract and
-security boundary. They are a scaffold, not a claim that a production MCP
-daemon or remote HTTP service is already linked to every compiler subsystem.
-The transport and tool adapters must remain fail-closed until they have
-end-to-end tests against the real compiler and package manager.
+The repository now ships a dependency-free native `noqeri-mcp` stdio daemon.
+It is the local MCP server for AI tools: it can expose the language reference,
+discover the complete `Lib/` tree, search versioned documentation, scaffold an
+app or web project, write bounded files, and invoke the compiler's explicit
+`check` or `build` command. The daemon never executes arbitrary shell
+commands, installs packages, or accesses paths outside its workspace.
 
-Planned tool names:
+Available tools:
 
-- `docs.search` — search the versioned Noqeri documentation
-- `compiler.check` — check source and return structured diagnostics
-- `compiler.format` — format or check formatting without executing code
-- `compiler.targets` — list qualified target contracts
-- `diagnostics.explain` — explain a diagnostic code
-- `packages.inspect` — inspect a local manifest/lockfile
-- `capabilities.read` — report working, partial and proposed capabilities
+- `noqeri.project_scaffold` â create an app or web project
+- `noqeri.file_write` â write a bounded source/documentation file
+- `noqeri.compiler_check` â run compiler checking on a `.noqeri` file
+- `noqeri.compiler_build` â run a bounded compiler build
+- `noqeri.syntax_reference` â return syntax examples and generation rules
+- `noqeri.libraries_list` â enumerate bundled standard-library/framework modules
+- `noqeri.docs_search` â search `Doc/`, `Lib/`, and `MCP/`
+- `noqeri.capabilities` â report working, partial, and proposed capabilities
+
+Resources:
+
+- `noqeri://syntax/reference`
+- `noqeri://libraries/standard`
+- `noqeri://capabilities`
+
+Build the server with CMake using the `noqeri-mcp` target. The repository also
+contains a protocol, workspace-confinement, scaffold, and resource smoke test.
 
 ## Hosted cloud operations
 
@@ -46,11 +57,11 @@ control plane for cloud compilation and related hosted work.
 
 ## Transports
 
-Local stdio is the default design because it is easiest to confine to the
-user's workspace. Streamable HTTP is proposed and disabled by default. A
-public deployment must require authentication, a bounded request body, an
-explicit bind address, TLS at the ingress, workspace path confinement and
-process-level resource limits.
+Local stdio is the default because it is easiest to confine to the user's
+workspace. Streamable HTTP is provided by Prowl and disabled in this local
+daemon. A public deployment must require authentication, a bounded request
+body, an explicit bind address, TLS at the ingress, workspace path confinement
+and process-level resource limits.
 
 ## Security contract
 
@@ -65,12 +76,17 @@ silently install from the network.
 
 ```json
 {
-  "command": "noqeri",
-  "args": ["mcp", "stdio"],
-  "workspace": ".",
-  "transport": "stdio"
+  "command": "noqeri-mcp",
+  "args": [],
+  "env": {
+    "NOQERI_MCP_WORKSPACE": "/path/to/project"
+  }
 }
 ```
 
-The command above is a proposed host configuration until the MCP CLI command
-is connected to the implementation.
+`NOQERI_MCP_WORKSPACE` is required in production integrations. The optional
+`NOQERI_COMPILER` variable selects the compiler executable used by check/build;
+otherwise the daemon looks for `NOQERI_ROOT/build/noqeri` and then
+`./build/noqeri`. Public MCP transport is provided by Prowl, the authenticated
+Noqeri relay. Configure its endpoint with `PROWL_URL`; `NOEMCP_URL` remains
+accepted only as a migration alias.
