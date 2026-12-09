@@ -1,5 +1,26 @@
 # Noqeri Version Benchmark History (`v0.1.5.1` – `v0.1.5.5`)
 
+## GitHub Actions comparison
+
+The repository also runs a reproducible benchmark gate on GitHub Actions using
+the `ubuntu-24.04` runner and the checked-in five-run median harness. The gate
+compares Noqeri LLVM AOT and C-compat output with C, C++, Rust, Zig, Go, Nim,
+Node.js and Python workloads. Results from the latest successful run are stored
+as the `llvm-thinlto-median-gate` workflow artifact and must be copied into a
+dated report before making cross-runner performance claims. Hosted-runner
+results are directional: GitHub may change CPU models and scheduling, so they
+must not be compared numerically with the historical Intel Xeon local table
+below without recording the runner image, toolchain versions and commit SHA.
+
+The production health summary is therefore split into two signals:
+
+- **Correctness health:** all required compiler and runtime checks pass.
+- **Performance health:** no workload exceeds its recorded runner-specific
+  regression threshold, with checksums matching the expected outputs.
+
+Native self-hosting is intentionally not part of the production compiler claim
+or this performance gate.
+
 All versions were built from their respective release commits in Release mode and benchmarked on the same host (`Intel Xeon @ 2.30 GHz`, 2 vCPUs, AVX2/FMA) using [`harness_rss.c`](../suite/harness_rss.c) (`vfork`+`wait4` kernel `ru_maxrss`).
 
 ## Cross-Version Comparison (LLVM AOT & C Compat / Direct Native)
