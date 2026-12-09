@@ -197,6 +197,23 @@ add_executable(noqeri-web Compiler/bootstrap/web_native.cpp)
 target_compile_features(noqeri-web PRIVATE cxx_std_17)
 find_package(Threads REQUIRED)
 target_link_libraries(noqeri-web PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+
+# Native MCP stdio server. It is deliberately dependency-free and workspace
+# confined; Prowl remains the authenticated remote transport.
+add_executable(noqeri-mcp Runtime/native/mcp_server.cpp)
+target_compile_features(noqeri-mcp PRIVATE cxx_std_17)
+target_include_directories(noqeri-mcp PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+if(UNIX AND NOT APPLE)
+ target_link_libraries(noqeri-mcp PRIVATE Threads::Threads)
+endif()
+if(BUILD_TESTING)
+ find_package(Python3 COMPONENTS Interpreter QUIET)
+ if(Python3_Interpreter_FOUND)
+  add_test(NAME noqeri-mcp-stdio
+   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_stdio_smoke.py
+           $<TARGET_FILE:noqeri-mcp> ${CMAKE_CURRENT_SOURCE_DIR})
+ endif()
+endif()
 # The AOT bundler embeds the dual-licensed bootstrap runtime when producing a standalone
 # app. Package these sources for installed compiler users; no Node.js required.
 install(FILES
@@ -598,7 +615,7 @@ if(NOQERI_GRAPHICS_PORTABLE_BUILD)
  # The portable profile deliberately omits Linux-specific mailbox/PGAS services,
  # but its installed SDK must still contain the bytecode VM, public headers,
  # and Noqeri-owned standard/runtime source modules.
- install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+ install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
  install(TARGETS noqeri_abi RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
  if(NOQERI_M0_TARGETS)
