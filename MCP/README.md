@@ -31,7 +31,7 @@ Resources:
 - `noqeri://libraries/standard`
 - `noqeri://capabilities`
 
-Build the server with CMake using the `noqeri-mcp` target. The repository also
+Build the server with CMake using the `noqeri-mcp` target. GitHub Actions builds this target on changes to the MCP integration. The repository also
 contains a protocol, workspace-confinement, scaffold, and resource smoke test.
 
 ## Hosted cloud operations
