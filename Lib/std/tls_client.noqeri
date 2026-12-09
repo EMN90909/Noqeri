@@ -1,0 +1,10 @@
+module noqeri.std.tls_client
+
+@abi("C") extern function nq_tls_client_create(ca_file: string, server_name: string): usize
+@abi("C") extern function nq_tls_client_attach(client: usize, fd: i32): i32
+@abi("C") extern function nq_tls_client_handshake(client: usize): i32
+@abi("C") extern function nq_tls_client_read(client: usize, buffer: *u8, size: usize): i64
+@abi("C") extern function nq_tls_client_write(client: usize, buffer: *u8, size: usize): i64
+@abi("C") extern function nq_tls_client_want_events(client: usize): i32
+@abi("C") extern function nq_tls_client_close(client: usize): i32
+@abi("C") extern function nq_tls_client_destroy(client: usize): void
