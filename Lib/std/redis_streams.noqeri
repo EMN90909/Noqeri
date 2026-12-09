@@ -1,0 +1,10 @@
+module noqeri.std.redis_streams
+
+@abi("C") extern function nq_redis_streams_connect(host: string, port: u16, timeout_ms: u32, max_response: usize): usize
+@abi("C") extern function nq_redis_streams_connect_tls(host: string, port: u16, ca_file: string, server_name: string, timeout_ms: u32, max_response: usize): usize
+@abi("C") extern function nq_redis_streams_group_create(client: usize, stream: string, group: string, start_id: string, mkstream: i32): i32
+@abi("C") extern function nq_redis_streams_add(client: usize, stream: string, keys: *u8, values: *u8, count: usize, message_id: *u8): i32
+@abi("C") extern function nq_redis_streams_read_group(client: usize, group: string, consumer: string, stream: string, id: string, count: usize, block_ms: u32, response: *u8, response_size: *u8): i32
+@abi("C") extern function nq_redis_streams_ack(client: usize, stream: string, group: string, ids: *u8, count: usize): i32
+@abi("C") extern function nq_redis_free(value: *u8): void
+@abi("C") extern function nq_redis_streams_close(client: usize): void
