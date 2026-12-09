@@ -1,20 +1,26 @@
 {
-  "name": "noqeri-mcp",
+  "name": "prowl-noqeri-mcp",
   "version": "0.1.5.6",
   "protocol": "2025-06-18",
-  "status": "contract-scaffold",
+  "status": "native-stdio-with-prowl-relay",
   "transports": {
-    "stdio": { "status": "planned", "default": true },
-    "streamable-http": { "status": "proposed", "default": false }
+    "stdio": { "status": "implemented", "command": "noqeri-mcp", "default": true },
+    "streamable-http": { "status": "provided-by-prowl", "default": false }
   },
   "tools": [
-    "docs.search",
-    "compiler.check",
-    "compiler.format",
-    "compiler.targets",
-    "diagnostics.explain",
-    "packages.inspect",
-    "capabilities.read"
+    "noqeri.project_scaffold",
+    "noqeri.file_write",
+    "noqeri.compiler_check",
+    "noqeri.compiler_build",
+    "noqeri.syntax_reference",
+    "noqeri.libraries_list",
+    "noqeri.docs_search",
+    "noqeri.capabilities"
+  ],
+  "resources": [
+    "noqeri://syntax/reference",
+    "noqeri://libraries/standard",
+    "noqeri://capabilities"
   ],
   "security": {
     "workspace_confinement": true,
