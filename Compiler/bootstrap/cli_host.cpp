@@ -1033,7 +1033,7 @@ int main(int argc, char** argv) {
             ? std::getenv("NOEMCP_URL") : "https://noemcp-tunnel.onrender.com";
         std::string domainOpt, providerOpt = "noqeri", userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
         std::string portOpt = "8765";
-        bool deviceFlow = false, insecureTls = false, serveLoop = false;
+        bool insecureTls = false, serveLoop = false;
         int maxPolls = 0;
         for (int i = 2; i < argc; ++i) {
             std::string a = argv[i];
@@ -1047,7 +1047,10 @@ int main(int argc, char** argv) {
             else if (a == "--user" && i + 1 < argc) userOpt = argv[++i];
             else if (a.rfind("--port=", 0) == 0) portOpt = a.substr(7);
             else if (a == "--port" && i + 1 < argc) portOpt = argv[++i];
-            else if (a == "--device") deviceFlow = true;
+            else if (a == "--device") {
+                // Kept as a compatibility flag. Browser/device authentication is
+                // selected by the hosted login endpoint, not by the local CLI.
+            }
             else if (a == "--insecure" || a == "-k") insecureTls = true;
             else if (a == "--serve" || a == "--foreground") serveLoop = true;
             else if (a.rfind("--max-polls=", 0) == 0) maxPolls = std::max(0, std::atoi(a.substr(12).c_str()));
