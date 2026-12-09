@@ -1,0 +1,70 @@
+name: GitHub Actions multi-language benchmark
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Compiler/**'
+      - 'Runtime/**'
+      - 'Include/**'
+      - 'benchmarks/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/multilang-benchmark.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Ubuntu multi-language benchmark
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install benchmark toolchains
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build clang lld golang-go rustc cargo nodejs npm nim
+          curl --fail --location https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz -o /tmp/zig.tar.xz
+          sudo tar -C /opt -xf /tmp/zig.tar.xz
+          echo /opt/zig-linux-x86_64-0.13.0 >> "$GITHUB_PATH"
+      - name: Build hosted compiler
+        run: |
+          cmake -S . -B build-benchmark -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=OFF \
+            -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON \
+            -DNOQERI_ENABLE_SDL2=OFF \
+            -DNOQERI_WEB_SQL_DRIVERS=OFF \
+            -DNOQERI_WEB_CLOUD_DRIVERS=OFF \
+            -DNOQERI_AI_OPENCL=OFF
+          cmake --build build-benchmark --target noqeri --parallel 2
+      - name: Run Noqeri versus other languages
+        env:
+          NOQERI_BIN: ${{ github.workspace }}/build-benchmark/noqeri
+          ZIG_BIN: zig
+          CLANG_BIN: clang
+        run: |
+          python3 benchmarks/suite/rebuild_and_benchmark.py \
+            --json benchmarks/suite/github-actions-benchmark-${{ github.sha }}.json
+      - name: Write benchmark provenance
+        run: |
+          cat > benchmarks/suite/github-actions-benchmark-${{ github.sha }}.md <<EOF
+          # GitHub Actions benchmark
+
+          - Commit: ${{ github.sha }}
+          - Runner: ubuntu-24.04
+          - Workflow: ${{ github.workflow }}
+          - Run: ${{ github.run_id }}
+          - Method: checked-in multi-language benchmark harness; five measured executions where supported
+
+          The JSON report beside this file is the source of truth. Do not compare
+          these values with local historical reports without recording hardware,
+          runner image and toolchain versions.
+          EOF
+      - name: Upload benchmark evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: github-actions-multilang-benchmark-${{ github.sha }}
+          path: benchmarks/suite/github-actions-benchmark-${{ github.sha }}.*
