@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.5.6 hosted compiler" src="https://img.shields.io/badge/version-0.1.5.6%20hosted%20compiler-16A34A"></a>
   <a href="LICENSE"><img alt="MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563EB"></a>
-  <a href="Doc/PRODUCTION_READINESS.md"><img alt="Experimental development" src="https://img.shields.io/badge/readiness-experimental-64748B"></a>
+  <a href="Doc/PRODUCTION_READINESS.md"><img alt="Production-oriented hosted compiler" src="https://img.shields.io/badge/readiness-hosted%20production-16A34A"></a>
 </p>
 
 <p align="center">
