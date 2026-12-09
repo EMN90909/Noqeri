@@ -1,0 +1,25 @@
+module noqeri.std.async_socket
+
+record AsyncEvent {
+    fd: i32
+    events: u32
+}
+
+@abi("C") extern function nq_async_reactor_create(): usize
+@abi("C") extern function nq_async_reactor_add(reactor: usize, fd: i32, events: u32): i32
+@abi("C") extern function nq_async_reactor_modify(reactor: usize, fd: i32, events: u32): i32
+@abi("C") extern function nq_async_reactor_remove(reactor: usize, fd: i32): i32
+@abi("C") extern function nq_async_reactor_wait(reactor: usize, out: *u8, capacity: i32, timeout_ms: i32): i32
+@abi("C") extern function nq_async_reactor_destroy(reactor: usize): void
+@abi("C") extern function nq_async_socket_set_nonblocking(fd: i32): i32
+@abi("C") extern function nq_async_socket_listen(host: string, port: u16, backlog: i32): i32
+@abi("C") extern function nq_async_socket_accept(listener_fd: i32): i32
+@abi("C") extern function nq_async_socket_connect(host: string, port: u16): i32
+@abi("C") extern function nq_async_socket_connect_status(fd: i32): i32
+@abi("C") extern function nq_async_socket_read(fd: i32, buffer: *u8, size: usize): i64
+@abi("C") extern function nq_async_socket_write(fd: i32, buffer: *u8, size: usize): i64
+@abi("C") extern function nq_async_socket_close(fd: i32): i32
+
+const READ: u32 = 1
+const WRITE: u32 = 2
+const ERROR: u32 = 4
