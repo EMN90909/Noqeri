@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.5.6 developer preview" src="https://img.shields.io/badge/version-0.1.5.6%20preview-F59E0B"></a>
+  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.5.6 hosted compiler" src="https://img.shields.io/badge/version-0.1.5.6%20hosted%20compiler-16A34A"></a>
   <a href="LICENSE"><img alt="MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563EB"></a>
   <a href="Doc/PRODUCTION_READINESS.md"><img alt="Experimental development" src="https://img.shields.io/badge/readiness-experimental-64748B"></a>
 </p>
@@ -28,7 +28,7 @@
 
 Noqeri is an evolving **statically typed, general-purpose programming language** developed by [Noethric](https://noethric.xyz). It combines inferred local variables and a compact application-oriented syntax with lower-level capabilities such as fixed-width integers, pointers, slices, atomics, native interfaces and explicit compiler targets.
 
-This repository contains the working **C++17 Stage-0 compiler**, Noqeri-written compiler modules, the NQRI virtual machine, libraries, test infrastructure and experimental browser, graphics and distributed-computing subsystems. Their maturity is not uniform. **The current source version is `0.1.5.6`, an experimental developer preview, not a production-qualified release.** It is available under **MIT OR Apache-2.0**; see [licensing](LICENSES.md).
+This repository contains the working **C++17 hosted compiler**, Noqeri-written compiler modules, the NQRI virtual machine, libraries, test infrastructure and additional web, graphics and distributed-computing subsystems. The hosted compiler and its qualified targets are intended for production use when built and tested on a supported platform. Native machine-code self-hosting is deliberately excluded from that claim and remains a separate qualification milestone. Experimental subsystems are marked below and in their documentation. It is available under **MIT OR Apache-2.0**; see [licensing](LICENSES.md).
 
 ## AI Framework (experimental add-on)
 
@@ -386,6 +386,23 @@ node scripts/qualify-release.mjs
 
 **A failing release gate is meaningful.** It can identify unavailable suites, missing external qualifications or native self-hosting gaps; a passing unit test alone is not evidence of a stable release.
 
+## Repository health summary
+
+The hosted compiler is the production-oriented release surface. Native
+machine-code self-hosting remains intentionally outside that claim until its
+qualification gates pass. The health picture is reported in two dimensions:
+
+| Signal | Meaning | Evidence |
+| :--- | :--- | :--- |
+| Hosted compiler correctness | Required hosted compiler, runtime and language checks pass | Required GitHub Actions checks and release qualification workflows |
+| Hosted compiler performance | No recorded benchmark workload exceeds its runner-specific regression budget | [`llvm-benchmark-gate.yml`](.github/workflows/llvm-benchmark-gate.yml) |
+| Cross-language performance | Noqeri is compared with C, C++, Rust, Zig, Go, Nim, Node.js and Python on a pinned GitHub Actions runner | [`multilang-benchmark.yml`](.github/workflows/multilang-benchmark.yml) and its uploaded JSON artifact |
+| Native self-hosting | Separate research/qualification track; not required for the hosted compiler claim | [`Doc/SELF_HOSTING.md`](Doc/SELF_HOSTING.md) |
+
+GitHub Actions benchmark values are runner-specific and must include the
+commit, runner image and toolchain versions. They must not be treated as
+directly interchangeable with the historical local Intel Xeon measurements.
+
 ## Benchmarks
 
 Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks/suite/rebuild_and_benchmark.sh) (`Noqeri 0.1.5.6`, 1 compile warmup + 3 timed builds; 2 runtime warmups + 5 timed runs for compiled/JS and 1+2 for heavy Python; kernel `ru_maxrss` via `vfork`+`wait4` in [`harness_rss.c`](benchmarks/suite/harness_rss.c); deterministic output checksum verified on every run). Full per-version historical reports for `v0.1.5.1` through `v0.1.5.5` are in [`benchmarks/reports/`](benchmarks/reports/README.md).
@@ -498,9 +515,9 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 
 ## Project status
 
-**Development version: `0.1.5.6`.** Version on `main`: 0.1.5.6. The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. It is **not** a published `1.0` stability claim.
+**Current hosted compiler: `0.1.5.6`.** The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. This is a production-oriented pre-1.0 compiler release; native self-hosting, GPU execution, distributed failover and some platform packages remain separately qualified and must not be inferred from the hosted compiler claim.
 
-Current priorities include native Stage-2 compiler parity, broader conformance and portability evidence, qualified GPU/graphics execution, secure distributed recovery and completed Registry/NoeSQL integration. The repository contains working components and meaningful tests, but that is **not equivalent to a production-certified toolchain**.
+Current priorities include native Stage-2 compiler parity, broader conformance and portability evidence, qualified GPU/graphics execution, secure distributed recovery and completed Registry/NoeSQL integration. These are tracked as separate qualification areas; they do not change the production status of the hosted compiler on its supported targets.
 
 Follow [the changelog](CHANGELOG.md), [production-readiness criteria](Doc/PRODUCTION_READINESS.md) and [the roadmap](Doc/ROADMAP.md). For separate ecosystem projects, see [NoeSQL](https://github.com/EMN90909/NoeSQL), [Noqeri Registry](https://github.com/EMN90909/noqeri-registry) and [Noqeri Web](https://github.com/EMN90909/noqeri-web).
 
