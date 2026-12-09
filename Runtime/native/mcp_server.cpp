@@ -69,6 +69,17 @@ std::string id_value(std::string_view json) {
 }
 
 fs::path workspace() { const auto configured = env("NOQERI_MCP_WORKSPACE"); return fs::weakly_canonical(configured.empty() ? fs::current_path() : fs::path(configured)); }
+std::vector<fs::path> sdk_roots() {
+  std::vector<fs::path> roots{workspace()};
+  const auto configured = env("NOQERI_ROOT");
+  if (!configured.empty()) roots.emplace_back(fs::weakly_canonical(configured));
+  roots.emplace_back(fs::weakly_canonical(fs::current_path()));
+  std::vector<fs::path> unique;
+  for (const auto &root : roots) {
+    if (std::find(unique.begin(), unique.end(), root) == unique.end()) unique.push_back(root);
+  }
+  return unique;
+}
 bool within(const fs::path &root, const fs::path &candidate) { const auto r = root.lexically_normal().generic_string(); const auto c = candidate.lexically_normal().generic_string(); return c == r || (c.size() > r.size() && c.rfind(r + "/", 0) == 0); }
 std::optional<fs::path> safe_path(const std::string &relative, bool allow_missing) {
   if (relative.empty() || relative.size() > 4096 || relative[0] == '/' || relative.find('\0') != std::string::npos) return std::nullopt;
@@ -97,15 +108,27 @@ std::string capabilities() { return R"({"working":["Noqeri syntax checking","nat
 std::string syntax_reference() { return R"({"version":"0.1.5.6","style":"readable systems programming","rules":["Prefer explicit types on public functions.","Use checked bounds and ownership-aware APIs.","Use @abi(\"C\") extern function only for reviewed native boundaries.","Use api get/post routes for native web applications.","Do not invent syntax or claim Stage-2 support when the compiler reports it partial."],"examples":{"function":"function add(a: int, b: int): int { return a + b }","web":"api get \"/hello\" { json { message: \"Hello from Noqeri!\" } }","record":"record User { id: i64, name: string }"}})"; }
 
 std::string libraries() {
-  const fs::path root = workspace(); const fs::path lib = root / "Lib"; std::vector<std::string> names; std::error_code ec;
-  if (fs::exists(lib, ec)) for (const auto &entry : fs::recursive_directory_iterator(lib, ec)) if (!ec && entry.is_regular_file(ec) && entry.path().extension() == ".noqeri") { auto rel = fs::relative(entry.path(), lib, ec).generic_string(); if (!ec && rel.size() < 512) names.push_back(rel); if (names.size() >= 2000) break; }
-  std::sort(names.begin(), names.end()); std::string out = "["; for (size_t i = 0; i < names.size(); ++i) { if (i) out += ","; out += json_string(names[i]); } return out + "]";
+  std::vector<std::string> names; std::error_code ec;
+  for (const auto &root : sdk_roots()) {
+    const fs::path lib = root / "Lib";
+    if (!fs::exists(lib, ec)) continue;
+    for (const auto &entry : fs::recursive_directory_iterator(lib, ec)) {
+      if (ec || !entry.is_regular_file(ec) || entry.path().extension() != ".noqeri") continue;
+      auto rel = fs::relative(entry.path(), lib, ec).generic_string();
+      if (!ec && rel.size() < 512) names.push_back(rel);
+      if (names.size() >= 2000) break;
+    }
+    if (names.size() >= 2000) break;
+  }
+  std::sort(names.begin(), names.end());
+  names.erase(std::unique(names.begin(), names.end()), names.end());
+  std::string out = "["; for (size_t i = 0; i < names.size(); ++i) { if (i) out += ","; out += json_string(names[i]); } return out + "]";
 }
 
 std::string docs_search(const std::string &query) {
   if (query.empty() || query.size() > 256) return R"({"error":"query must be 1..256 bytes"})";
   const fs::path root = workspace(); std::vector<std::string> hits; std::error_code ec;
-  for (const auto &base : {root / "Doc", root / "Lib", root / "MCP"}) {
+  for (const auto &sdk_root : sdk_roots()) for (const auto &base : {sdk_root / "Doc", sdk_root / "Lib", sdk_root / "MCP"}) {
     if (!fs::exists(base, ec)) continue;
     for (const auto &entry : fs::recursive_directory_iterator(base, ec)) {
       if (ec || !entry.is_regular_file(ec)) continue;
