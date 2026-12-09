@@ -1,0 +1,6 @@
+module noqeri.std.postgrest
+
+@abi("C") extern function nq_postgrest_create(base_url: string, bearer_token: string, timeout_ms: u32, max_body: usize): usize
+@abi("C") extern function nq_postgrest_request(client: usize, method: string, path: string, json_body: string, response: *u8): i32
+@abi("C") extern function nq_postgrest_response_free(response: *u8): void
+@abi("C") extern function nq_postgrest_destroy(client: usize): void
