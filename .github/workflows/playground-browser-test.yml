@@ -1,0 +1,15 @@
+name: Browser playground engine qualification
+on:
+  push:
+    branches: [main]
+    paths: ['Tools/browser/browser-test.py', '.github/workflows/playground-browser-test.yml']
+  workflow_dispatch:
+jobs:
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install playwright
+      - run: python -m playwright install --with-deps chromium firefox webkit
+      - run: python Tools/browser/browser-test.py
