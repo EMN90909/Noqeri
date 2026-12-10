@@ -29,6 +29,9 @@ public:
     void error(std::string code,Span span,std::string message,std::string help={});
     bool hasErrors() const { return !items_.empty(); }
     const std::vector<Diagnostic>& items() const { return items_; }
+    void merge(const Diagnostics& other) {
+        items_.insert(items_.end(), other.items_.begin(), other.items_.end());
+    }
     void registerSource(SourceId id,std::string name,std::string text={}) {
         sources_[id]=std::move(name);
         sourceTexts_[id]=std::move(text);

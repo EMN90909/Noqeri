@@ -12,12 +12,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: advanced-opt
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Compile optimization regression with strict C++17 warnings
         run: |
-          c++ -std=c++17 -O2 -Wall -Wextra -Wpedantic -Werror -Wno-misleading-indentation \
+          c++ -std=c++17 -O2 -pthread -Wall -Wextra -Wpedantic -Werror -Wno-misleading-indentation \
             -IInclude/noqeri -ICompiler/bootstrap \
             tests/cpp/optimizer_liveness_test.cpp Compiler/optimizer.cpp \
             -o /tmp/noqeri-advanced-optimizer
@@ -30,11 +33,11 @@ jobs:
             -o /tmp/noqeri-register-allocator
           /tmp/noqeri-register-allocator
       - name: Configure full compiler with warnings as errors
-        run: cmake -S . -B build-opt -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNOQERI_WARNINGS_AS_ERRORS=ON
+        run: cmake -S . -B build-opt -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNOQERI_WARNINGS_AS_ERRORS=ON
       - name: Build full Noqeri native compiler and optimizer suites
-        run: cmake --build build-opt --config Release --target noqeri noqeri-optimizer-test noqeri-register-allocator-test --parallel 2
+        run: cmake --build build-opt --config Release --target noqeri noqeri-optimizer-test noqeri-register-allocator-test --parallel "${NOQERI_BUILD_JOBS}"
       - name: Run CTest native optimizer suites
-        run: ctest --test-dir build-opt -C Release --output-on-failure -R "noqeri-(optimizer-liveness|register-allocator-cfg)"
+        run: ctest --test-dir build-opt -C Release --output-on-failure --parallel "${NOQERI_BUILD_JOBS}" -R "noqeri-(optimizer-liveness|register-allocator-cfg)"
       - name: Differentially test Noqeri programs at O0 versus O3
         shell: bash
         run: |

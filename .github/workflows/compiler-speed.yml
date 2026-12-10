@@ -1,0 +1,37 @@
+name: Compiler & Build Speed
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-compiler-speed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: compiler-speed
+      - name: Configure Release (Ninja + ccache + PCH + shared frontend objects)
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - name: Build noqeri and noqeri-nqri (timed)
+        shell: bash
+        run: |
+          time cmake --build build --target noqeri noqeri-nqri --parallel "${NOQERI_BUILD_JOBS}"
+      - name: Warm rebuild check (timed)
+        shell: bash
+        run: |
+          time cmake --build build --target noqeri noqeri-nqri --parallel "${NOQERI_BUILD_JOBS}"
+      - name: Run selfhost check and compiler pass timing
+        shell: bash
+        run: |
+          time ./build/noqeri check Compiler/selfhost/main.noqeri --time-passes
+          ./build/noqeri doctor .
+          ccache -s || true
+      - name: Run core compiler unit tests
+        run: |
+          cmake --build build --target noqeri-toolchain-test noqeri-optimizer-test noqeri-register-allocator-test noqeri-nodule-archive-test noqeri-grammar-1-5-test --parallel "${NOQERI_BUILD_JOBS}"
+          ctest --test-dir build -R '^noqeri-(toolchain|optimizer-liveness|register-allocator-cfg|nodule-archive|grammar-1-5|nqri-selftest|version)$' --output-on-failure --parallel "${NOQERI_BUILD_JOBS}"

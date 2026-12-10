@@ -55,6 +55,6 @@ struct NirFunction {
 };
 struct NirProgram { NirFunction entry; std::vector<NirFunction> functions; std::vector<compute::ComputeKernel> computeKernels; };
 std::string printNir(const NirProgram& program);
-class NirAnalyzer { public: void analyze(const struct Program& program,NirProgram& nir) const; void rebuildControlFlow(NirProgram& nir) const; };
+class NirAnalyzer { public: void analyze(const struct Program& program,NirProgram& nir) const; void analyze(const struct Program& program,NirProgram& nir,std::size_t jobs) const; void rebuildControlFlow(NirProgram& nir) const; void rebuildControlFlow(NirProgram& nir,std::size_t jobs) const; };
 
 } // namespace noe

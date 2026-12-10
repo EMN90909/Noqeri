@@ -33,6 +33,7 @@ struct ToolchainOptions {
     bool release=false;
     bool freestanding=false;
     bool visibilityHidden=false;
+    bool skipValidation=false;
     std::filesystem::path linkerScript;
     std::filesystem::path mapFile;
     std::vector<std::filesystem::path> embeddedAssets;
@@ -98,7 +99,7 @@ public:
 };
 class CheckedIrEvaluator {
 public:
-    bool validate(const NirProgram& program, Diagnostics& diagnostics, std::size_t* instructionCount=nullptr) const;
+    bool validate(const NirProgram& program, Diagnostics& diagnostics, std::size_t* instructionCount=nullptr, std::size_t jobs=0) const;
 };
 
 // Verifies the ownership facts that survive lowering. Stack-backed pointers
@@ -107,7 +108,7 @@ public:
 // backend and the interpreter consume the same checked NIR contract.
 class LeashVerifier {
 public:
-    bool validate(const NirProgram& program, Diagnostics& diagnostics) const;
+    bool validate(const NirProgram& program, Diagnostics& diagnostics, std::size_t jobs=0) const;
 };
 
 class UnifiedAotBackend {

@@ -44,10 +44,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: portable-c11
       - name: Build checked Noqeri compiler
         run: |
-          cmake -S . -B build-portable -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_WARNINGS_AS_ERRORS=ON
-          cmake --build build-portable --target noqeri --parallel 2
+          cmake -S . -B build-portable -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_WARNINGS_AS_ERRORS=ON
+          cmake --build build-portable --target noqeri --parallel "${NOQERI_BUILD_JOBS}"
       - name: Compare scalar native and reference execution
         shell: bash
         run: |

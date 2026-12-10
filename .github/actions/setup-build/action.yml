@@ -1,0 +1,50 @@
+name: Setup Fast Noqeri Build Environment
+description: Installs Ninja and ccache, configures ccache environment and GitHub Actions compiler cache, and exposes optimal job counts.
+inputs:
+  cache-key-prefix:
+    description: Optional prefix for the ccache cache key
+    required: false
+    default: noqeri-ccache
+runs:
+  using: composite
+  steps:
+    - name: Install Ninja and ccache (Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        if ! command -v ninja >/dev/null 2>&1 || ! command -v ccache >/dev/null 2>&1; then
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build ccache
+        fi
+        ccache --zero-stats || true
+    - name: Install Ninja and ccache (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        if ! command -v ninja >/dev/null 2>&1 || ! command -v ccache >/dev/null 2>&1; then
+          brew install ninja ccache
+        fi
+        ccache --zero-stats || true
+    - name: Restore ccache cache
+      if: runner.os != 'Windows'
+      uses: actions/cache@v4
+      with:
+        path: ~/.ccache
+        key: ${{ inputs.cache-key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-${{ github.sha }}
+        restore-keys: |
+          ${{ inputs.cache-key-prefix }}-${{ runner.os }}-${{ runner.arch }}-${{ github.ref_name }}-
+          ${{ inputs.cache-key-prefix }}-${{ runner.os }}-${{ runner.arch }}-
+    - name: Configure CMake environment
+      shell: bash
+      run: |
+        JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 4)
+        {
+          echo "CMAKE_GENERATOR=Ninja"
+          echo "CMAKE_BUILD_PARALLEL_LEVEL=${JOBS}"
+          echo "CTEST_PARALLEL_LEVEL=${JOBS}"
+          echo "CCACHE_DIR=${HOME}/.ccache"
+          echo "CCACHE_MAXSIZE=512M"
+          echo "CCACHE_COMPRESS=1"
+          echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+          echo "NOQERI_BUILD_JOBS=${JOBS}"
+        } >> "$GITHUB_ENV"

@@ -1,7 +1,9 @@
 #include "noe.hpp"
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <set>
+#include <thread>
 #include <unordered_map>
 
 namespace noe {
@@ -21,7 +23,43 @@ void blocks(NirFunction&fn){
 }
 }
 
+namespace {
+std::size_t resolveAnalysisWorkers(std::size_t jobs,std::size_t workItems){
+    if(workItems<8||jobs==1)return 1;
+    std::size_t workers=jobs;
+    if(workers==0){
+        const unsigned hw=std::thread::hardware_concurrency();
+        workers=hw>0?static_cast<std::size_t>(hw):1;
+    }
+    return std::min<std::size_t>(workers,workItems);
+}
+template <typename Fn>
+void runIndexedParallel(std::size_t count,std::size_t jobs,Fn&& fn){
+    const std::size_t workers=resolveAnalysisWorkers(jobs,count);
+    if(workers<=1){
+        for(std::size_t i=0;i<count;++i)fn(i);
+        return;
+    }
+    std::atomic<std::size_t> next{0};
+    std::vector<std::thread> threads;
+    threads.reserve(workers-1);
+    auto worker=[&](){
+        for(;;){
+            const std::size_t idx=next.fetch_add(1,std::memory_order_relaxed);
+            if(idx>=count)break;
+            fn(idx);
+        }
+    };
+    for(std::size_t w=1;w<workers;++w)threads.emplace_back(worker);
+    worker();
+    for(auto& t:threads)t.join();
+}
+}
+
 void NirAnalyzer::analyze(const Program&program,NirProgram&nir)const{
+    analyze(program,nir,0);
+}
+void NirAnalyzer::analyze(const Program&program,NirProgram&nir,std::size_t jobs)const{
     std::unordered_map<std::string,std::shared_ptr<FunctionStmt>>astFunctions;std::unordered_map<std::string,Type>returns;
     for(const auto&s:program.statements)if(auto f=std::dynamic_pointer_cast<FunctionStmt>(s)){astFunctions[f->name]=f;returns[f->name]=f->returnType?typeFromName(*f->returnType):simple(TypeKind::Void);}
     auto analyzeFunction=[&](NirFunction&fn){
@@ -88,7 +126,12 @@ void NirAnalyzer::analyze(const Program&program,NirProgram&nir)const{
         }in.type=t;if(in.dest){ensureReg(fn,*in.dest);fn.registerTypes[*in.dest]=t;}}
         blocks(fn);
     };
-    analyzeFunction(nir.entry);for(auto&fn:nir.functions)analyzeFunction(fn);
+    analyzeFunction(nir.entry);
+    runIndexedParallel(nir.functions.size(),jobs,[&](std::size_t i){analyzeFunction(nir.functions[i]);});
 }
-void NirAnalyzer::rebuildControlFlow(NirProgram&nir)const{blocks(nir.entry);for(auto&fn:nir.functions)blocks(fn);}
+void NirAnalyzer::rebuildControlFlow(NirProgram&nir)const{rebuildControlFlow(nir,0);}
+void NirAnalyzer::rebuildControlFlow(NirProgram&nir,std::size_t jobs)const{
+    blocks(nir.entry);
+    runIndexedParallel(nir.functions.size(),jobs,[&](std::size_t i){blocks(nir.functions[i]);});
+}
 } // namespace noe

@@ -8,6 +8,8 @@
 #include <sstream>
 #include <stdexcept>
 #include <optional>
+#include <chrono>
+#include <cstdlib>
 
 namespace noe {
 namespace {
@@ -22,7 +24,51 @@ std::optional<std::string> decodeHex(const std::string&value){
     return out;
 }
 }
-CompileResult compileProgram(Program program,Diagnostics diagnostics,const CompileOptions&options,std::shared_ptr<ModuleGraph>graph){CompileResult result;result.ast=std::move(program);result.diagnostics=std::move(diagnostics);result.modules=std::move(graph);if(result.diagnostics.hasErrors())return result;GenericEngine generics;if(!generics.monomorphize(result.ast,result.diagnostics))return result;TypeChecker checker(result.diagnostics);if(!checker.check(result.ast))return result;if(!SafetyAnnotator{}.check(result.ast,result.diagnostics,options.allowUnsafe))return result;if(!SendSyncChecker{}.check(result.ast,result.diagnostics,options.allowUnsafe))return result;BorrowChecker borrowChecker;if(!borrowChecker.check(result.ast,result.diagnostics))return result;if(!AliasMutabilityChecker{}.check(result.ast,result.diagnostics))return result;Lowerer lowerer;result.nir=lowerer.lower(result.ast);NirAnalyzer analyzer;analyzer.analyze(result.ast,result.nir);CheckedIrEvaluator checked;if(!checked.validate(result.nir,result.diagnostics))return result;if(!LeashVerifier{}.validate(result.nir,result.diagnostics))return result;Optimizer optimizer;optimizer.optimize(result.nir,options.optimization);analyzer.rebuildControlFlow(result.nir);if(!checked.validate(result.nir,result.diagnostics))return result;if(!LeashVerifier{}.validate(result.nir,result.diagnostics))return result;return result;}
+CompileResult compileProgram(Program program,Diagnostics diagnostics,const CompileOptions&options,std::shared_ptr<ModuleGraph>graph){
+    CompileResult result;result.ast=std::move(program);result.diagnostics=std::move(diagnostics);result.modules=std::move(graph);
+    if(result.diagnostics.hasErrors())return result;
+    const bool showTiming=options.timePasses||(std::getenv("NOQERI_TIME_PASSES")&&std::string(std::getenv("NOQERI_TIME_PASSES"))=="1");
+    const std::size_t jobs=options.parallel?options.jobs:1;
+    using Clock=std::chrono::steady_clock;
+    auto reportPass=[&](const char* name,Clock::time_point start){
+        if(!showTiming)return;
+        const auto ms=std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count()/1000.0;
+        std::cerr<<"[noqeri-time] "<<name<<"="<<std::fixed<<std::setprecision(2)<<ms<<"ms\n";
+    };
+    auto t0=Clock::now();
+    GenericEngine generics;if(!generics.monomorphize(result.ast,result.diagnostics))return result;
+    reportPass("generics",t0);
+    t0=Clock::now();
+    TypeChecker checker(result.diagnostics);if(!checker.check(result.ast))return result;
+    reportPass("type_check",t0);
+    t0=Clock::now();
+    if(!SafetyAnnotator{}.check(result.ast,result.diagnostics,options.allowUnsafe))return result;
+    if(!SendSyncChecker{}.check(result.ast,result.diagnostics,options.allowUnsafe))return result;
+    reportPass("safety_send_sync",t0);
+    t0=Clock::now();
+    BorrowChecker borrowChecker;if(!borrowChecker.check(result.ast,result.diagnostics))return result;
+    if(!AliasMutabilityChecker{}.check(result.ast,result.diagnostics))return result;
+    reportPass("borrow_alias",t0);
+    t0=Clock::now();
+    Lowerer lowerer;result.nir=lowerer.lower(result.ast);
+    reportPass("lower_nir",t0);
+    t0=Clock::now();
+    NirAnalyzer analyzer;analyzer.analyze(result.ast,result.nir,jobs);
+    reportPass("nir_analyze",t0);
+    t0=Clock::now();
+    CheckedIrEvaluator checked;if(!checked.validate(result.nir,result.diagnostics,nullptr,jobs))return result;
+    if(!LeashVerifier{}.validate(result.nir,result.diagnostics,jobs))return result;
+    reportPass("ir_validate_pre",t0);
+    t0=Clock::now();
+    Optimizer optimizer;optimizer.optimize(result.nir,options.optimization,jobs);
+    reportPass("optimize",t0);
+    t0=Clock::now();
+    analyzer.rebuildControlFlow(result.nir,jobs);
+    if(!checked.validate(result.nir,result.diagnostics,nullptr,jobs))return result;
+    if(!LeashVerifier{}.validate(result.nir,result.diagnostics,jobs))return result;
+    reportPass("ir_validate_post",t0);
+    return result;
+}
 const char* tokenKindName(TokenKind k){switch(k){case TokenKind::Eof:return"eof";case TokenKind::Identifier:return"identifier";case TokenKind::Integer:return"integer";case TokenKind::Float:return"float";case TokenKind::String:return"string";case TokenKind::InterpolatedString:return"interpolated-string";case TokenKind::LineComment:return"line-comment";case TokenKind::BlockComment:return"block-comment";case TokenKind::Let:return"let";case TokenKind::Const:return"const";case TokenKind::Function:return"function";case TokenKind::If:return"if";case TokenKind::Else:return"else";case TokenKind::While:return"while";case TokenKind::Repeat:return"repeat";case TokenKind::Break:return"break";case TokenKind::Continue:return"continue";case TokenKind::Return:return"return";case TokenKind::True:return"true";case TokenKind::False:return"false";case TokenKind::Null:return"null";case TokenKind::Import:return"import";case TokenKind::Module:return"module";case TokenKind::Record:return"record";case TokenKind::Class:return"class";case TokenKind::Extern:return"extern";case TokenKind::Export:return"export";case TokenKind::Volatile:return"volatile";case TokenKind::As:return"as";case TokenKind::Throw:return"throw";case TokenKind::Try:return"try";case TokenKind::Unsafe:return"unsafe";case TokenKind::LParen:return"(";case TokenKind::RParen:return")";case TokenKind::LBrace:return"{";case TokenKind::RBrace:return"}";case TokenKind::LBracket:return"[";case TokenKind::RBracket:return"]";case TokenKind::Comma:return",";case TokenKind::Colon:return":";case TokenKind::ColonEqual:return":=";case TokenKind::Semicolon:return";";case TokenKind::Dot:return".";case TokenKind::DotDot:return"..";case TokenKind::DotDotEqual:return"..=";case TokenKind::At:return"@";case TokenKind::Plus:return"+";case TokenKind::Minus:return"-";case TokenKind::Star:return"*";case TokenKind::Slash:return"/";case TokenKind::Percent:return"%";case TokenKind::Ampersand:return"&";case TokenKind::Caret:return"^";case TokenKind::Tilde:return"~";case TokenKind::ShiftLeft:return"<<";case TokenKind::ShiftRight:return">>";case TokenKind::Bang:return"!";case TokenKind::BangEqual:return"!=";case TokenKind::Equal:return"=";case TokenKind::EqualEqual:return"==";case TokenKind::Less:return"<";case TokenKind::LessEqual:return"<=";case TokenKind::Greater:return">";case TokenKind::GreaterEqual:return">=";case TokenKind::AndAnd:return"&&";case TokenKind::OrOr:return"||";case TokenKind::Pipe:return"|";case TokenKind::Question:return"?";case TokenKind::QuestionQuestion:return"??";}return"?";}
 namespace {
 std::string jsonQuoted(const std::string& value) {

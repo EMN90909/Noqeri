@@ -87,9 +87,62 @@ private:
 
 SummaryMap buildSummaries(const Program&program){
     std::vector<std::shared_ptr<FunctionStmt>>functions;SummaryMap summaries;
-    for(const auto&s:program.statements)if(auto f=std::dynamic_pointer_cast<FunctionStmt>(s);f&&!f->isExtern){functions.push_back(f);summaries[f->name]={};}
-    const std::size_t limit=functions.size()*2+4;
-    for(std::size_t pass=0;pass<limit;++pass){bool changed=false;for(const auto&f:functions){auto next=SummaryCollector(f,summaries).run();if(!(next==summaries[f->name])){summaries[f->name]=std::move(next);changed=true;}}if(!changed)break;}
+    std::unordered_map<std::string,std::size_t>fnIndex;
+    for(const auto&s:program.statements)if(auto f=std::dynamic_pointer_cast<FunctionStmt>(s);f&&!f->isExtern){
+        fnIndex[f->name]=functions.size();
+        functions.push_back(f);
+        summaries[f->name]={};
+    }
+    const std::size_t fnCount=functions.size();
+    std::vector<std::vector<std::size_t>>callers(fnCount);
+    std::function<void(const ExprPtr&,std::size_t)>collectExpr=[&](const ExprPtr&e,std::size_t caller){
+        if(!e)return;
+        if(auto c=std::dynamic_pointer_cast<CallExpr>(e)){
+            auto it=fnIndex.find(calleeName(c->callee));
+            if(it!=fnIndex.end())callers[it->second].push_back(caller);
+            for(const auto&a:c->args)collectExpr(a,caller);
+            return;
+        }
+        if(auto u=std::dynamic_pointer_cast<UnaryExpr>(e)){collectExpr(u->operand,caller);return;}
+        if(auto b=std::dynamic_pointer_cast<BinaryExpr>(e)){collectExpr(b->left,caller);collectExpr(b->right,caller);return;}
+        if(auto c=std::dynamic_pointer_cast<ConditionalExpr>(e)){collectExpr(c->condition,caller);collectExpr(c->thenExpr,caller);collectExpr(c->elseExpr,caller);return;}
+        if(auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(e)){collectExpr(comp->source,caller);collectExpr(comp->filter,caller);collectExpr(comp->body,caller);return;}
+        if(auto c=std::dynamic_pointer_cast<CastExpr>(e)){collectExpr(c->value,caller);return;}
+        if(auto i=std::dynamic_pointer_cast<IndexExpr>(e)){collectExpr(i->object,caller);collectExpr(i->index,caller);return;}
+        if(auto m=std::dynamic_pointer_cast<MemberExpr>(e)){collectExpr(m->object,caller);return;}
+        if(auto a=std::dynamic_pointer_cast<ArrayExpr>(e)){for(const auto&x:a->elements)collectExpr(x,caller);}
+    };
+    std::function<void(const StmtPtr&,std::size_t)>collectStmt=[&](const StmtPtr&s,std::size_t caller){
+        if(!s)return;
+        if(auto l=std::dynamic_pointer_cast<LetStmt>(s)){collectExpr(l->initializer,caller);return;}
+        if(auto e=std::dynamic_pointer_cast<ExprStmt>(s)){collectExpr(e->expr,caller);return;}
+        if(auto r=std::dynamic_pointer_cast<ReturnStmt>(s)){collectExpr(r->value,caller);return;}
+        if(auto t=std::dynamic_pointer_cast<ThrowStmt>(s)){collectExpr(t->value,caller);return;}
+        if(auto d=std::dynamic_pointer_cast<DeferStmt>(s)){collectStmt(d->action,caller);return;}
+        if(auto b=std::dynamic_pointer_cast<BlockStmt>(s)){for(const auto&c:b->statements)collectStmt(c,caller);return;}
+        if(auto i=std::dynamic_pointer_cast<IfStmt>(s)){collectExpr(i->condition,caller);collectStmt(i->thenBranch,caller);collectStmt(i->elseBranch,caller);return;}
+        if(auto w=std::dynamic_pointer_cast<WhileStmt>(s)){collectExpr(w->condition,caller);collectStmt(w->body,caller);return;}
+    };
+    std::vector<std::size_t>queue;queue.reserve(fnCount);
+    std::vector<bool>inQueue(fnCount,true);
+    for(std::size_t idx=0;idx<fnCount;++idx){
+        if(functions[idx]->body)for(const auto&s:functions[idx]->body->statements)collectStmt(s,idx);
+        queue.push_back(idx);
+    }
+    const std::size_t maxSteps=(fnCount+1)*16;
+    std::size_t steps=0;
+    for(std::size_t head=0;head<queue.size()&&steps<maxSteps;++head,++steps){
+        const std::size_t idx=queue[head];
+        inQueue[idx]=false;
+        const auto&f=functions[idx];
+        auto next=SummaryCollector(f,summaries).run();
+        if(!(next==summaries[f->name])){
+            summaries[f->name]=std::move(next);
+            for(const std::size_t caller:callers[idx]){
+                if(!inQueue[caller]){inQueue[caller]=true;queue.push_back(caller);}
+            }
+        }
+    }
     return summaries;
 }
 

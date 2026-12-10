@@ -52,8 +52,12 @@ if [ -z "$RUNTIME" ]; then
     echo "cmake is required once to build the NQRI VM bootstrap host, or set NOQERI_NQRI_RUNTIME." >&2
     exit 2
   }
-  cmake -S "$ROOT" -B "$HOST_BUILD" -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
-  cmake --build "$HOST_BUILD" --target noqeri-nqri --config Release
+  JOBS="${NOQERI_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || printf 4)}"
+  GEN_ARGS=""
+  if command -v ninja >/dev/null 2>&1; then GEN_ARGS="-G Ninja"; fi
+  # shellcheck disable=SC2086
+  cmake -S "$ROOT" -B "$HOST_BUILD" $GEN_ARGS -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$HOST_BUILD" --target noqeri-nqri --config Release --parallel "$JOBS"
   for candidate in "$HOST_BUILD/noqeri-nqri" "$HOST_BUILD/Release/noqeri-nqri"; do
     if [ -x "$candidate" ]; then RUNTIME="$candidate"; break; fi
   done
@@ -106,6 +110,19 @@ if [ "$seed_sha256" != "$PIN" ]; then
   exit 2
 fi
 SEED_PIN_VERIFIED=true
+MANIFEST_SHA256=$(sha256_file "$MANIFEST")
+RUNTIME_SHA256=$(sha256_file "$RUNTIME")
+SELFHOST_TREE_SHA256=$( (cat "$MANIFEST"; while IFS= read -r rel || [ -n "$rel" ]; do
+  case "$rel" in ""|\#*) continue ;; esac
+  if [ -f "$ROOT/$rel" ]; then sha256_file "$ROOT/$rel"; fi
+done < "$MANIFEST") | { sha256sum 2>/dev/null || shasum -a 256; } | awk '{print $1}')
+CACHE_KEY="${seed_sha256}:${MANIFEST_SHA256}:${RUNTIME_SHA256}:${SELFHOST_TREE_SHA256}:${TARGET}"
+CACHE_FILE="$BUILD_DIR/nqri-bootstrap.cache"
+if [ "${NOQERI_FORCE_NQRI_BOOTSTRAP:-0}" != "1" ] && [ -f "$CACHE_FILE" ] && [ -f "$PROOF" ] && [ -f "$STAGE2" ] && [ -f "$STAGE3" ] && [ "$(cat "$CACHE_FILE")" = "$CACHE_KEY" ] && cmp -s "$STAGE2" "$STAGE3"; then
+  echo "Stage-1 SHA-256 pin verified (cached): $seed_sha256"
+  echo "NQRI Stage-2/Stage-3 proof up to date: $PROOF"
+  exit 0
+fi
 # Never execute Stage 1 before its canonical or explicit SHA-256 pin succeeds.
 "$RUNTIME" --selftest
 if ! "$RUNTIME" has-export "$SEED" stage2CompileToNqri; then
@@ -147,9 +164,9 @@ if [ -n "$SEED_COMPILER" ] && [ -f "$SEED_COMPILER" ]; then seed_compiler_sha256
   echo "stage1_pin_source=$PIN_SOURCE"
   echo "stage1_seed_provenance=$PROVENANCE"
   echo "stage1_independently_trusted=false"
-  echo "source_manifest_sha256=$(sha256_file "$MANIFEST")"
+  echo "source_manifest_sha256=$MANIFEST_SHA256"
   echo "seed_compiler_sha256=$seed_compiler_sha256"
-  echo "runtime_sha256=$(sha256_file "$RUNTIME")"
+  echo "runtime_sha256=$RUNTIME_SHA256"
   echo "seed_compiler=$SEED_COMPILER"
   echo "stage2=$STAGE2"
   echo "stage2_sha256=$stage2_sha256"
@@ -160,6 +177,7 @@ if [ -n "$SEED_COMPILER" ] && [ -f "$SEED_COMPILER" ]; then seed_compiler_sha256
   echo "byte_equal=true"
   echo "equivalent=true"
 } > "$PROOF"
+printf '%s\n' "$CACHE_KEY" > "$CACHE_FILE"
 
 echo "Stage-1 SHA-256 pin verified before execution: $seed_sha256"
 echo "NQRI Stage-2/Stage-3 byte-for-byte equality verified: $stage2_sha256"

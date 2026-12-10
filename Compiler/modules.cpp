@@ -556,10 +556,14 @@ const auto overlay=overlays_.find(key);if(overlay==overlays_.end()&&!std::filesy
             }
         } else if(child.is_relative()) child=canonical.parent_path()/child;
         const auto childKey=[&](const std::filesystem::path& p){
+            const std::string raw=p.generic_string();
+            if(auto cached=canonicalPathCache_.find(raw);cached!=canonicalPathCache_.end()) return cached->second;
             std::error_code kek;
             auto w=std::filesystem::weakly_canonical(p,kek);
             if(kek)w=std::filesystem::absolute(p,kek);
-            return w.lexically_normal().generic_string();
+            auto norm=w.lexically_normal().generic_string();
+            canonicalPathCache_.emplace(raw,norm);
+            return norm;
         };
         const bool existsNormal=std::filesystem::exists(child)||
             overlays_.count(childKey(child))>0||

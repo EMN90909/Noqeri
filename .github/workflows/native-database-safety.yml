@@ -15,9 +15,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: native-db
       - name: Configure native bootstrap
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
-      - name: Compile native bootstrap and ABI
-        run: cmake --build build --parallel 2
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+      - name: Compile native bootstrap
+        run: cmake --build build --target noqeri --parallel "${NOQERI_BUILD_JOBS}"
       - name: Native database safety regression suite
-        run: ctest --test-dir build -R '^(noqeri-noqeridb|noqeridb-reject-.*)$' --output-on-failure
+        run: ctest --test-dir build -R '^(noqeri-noqeridb|noqeridb-reject-.*)$' --output-on-failure --parallel "${NOQERI_BUILD_JOBS}"

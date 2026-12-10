@@ -12,6 +12,8 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#include <atomic>
+#include <thread>
 #if defined(_WIN32)
 #define NOMINMAX
 #include <windows.h>
@@ -602,7 +604,7 @@ bool SendSyncChecker::check(const Program& program,Diagnostics& diagnostics,bool
     return diagnostics.items().size()==before;
 }
 
-bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std::size_t* count) const {
+bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std::size_t* count, std::size_t jobs) const {
     for(const auto& kernel:program.computeKernels){
         std::string error;
         if(!compute::Validator{}.validate(kernel,error)){
@@ -611,7 +613,7 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
             return false;
         }
     }
-    std::size_t checked=0;
+    std::atomic<std::size_t> checked{0};
     const auto resolvedType=[&](const Type& type, const auto& self)->bool {
         if(type.kind==TypeKind::Unknown||type.kind==TypeKind::Generic)return false;
         if(type.kind==TypeKind::Pointer)
@@ -620,42 +622,38 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
             return type.element&&self(*type.element,self);
         return true;
     };
-    auto validateFn=[&](const NirFunction& fn) {
+    auto validateFn=[&](const NirFunction& fn, Diagnostics& localDiag) {
+        std::size_t localChecked=0;
         for (std::size_t pc=0;pc<fn.code.size();++pc) {
-            const auto& i=fn.code[pc]; ++checked;
+            const auto& i=fn.code[pc]; ++localChecked;
             if ((i.op==NirOp::Jump || i.op==NirOp::JumpIfFalse) && i.target>=fn.code.size())
-                d.error("NQR-I4401",{},"checked IR jump target is outside the function","regenerate NIR before optimization");
-            if (i.dest && *i.dest>=fn.nextReg) d.error("NQR-I4402",{},"checked IR destination register is outside the function","repair the lowering contract");
-            for (Reg r:i.args) if (r>=fn.nextReg) d.error("NQR-I4402",{},"checked IR uses an undefined register","the lowering pass produced malformed NIR");
+                localDiag.error("NQR-I4401",{},"checked IR jump target is outside the function","regenerate NIR before optimization");
+            if (i.dest && *i.dest>=fn.nextReg) localDiag.error("NQR-I4402",{},"checked IR destination register is outside the function","repair the lowering contract");
+            for (Reg r:i.args) if (r>=fn.nextReg) localDiag.error("NQR-I4402",{},"checked IR uses an undefined register","the lowering pass produced malformed NIR");
             // Compiler-produced NIR always carries a complete register type
             // table.  Keep hand-authored opaque IR fixtures compatible, but
             // reject missing or unresolved entries once a table is present.
             if(!fn.registerTypes.empty()) {
                 if(i.dest && *i.dest>=fn.registerTypes.size())
-                    d.error("NQR-I4408",{},"checked IR destination has no register type entry","rebuild NIR with a type for every produced value");
+                    localDiag.error("NQR-I4408",{},"checked IR destination has no register type entry","rebuild NIR with a type for every produced value");
                 for(Reg r:i.args) if(r>=fn.registerTypes.size())
-                    d.error("NQR-I4408",{},"checked IR operand has no register type entry","rebuild NIR with a type for every operand");
+                    localDiag.error("NQR-I4408",{},"checked IR operand has no register type entry","rebuild NIR with a type for every operand");
                 if(i.dest && *i.dest<fn.registerTypes.size() &&
                    !resolvedType(fn.registerTypes[*i.dest],resolvedType))
-                    d.error("NQR-I4409",{},"checked IR value in '"+fn.name+"' at pc "+std::to_string(pc)+" has unresolved type "+fn.registerTypes[*i.dest].name(),"resolve all generic and aggregate element types before lowering");
+                    localDiag.error("NQR-I4409",{},"checked IR value in '"+fn.name+"' at pc "+std::to_string(pc)+" has unresolved type "+fn.registerTypes[*i.dest].name(),"resolve all generic and aggregate element types before lowering");
                 for(Reg r:i.args) if(r<fn.registerTypes.size() &&
                    !resolvedType(fn.registerTypes[r],resolvedType))
-                    d.error("NQR-I4409",{},"checked IR operand in '"+fn.name+"' at pc "+std::to_string(pc)+" has unresolved type "+fn.registerTypes[r].name(),"resolve all generic and aggregate element types before lowering");
+                    localDiag.error("NQR-I4409",{},"checked IR operand in '"+fn.name+"' at pc "+std::to_string(pc)+" has unresolved type "+fn.registerTypes[r].name(),"resolve all generic and aggregate element types before lowering");
             }
-            // Unknown is useful only while frontend inference is in progress.
-            // Once NIR exists, every produced value must have a concrete
-            // representation.  Letting an unknown register reach an
-            // interpreter or AOT backend would turn a type-checking lapse
-            // into backend-dependent behavior.
             if (i.dest && *i.dest<fn.registerTypes.size() &&
                 fn.registerTypes[*i.dest].kind==TypeKind::Unknown)
-                d.error("NQR-I4407",{},"checked IR value in '"+fn.name+"' at pc "+std::to_string(pc)+" is unresolved",
+                localDiag.error("NQR-I4407",{},"checked IR value in '"+fn.name+"' at pc "+std::to_string(pc)+" is unresolved",
                         "add an explicit type annotation or resolve the generic before lowering to an executable backend");
-            if (i.op==NirOp::CheckBounds && i.args.size()!=2) d.error("NQR-I4403",{},"checked bounds instruction requires index and length","repair the lowering contract");
-            if ((i.op==NirOp::LoadMemory || i.op==NirOp::StoreMemory) && i.width==0) d.error("NQR-I4404",{},"checked IR memory access has zero width","use a typed non-zero memory width");
+            if (i.op==NirOp::CheckBounds && i.args.size()!=2) localDiag.error("NQR-I4403",{},"checked bounds instruction requires index and length","repair the lowering contract");
+            if ((i.op==NirOp::LoadMemory || i.op==NirOp::StoreMemory) && i.width==0) localDiag.error("NQR-I4404",{},"checked IR memory access has zero width","use a typed non-zero memory width");
             if ((i.op==NirOp::AtomicLoad || i.op==NirOp::AtomicStore || i.op==NirOp::AtomicExchange || i.op==NirOp::AtomicCompareExchange) &&
                 (i.width!=1 && i.width!=2 && i.width!=4 && i.width!=8))
-                d.error("NQR-I4410",{},"checked IR atomic access has an unsupported width","use a naturally sized 1, 2, 4 or 8 byte atomic access");
+                localDiag.error("NQR-I4410",{},"checked IR atomic access has an unsupported width","use a naturally sized 1, 2, 4 or 8 byte atomic access");
             const auto shape=[&](std::size_t args,bool dest){
                 return i.args.size()==args&&i.dest.has_value()==dest;
             };
@@ -689,13 +687,9 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
                 case NirOp::Return: valid=!i.dest.has_value()&&i.args.size()<=1; break;
                 case NirOp::Intrinsic: case NirOp::InlineAsm: case NirOp::Nop: break;
             }
-            if(!valid) d.error("NQR-I4405",{},"checked IR instruction has an invalid operand shape","repair the lowering contract before invoking an AOT backend");
+            if(!valid) localDiag.error("NQR-I4405",{},"checked IR instruction has an invalid operand shape","repair the lowering contract before invoking an AOT backend");
         }
-        // Definite-register analysis is deliberately performed before any
-        // optimizer runs.  A register defined on only one branch must not be
-        // allowed to reach an unchecked memory operation or an LLVM backend.
-        // This is the IR equivalent of the reference interpreter's checked
-        // register reads, but it is path-aware rather than merely linear.
+        checked.fetch_add(localChecked,std::memory_order_relaxed);
         const auto n=fn.code.size();
         if(!n)return;
         std::vector<std::vector<std::size_t>> predecessors(n);
@@ -706,61 +700,103 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
             else if(in.op==NirOp::JumpIfFalse){edge(pc,in.target);if(pc+1<n)edge(pc,pc+1);}
             else if(in.op!=NirOp::Return&&in.op!=NirOp::Throw&&pc+1<n)edge(pc,pc+1);
         }
-        using RegisterSet=std::unordered_set<Reg>;
-        std::vector<RegisterSet> incoming(n),outgoing(n);
-        RegisterSet universe;
-        for(Reg reg=0;reg<fn.nextReg;++reg)universe.insert(reg);
-        // Definite assignment is a must analysis: start non-entry blocks at
-        // the top element (all registers), then intersect predecessor facts
-        // until the CFG reaches a fixed point. Starting at the empty set
-        // would incorrectly make every loop-carried value look undefined.
-        for(std::size_t pc=1;pc<n;++pc)outgoing[pc]=universe;
-        std::vector<bool> reachable(n,false);reachable[0]=true;
-        bool changed=true;
-        for(std::size_t iteration=0;changed&&iteration<=n+1;++iteration){
-            changed=false;
-            for(std::size_t pc=0;pc<n;++pc){
-                if(pc!=0&&predecessors[pc].empty())continue;
-                RegisterSet next;
-                if(pc!=0){
-                    next=outgoing[predecessors[pc].front()];
-                    for(std::size_t p=1;p<predecessors[pc].size();++p){
-                        for(auto it=next.begin();it!=next.end();){
-                            if(!outgoing[predecessors[pc][p]].count(*it))it=next.erase(it);else ++it;
+        const std::size_t words=(static_cast<std::size_t>(fn.nextReg)+63u)/64u;
+        if(words>0){
+            std::vector<std::uint64_t> incomingFlat(n*words,0);
+            std::vector<std::uint64_t> outgoingFlat(n*words,~std::uint64_t{0});
+            const unsigned rem=static_cast<unsigned>(fn.nextReg%64u);
+            const std::uint64_t tailMask=rem?((std::uint64_t{1}<<rem)-1u):~std::uint64_t{0};
+            for(std::size_t pc=1;pc<n;++pc)outgoingFlat[pc*words+(words-1)]&=tailMask;
+            std::fill(outgoingFlat.begin(),outgoingFlat.begin()+words,0);
+            std::vector<bool> reachable(n,false);reachable[0]=true;
+            std::vector<std::uint64_t> next(words,0);
+            bool changed=true;
+            for(std::size_t iteration=0;changed&&iteration<=n+1;++iteration){
+                changed=false;
+                for(std::size_t pc=0;pc<n;++pc){
+                    if(pc!=0&&predecessors[pc].empty())continue;
+                    if(pc==0){
+                        std::fill(next.begin(),next.end(),0);
+                    }else{
+                        const std::size_t firstPred=predecessors[pc].front()*words;
+                        std::copy(outgoingFlat.begin()+firstPred,outgoingFlat.begin()+firstPred+words,next.begin());
+                        for(std::size_t p=1;p<predecessors[pc].size();++p){
+                            const std::size_t predOff=predecessors[pc][p]*words;
+                            for(std::size_t w=0;w<words;++w)next[w]&=outgoingFlat[predOff+w];
                         }
                     }
+                    const std::size_t inOff=pc*words;
+                    bool inDiff=false;
+                    for(std::size_t w=0;w<words;++w){
+                        if(incomingFlat[inOff+w]!=next[w]){incomingFlat[inOff+w]=next[w];inDiff=true;}
+                    }
+                    if(inDiff)changed=true;
+                    reachable[pc]=true;
+                    if(fn.code[pc].dest){
+                        const Reg dr=*fn.code[pc].dest;
+                        if(dr<fn.nextReg)next[dr/64u]|=(std::uint64_t{1}<<(dr%64u));
+                    }
+                    bool outDiff=false;
+                    for(std::size_t w=0;w<words;++w){
+                        if(outgoingFlat[inOff+w]!=next[w]){outgoingFlat[inOff+w]=next[w];outDiff=true;}
+                    }
+                    if(outDiff)changed=true;
                 }
-                if(incoming[pc]!=next){incoming[pc]=next;changed=true;}
-                reachable[pc]=true;
-                auto nextOut=next;
-                if(fn.code[pc].dest)nextOut.insert(*fn.code[pc].dest);
-                if(outgoing[pc]!=nextOut){outgoing[pc]=std::move(nextOut);changed=true;}
+            }
+            for(std::size_t pc=0;pc<n;++pc){
+                if(!reachable[pc])continue;
+                const std::size_t inOff=pc*words;
+                for(const auto reg:fn.code[pc].args){
+                    const bool defined=(reg<fn.nextReg)&&((incomingFlat[inOff+(reg/64u)]>>(reg%64u))&1u)!=0;
+                    if(!defined)
+                        localDiag.error("NQR-I4406",{},"checked IR reads a register before it is definitely defined",
+                                "define the value on every control-flow path before using it");
+                }
             }
         }
-        for(std::size_t pc=0;pc<n;++pc){
-            if(!reachable[pc])continue;
-            for(const auto reg:fn.code[pc].args)
-                if(!incoming[pc].count(reg))
-                    d.error("NQR-I4406",{},"checked IR reads a register before it is definitely defined",
-                            "define the value on every control-flow path before using it");
-        }
     };
-    validateFn(program.entry); for (const auto& fn:program.functions) validateFn(fn);
-    if (count) *count=checked;
+    validateFn(program.entry, d);
+    const std::size_t fnCount=program.functions.size();
+    if(fnCount<8||jobs==1){
+        for(const auto& fn:program.functions) validateFn(fn, d);
+    }else{
+        std::size_t workers=jobs;
+        if(workers==0){
+            const unsigned hw=std::thread::hardware_concurrency();
+            workers=hw>0?static_cast<std::size_t>(hw):1;
+        }
+        workers=std::min<std::size_t>(workers,fnCount);
+        if(workers<=1){
+            for(const auto& fn:program.functions) validateFn(fn, d);
+        }else{
+            std::vector<Diagnostics> perFnDiag(fnCount);
+            std::atomic<std::size_t> nextIdx{0};
+            std::vector<std::thread> threads;
+            threads.reserve(workers-1);
+            auto worker=[&](){
+                for(;;){
+                    const std::size_t idx=nextIdx.fetch_add(1,std::memory_order_relaxed);
+                    if(idx>=fnCount)break;
+                    validateFn(program.functions[idx],perFnDiag[idx]);
+                }
+            };
+            for(std::size_t w=1;w<workers;++w)threads.emplace_back(worker);
+            worker();
+            for(auto& t:threads)t.join();
+            for(const auto& pd:perFnDiag)d.merge(pd);
+        }
+    }
+    if (count) *count=checked.load(std::memory_order_relaxed);
     return !d.hasErrors();
 }
 
-bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
+bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d, std::size_t jobs) const {
     std::unordered_map<std::string,const NirFunction*> functions;
     functions.reserve(program.functions.size());
     for(const auto& fn:program.functions) functions.emplace(fn.name,&fn);
-    auto verify=[&](const NirFunction& fn) {
+    auto verify=[&](const NirFunction& fn, Diagnostics& localDiag) {
         const std::size_t invalid=fn.code.size();
         std::vector<std::size_t> stackRoot(fn.nextReg,invalid);
-        // Keep direct stack derivations separate from local bindings. A local
-        // binding may legally hold a caller-owned pointer; only a return that
-        // is directly derived from this function's stack is an escape. The
-        // full root graph is still used at call boundaries below.
         std::vector<std::size_t> directStackRoot(fn.nextReg,invalid);
         std::unordered_map<std::string,std::size_t> localRoot;
         localRoot.reserve(fn.code.size());
@@ -784,9 +820,6 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
             else if(in.op==NirOp::Load) {
                 auto it=localRoot.find(in.text);
                 if(it!=localRoot.end()) value=it->second;
-                // Reloading a stack-backed pointer does not make it owned by
-                // the local register. Preserve direct provenance so returning
-                // the reloaded value is rejected as an escape.
                 if(it!=localRoot.end()) directValue=it->second;
             }
             stackRoot[*in.dest]=value;
@@ -794,46 +827,67 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d) const {
         };
         for(const auto& in:fn.code) {
             if(in.op==NirOp::StackAlloc&&in.width==0)
-                d.error("NQR-L5401",{},"Leash rejected a zero-sized stack allocation","use a non-empty value or remove the allocation");
+                localDiag.error("NQR-L5401",{},"Leash rejected a zero-sized stack allocation","use a non-empty value or remove the allocation");
             if(in.op==NirOp::Return&&!in.args.empty()&&directRoot(in.args.front())!=invalid) {
                 TypeKind retKind=fn.resultType.kind;
                 if(retKind==TypeKind::Unknown&&in.args.front()<fn.registerTypes.size())
                     retKind=fn.registerTypes[in.args.front()].kind;
                 if(retKind==TypeKind::Pointer||retKind==TypeKind::Slice||retKind==TypeKind::Unknown)
-                    d.error("NQR-L5402",{},"cannot return a pointer or slice backed by function-local storage","return owned data or borrow storage supplied by the caller");
+                    localDiag.error("NQR-L5402",{},"cannot return a pointer or slice backed by function-local storage","return owned data or borrow storage supplied by the caller");
             }
             if(in.op==NirOp::StoreMemory&&in.args.size()==2&&directRoot(in.args[1])!=invalid&&root(in.args[0])==invalid) {
-                d.error("NQR-L5404",{},"cannot store pointer derived from function-local storage into external/caller memory",
+                localDiag.error("NQR-L5404",{},"cannot store pointer derived from function-local storage into external/caller memory",
                         "copy owned data or allocate in a caller-provided arena instead");
             }
             if(in.op==NirOp::Store && !in.args.empty()) localRoot[in.text]=root(in.args.front());
             if(in.op==NirOp::Call) {
                 const auto callee=functions.find(in.text);
                 for(const auto arg:in.args) if(root(arg)!=invalid) {
-                    // Calls to a checked Noqeri function with a non-pointer
-                    // result are lexical borrows: the callee cannot return
-                    // the local storage as an owned value. Unknown/foreign
-                    // calls fail closed, as do pointer-returning callees.
                     const bool trustedRuntimeCall=in.text.rfind("nq",0)==0;
-                    // The result/error primitives are imported generic
-                    // functions in the standard library. They mutate caller
-                    // storage but do not retain it; treat them like checked
-                    // callees even when their generic instantiation is not in
-                    // this module's NIR function table.
                     const bool trustedBorrowPrimitive=in.text.rfind("result_",0)==0 ||
                         in.text.rfind("typed_result_",0)==0 ||
                         in.text.rfind("outcome_",0)==0 ||
                         in.text.rfind("error_",0)==0;
                     const bool checkedCallee=trustedRuntimeCall || trustedBorrowPrimitive || callee!=functions.end();
                     if(!checkedCallee)
-                        d.error("NQR-L5403",{},"cannot pass function-local storage to a call that may outlive its Leash scope",
+                        localDiag.error("NQR-L5403",{},"cannot pass function-local storage to a call that may outlive its Leash scope",
                                 "return owned data, pass caller-owned storage, or keep the operation inside the local scope");
                 }
             }
             propagate(in);
         }
     };
-    verify(program.entry); for(const auto& fn:program.functions) verify(fn);
+    verify(program.entry, d);
+    const std::size_t fnCount=program.functions.size();
+    if(fnCount<8||jobs==1){
+        for(const auto& fn:program.functions) verify(fn, d);
+    }else{
+        std::size_t workers=jobs;
+        if(workers==0){
+            const unsigned hw=std::thread::hardware_concurrency();
+            workers=hw>0?static_cast<std::size_t>(hw):1;
+        }
+        workers=std::min<std::size_t>(workers,fnCount);
+        if(workers<=1){
+            for(const auto& fn:program.functions) verify(fn, d);
+        }else{
+            std::vector<Diagnostics> perFnDiag(fnCount);
+            std::atomic<std::size_t> nextIdx{0};
+            std::vector<std::thread> threads;
+            threads.reserve(workers-1);
+            auto worker=[&](){
+                for(;;){
+                    const std::size_t idx=nextIdx.fetch_add(1,std::memory_order_relaxed);
+                    if(idx>=fnCount)break;
+                    verify(program.functions[idx],perFnDiag[idx]);
+                }
+            };
+            for(std::size_t w=1;w<workers;++w)threads.emplace_back(worker);
+            worker();
+            for(auto& t:threads)t.join();
+            for(const auto& pd:perFnDiag)d.merge(pd);
+        }
+    }
     return !d.hasErrors();
 }
 
@@ -866,7 +920,9 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
                 "select --isa=generic or a host-supported profile; use NOQERI_ASSUME_ISA=1 only in a target-matched deployment");
         return false;
     }
-    CheckedIrEvaluator checked; if (!checked.validate(program,d)) return false;
+    if(!options.skipValidation){
+        CheckedIrEvaluator checked; if (!checked.validate(program,d)) return false;
+    }
     if(output.empty()) { d.error("NQR-K5200",{},"LLVM AOT output path is empty","provide an executable, object, assembly or LLVM IR output path"); return false; }
     std::error_code mkdirError;
     if(!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path(),mkdirError);
@@ -895,6 +951,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         }
     };
     std::vector<std::string> args{optFlag()};
+    if(options.directLlvm) args.emplace_back("-Wno-override-module");
     // Benchmark harnesses provide the process entry point themselves and call
     // the stable noqeri_entry ABI. Keep ordinary AOT executables unchanged,
     // but allow generated C/assembly to be linked into that harness without
@@ -965,6 +1022,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     if(!cuda){
         args.emplace_back("-ffunction-sections");args.emplace_back("-fdata-sections");
         args.emplace_back("-fno-unwind-tables");args.emplace_back("-fno-asynchronous-unwind-tables");
+        args.emplace_back("-fno-math-errno");
         if(options.optimization==OptimizationLevel::O2||options.optimization==OptimizationLevel::O3||
            options.optimization==OptimizationLevel::Os||options.optimization==OptimizationLevel::Oz)
             args.emplace_back("-fomit-frame-pointer");
@@ -976,8 +1034,10 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         if(!options.thinLto)args.emplace_back("-g0");
     }
     const auto extension=output.extension().string();
-    const bool executable=extension!=".ll"&&extension!=".s"&&extension!=".o";
-    const auto requiredLibs=executable?PortableCBackend::requiredLibraries(program):std::vector<std::string>{};
+    const bool isSharedLib = extension==".so" || extension==".dylib" || extension==".dll";
+    const bool isStaticLib = extension==".a";
+    const bool executable=extension!=".ll"&&extension!=".s"&&extension!=".o"&&!isSharedLib&&!isStaticLib;
+    const auto requiredLibs=(executable||isSharedLib)?PortableCBackend::requiredLibraries(program):std::vector<std::string>{};
     const char* libcEnv=std::getenv("NOQERI_LIBC");
     const bool preferMusl=options.staticLink&&!cuda&&!options.thinLto&&requiredLibs.empty()&&
         !std::getenv("NOQERI_LINKER")&&(!libcEnv||std::string(libcEnv)!="glibc")&&executableOnPath("musl-gcc");
@@ -989,9 +1049,17 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         args.emplace_back("-S");
         if (!cuda && !options.thinLto && clangLike(compiler)) args.emplace_back("-fno-addrsig");
     }
-    else if (extension==".o") {
+    else if (extension==".o" || isStaticLib) {
         if(!options.directLlvm) args.emplace_back("-DNOQERI_NO_MAIN");
+        if(isStaticLib) args.emplace_back("-fPIC");
         args.emplace_back("-c");
+    }
+    else if (isSharedLib) {
+        if(!options.directLlvm) args.emplace_back("-DNOQERI_NO_MAIN");
+        args.emplace_back("-fPIC");
+        args.emplace_back("-shared");
+        args.emplace_back("-lm");
+        args.emplace_back("-lpthread");
     }
     else if (!singleStepLink) {
         // Emit an object first. Loom owns the final link when runtime libs,
@@ -1011,7 +1079,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
 #endif
     }
     args.push_back(std::filesystem::absolute(c).string());
-    args.emplace_back("-o");args.push_back(std::filesystem::absolute((executable&&!singleStepLink)?std::filesystem::path(objectOutput):output).string());
+    args.emplace_back("-o");args.push_back(std::filesystem::absolute(((executable&&!singleStepLink)||isStaticLib)?std::filesystem::path(objectOutput):output).string());
     if (cuda) {
         args.insert(args.begin(),"-x");
         args.insert(args.begin()+1,"cu");
@@ -1028,6 +1096,16 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         d.error("NQR-K5211",{},"LLVM rejected the generated native source",
                 "inspect the preceding compiler diagnostic; this is a generated-source, ABI, or toolchain compatibility failure");
         return false;
+    }
+    if (isStaticLib) {
+        std::filesystem::remove(output, ec);
+        const auto arRes = ProcessRunner{}.run("ar", {"rcs", std::filesystem::absolute(output).string(), std::filesystem::absolute(objectOutput).string()}, d);
+        std::filesystem::remove(objectOutput, ec);
+        if (!arRes.launched || arRes.exitCode != 0) {
+            d.error("NQR-L5302", {}, "failed to archive static LLVM AOT library", "verify 'ar' is installed on PATH");
+            return false;
+        }
+        return true;
     }
     if (executable && !singleStepLink) {
         const auto cache=options.thinLto&&!cuda?thinLtoCachePath(output,options,compiler):std::filesystem::path{};

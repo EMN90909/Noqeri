@@ -25,6 +25,17 @@ public:
         for(const auto& fn:program.functions)
             for(Reg r=0;r<fn.nextReg;++r)
                 if(r<fn.registerTypes.size()&&metadataScalar(fn.registerTypes[r].kind))metadataEligible_[r]=true;
+        metadataCache_.assign(metadataRegs_, std::string{});
+        if(metadataRegs_){
+            std::vector<std::size_t> eligible;
+            eligible.reserve(metadataRegs_);
+            for(std::size_t r=0;r<metadataRegs_;++r) if(metadataEligible_[r]) eligible.push_back(r);
+            for(std::size_t r : eligible) {
+                std::string m=", !alias.scope !"+std::to_string(10000+r*2);
+                if(eligible.size()>1) m+=", !noalias !"+std::to_string(10001+r*2);
+                metadataCache_[r]=std::move(m);
+            }
+        }
         if(!program.entry.params.empty())return fail(error,"entry must not take scalar arguments");
         for(const auto& fn:program.functions)
             if(!function(fn,symbols_.at(fn.name).name,error,false))return false;
@@ -34,18 +45,23 @@ public:
             <<"define i32 @main() {\nentry:\n  %r = call i64 @noqeri_entry(ptr null)\n  %x = trunc i64 %r to i32\n  ret i32 %x\n}\n";
         if(metadataRegs_){
             out_<<"!91 = distinct !{!\"noqeri.leash.register-domain\"}\n";
-            for(std::size_t r=0;r<metadataRegs_;++r)
-                out_<<"!"<<(100+r*2)<<" = distinct !{!91, !\"register-"<<r<<"\"}\n";
+            std::vector<std::size_t> eligible;
+            eligible.reserve(metadataRegs_);
             for(std::size_t r=0;r<metadataRegs_;++r){
-                if(!metadataEligible_[r])continue;
+                out_<<"!"<<(100+r*2)<<" = distinct !{!91, !\"register-"<<r<<"\"}\n";
+                if(metadataEligible_[r]) eligible.push_back(r);
+            }
+            for(std::size_t r : eligible){
                 out_<<"!"<<(10000+r*2)<<" = !{!"<<(100+r*2)<<"}\n";
-                std::ostringstream noalias;
-                bool first=true;
-                for(std::size_t other=0;other<metadataRegs_;++other)if(other!=r&&metadataEligible_[other]){
-                    if(!first)noalias<<", ";
-                    noalias<<"!"<<(100+other*2);first=false;
+                if(eligible.size()>1){
+                    out_<<"!"<<(10001+r*2)<<" = !{";
+                    bool first=true;
+                    for(std::size_t other : eligible)if(other!=r){
+                        if(!first)out_<<", ";
+                        out_<<"!"<<(100+other*2);first=false;
+                    }
+                    out_<<"}\n";
                 }
-                if(!first)out_<<"!"<<(10001+r*2)<<" = !{"<<noalias.str()<<"}\n";
             }
         }
         ir=out_.str();return true;
@@ -65,19 +81,14 @@ private:
     std::string temp(){return "%t"+std::to_string(next_++);}
     static std::string slot(Reg r){return "%r"+std::to_string(r);}
     static std::string label(std::size_t pc){return "%p"+std::to_string(pc);}
-    std::string metadata(Reg r) const {
+    const std::string& metadata(Reg r) const {
         // Alias scopes are deliberately limited to independent scalar
         // register slots allocated by this closed emitter. Pointer/slice
         // views, overlapping offsets, loop-carried storage and foreign calls
         // never receive this metadata; those paths must remain MayAlias.
-        if(r>=metadataRegs_||r>=metadataEligible_.size()||!metadataEligible_[r])return {};
-        bool hasNoalias=false;
-        for(std::size_t other=0;other<metadataRegs_;++other)if(other!=r&&metadataEligible_[other]){
-            hasNoalias=true;break;
-        }
-        std::string out=", !alias.scope !"+std::to_string(10000+r*2);
-        if(hasNoalias) out+=", !noalias !"+std::to_string(10001+r*2);
-        return out;
+        static const std::string kEmpty;
+        if(r>=metadataCache_.size())return kEmpty;
+        return metadataCache_[r];
     }
     std::string read(Reg r) {
         auto valid=temp();out_<<"  "<<valid<<" = load i1, ptr "<<slot(r)<<"_ok\n";
@@ -148,9 +159,17 @@ private:
                     if(!result(2))return bad("binary shape/type");
                     const auto a=read(i.args[0]),b=read(i.args[1]);auto t=temp();
                     const auto& op=i.text;
+                    const bool isUns=unsignedType(fn.registerTypes[i.args[0]].kind);
                     if(op=="+"||op=="-"||op=="*")out_<<"  "<<t<<" = "<<(op=="+"?"add":op=="-"?"sub":"mul")<<" i64 "<<a<<", "<<b<<"\n";
-                    else if(op=="=="||op=="!="||op=="<"||op=="<="||op==">"||op==">="){
-                        const auto prefix=unsignedType(fn.registerTypes[i.args[0]].kind)?"u":"s";
+                    else if(op=="/"||op=="%"){
+                        auto nz=temp();out_<<"  "<<nz<<" = icmp ne i64 "<<b<<", 0\n";guard(nz);
+                        const char* inst=(op=="/")?(isUns?"udiv":"sdiv"):(isUns?"urem":"srem");
+                        out_<<"  "<<t<<" = "<<inst<<" i64 "<<a<<", "<<b<<"\n";
+                    }else if(op=="&"||op=="|"||op=="^"||op=="<<"||op==">>"){
+                        const char* inst=op=="&"?"and":op=="|"?"or":op=="^"?"xor":op=="<<"?"shl":(isUns?"lshr":"ashr");
+                        out_<<"  "<<t<<" = "<<inst<<" i64 "<<a<<", "<<b<<"\n";
+                    }else if(op=="=="||op=="!="||op=="<"||op=="<="||op==">"||op==">="){
+                        const auto prefix=isUns?"u":"s";
                         const std::string pred=op=="=="?"eq":op=="!="?"ne":std::string(prefix)+(op=="<"?"lt":op=="<="?"le":op==">"?"gt":"ge");
                         out_<<"  "<<t<<" = icmp "<<pred<<" i64 "<<a<<", "<<b<<"\n";t=boolean(t);
                     }else return bad("unsupported binary operator "+op);
@@ -234,6 +253,6 @@ private:
         }
         out_<<"p"<<fn.code.size()<<":\n  ret i64 0\n}\n";return true;
     }
-    std::map<std::string,Symbol> symbols_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;std::vector<bool> metadataEligible_;
+    std::map<std::string,Symbol> symbols_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;std::vector<bool> metadataEligible_;std::vector<std::string> metadataCache_;
 };
 } // namespace noe::detail

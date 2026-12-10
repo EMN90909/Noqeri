@@ -45,8 +45,8 @@ class SafetyAnnotator { public: bool check(const Program& program,Diagnostics& d
 class Lowerer { public: NirProgram lower(const Program& program); private: void lowerStmt(NirFunction& fn,const StmtPtr& stmt); void lowerBranchCondition(NirFunction& fn,const ExprPtr& cond,std::vector<std::size_t>& falseJumps); Reg lowerExpr(NirFunction& fn,const ExprPtr& expr); Reg lowerAddress(NirFunction& fn,const ExprPtr& expr); Reg emit(NirFunction& fn,NirInstruction instruction); void pushBindings(); void popBindings(); void bind(const std::string& name); std::string binding(const std::string& name) const; std::vector<std::string> ownedListVariables_; std::vector<std::size_t> loopOwnedBoundaries_; void closeOwnedLists(NirFunction& fn,std::size_t boundary); std::vector<StmtPtr> deferredStatements_; std::vector<std::size_t> loopDeferredBoundaries_; void runDeferredStatements(NirFunction& fn,std::size_t boundary); std::vector<std::vector<std::size_t>> breakJumps_; std::vector<std::vector<std::size_t>> continueJumps_; std::vector<std::unordered_map<std::string,std::string>> bindingScopes_; std::size_t bindingSerial_=0; };
 enum class OptimizationLevel { O0, O1, O2, O3, Os, Oz };
 class OptimizationPass { public: virtual ~OptimizationPass()=default; virtual const char* name() const=0; virtual bool run(NirFunction& function) const=0; };
-class PassManager { public: explicit PassManager(OptimizationLevel level=OptimizationLevel::O1):level_(level){} void optimize(NirProgram& program) const; OptimizationLevel level() const { return level_; } private: OptimizationLevel level_; };
-class Optimizer { public: void optimize(NirProgram& program) const; void optimize(NirProgram& program,OptimizationLevel level) const; void optimize(NirFunction& fn,OptimizationLevel level=OptimizationLevel::O1) const; private: void optimizeFunction(NirFunction& fn) const; };
+class PassManager { public: explicit PassManager(OptimizationLevel level=OptimizationLevel::O1,std::size_t jobs=0):level_(level),jobs_(jobs){} void optimize(NirProgram& program) const; OptimizationLevel level() const { return level_; } std::size_t jobs() const { return jobs_; } private: OptimizationLevel level_; std::size_t jobs_=0; };
+class Optimizer { public: void optimize(NirProgram& program) const; void optimize(NirProgram& program,OptimizationLevel level) const; void optimize(NirProgram& program,OptimizationLevel level,std::size_t jobs) const; void optimize(NirFunction& fn,OptimizationLevel level=OptimizationLevel::O1) const; private: void optimizeFunction(NirFunction& fn) const; };
 struct CompileOptions {
     OptimizationLevel optimization=OptimizationLevel::O1;
     std::string target=NOQERI_DEFAULT_TARGET;
@@ -57,6 +57,9 @@ struct CompileOptions {
     bool release=false;
     bool freestanding=false;
     bool visibilityHidden=false;
+    bool parallel=true;
+    std::size_t jobs=0;
+    bool timePasses=false;
     std::filesystem::path linkerScript;
     std::filesystem::path mapFile;
     std::vector<std::filesystem::path> embeddedAssets;

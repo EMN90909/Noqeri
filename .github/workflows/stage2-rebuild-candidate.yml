@@ -19,14 +19,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: stage2-rebuild
       - name: Build GCC and Clang Stage-0 compilers
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B build-stage0-gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF
-          cmake --build build-stage0-gcc --target noqeri noqeri-nqri --parallel 2
-          cmake -S . -B build-stage0-clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF
-          cmake --build build-stage0-clang --target noqeri --parallel 2
+          cmake -S . -B build-stage0-gcc -G Ninja -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build build-stage0-gcc --target noqeri noqeri-nqri --parallel "${NOQERI_BUILD_JOBS}"
+          cmake -S . -B build-stage0-clang -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build build-stage0-clang --target noqeri --parallel "${NOQERI_BUILD_JOBS}"
       - name: Generate and compare Stage-1 from independent compilers
         shell: bash
         run: |

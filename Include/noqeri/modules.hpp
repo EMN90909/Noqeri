@@ -40,5 +40,6 @@ private:
     std::unordered_set<std::string> loadingNdlArchives_;
     std::unordered_set<std::string> loadingModules_;
     std::vector<std::filesystem::path> ndlSearchRoots_;
+    mutable std::unordered_map<std::string,std::string> canonicalPathCache_;
 };
 } // namespace noe

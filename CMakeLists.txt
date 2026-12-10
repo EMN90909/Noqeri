@@ -8,6 +8,27 @@ option(NOQERI_THINLTO "Enable ThinLTO for the native SDK build" OFF)
 option(NOQERI_STATIC_RUNTIME "Prefer static host executables for the native SDK build" OFF)
 option(NOQERI_RELEASE_SECTIONS "Use function/data sections and dead-section elimination in Release builds" ON)
 option(NOQERI_REPRODUCIBLE_RELEASE "Require deterministic release toolchain flags" OFF)
+option(NOQERI_USE_CCACHE "Use ccache or sccache compiler launcher when available" ON)
+option(NOQERI_PRECOMPILED_HEADERS "Enable C++ precompiled headers for compiler targets" ON)
+option(NOQERI_FAST_LINKER "Use mold or lld linker when available" ON)
+if(NOQERI_USE_CCACHE AND NOT CMAKE_C_COMPILER_LAUNCHER AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+ find_program(NOQERI_CCACHE_EXECUTABLE NAMES ccache sccache)
+ if(NOQERI_CCACHE_EXECUTABLE)
+  set(CMAKE_C_COMPILER_LAUNCHER "${NOQERI_CCACHE_EXECUTABLE}")
+  set(CMAKE_CXX_COMPILER_LAUNCHER "${NOQERI_CCACHE_EXECUTABLE}")
+ endif()
+endif()
+if(NOQERI_FAST_LINKER AND NOT NOQERI_STATIC_RUNTIME AND NOT NOQERI_THINLTO AND UNIX AND NOT APPLE AND NOT MSVC)
+ find_program(NOQERI_MOLD_EXECUTABLE NAMES ld.mold mold)
+ if(NOQERI_MOLD_EXECUTABLE)
+  add_link_options(-fuse-ld=mold)
+ else()
+  find_program(NOQERI_FAST_LLD_EXECUTABLE NAMES ld.lld)
+  if(NOQERI_FAST_LLD_EXECUTABLE)
+   add_link_options(-fuse-ld=lld)
+  endif()
+ endif()
+endif()
 if(NOQERI_REPRODUCIBLE_RELEASE)
  if(MSVC)
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:/Brepro>")
@@ -64,12 +85,32 @@ set(NOQERI_FRONTEND_SOURCES
  Runtime/native/nodule_pack.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
-set(NOQERI_SOURCES ${NOQERI_FRONTEND_SOURCES}
+set(NOQERI_BACKEND_SOURCES
 	 Compiler/native_backend.cpp Compiler/web_backend.cpp Compiler/nqri_backend.cpp Compiler/shader_backend.cpp
  Compiler/bootstrap/cli_host.cpp Compiler/bootstrap/formatter_host.cpp Compiler/bootstrap/package_host.cpp Compiler/bootstrap/lsp_host.cpp
  Compiler/bootstrap/test_runner_host.cpp Compiler/bootstrap/production_doctor_host.cpp
  Compiler/bootstrap/security_audit_host.cpp)
-add_executable(noqeri ${NOQERI_SOURCES})
+set(NOQERI_SOURCES ${NOQERI_FRONTEND_SOURCES} ${NOQERI_BACKEND_SOURCES})
+find_package(Threads REQUIRED)
+add_library(noqeri_frontend_objs OBJECT ${NOQERI_FRONTEND_SOURCES})
+set_target_properties(noqeri_frontend_objs PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(noqeri_frontend_objs PRIVATE Include Include/noqeri Compiler/bootstrap)
+target_compile_features(noqeri_frontend_objs PRIVATE cxx_std_17)
+target_compile_definitions(noqeri_frontend_objs PRIVATE NOQERI_BOOTSTRAP=1)
+if(NOQERI_PRECOMPILED_HEADERS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16")
+ target_precompile_headers(noqeri_frontend_objs PRIVATE
+  <algorithm> <cstdint> <filesystem> <fstream> <functional> <iostream>
+  <map> <memory> <mutex> <optional> <set> <sstream> <string> <string_view>
+  <thread> <unordered_map> <unordered_set> <utility> <variant> <vector>)
+endif()
+add_executable(noqeri $<TARGET_OBJECTS:noqeri_frontend_objs> ${NOQERI_BACKEND_SOURCES})
+target_link_libraries(noqeri PRIVATE Threads::Threads)
+if(NOQERI_PRECOMPILED_HEADERS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16")
+ target_precompile_headers(noqeri PRIVATE
+  <algorithm> <cstdint> <filesystem> <fstream> <functional> <iostream>
+  <map> <memory> <mutex> <optional> <set> <sstream> <string> <string_view>
+  <thread> <unordered_map> <unordered_set> <utility> <variant> <vector>)
+endif()
 add_executable(noqeri-nqri Runtime/native/nqri_vm.cpp)
 if(NOQERI_STATIC_RUNTIME AND UNIX AND NOT APPLE)
  target_link_options(noqeri PRIVATE -static)
@@ -77,7 +118,6 @@ endif()
 
 # Leash runtime: a small, dependency-free, zero-GC arena/lane backend. It is
 # kept as a separate static library so unused applications pay no runtime cost.
-find_package(Threads REQUIRED)
 add_library(noqeri_leash_runtime STATIC Runtime/native/leash_runtime.cpp)
 target_include_directories(noqeri_leash_runtime PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri>
@@ -281,10 +321,11 @@ target_compile_features(noqeri-nqri PRIVATE cxx_std_17)
 target_include_directories(noqeri PRIVATE Include Include/noqeri Compiler/bootstrap)
 target_compile_features(noqeri PRIVATE cxx_std_17)
 target_compile_definitions(noqeri PRIVATE NOQERI_BOOTSTRAP=1)
-add_library(noqeri_abi SHARED ${NOQERI_FRONTEND_SOURCES})
+add_library(noqeri_abi SHARED $<TARGET_OBJECTS:noqeri_frontend_objs>)
 target_include_directories(noqeri_abi PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include> $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}> PRIVATE Compiler/bootstrap)
 target_compile_features(noqeri_abi PUBLIC cxx_std_17)
 target_compile_definitions(noqeri_abi PRIVATE NOQERI_BOOTSTRAP=1)
+target_link_libraries(noqeri_abi PUBLIC Threads::Threads)
 if(BUILD_TESTING)
  add_executable(noqeri-compute-foundation-test tests/cpp/compute_foundation_test.cpp Compiler/compute_ir.cpp Compiler/gpu_backend.cpp)
  target_link_libraries(noqeri-compute-foundation-test PRIVATE noqeri_compute_runtime)
@@ -301,7 +342,7 @@ if(BUILD_TESTING)
   endif()
  endif()
 endif()
-set_source_files_properties(Compiler/bootstrap/noqeridb_host.cpp PROPERTIES COMPILE_DEFINITIONS NOQERI_DATABASE_SOURCE=1)
+set_source_files_properties(Compiler/bootstrap/noqeridb_host.cpp PROPERTIES COMPILE_DEFINITIONS NOQERI_DATABASE_SOURCE=1 SKIP_PRECOMPILE_HEADERS ON)
 set_target_properties(noqeri_abi PROPERTIES OUTPUT_NAME noqeri-abi WINDOWS_EXPORT_ALL_SYMBOLS ON)
 # Native owned collections always exercise the actual auto-growing C ABI.
 if(BUILD_TESTING)
@@ -434,16 +475,21 @@ endif()
 if(NOQERI_COMPILER_PROFILE STREQUAL "size")
   if(MSVC)
     target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:/O1>)
+    target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:/O1>)
   else()
     target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:-Os>)
+    target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:-Os>)
   endif()
 elseif(NOQERI_COMPILER_PROFILE STREQUAL "speed")
   if(MSVC)
     target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:/O2>)
+    target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:/O2>)
   else()
     target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:-O3> $<$<CONFIG:Release>:-fno-semantic-interposition>)
+    target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:-O3> $<$<CONFIG:Release>:-fno-semantic-interposition>)
   endif()
 endif()
+noqeri_apply_warnings(noqeri_frontend_objs)
 noqeri_apply_warnings(noqeri)
 noqeri_apply_warnings(noqeri-nqri)
 noqeri_apply_warnings(noqeri-pkg)
@@ -716,22 +762,21 @@ if(BUILD_TESTING)
  add_test(NAME noqeri-optimizer-liveness COMMAND noqeri-optimizer-test)
  add_executable(noqeri-nodule-archive-test
   tests/cpp/nodule_archive_test.cpp
-  ${NOQERI_FRONTEND_SOURCES}
-  Compiler/portable_c_backend.cpp
+  $<TARGET_OBJECTS:noqeri_frontend_objs>
   Compiler/native_backend.cpp)
  target_include_directories(noqeri-nodule-archive-test PRIVATE Include Include/noqeri Compiler/bootstrap)
+ target_link_libraries(noqeri-nodule-archive-test PRIVATE Threads::Threads)
  target_compile_features(noqeri-nodule-archive-test PRIVATE cxx_std_17)
  noqeri_apply_warnings(noqeri-nodule-archive-test)
  add_test(NAME noqeri-nodule-archive COMMAND noqeri-nodule-archive-test)
  add_executable(noqeri-grammar-1-5-test
   tests/cpp/grammar_1_5_test.cpp
-  ${NOQERI_FRONTEND_SOURCES}
-  Compiler/portable_c_backend.cpp
+  $<TARGET_OBJECTS:noqeri_frontend_objs>
   Compiler/native_backend.cpp
   Compiler/bootstrap/formatter_host.cpp
   Compiler/bootstrap/package_host.cpp)
  target_include_directories(noqeri-grammar-1-5-test PRIVATE Include Include/noqeri Compiler/bootstrap)
- target_link_libraries(noqeri-grammar-1-5-test PRIVATE noqeri_compute_runtime)
+ target_link_libraries(noqeri-grammar-1-5-test PRIVATE noqeri_compute_runtime Threads::Threads)
  target_compile_features(noqeri-grammar-1-5-test PRIVATE cxx_std_17)
  noqeri_apply_warnings(noqeri-grammar-1-5-test)
  add_test(NAME noqeri-grammar-1-5 COMMAND noqeri-grammar-1-5-test)

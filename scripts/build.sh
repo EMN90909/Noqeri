@@ -1,9 +1,15 @@
 #!/usr/bin/env sh
 set -eu
 ROOT="$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)"
-sh "$ROOT/scripts/bootstrap-nqri.sh" "$@"
-if [ ! -x "$ROOT/build/noqeri" ] && [ ! -f "$ROOT/build/noqeri.exe" ]; then
-  cmake -S "$ROOT" -B "$ROOT/build" -DCMAKE_BUILD_TYPE=Release
-  cmake --build "$ROOT/build" --config Release --target noqeri
+BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
+JOBS="${NOQERI_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || printf 4)}"
+GEN_ARGS=""
+if command -v ninja >/dev/null 2>&1; then
+  GEN_ARGS="-G Ninja"
 fi
-
+if [ ! -x "$BUILD_DIR/noqeri" ] && [ ! -f "$BUILD_DIR/noqeri.exe" ] || [ "${NOQERI_FORCE_BUILD:-0}" = "1" ]; then
+  # shellcheck disable=SC2086
+  cmake -S "$ROOT" -B "$BUILD_DIR" $GEN_ARGS -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING="${NOQERI_BUILD_TESTING:-OFF}"
+  cmake --build "$BUILD_DIR" --config Release --target noqeri noqeri-nqri --parallel "$JOBS"
+fi
+NOQERI_NQRI_RUNTIME="${NOQERI_NQRI_RUNTIME:-$BUILD_DIR/noqeri-nqri}" BUILD_DIR="$BUILD_DIR" sh "$ROOT/scripts/bootstrap-nqri.sh" "$@"

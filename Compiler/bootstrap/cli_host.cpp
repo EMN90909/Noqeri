@@ -123,7 +123,8 @@ void usage() {
               << "  run [file] [-O...]                execute through reference runtime\n"
               << "  build [file] [assembly] [-O...]   emit target assembly (add --remote for Build cloud)\n"
               << "  build-exe [file] [output] [-O...] compile a host executable via C\n"
-              << "  build flags: --release --target native --embed=<file> --thinlto\n"
+              << "  build-lib [file] [lib.so|a] [-O...] compile a native shared or static library via C\n"
+              << "  build flags: --release --target native --embed=<file> --thinlto -j <N> --time-passes\n"
               << "  pkg pack|publish|add|install|resolve|vendor|audit ...  native registry package tools\n"
               << "  emit-c [file] [out.c] [-O...]     emit checked portable C11 for native compilation\n"
               << "  nqri [file] [module.nqri]          emit portable NQRI module\n"
@@ -202,6 +203,20 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
         }
         else if (std::string(argv[i]) == "--safe") options.allowUnsafe = false;
         else if (std::string(argv[i]) == "--unsafe") options.allowUnsafe = true;
+        else if (std::string(argv[i]) == "--time-passes") options.timePasses = true;
+        else if (std::string(argv[i]) == "--no-parallel") { options.parallel = false; options.jobs = 1; }
+        else if (std::string(argv[i]).rfind("--jobs=", 0) == 0) {
+            options.jobs = static_cast<std::size_t>(std::max(0, std::atoi(std::string(argv[i]).substr(7).c_str())));
+            if (options.jobs == 1) options.parallel = false;
+        }
+        else if ((std::string(argv[i]) == "-j" || std::string(argv[i]) == "--jobs") && i + 1 < argc) {
+            options.jobs = static_cast<std::size_t>(std::max(0, std::atoi(argv[++i])));
+            if (options.jobs == 1) options.parallel = false;
+        }
+        else if (std::string(argv[i]).rfind("-j", 0) == 0 && std::string(argv[i]).size() > 2 && std::isdigit(static_cast<unsigned char>(argv[i][2]))) {
+            options.jobs = static_cast<std::size_t>(std::max(0, std::atoi(argv[i] + 2)));
+            if (options.jobs == 1) options.parallel = false;
+        }
     }
     return options;
 }
@@ -812,14 +827,17 @@ int main(int argc, char** argv) {
         for (int i = 2; i < argc; ++i) {
             const std::string flag(argv[i]);
             if (flag == "--json" || flag == "--diagnostics=json" || flag == "--format=json" || flag == "--format=nqon" ||
-                flag == "--unsafe" || flag == "--safe" || parseOptimization(flag)) continue;
+                flag == "--unsafe" || flag == "--safe" || flag == "--time-passes" || flag == "--no-parallel" ||
+                flag.rfind("--jobs=", 0) == 0 || parseOptimization(flag)) continue;
+            if ((flag == "-j" || flag == "--jobs") && i + 1 < argc) { ++i; continue; }
+            if (flag.rfind("-j", 0) == 0 && flag.size() > 2 && std::isdigit(static_cast<unsigned char>(flag[2]))) continue;
             const bool isSource = !flag.empty() && flag[0] != '-';
             if (isSource && sourceIndex == -1) { sourceIndex = i; continue; }
             Diagnostics diagnostics;
             diagnostics.error("NQR-C0004", {},
                 isSource ? "check accepts only one source file" :
                            "unknown check option: " + flag,
-                "Use noqeri check app.noqeri [--json|--format=json|nqon] [-O0|-O1|-O2|-O3|-Os|-Oz].");
+                "Use noqeri check app.noqeri [--json|--format=json|nqon] [-O0|-O1|-O2|-O3|-Os|-Oz] [--time-passes] [--no-parallel] [-j N].");
             if (jsonCheck) {
                 std::cout << "{\"schema\":1,\"ok\":false,\"diagnostics\":"
                           << diagnostics.toJson() << "}\n";
@@ -1908,9 +1926,9 @@ int main(int argc, char** argv) {
                       << "\ncoverage=scalar-functions-arithmetic-branches-casts-print\n";
             return 0;
         }
-        if (cmd == "build" || cmd == "build-exe") {
-            std::string backendMode = "llvm";
-            bool explicitBackend = false;
+        if (cmd == "build" || cmd == "build-exe" || cmd == "build-lib") {
+            std::string backendMode = cmd == "build-lib" ? "c" : "llvm";
+            bool explicitBackend = cmd == "build-lib";
             std::vector<std::string> extraCInputs;
             std::vector<std::string> extraLinkLibs;
             std::vector<std::string> extraLinkDirs;
@@ -1928,6 +1946,7 @@ int main(int argc, char** argv) {
                 else if (arg.rfind("-L", 0) == 0 && arg.size() > 2) extraLinkDirs.push_back(arg);
                 else if (arg.rfind("-I", 0) == 0 && arg.size() > 2) extraIncludeDirs.push_back(arg);
             }
+            if (cmd == "build-lib") options.staticLink = false;
             if (!explicitBackend && (!extraCInputs.empty() || !extraLinkLibs.empty() || !extraLinkDirs.empty())) {
                 backendMode = "c";
                 options.staticLink = false;
@@ -1935,9 +1954,11 @@ int main(int argc, char** argv) {
             std::filesystem::path output = argc >= 4 && argv[3][0] != '-' ? std::filesystem::path(argv[3]) :
                 std::filesystem::path("build") / (selected->projectName +
 #if defined(_WIN32)
-                    (cmd == "build-exe" ? ".exe" : ".s")
+                    (cmd == "build-exe" ? ".exe" : cmd == "build-lib" ? ".dll" : ".s")
+#elif defined(__APPLE__)
+                    (cmd == "build-exe" ? "" : cmd == "build-lib" ? ".dylib" : ".s")
 #else
-                    (cmd == "build-exe" ? "" : ".s")
+                    (cmd == "build-exe" ? "" : cmd == "build-lib" ? ".so" : ".s")
 #endif
                 );
             if (backendMode == "native") {
@@ -1947,6 +1968,9 @@ int main(int argc, char** argv) {
             if (cmd == "build-exe" && (output.extension() == ".s" || output.extension() == ".o")) {
                 std::cerr << "NQR-K5123: build-exe output must name an executable, not assembly or object code\n";
                 return 2;
+            }
+            if (cmd == "build-lib" && output.extension() != ".so" && output.extension() != ".dylib" && output.extension() != ".dll" && output.extension() != ".a") {
+                output += ".so";
             }
             if (backendMode == "llvm" || backendMode == "llvm-direct") {
                 if (output.extension().empty() && cmd != "build-exe") output += ".s";
@@ -1963,6 +1987,7 @@ int main(int argc, char** argv) {
                 toolchain.linkerScript=options.linkerScript;
                 toolchain.mapFile=options.mapFile;
                 toolchain.embeddedAssets=options.embeddedAssets;
+                toolchain.skipValidation=true;
                 std::vector<EtchInstance> etch;
                 if (!EtchSpecializer{}.specialize(compilation.nir,*isa,&etch,d)) {
                     d.print(path.string()); return 1;
@@ -1991,8 +2016,10 @@ int main(int argc, char** argv) {
                 options.optimization == OptimizationLevel::Os ? "-Os" : options.optimization == OptimizationLevel::Oz ? "-Oz" : "-O1";
             const char* configuredCompiler=std::getenv("NOQERI_C_COMPILER");
             const char* libcEnv=std::getenv("NOQERI_LIBC");
-            const bool isExe = output.extension()!=".s" && output.extension()!=".o";
-            const auto requiredLibs = isExe ? PortableCBackend::requiredLibraries(compilation.nir) : std::vector<std::string>{};
+            const bool isSharedLib = output.extension() == ".so" || output.extension() == ".dylib" || output.extension() == ".dll";
+            const bool isStaticLib = output.extension() == ".a";
+            const bool isExe = !isSharedLib && !isStaticLib && output.extension()!=".s" && output.extension()!=".o";
+            const auto requiredLibs = (isExe || isSharedLib) ? PortableCBackend::requiredLibraries(compilation.nir) : std::vector<std::string>{};
             const bool useMusl = isExe && options.staticLink && requiredLibs.empty() && !options.freestanding && !(configuredCompiler&&*configuredCompiler) &&
                 (!libcEnv||std::string(libcEnv)!="glibc") &&
                 ProcessRunner{}.run("sh",{"-c","command -v musl-gcc >/dev/null 2>&1"},d).exitCode==0;
@@ -2022,6 +2049,19 @@ int main(int argc, char** argv) {
             if (options.visibilityHidden) compileArgs.emplace_back("-fvisibility=hidden");
             if (output.extension()==".s") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-S"); }
             else if (output.extension()==".o") { compileArgs.emplace_back("-DNOQERI_NO_MAIN"); compileArgs.emplace_back("-c"); }
+            else if (isSharedLib) {
+                compileArgs.emplace_back("-DNOQERI_NO_MAIN");
+#if !defined(_WIN32)
+                compileArgs.emplace_back("-fPIC");
+#endif
+                compileArgs.emplace_back("-shared");
+            } else if (isStaticLib) {
+                compileArgs.emplace_back("-DNOQERI_NO_MAIN");
+#if !defined(_WIN32)
+                compileArgs.emplace_back("-fPIC");
+#endif
+                compileArgs.emplace_back("-c");
+            }
             if (isExe) {
                 if (options.freestanding) {
                     compileArgs.emplace_back("-nostdlib");
@@ -2078,6 +2118,7 @@ int main(int argc, char** argv) {
                 } else if (ext == ".cpp" || ext == ".cc" || ext == ".cxx") {
                     const auto cppObj = output.parent_path() / ("." + output.stem().string() + "." + inpPath.stem().string() + ".cpp.o");
                     std::vector<std::string> cppArgs{"-std=c++17", optLevel, "-c"};
+                    if (isSharedLib || isStaticLib) cppArgs.emplace_back("-fPIC");
                     for (const auto& inc : extraIncludeDirs) cppArgs.push_back(inc);
                     cppArgs.push_back(std::filesystem::absolute(inpPath).string());
                     cppArgs.emplace_back("-o");
@@ -2095,23 +2136,35 @@ int main(int argc, char** argv) {
                     compileArgs.push_back(inp);
                 }
             }
-            for (const auto& ldir : extraLinkDirs) compileArgs.push_back(ldir);
-            for (const auto& lib : requiredLibs) {
-                const auto candidateA = exeDir / ("lib" + lib + ".a");
-                const auto candidateLib = exeDir / "../lib" / ("lib" + lib + ".a");
-                if (std::filesystem::is_regular_file(candidateA)) compileArgs.push_back(candidateA.string());
-                else if (std::filesystem::is_regular_file(candidateLib)) compileArgs.push_back(candidateLib.string());
-                else compileArgs.push_back("-l" + lib);
+            if (!isStaticLib) {
+                for (const auto& ldir : extraLinkDirs) compileArgs.push_back(ldir);
+                for (const auto& lib : requiredLibs) {
+                    const auto candidateA = exeDir / ("lib" + lib + ".a");
+                    const auto candidateLib = exeDir / "../lib" / ("lib" + lib + ".a");
+                    if (std::filesystem::is_regular_file(candidateA)) compileArgs.push_back(candidateA.string());
+                    else if (std::filesystem::is_regular_file(candidateLib)) compileArgs.push_back(candidateLib.string());
+                    else compileArgs.push_back("-l" + lib);
+                }
+                if (needsStdCpp) compileArgs.emplace_back("-lstdc++");
+                for (const auto& llib : extraLinkLibs) compileArgs.push_back(llib);
             }
-            if (needsStdCpp) compileArgs.emplace_back("-lstdc++");
-            for (const auto& llib : extraLinkLibs) compileArgs.push_back(llib);
-            compileArgs.emplace_back("-o"); compileArgs.push_back(std::filesystem::absolute(output).string());
+            const std::filesystem::path staticObjPath = output.parent_path() / ("." + output.stem().string() + ".static.o");
+            compileArgs.emplace_back("-o");
+            compileArgs.push_back(std::filesystem::absolute(isStaticLib ? staticObjPath : output).string());
             const auto process=ProcessRunner{}.run(compilerTool,compileArgs,d);
-            const int ret=process.launched?process.exitCode:-1;
+            int ret=process.launched?process.exitCode:-1;
+            if (ret == 0 && isStaticLib) {
+                std::error_code ec; std::filesystem::remove(output, ec);
+                std::vector<std::string> arArgs{"rcs", std::filesystem::absolute(output).string(), std::filesystem::absolute(staticObjPath).string()};
+                for (const auto& obj : tempObjects) arArgs.push_back(std::filesystem::absolute(obj).string());
+                const auto arProc = ProcessRunner{}.run("ar", arArgs, d);
+                ret = arProc.launched ? arProc.exitCode : -1;
+                std::filesystem::remove(staticObjPath, ec);
+            }
             std::error_code ec; std::filesystem::remove(tempC,ec);
             for (const auto& obj : tempObjects) std::filesystem::remove(obj, ec);
             if (ret != 0) { d.print(path.string()); std::cerr << "NQR-K5121: portable C compatibility backend failed with exit code " << ret << "\n"; return 1; }
-            std::cout << "emitted portable C compatibility artifact: " << output << "\nbackend=c\nopt=" << optLevel << "\n";
+            std::cout << (cmd == "build-lib" ? "built portable C native library: " : "emitted portable C compatibility artifact: ") << output << "\nbackend=c\nopt=" << optLevel << "\n";
             return 0;
         }
         usage();

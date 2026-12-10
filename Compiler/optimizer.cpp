@@ -11,6 +11,8 @@
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <atomic>
+#include <thread>
 namespace noe { namespace {
 bool unsignedType(TypeKind k){
     return k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32||
@@ -3702,10 +3704,76 @@ void PassManager::optimize(NirProgram& p) const {
             fn.nextReg = std::max(fn.nextReg, nextReg);
             fn.code = std::move(rebuilt);
         };
+        auto runParallel = [&](auto&& fn) {
+            const std::size_t count = p.functions.size();
+            if (count < 8 || jobs_ == 1) {
+                for (std::size_t i = 0; i < count; ++i) fn(i);
+                return;
+            }
+            std::size_t workers = jobs_;
+            if (workers == 0) {
+                const unsigned hw = std::thread::hardware_concurrency();
+                workers = hw > 0 ? static_cast<std::size_t>(hw) : 1;
+            }
+            workers = std::min<std::size_t>(workers, count);
+            if (workers <= 1) {
+                for (std::size_t i = 0; i < count; ++i) fn(i);
+                return;
+            }
+            std::atomic<std::size_t> next{0};
+            std::vector<std::thread> threads;
+            threads.reserve(workers - 1);
+            auto worker = [&]() {
+                for (;;) {
+                    const std::size_t idx = next.fetch_add(1, std::memory_order_relaxed);
+                    if (idx >= count) break;
+                    fn(idx);
+                }
+            };
+            for (std::size_t w = 1; w < workers; ++w) threads.emplace_back(worker);
+            worker();
+            for (auto& t : threads) t.join();
+        };
         inlineFunctions(p.entry);
-        for (auto& fn : p.functions) inlineFunctions(fn);
+        runParallel([&](std::size_t i) {
+            if (!leafCandidates.count(p.functions[i].name))
+                inlineFunctions(p.functions[i]);
+        });
     }
     pipeline(p.entry, level_);
-    for (auto& fn : p.functions) pipeline(fn, level_);
+    {
+        const std::size_t count = p.functions.size();
+        if (count < 8 || jobs_ == 1) {
+            for (auto& fn : p.functions) pipeline(fn, level_);
+        } else {
+            std::size_t workers = jobs_;
+            if (workers == 0) {
+                const unsigned hw = std::thread::hardware_concurrency();
+                workers = hw > 0 ? static_cast<std::size_t>(hw) : 1;
+            }
+            workers = std::min<std::size_t>(workers, count);
+            if (workers <= 1) {
+                for (auto& fn : p.functions) pipeline(fn, level_);
+            } else {
+                std::atomic<std::size_t> next{0};
+                std::vector<std::thread> threads;
+                threads.reserve(workers - 1);
+                auto worker = [&]() {
+                    for (;;) {
+                        const std::size_t idx = next.fetch_add(1, std::memory_order_relaxed);
+                        if (idx >= count) break;
+                        pipeline(p.functions[idx], level_);
+                    }
+                };
+                for (std::size_t w = 1; w < workers; ++w) threads.emplace_back(worker);
+                worker();
+                for (auto& t : threads) t.join();
+            }
+        }
+    }
 }
-void Optimizer::optimize(NirProgram&p)const{optimize(p,OptimizationLevel::O1);}void Optimizer::optimize(NirProgram&p,OptimizationLevel level)const{PassManager(level).optimize(p);}void Optimizer::optimize(NirFunction&fn,OptimizationLevel level)const{pipeline(fn,level);}void Optimizer::optimizeFunction(NirFunction&fn)const{pipeline(fn,OptimizationLevel::O1);} } // namespace noe
+void Optimizer::optimize(NirProgram&p)const{optimize(p,OptimizationLevel::O1,0);}
+void Optimizer::optimize(NirProgram&p,OptimizationLevel level)const{optimize(p,level,0);}
+void Optimizer::optimize(NirProgram&p,OptimizationLevel level,std::size_t jobs)const{PassManager(level,jobs).optimize(p);}
+void Optimizer::optimize(NirFunction&fn,OptimizationLevel level)const{pipeline(fn,level);}
+void Optimizer::optimizeFunction(NirFunction&fn)const{pipeline(fn,OptimizationLevel::O1);} } // namespace noe
