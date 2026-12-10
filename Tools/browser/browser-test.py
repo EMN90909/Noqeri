@@ -1,5 +1,5 @@
 """Qualify the published browser compiler in real browser Web Workers."""
-import functools, hashlib, http.server, json, pathlib, tarfile, threading, urllib.request, tempfile
+import functools, hashlib, http.server, json, pathlib, tarfile, threading, urllib.request, tempfile, time
 from playwright.sync_api import sync_playwright
 REV="a1f45c367a5f73f1187a1e24c98db5e90374d736"
 SHA="0b406df8fe6083edf729303f55caf50553e0214ad8627dc889b25367878030af"
@@ -20,6 +20,13 @@ self.onmessage=async ({data})=>{
 HTML="""<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; object-src 'none'; base-uri 'none'"><script type="module" src="/client.mjs"></script><p>Browser compiler test</p>"""
 CLIENT="""window.worker=new Worker('/worker.mjs',{type:'module'});window.messages=[];
 worker.onmessage=({data})=>messages.push(data);worker.onerror=e=>messages.push({type:'error',message:e.message});worker.postMessage({type:'init'});"""
+def wait_until(page, expression, arg=None, timeout=10):
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        if page.evaluate(expression,arg):return
+        page.wait_for_timeout(50)
+    raise AssertionError("Timed out: "+str(page.evaluate("()=>window.messages || []")))
+
 with tempfile.TemporaryDirectory() as directory:
     root=pathlib.Path(directory)
     path=root/"release.tar.gz"
@@ -40,12 +47,12 @@ with tempfile.TemporaryDirectory() as directory:
                 browser=getattr(p,name).launch()
                 page=browser.new_page()
                 page.goto(f"http://127.0.0.1:{server.server_port}/")
-                page.wait_for_function("window.messages && messages.length>0",timeout=20000)
+                wait_until(page, "()=>Boolean(window.messages && messages.length)", timeout=20)
                 assert page.evaluate("messages[0].type")=="ready",page.evaluate("messages")
                 samples=[('function square(x: int): int {\n return x*x\n}\nprint(square(7))',0,"49\n"),('let broken: int = "bad"',2,None),('import "secret.noqeri"',2,None),('print(42)',0,"42\n")]
                 for i,(source,code,stdout) in enumerate(samples,1):
                     page.evaluate("(d)=>worker.postMessage(d)",{"type":"execute","id":i,"source":source,"operation":"run"})
-                    page.wait_for_function("(id)=>messages.some(m=>m.id===id)",arg=i,timeout=10000)
+                    wait_until(page, "(id)=>messages.some(m=>m.id===id)", i, timeout=10)
                     result=page.evaluate("(id)=>messages.find(m=>m.id===id).result",i)
                     assert result["exitCode"]==code,(name,result)
                     if stdout is not None:assert result["stdout"]==stdout,(name,result)
