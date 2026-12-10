@@ -1,0 +1,32 @@
+name: Browser playground compiler
+on:
+  push:
+    branches: [main]
+    paths: ['Tools/browser/**', 'Compiler/**', 'Include/**', 'Runtime/native/nodule_pack.cpp', '.github/workflows/playground-wasm.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '3.1.74'
+      - run: bash Tools/browser/build.sh
+      - run: node Tools/browser/smoke.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: noqeri-browser
+          path: build/browser/
+      - name: Publish qualified browser preview
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tar -C build/browser -czf noqeri-browser.tar.gz manifest.json noqeri-browser.mjs noqeri-browser.wasm
+          tag="playground-wasm-${GITHUB_SHA:0:12}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "Browser compiler preview $tag" --notes "Stage-0 frontend and checked NIR interpreter compiled to WebAssembly. Native targets and host services are excluded."
+          gh release upload "$tag" noqeri-browser.tar.gz --clobber

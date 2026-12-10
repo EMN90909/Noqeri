@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import {resolve} from 'node:path';
+const {default:create}=await import(pathToFileURL(resolve(process.argv[2]||'build/browser/noqeri-browser.mjs')));
+const module=await create();
+const execute=module.cwrap('noqeri_browser_execute','string',['string','number']);
+const run=(s,mode=1)=>JSON.parse(execute(s,mode));
+const ok=run('function square(x: int): int {\n return x * x\n}\nprint(square(7))');
+assert.equal(ok.exitCode,0,JSON.stringify(ok));assert.equal(ok.stdout,'49\n');
+assert.equal(run('print("hello")',0).stdout,'');
+assert.notEqual(run('let broken: int = "bad"').exitCode,0);
+assert.notEqual(run('import "secret.noqeri"').exitCode,0);
+assert.notEqual(run('extern function test(): int').exitCode,0);
+assert.equal(run('print(platform())').stdout,'browser-wasm\n');
+assert.equal(run('print(8 * 9)').stdout,'72\n');
+console.log('PASS: real Noqeri compiler, NIR execution, diagnostics and browser capability gate');
