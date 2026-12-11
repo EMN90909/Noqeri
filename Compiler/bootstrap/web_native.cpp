@@ -31,6 +31,7 @@
 #if !defined(_WIN32)
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -865,7 +866,8 @@ std::string safeAttr(const std::string& key) {
     static const std::set<std::string> attrs={
         "id","class","title","role","href","src","alt","type","name","value",
         "placeholder","for","disabled","checked","target","rel","tabindex",
-        "action","method","required","minlength","maxlength","min","max","step","inputmode","autocomplete"
+        "action","method","required","minlength","maxlength","min","max","step","inputmode","autocomplete",
+        "width","height","loading","decoding","fetchpriority"
     };
     if (attrs.count(key)) return key;
     if (key.rfind("aria_",0)==0 || key.rfind("data_",0)==0) {
@@ -1144,8 +1146,14 @@ std::string navigationCss(const Project& project) {
 std::string navigationHead(const Project& project) {
     if (!project.navigationPrefetch) return {};
     std::string head;
-    for (const auto& [route,_]:project.routes)
-        if (route!="/") head+="<link rel=\"prefetch\" as=\"document\" href=\""+route+"\">";
+    // Bound speculative work and exclude dynamic and API routes.
+    unsigned count=0;
+    for (const auto& [route,nodes]:project.routes) {
+        if (route=="/"||dynamicRoute(route)||(!nodes.empty()&&
+            (nodes.front().kind=="json"||nodes.front().tag=="json")))continue;
+        if(count++==4)break;
+        head+="<link rel=\"prefetch\" as=\"document\" href=\""+route+"\">";
+    }
     return head;
 }
 std::string applicationManifest(const Project& project) {
