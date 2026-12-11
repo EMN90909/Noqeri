@@ -1041,7 +1041,8 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     const char* libcEnv=std::getenv("NOQERI_LIBC");
     const bool preferMusl=options.staticLink&&!cuda&&!options.thinLto&&requiredLibs.empty()&&
         !std::getenv("NOQERI_LINKER")&&(!libcEnv||std::string(libcEnv)!="glibc")&&executableOnPath("musl-gcc");
-    const bool singleStepLink=executable&&!cuda&&!options.thinLto&&options.embeddedAssets.empty()&&requiredLibs.empty()&&!preferMusl&&!options.freestanding;
+    const bool hasExtraLinks=!options.extraLinkInputs.empty()||!options.extraLinkFlags.empty();
+    const bool singleStepLink=executable&&!cuda&&!options.thinLto&&options.embeddedAssets.empty()&&requiredLibs.empty()&&!preferMusl&&!options.freestanding&&!hasExtraLinks;
     const auto objectOutput=output.string()+".loom.o";
     if (extension==".ll") { args.emplace_back("-S");args.emplace_back("-emit-llvm"); }
     else if (extension==".s") {
@@ -1058,6 +1059,8 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         if(!options.directLlvm) args.emplace_back("-DNOQERI_NO_MAIN");
         args.emplace_back("-fPIC");
         args.emplace_back("-shared");
+        for(const auto& inp:options.extraLinkInputs) args.push_back(std::filesystem::absolute(inp).string());
+        for(const auto& flg:options.extraLinkFlags) args.push_back(flg);
         args.emplace_back("-lm");
         args.emplace_back("-lpthread");
     }
@@ -1099,7 +1102,9 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     }
     if (isStaticLib) {
         std::filesystem::remove(output, ec);
-        const auto arRes = ProcessRunner{}.run("ar", {"rcs", std::filesystem::absolute(output).string(), std::filesystem::absolute(objectOutput).string()}, d);
+        std::vector<std::string> arArgs{"rcs", std::filesystem::absolute(output).string(), std::filesystem::absolute(objectOutput).string()};
+        for(const auto& inp:options.extraLinkInputs) arArgs.push_back(std::filesystem::absolute(inp).string());
+        const auto arRes = ProcessRunner{}.run("ar", arArgs, d);
         std::filesystem::remove(objectOutput, ec);
         if (!arRes.launched || arRes.exitCode != 0) {
             d.error("NQR-L5302", {}, "failed to archive static LLVM AOT library", "verify 'ar' is installed on PATH");
@@ -1110,6 +1115,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     if (executable && !singleStepLink) {
         const auto cache=options.thinLto&&!cuda?thinLtoCachePath(output,options,compiler):std::filesystem::path{};
         std::vector<std::filesystem::path> linkInputs{objectOutput};
+        for(const auto& inp:options.extraLinkInputs) linkInputs.push_back(inp);
         for(const auto& library:requiredLibs){
             const auto path=sdkLibrary(library);
             if(!path){
@@ -1120,13 +1126,13 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
             }
             linkInputs.push_back(*path);
         }
-        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true,!options.embeddedAssets.empty(),options.freestanding,options.linkerScript,options.mapFile);
+        const bool linked=LoomLinker{}.link(linkInputs,output,options.staticLink,d,options.thinLto,cache,true,!options.embeddedAssets.empty(),options.freestanding,options.linkerScript,options.mapFile,options.extraLinkFlags);
         std::filesystem::remove(objectOutput,ec);
         if (!linked) return false;
     }
     return true;
 }
-bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets,bool freestanding,const std::filesystem::path& linkerScript,const std::filesystem::path& mapFile) const {
+bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const std::filesystem::path& output,bool staticLink,Diagnostics& d,bool thinLto,const std::filesystem::path& thinLtoCacheDir,bool preserveEntrypoint,bool preserveAssets,bool freestanding,const std::filesystem::path& linkerScript,const std::filesystem::path& mapFile,const std::vector<std::string>& extraFlags) const {
 #if defined(__APPLE__) || defined(_WIN32)
     // GNU linker scripts and map switches are not emitted on these hosts.
     (void)linkerScript;
@@ -1199,6 +1205,7 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
         if(!std::filesystem::is_regular_file(o)){d.error("NQR-L5303",{},"Loom object input not found: "+o.string());return false;}
         args.push_back(std::filesystem::absolute(o).string());
     }
+    for(const auto& f:extraFlags) args.push_back(f);
     args.emplace_back("-o");args.push_back(std::filesystem::absolute(output).string());
     const auto process=ProcessRunner{}.run(linker,args,d);
     if(!process.launched||process.exitCode!=0){d.error("NQR-L5302",{},"Loom linker failed","check the platform C++ linker, libc availability and object files");return false;}

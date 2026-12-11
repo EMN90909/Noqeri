@@ -37,6 +37,8 @@ struct ToolchainOptions {
     std::filesystem::path linkerScript;
     std::filesystem::path mapFile;
     std::vector<std::filesystem::path> embeddedAssets;
+    std::vector<std::filesystem::path> extraLinkInputs;
+    std::vector<std::string> extraLinkFlags;
 };
 struct ToolchainReport {
     std::vector<EtchInstance> etch;
@@ -127,7 +129,8 @@ public:
               const std::filesystem::path& thinLtoCacheDir={},
               bool preserveEntrypoint=false,bool preserveAssets=false,
               bool freestanding=false,const std::filesystem::path& linkerScript={},
-              const std::filesystem::path& mapFile={}) const;
+              const std::filesystem::path& mapFile={},
+              const std::vector<std::string>& extraFlags={}) const;
 };
 
 } // namespace noe

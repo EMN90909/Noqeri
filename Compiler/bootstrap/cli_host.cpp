@@ -1826,6 +1826,17 @@ int main(int argc, char** argv) {
                     }
                     tempObjects.push_back(zigObj);
                     compileArgs.push_back(zigObj.string());
+                } else if (ext == ".rs") {
+                    const char* rustcEnv = std::getenv("NOQERI_RUSTC");
+                    const std::string rustcTool = (rustcEnv && *rustcEnv) ? rustcEnv : "rustc";
+                    const auto rsLib = tmpDir / ("noqeri_run_" + uid + "_lib" + inpPath.stem().string() + ".a");
+                    if (ProcessRunner{}.run(rustcTool, {"--crate-type", "staticlib", "--edition", "2021", "-C", "opt-level=3", "-C", "panic=abort", "-C", "force-unwind-tables=no", std::filesystem::absolute(inpPath).string(), "-o", rsLib.string()}, d).exitCode != 0) {
+                        std::error_code ec; std::filesystem::remove(tempC, ec);
+                        std::cerr << "NQR-K5128: Rust library compilation failed for " << inp << "\n";
+                        return 1;
+                    }
+                    tempObjects.push_back(rsLib);
+                    compileArgs.push_back(rsLib.string());
                 } else if (ext == ".cpp" || ext == ".cc" || ext == ".cxx") {
                     const auto cppObj = tmpDir / ("noqeri_run_" + uid + "_" + inpPath.stem().string() + ".cpp.o");
                     std::vector<std::string> cppArgs{"-std=c++17", "-O2", "-c"};
@@ -1948,8 +1959,7 @@ int main(int argc, char** argv) {
             }
             if (cmd == "build-lib") options.staticLink = false;
             if (!explicitBackend && (!extraCInputs.empty() || !extraLinkLibs.empty() || !extraLinkDirs.empty())) {
-                backendMode = "c";
-                options.staticLink = false;
+                backendMode = "llvm";
             }
             std::filesystem::path output = argc >= 4 && argv[3][0] != '-' ? std::filesystem::path(argv[3]) :
                 std::filesystem::path("build") / (selected->projectName +
@@ -1988,11 +1998,100 @@ int main(int argc, char** argv) {
                 toolchain.mapFile=options.mapFile;
                 toolchain.embeddedAssets=options.embeddedAssets;
                 toolchain.skipValidation=true;
+                const auto isSharedOut = output.extension() == ".so" || output.extension() == ".dylib" || output.extension() == ".dll";
+                const auto isStaticOut = output.extension() == ".a";
+                const std::string optFlagStr = options.optimization == OptimizationLevel::O0 ? "-O0" :
+                    options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
+                    options.optimization == OptimizationLevel::Os ? "-Os" : options.optimization == OptimizationLevel::Oz ? "-Oz" : "-O1";
+                std::vector<std::filesystem::path> llvmTempObjects;
+                auto cleanupTempObjs = [&]() {
+                    std::error_code ec;
+                    for (const auto& obj : llvmTempObjects) std::filesystem::remove(obj, ec);
+                };
+                const char* llvmEnv = std::getenv("NOQERI_LLVM");
+                const std::string ccTool = (llvmEnv && *llvmEnv) ? llvmEnv : "clang";
+                size_t rustCrateCount = 0;
+                for (const auto& inp : extraCInputs) {
+                    const std::filesystem::path inpPath(inp);
+                    const auto ext = inpPath.extension().string();
+                    if (ext == ".zig") {
+                        const char* zigEnv = std::getenv("NOQERI_ZIG");
+                        std::string zigTool = (zigEnv && *zigEnv) ? zigEnv : "zig";
+                        if (ProcessRunner{}.run("sh", {"-c", "command -v " + zigTool + " >/dev/null 2>&1"}, d).exitCode != 0) {
+                            if (std::filesystem::exists("/tmp/toolchains/zig-linux-x86_64-0.13.0/zig"))
+                                zigTool = "/tmp/toolchains/zig-linux-x86_64-0.13.0/zig";
+                        }
+                        const auto zigObj = output.parent_path() / ("." + output.stem().string() + "." + inpPath.stem().string() + ".zig.o");
+                        const auto zproc = ProcessRunner{}.run(zigTool, {"build-obj", std::filesystem::absolute(inpPath).string(), "-OReleaseFast", "-femit-bin=" + std::filesystem::absolute(zigObj).string()}, d);
+                        if (!zproc.launched || zproc.exitCode != 0) {
+                            cleanupTempObjs();
+                            std::cerr << "NQR-K5126: Zig library compilation failed for " << inp << "\n";
+                            return 1;
+                        }
+                        llvmTempObjects.push_back(zigObj);
+                        toolchain.extraLinkInputs.push_back(zigObj);
+                    } else if (ext == ".rs") {
+                        const char* rustcEnv = std::getenv("NOQERI_RUSTC");
+                        const std::string rustcTool = (rustcEnv && *rustcEnv) ? rustcEnv : "rustc";
+                        const auto rsLib = output.parent_path() / ("." + output.stem().string() + ".rs" + std::to_string(rustCrateCount++) + ".lib" + inpPath.stem().string() + ".a");
+                        const auto rproc = ProcessRunner{}.run(rustcTool, {"--crate-type", "staticlib", "--edition", "2021", "-C", "opt-level=3", "-C", "panic=abort", "-C", "force-unwind-tables=no", std::filesystem::absolute(inpPath).string(), "-o", std::filesystem::absolute(rsLib).string()}, d);
+                        if (!rproc.launched || rproc.exitCode != 0) {
+                            cleanupTempObjs();
+                            std::cerr << "NQR-K5128: Rust library compilation failed for " << inp << "\n";
+                            return 1;
+                        }
+                        llvmTempObjects.push_back(rsLib);
+                        toolchain.extraLinkInputs.push_back(rsLib);
+                        if (rustCrateCount == 2) {
+                            toolchain.extraLinkFlags.emplace_back("-Wl,--allow-multiple-definition");
+                        }
+                    } else if (ext == ".c") {
+                        const auto cObj = output.parent_path() / ("." + output.stem().string() + "." + inpPath.stem().string() + ".c.o");
+                        std::vector<std::string> cArgs{optFlagStr, "-ffunction-sections", "-fdata-sections", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables", "-c"};
+                        if (isSharedOut || isStaticOut) cArgs.emplace_back("-fPIC");
+                        for (const auto& inc : extraIncludeDirs) cArgs.push_back(inc);
+                        cArgs.push_back(std::filesystem::absolute(inpPath).string());
+                        cArgs.emplace_back("-o");
+                        cArgs.push_back(std::filesystem::absolute(cObj).string());
+                        const auto cproc = ProcessRunner{}.run(ccTool, cArgs, d);
+                        if (!cproc.launched || cproc.exitCode != 0) {
+                            cleanupTempObjs();
+                            std::cerr << "NQR-K5127: C library compilation failed for " << inp << "\n";
+                            return 1;
+                        }
+                        llvmTempObjects.push_back(cObj);
+                        toolchain.extraLinkInputs.push_back(cObj);
+                    } else if (ext == ".cpp" || ext == ".cc" || ext == ".cxx") {
+                        const auto cppObj = output.parent_path() / ("." + output.stem().string() + "." + inpPath.stem().string() + ".cpp.o");
+                        std::vector<std::string> cppArgs{"-std=c++17", optFlagStr, "-ffunction-sections", "-fdata-sections", "-c"};
+                        if (isSharedOut || isStaticOut) cppArgs.emplace_back("-fPIC");
+                        for (const auto& inc : extraIncludeDirs) cppArgs.push_back(inc);
+                        cppArgs.push_back(std::filesystem::absolute(inpPath).string());
+                        cppArgs.emplace_back("-o");
+                        cppArgs.push_back(std::filesystem::absolute(cppObj).string());
+                        const auto cproc = ProcessRunner{}.run("clang++", cppArgs, d);
+                        if (!cproc.launched || cproc.exitCode != 0) {
+                            cleanupTempObjs();
+                            std::cerr << "NQR-K5127: C++ library compilation failed for " << inp << "\n";
+                            return 1;
+                        }
+                        llvmTempObjects.push_back(cppObj);
+                        toolchain.extraLinkInputs.push_back(cppObj);
+                        toolchain.extraLinkFlags.emplace_back("-lstdc++");
+                    } else {
+                        toolchain.extraLinkInputs.push_back(inpPath);
+                    }
+                }
+                for (const auto& ldir : extraLinkDirs) toolchain.extraLinkFlags.push_back(ldir);
+                for (const auto& llib : extraLinkLibs) toolchain.extraLinkFlags.push_back(llib);
                 std::vector<EtchInstance> etch;
                 if (!EtchSpecializer{}.specialize(compilation.nir,*isa,&etch,d)) {
+                    cleanupTempObjs();
                     d.print(path.string()); return 1;
                 }
-                if (!UnifiedAotBackend{}.emit(compilation.nir, output, toolchain, d)) {
+                const bool emitted = UnifiedAotBackend{}.emit(compilation.nir, output, toolchain, d);
+                cleanupTempObjs();
+                if (!emitted) {
                     d.print(path.string()); return 1;
                 }
                 std::cout << (cmd == "build-exe" ? "built LLVM AOT executable: " : "emitted LLVM AOT artifact: ")
@@ -2095,6 +2194,7 @@ int main(int argc, char** argv) {
             for (const auto& inc : extraIncludeDirs) compileArgs.push_back(inc);
             std::vector<std::filesystem::path> tempObjects;
             bool needsStdCpp = !requiredLibs.empty();
+            size_t cRustCount = 0;
             for (const auto& inp : extraCInputs) {
                 const std::filesystem::path inpPath(inp);
                 const auto ext = inpPath.extension().string();
@@ -2115,6 +2215,21 @@ int main(int argc, char** argv) {
                     }
                     tempObjects.push_back(zigObj);
                     compileArgs.push_back(std::filesystem::absolute(zigObj).string());
+                } else if (ext == ".rs") {
+                    const char* rustcEnv = std::getenv("NOQERI_RUSTC");
+                    const std::string rustcTool = (rustcEnv && *rustcEnv) ? rustcEnv : "rustc";
+                    const auto rsLib = output.parent_path() / ("." + output.stem().string() + ".rs" + std::to_string(cRustCount++) + ".lib" + inpPath.stem().string() + ".a");
+                    const auto rproc = ProcessRunner{}.run(rustcTool, {"--crate-type", "staticlib", "--edition", "2021", "-C", "opt-level=3", "-C", "panic=abort", "-C", "force-unwind-tables=no", std::filesystem::absolute(inpPath).string(), "-o", std::filesystem::absolute(rsLib).string()}, d);
+                    if (!rproc.launched || rproc.exitCode != 0) {
+                        std::error_code ec; std::filesystem::remove(tempC, ec);
+                        std::cerr << "NQR-K5128: Rust library compilation failed for " << inp << "\n";
+                        return 1;
+                    }
+                    tempObjects.push_back(rsLib);
+                    compileArgs.push_back(std::filesystem::absolute(rsLib).string());
+                    if (cRustCount == 2 && (isExe || isSharedLib)) {
+                        compileArgs.push_back("-Wl,--allow-multiple-definition");
+                    }
                 } else if (ext == ".cpp" || ext == ".cc" || ext == ".cxx") {
                     const auto cppObj = output.parent_path() / ("." + output.stem().string() + "." + inpPath.stem().string() + ".cpp.o");
                     std::vector<std::string> cppArgs{"-std=c++17", optLevel, "-c"};

@@ -154,6 +154,15 @@ static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     out[left_len+right_len]='\0';
     return (uint64_t)(uintptr_t)out;
 }
+static inline uint64_t nq_str_eq(uint64_t left_bits,uint64_t right_bits){
+    const char* left=(const char*)(uintptr_t)left_bits;
+    const char* right=(const char*)(uintptr_t)right_bits;
+    if(!left||!right)return (uint64_t)(left==right);
+    if(left==right)return 1u;
+    size_t i=0;
+    while(left[i]&&left[i]==right[i])++i;
+    return (uint64_t)(left[i]==right[i]);
+}
 
 
 static inline void nq_fs_write(const char* s,size_t len){
@@ -769,6 +778,15 @@ static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     out[left_len+right_len]='\0';
     return (uint64_t)(uintptr_t)out;
 }
+static inline uint64_t nq_str_eq(uint64_t left_bits,uint64_t right_bits){
+    const char* left=(const char*)(uintptr_t)left_bits;
+    const char* right=(const char*)(uintptr_t)right_bits;
+    if(!left||!right)return (uint64_t)(left==right);
+    if(left==right)return 1u;
+    size_t i=0;
+    while(left[i]&&left[i]==right[i])++i;
+    return (uint64_t)(left[i]==right[i]);
+}
 
 NQ_COLD_NORETURN static void nq_bounds_trap(uint64_t index, uint64_t length){
     char buf[128];
@@ -1090,6 +1108,11 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                    fn.registerTypes[in.args[0]].kind==TypeKind::String&&
                    fn.registerTypes[in.args[1]].kind==TypeKind::String&&
                    in.type.kind==TypeKind::String)
+                    return true;
+                if(in.op==NirOp::Binary&&(in.text=="=="||in.text=="!=")&&
+                   in.args[0]<fn.registerTypes.size()&&in.args[1]<fn.registerTypes.size()&&
+                   fn.registerTypes[in.args[0]].kind==TypeKind::String&&
+                   fn.registerTypes[in.args[1]].kind==TypeKind::String)
                     return true;
                 for(const auto r:in.args){
                     if(r>=fn.registerTypes.size())return false;
@@ -1667,6 +1690,11 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             if(in.text=="+"&&srcKind==TypeKind::String&&in.args.size()==2&&
                in.args[1]<fn.registerTypes.size()&&fn.registerTypes[in.args[1]].kind==TypeKind::String){
                 out<<" "<<dst<<"=nq_concat("<<lhs<<","<<rhs<<");\n";
+                break;
+            }
+            if((in.text=="=="||in.text=="!=")&&srcKind==TypeKind::String&&in.args.size()==2&&
+               in.args[1]<fn.registerTypes.size()&&fn.registerTypes[in.args[1]].kind==TypeKind::String){
+                out<<" "<<dst<<"="<<(in.text=="!="?"!nq_str_eq(":"nq_str_eq(")<<lhs<<","<<rhs<<");\n";
                 break;
             }
             if(in.text=="&&"||in.text=="||"){
