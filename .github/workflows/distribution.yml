@@ -9,6 +9,8 @@ on:
       - 'scripts/distribution/verify_v014_assets.py'
       - 'AndroidApp/app/build.gradle'
       - 'scripts/release/**'
+      - 'scripts/installer/**'
+      - 'Brand/publisher/**'
       - 'InternalDocs/RELEASE_PROCESS.md'
   workflow_dispatch:
     inputs:
@@ -330,16 +332,15 @@ jobs:
           test -x "$payload_bin"
           cmp stage/bin/noqeri "$payload_bin"
           "$payload_bin" --version
-      - name: Generate Windows native NSIS setup and MSI installer
+      - name: Generate Noethric custom Windows installer and MSI alternative
         if: matrix.replica == 'primary' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $match = [regex]::Match((Get-Content CMakeLists.txt -Raw), 'project\(noqeri VERSION ([0-9.]+)')
           if (!$match.Success) { throw 'Noqeri project version not found' }
           $base = "noqeri-sdk-$($match.Groups[1].Value)-$($env:RELEASE_TARGET)"
-          cpack --config build/CPackConfig.cmake -G NSIS -B artifacts -D "CPACK_PACKAGE_FILE_NAME=$base-setup"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (!(Test-Path "artifacts/$base-setup.exe")) { throw 'NSIS setup installer missing' }
+          & ./scripts/installer/build-windows.ps1 -Stage stage -Output "artifacts/$base-setup.exe" -Version $match.Groups[1].Value -Target $env:RELEASE_TARGET
+          if (!(Test-Path "artifacts/$base-setup.exe")) { throw 'Custom SDK setup installer missing' }
           if ($env:RELEASE_TARGET -ne 'windows-aarch64') {
             cpack --config build/CPackConfig.cmake -G WIX -B artifacts
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -348,6 +349,13 @@ jobs:
           if (Test-Path 'artifacts/_CPack_Packages') {
             Remove-Item -Recurse -Force 'artifacts/_CPack_Packages'
           }
+      - name: Smoke-test custom Windows setup and uninstall
+        if: matrix.replica == 'primary' && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = @(Get-ChildItem artifacts -Filter '*-setup.exe')
+          if ($setup.Count -ne 1) { throw 'Expected exactly one setup executable' }
+          & ./scripts/installer/test-windows.ps1 -Stage stage -Setup $setup[0].FullName -ExecuteCompiler
       - name: Sign Windows installers
         if: matrix.replica == 'primary' && runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/v')
         uses: Azure/artifact-signing-action@b443cf8ea4124818d2ea9f043cba29fc3ec47b16 # v1
