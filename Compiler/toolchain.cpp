@@ -937,7 +937,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         stream<<ir;stream.close();
         if(!stream){d.error("NQR-K5205",{},"cannot write direct LLVM input");return false;}
     }else {
-        if(!PortableCBackend{}.emitSource(program,c,d,options.freestanding))return false;
+        if(!PortableCBackend{}.emitSource(program,c,d,options.freestanding,!options.freestanding))return false;
         if(!appendEmbeddedAssets(c,options.embeddedAssets,d))return false;
     }
     const auto optFlag=[&]() {

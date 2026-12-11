@@ -1069,7 +1069,8 @@ std::string cAbiToU64(const Type& t,const std::string& expr){
 bool emitFunction(std::ostream& out,const NirFunction& fn,
                   const std::unordered_map<std::string,std::string>& symbols,
                   const std::unordered_map<std::string,const NirFunction*>& fnMap,
-                  Diagnostics& diagnostics,const std::string& symbol,bool forceStatic=false) {
+                  Diagnostics& diagnostics,const std::string& symbol,bool forceStatic=false,
+                  bool allowStringEquality=false) {
     if(fn.isExtern){
         if(!nativeExternalSupported(fn.name)&&fn.abiName!="C"){
             diagnostics.error("NQR-C8201",{},"portable C backend has no native ABI provider for external Noqeri function '"+fn.name+"'");
@@ -1109,7 +1110,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                    fn.registerTypes[in.args[1]].kind==TypeKind::String&&
                    in.type.kind==TypeKind::String)
                     return true;
-                if(in.op==NirOp::Binary&&(in.text=="=="||in.text=="!=")&&
+                if(allowStringEquality&&in.op==NirOp::Binary&&(in.text=="=="||in.text=="!=")&&
                    in.args[0]<fn.registerTypes.size()&&in.args[1]<fn.registerTypes.size()&&
                    fn.registerTypes[in.args[0]].kind==TypeKind::String&&
                    fn.registerTypes[in.args[1]].kind==TypeKind::String)
@@ -1692,7 +1693,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 out<<" "<<dst<<"=nq_concat("<<lhs<<","<<rhs<<");\n";
                 break;
             }
-            if((in.text=="=="||in.text=="!=")&&srcKind==TypeKind::String&&in.args.size()==2&&
+            if(allowStringEquality&&(in.text=="=="||in.text=="!=")&&srcKind==TypeKind::String&&in.args.size()==2&&
                in.args[1]<fn.registerTypes.size()&&fn.registerTypes[in.args[1]].kind==TypeKind::String){
                 out<<" "<<dst<<"="<<(in.text=="!="?"!nq_str_eq(":"nq_str_eq(")<<lhs<<","<<rhs<<");\n";
                 break;
@@ -2035,7 +2036,7 @@ std::vector<std::string> PortableCBackend::requiredLibraries(const NirProgram& p
 }
 
 bool PortableCBackend::emitSource(const NirProgram& program,
-    const std::filesystem::path& output,Diagnostics& diagnostics,bool freestanding) const{
+    const std::filesystem::path& output,Diagnostics& diagnostics,bool freestanding,bool allowStringEquality) const{
     if(!program.entry.partitions.empty()){
         diagnostics.error("NQR-PGAS301",{},"portable C backend does not yet lower @partition arrays to remote addresses; refusing local execution",
             "select a distributed backend or remove the @partition attribute");
@@ -2200,7 +2201,7 @@ int64_t nq_host_replace_bytes(uint64_t path,uint64_t temp,const void* data,uint6
     for(const auto& fn:program.functions){
         if(fn.isExtern)continue;
         const bool isTypedCExport=(fn.isExport&&fn.abiName=="C");
-        if(!emitFunction(out,fn,symbols,fnMap,diagnostics,symbols.at(fn.name),isTypedCExport))return false;
+        if(!emitFunction(out,fn,symbols,fnMap,diagnostics,symbols.at(fn.name),isTypedCExport,allowStringEquality))return false;
         if(isTypedCExport){
             if(!fn.sectionName.empty()){
                 out<<"#if defined(__GNUC__) || defined(__clang__)\n__attribute__((section("<<quote(fn.sectionName)<<")))\n#endif\n";
@@ -2227,7 +2228,7 @@ int64_t nq_host_replace_bytes(uint64_t path,uint64_t temp,const void* data,uint6
             else out<<" return "<<cAbiFromU64(fn.resultType,callExpr.str())<<";\n}\n";
         }
     }
-    if(!emitFunction(out,program.entry,symbols,fnMap,diagnostics,"nq_entry"))return false;
+    if(!emitFunction(out,program.entry,symbols,fnMap,diagnostics,"nq_entry",false,allowStringEquality))return false;
     out<<"typedef struct nq_abi_view { uint32_t v; uint32_t s; void* ctx; int32_t (*w)(void*,const char*,size_t); } nq_abi_view;\n"
        <<"int64_t noqeri_entry(void* abi_ptr){\n"
        <<"    if(abi_ptr){\n"

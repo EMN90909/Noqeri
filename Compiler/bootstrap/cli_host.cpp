@@ -1795,7 +1795,7 @@ int main(int argc, char** argv) {
             const auto tempExe = tmpDir / ("noqeri_run_" + uid);
             const auto tempC = tmpDir / ("noqeri_run_" + uid + ".c");
             Diagnostics d;
-            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding)) { d.print(path.string()); return 1; }
+            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding, !options.freestanding)) { d.print(path.string()); return 1; }
             std::vector<std::string> compileArgs{"-O2", "-fno-strict-aliasing", "-fwrapv", "-fno-math-errno"};
             const auto exeDir = std::filesystem::absolute(argv[0]).parent_path();
             if (std::filesystem::is_regular_file(exeDir / "../Include/noqeri/version.hpp")) {
@@ -2108,7 +2108,7 @@ int main(int argc, char** argv) {
             if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
             const auto tempC = output.parent_path() / ("." + output.stem().string() + ".c-compat-tmp.c");
             Diagnostics d;
-            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding)) { d.print(path.string()); return 1; }
+            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding, !options.freestanding)) { d.print(path.string()); return 1; }
             if(!appendEmbeddedAssets(tempC,options.embeddedAssets,d)){std::error_code ec;std::filesystem::remove(tempC,ec);d.print(path.string());return 1;}
             const std::string optLevel = options.optimization == OptimizationLevel::O0 ? "-O0" :
                 options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
