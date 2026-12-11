@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: Apache-2.0
+// Regression: narrow pointer writes into scalar locals must survive C optimization.
+function put32(p: *u32,v: u32): void { unsafe { p[0 as usize]=v } }
+function put16(p: *u16,v: u16): void { unsafe { p[0 as usize]=v } }
+function put8(p: *u8,v: u8): void { unsafe { p[0 as usize]=v } }
+function verify(): int {
+ let a: u32=0 as u32
+ let b: u16=0 as u16
+ let c: u8=0 as u8
+ put32(&a,123456 as u32)
+ put16(&b,54321 as u16)
+ put8(&c,231 as u8)
+ if a!=123456 as u32||b!=54321 as u16||c!=231 as u8 { return 1 }
+ return 0
+}
+print(verify())

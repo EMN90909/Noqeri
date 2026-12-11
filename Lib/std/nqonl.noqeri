@@ -1,0 +1,566 @@
+// SPDX-License-Identifier: Apache-2.0
+module noqeri.std.nqonl
+
+// Strict object-only NQONL 0.1. No host calls or numeric rounding.
+// Status: -1 syntax, -2 output capacity, -3 resource limit, -4 duplicate key.
+function nl_ws(c: u8): bool { return c == (32 as u8) || c == (9 as u8) }
+function nl_skip(d: []u8, p: usize): usize {
+ let i: usize=p
+ while i<len(d) && nl_ws(d[i]) { i=i+(1 as usize) }
+ return i
+}
+function nl_letter(c: u8): bool { return (c>=(65 as u8)&&c<=(90 as u8))||(c>=(97 as u8)&&c<=(122 as u8))||c==(95 as u8) }
+function nl_digit(c: u8): bool { return c>=(48 as u8)&&c<=(57 as u8) }
+function nl_keychar(c: u8): bool { return nl_letter(c)||nl_digit(c)||c==(45 as u8)||c==(46 as u8) }
+function nl_hex(c: u8): int {
+ if nl_digit(c) { return c as int-48 }
+ if c>=(65 as u8)&&c<=(70 as u8) { return c as int-55 }
+ if c>=(97 as u8)&&c<=(102 as u8) { return c as int-87 }
+ return -1
+}
+function nl_hex4(d: []u8,p: usize): int {
+ if p>len(d)||len(d)-p<(4 as usize) { return -1 }
+ let v: int=0
+ let i: usize=p
+ while i<p+(4 as usize) {
+  let h: int=nl_hex(d[i])
+  if h<0 { return -1 }
+  v=v*16+h
+  i=i+(1 as usize)
+ }
+ return v
+}
+// Decode one scalar, including JSON escapes. Return byte position after it.
+function nl_scalar(d: []u8,p: usize,esc: bool,out: *u32): isize {
+ unsafe {
+ if p>=len(d) { return -1 as isize }
+ let c: u8=d[p]
+ if esc && c==(92 as u8) {
+  if len(d)-p<(2 as usize) { return -1 as isize }
+  let e: u8=d[p+(1 as usize)]
+  if e==(117 as u8) {
+   let h: int=nl_hex4(d,p+(2 as usize))
+   if h<0 { return -1 as isize }
+   if h>=55296&&h<=56319 {
+    if len(d)-p<(12 as usize)||d[p+(6 as usize)]!=(92 as u8)||d[p+(7 as usize)]!=(117 as u8) { return -1 as isize }
+    let l: int=nl_hex4(d,p+(8 as usize))
+    if l<56320||l>57343 { return -1 as isize }
+    out[(0 as usize)]=(65536+(h-55296)*1024+l-56320) as u32
+    return (p+(12 as usize)) as isize
+   }
+   if h>=56320&&h<=57343 { return -1 as isize }
+   out[(0 as usize)]=h as u32
+   return (p+(6 as usize)) as isize
+  }
+  let v: int=e as int
+  if e==(98 as u8) { v=8 }
+  else if e==(102 as u8) { v=12 }
+  else if e==(110 as u8) { v=10 }
+  else if e==(114 as u8) { v=13 }
+  else if e==(116 as u8) { v=9 }
+  else if e!=(34 as u8)&&e!=(47 as u8)&&e!=(92 as u8) { return -1 as isize }
+  out[(0 as usize)]=v as u32
+  return (p+(2 as usize)) as isize
+ }
+ if c<(128 as u8) { out[(0 as usize)]=c as u32 return (p+(1 as usize)) as isize }
+ let n: usize=(0 as usize)
+ let v: u32=0 as u32
+ if c>=(194 as u8)&&c<=(223 as u8) { n=(2 as usize) v=(c-(192 as u8)) as u32 }
+ else if c>=(224 as u8)&&c<=(239 as u8) { n=(3 as usize) v=(c-(224 as u8)) as u32 }
+ else if c>=(240 as u8)&&c<=(244 as u8) { n=(4 as usize) v=(c-(240 as u8)) as u32 }
+ else { return -1 as isize }
+ if n>len(d)-p { return -1 as isize }
+ let j: usize=(1 as usize)
+ while j<n {
+  let b: u8=d[p+j]
+  if b<(128 as u8)||b>(191 as u8) { return -1 as isize }
+  v=v*64 as u32+(b-(128 as u8)) as u32
+  j=j+(1 as usize)
+ }
+ if (n==(3 as usize)&&v<2048 as u32)||(n==(4 as usize)&&v<65536 as u32)||(v>=55296 as u32&&v<=57343 as u32)||v>1114111 as u32 { return -1 as isize }
+ out[(0 as usize)]=v
+ return (p+n) as isize
+ }
+}
+function nl_quoted(d: []u8,p: usize): isize {
+ let i: usize=p+(1 as usize)
+ let v: u32=0 as u32
+ while i<len(d) {
+  if d[i]==(34 as u8) { return (i+(1 as usize)) as isize }
+  if d[i]<(32 as u8) { return -1 as isize }
+  if d[i]<(128 as u8)&&d[i]!=(92 as u8) { i=i+(1 as usize) continue }
+  let e: isize=nl_scalar(d,i,true,&v)
+  if e<0 as isize { return e }
+  i=e as usize
+ }
+ return -1 as isize
+}
+function nl_equal(d: []u8,a: usize,b: usize,c: usize,e: usize): bool {
+ let x: usize=a
+ let y: usize=c
+ let xe: usize=b
+ let ye: usize=e
+ let q: bool=d[a]==(34 as u8)
+ let r: bool=d[c]==(34 as u8)
+ if q { x=x+(1 as usize) xe=xe-(1 as usize) }
+ if r { y=y+(1 as usize) ye=ye-(1 as usize) }
+ let v: u32=0 as u32
+ let w: u32=0 as u32
+ while x<xe&&y<ye {
+  let nx: isize=nl_scalar(d,x,q,&v)
+  let ny: isize=nl_scalar(d,y,r,&w)
+  if nx<0 as isize||ny<0 as isize||v!=w { return false }
+  x=nx as usize
+  y=ny as usize
+ }
+ return x==xe&&y==ye
+}
+function nl_number(d: []u8,p: usize,e: usize): bool {
+ let i: usize=p
+ if i<e&&d[i]==(45 as u8) { i=i+(1 as usize) }
+ if i>=e||!nl_digit(d[i]) { return false }
+ if d[i]==(48 as u8) { i=i+(1 as usize) }
+ else { while i<e&&nl_digit(d[i]) { i=i+(1 as usize) } }
+ if i<e&&d[i]==(46 as u8) {
+  i=i+(1 as usize)
+  if i>=e||!nl_digit(d[i]) { return false }
+  while i<e&&nl_digit(d[i]) { i=i+(1 as usize) }
+ }
+ if i<e&&(d[i]==(69 as u8)||d[i]==(101 as u8)) {
+  i=i+(1 as usize)
+  if i<e&&(d[i]==(43 as u8)||d[i]==(45 as u8)) { i=i+(1 as usize) }
+  if i>=e||!nl_digit(d[i]) { return false }
+  while i<e&&nl_digit(d[i]) { i=i+(1 as usize) }
+ }
+ return i==e
+}
+function nl_reserved(d: []u8,p: usize,e: usize): bool {
+ if e-p==(4 as usize) {
+  return (d[p]==(116 as u8)&&d[p+(1 as usize)]==(114 as u8)&&d[p+(2 as usize)]==(117 as u8)&&d[p+(3 as usize)]==(101 as u8))||(d[p]==(110 as u8)&&d[p+(1 as usize)]==(117 as u8)&&d[p+(2 as usize)]==(108 as u8)&&d[p+(3 as usize)]==(108 as u8))
+ }
+ return e-p==(5 as usize)&&d[p]==(102 as u8)&&d[p+(1 as usize)]==(97 as u8)&&d[p+(2 as usize)]==(108 as u8)&&d[p+(3 as usize)]==(115 as u8)&&d[p+(4 as usize)]==(101 as u8)
+}
+function nl_atomchar(c: u8): bool {
+ return c>(32 as u8)&&c!=(127 as u8)&&c!=(34 as u8)&&c!=(92 as u8)&&c!=(44 as u8)&&c!=(61 as u8)&&c!=(123 as u8)&&c!=(125 as u8)&&c!=(91 as u8)&&c!=(93 as u8)
+}
+function nl_atom(d: []u8,p: usize): usize {
+ let i: usize=p
+ while i<len(d)&&nl_atomchar(d[i]) {
+  if d[i]<(128 as u8) { i=i+(1 as usize) continue }
+  let v: u32=0 as u32
+  let n: isize=nl_scalar(d,i,false,&v)
+  if n<0 as isize { return i }
+  if (v>=128 as u32&&v<=159 as u32)||v==160 as u32||v==5760 as u32||(v>=8192 as u32&&v<=8202 as u32)||v==8232 as u32||v==8233 as u32||v==8239 as u32||v==8287 as u32||v==12288 as u32 { return i }
+  i=n as usize
+ }
+ return i
+}
+function nl_put(o: []u8,n: *usize,c: u8,emit: bool): bool {
+ unsafe {
+ if !emit { return true }
+ if n[(0 as usize)]>=len(o) { return false }
+ o[n[(0 as usize)]]=c
+ n[(0 as usize)]=n[(0 as usize)]+(1 as usize)
+ return true
+ }
+}
+function nl_copy(d: []u8,a: usize,b: usize,o: []u8,n: *usize,emit: bool): bool {
+ if !emit { return true }
+ let i: usize=a
+ while i<b { if !nl_put(o,n,d[i],emit) { return false } i=i+(1 as usize) }
+ return true
+}
+// Convert a strict NQONL record into lossless JSON spelling, or validate it.
+function nl_parse(d: []u8,p: usize,kind: int,depth: usize,o: []u8,n: *usize,emit: bool,keys: []usize,used: *usize): isize {
+ unsafe {
+ if depth>(32 as usize) { return -3 as isize }
+ let i: usize=nl_skip(d,p)
+ if kind==0 {
+  if i>=len(d) { return -1 as isize }
+  if d[i]==(123 as u8) { return nl_parse(d,i,2,depth,o,n,emit,keys,used) }
+  if d[i]==(91 as u8) { return nl_parse(d,i,3,depth,o,n,emit,keys,used) }
+  if d[i]==(34 as u8) {
+   let q: isize=nl_quoted(d,i)
+   if q<0 as isize { return q }
+   if !nl_copy(d,i,q as usize,o,n,emit) { return -2 as isize }
+   return q
+  }
+  let e: usize=nl_atom(d,i)
+  if e==i { return -1 as isize }
+  if !emit&&e-i<=(4096 as usize) { return e as isize }
+  let quote: bool=!nl_number(d,i,e)&&!nl_reserved(d,i,e)
+  if !quote&&e-i>(4096 as usize) { return -3 as isize }
+  if quote&&!nl_put(o,n,(34 as u8),emit) { return -2 as isize }
+  if !nl_copy(d,i,e,o,n,emit) { return -2 as isize }
+  if quote&&!nl_put(o,n,(34 as u8),emit) { return -2 as isize }
+  return e as isize
+ }
+ let object: bool=kind!=3
+ let closing: u8=(93 as u8)
+ let opening: u8=(91 as u8)
+ if object { opening=(123 as u8) closing=(125 as u8) }
+ let scope: usize=used[(0 as usize)]
+ if kind!=1 { i=i+(1 as usize) }
+ if !nl_put(o,n,opening,emit) { return -2 as isize }
+ let count: usize=(0 as usize)
+ while true {
+  i=nl_skip(d,i)
+  if kind==1&&i==len(d) { break }
+  if kind!=1&&i<len(d)&&d[i]==closing { i=i+(1 as usize) break }
+  if i>=len(d) { return -1 as isize }
+  if count>(0 as usize)&&!nl_put(o,n,(44 as u8),emit) { return -2 as isize }
+  if object {
+   let a: usize=i
+   let q: bool=d[i]==(34 as u8)
+   if q {
+    let e: isize=nl_quoted(d,i)
+    if e<0 as isize { return e }
+    i=e as usize
+   } else {
+    if !nl_letter(d[i]) { return -1 as isize }
+    i=i+(1 as usize)
+    while i<len(d)&&nl_keychar(d[i]) { i=i+(1 as usize) }
+   }
+   let b: usize=i
+   let j: usize=scope
+   while j<used[(0 as usize)] {
+    if nl_equal(d,a,b,keys[j],keys[j+(1 as usize)]) { return -4 as isize }
+    j=j+(2 as usize)
+   }
+   if len(keys)-used[(0 as usize)]<(2 as usize) { return -3 as isize }
+   keys[used[(0 as usize)]]=a
+   keys[used[(0 as usize)]+(1 as usize)]=b
+   used[(0 as usize)]=used[(0 as usize)]+(2 as usize)
+   if !q&&!nl_put(o,n,(34 as u8),emit) { return -2 as isize }
+   if !nl_copy(d,a,b,o,n,emit) { return -2 as isize }
+   if !q&&!nl_put(o,n,(34 as u8),emit) { return -2 as isize }
+   if !nl_put(o,n,(58 as u8),emit) { return -2 as isize }
+   i=nl_skip(d,i)
+   if i>=len(d)||d[i]!=(61 as u8) { return -1 as isize }
+   i=i+(1 as usize)
+  }
+  let next: isize=nl_parse(d,i,0,depth+(1 as usize),o,n,emit,keys,used)
+  if next<0 as isize { return next }
+  i=next as usize
+  count=count+(1 as usize)
+  if i==len(d)&&kind==1 { break }
+  if i<len(d)&&kind!=1&&d[i]==closing { i=i+(1 as usize) break }
+  if i>=len(d)||!nl_ws(d[i]) { return -1 as isize }
+ }
+ used[(0 as usize)]=scope
+ if kind==1&&count==(0 as usize) { return -1 as isize }
+ if !nl_put(o,n,closing,emit) { return -2 as isize }
+ return i as isize
+ }
+}
+function nl_record(d: []u8,o: []u8,emit: bool): isize {
+ if len(d)==(0 as usize)||len(d)>(1048576 as usize) { return -3 as isize }
+ if len(d)>=(3 as usize)&&d[(0 as usize)]==(239 as u8)&&d[(1 as usize)]==(187 as u8)&&d[(2 as usize)]==(191 as u8) { return -1 as isize }
+ let start: usize=nl_skip(d,(0 as usize))
+ if start==len(d) { return -1 as isize }
+ let n: usize=(0 as usize)
+ let used: usize=(0 as usize)
+ let keys: [usize; 2048]
+ if d[start]==(123 as u8) {
+  let end: usize=nl_skip(d,start+(1 as usize))
+  if end>=len(d)||d[end]!=(125 as u8)||nl_skip(d,end+(1 as usize))!=len(d) { return -1 as isize }
+  if !nl_put(o,&n,(123 as u8),emit)||!nl_put(o,&n,(125 as u8),emit) { return -2 as isize }
+ } else {
+  let e: isize=nl_parse(d,start,1,(0 as usize),o,&n,emit,slice(keys),&used)
+  if e<0 as isize { return e }
+  if nl_skip(d,e as usize)!=len(d) { return -1 as isize }
+ }
+ return n as isize
+}
+// Flat ASCII object fast path. False means defer to the complete parser,
+// never reject a record based on this path alone. All pointer reads below
+// are bounded by the explicit input length; no allocation or host call.
+function nl_fast_ascii(data: []u8): bool {
+ unsafe {
+ let n: usize=len(data)
+ if n==(0 as usize)||n>(1048576 as usize) { return false }
+ let p: *u8=&data[(0 as usize)]
+ let i: usize=(0 as usize)
+ let starts: [usize; 16]
+ let widths: [usize; 16]
+ let count: usize=(0 as usize)
+ while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+ while i<n {
+  if count==(16 as usize) { return false }
+  let start: usize=i
+  let c: u8=p[i]
+  if !((c>=(65 as u8)&&c<=(90 as u8))||(c>=(97 as u8)&&c<=(122 as u8))||c==(95 as u8)) { return false }
+  i=i+(1 as usize)
+  while i<n {
+   c=p[i]
+   if !((c>=(65 as u8)&&c<=(90 as u8))||(c>=(97 as u8)&&c<=(122 as u8))||(c>=(48 as u8)&&c<=(57 as u8))||c==(95 as u8)||c==(45 as u8)||c==(46 as u8)) { break }
+   i=i+(1 as usize)
+  }
+  let width: usize=i-start
+  let k: usize=(0 as usize)
+  while k<count {
+   if widths[k]==width {
+    let j: usize=(0 as usize)
+    while j<width&&p[starts[k]+j]==p[start+j] { j=j+(1 as usize) }
+    if j==width { return false }
+   }
+   k=k+(1 as usize)
+  }
+  starts[count]=start
+  widths[count]=width
+  count=count+(1 as usize)
+  while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+  if i==n||p[i]!=(61 as u8) { return false }
+  i=i+(1 as usize)
+  while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+  if i==n { return false }
+  let array: bool=p[i]==(91 as u8)
+  let done: bool=false
+  if array {
+   i=i+(1 as usize)
+   while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+   if i<n&&p[i]==(93 as u8) { i=i+(1 as usize) done=true }
+  }
+  while !done {
+   if i==n { return false }
+   if p[i]==(34 as u8) {
+    i=i+(1 as usize)
+    let closed: bool=false
+    while i<n {
+     c=p[i]
+     i=i+(1 as usize)
+     if c==(34 as u8) { closed=true break }
+     if c<(32 as u8)||c>=(128 as u8)||c==(92 as u8) { return false }
+    }
+    if !closed { return false }
+   } else {
+    let a: usize=i
+    while i<n {
+     c=p[i]
+     if c<=(32 as u8)||c>=(127 as u8)||c==(34 as u8)||c==(92 as u8)||c==(44 as u8)||c==(61 as u8)||c==(123 as u8)||c==(125 as u8)||c==(91 as u8)||c==(93 as u8) { break }
+     i=i+(1 as usize)
+    }
+    if i==a||i-a>(4096 as usize) { return false }
+   }
+   if !array { done=true }
+   else {
+    let before: usize=i
+    while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+    if i<n&&p[i]==(93 as u8) { i=i+(1 as usize) done=true }
+    else if i==before||i==n { return false }
+   }
+  }
+  let before: usize=i
+  while i<n&&(p[i]==(32 as u8)||p[i]==(9 as u8)) { i=i+(1 as usize) }
+  if i==n { return true }
+  if i==before { return false }
+ }
+ return false
+ }
+}
+
+export function nqonl_validate_record(data: []u8): isize {
+ if nl_fast_ascii(data) { return 0 as isize }
+ let dummy: [u8; 1]
+ return nl_record(data,slice(dummy),false)
+}
+export function nqonl_to_json(data: []u8,destination: []u8): isize {
+ return nl_record(data,destination,true)
+}
+// Split an already buffered stream at LF. Caller retains partial records.
+export function nqonl_line_end(data: []u8,start: usize): usize {
+ let i: usize=start
+ while i<len(data)&&data[i]!=(10 as u8) { i=i+(1 as usize) }
+ return i
+}
+
+// Canonical JSON string rendering, using decoded Unicode scalar values.
+function nl_safe_scalar(v: u32): bool {
+ if v<128 as u32 { return nl_atomchar(v as u8) }
+ return !(v>=128 as u32&&v<=159 as u32)&&v!=160 as u32&&v!=5760 as u32&&!(v>=8192 as u32&&v<=8202 as u32)&&v!=8232 as u32&&v!=8233 as u32&&v!=8239 as u32&&v!=8287 as u32&&v!=12288 as u32
+}
+function nl_utf8_out(v: u32,o: []u8,n: *usize): bool {
+ if v<128 as u32 { return nl_put(o,n,v as u8,true) }
+ if v<2048 as u32 {
+  return nl_put(o,n,(192 as u32+v/64 as u32) as u8,true)&&nl_put(o,n,(128 as u32+v%64 as u32) as u8,true)
+ }
+ if v<65536 as u32 {
+  return nl_put(o,n,(224 as u32+v/4096 as u32) as u8,true)&&nl_put(o,n,(128 as u32+(v/64 as u32)%64 as u32) as u8,true)&&nl_put(o,n,(128 as u32+v%64 as u32) as u8,true)
+ }
+ return nl_put(o,n,(240 as u32+v/262144 as u32) as u8,true)&&nl_put(o,n,(128 as u32+(v/4096 as u32)%64 as u32) as u8,true)&&nl_put(o,n,(128 as u32+(v/64 as u32)%64 as u32) as u8,true)&&nl_put(o,n,(128 as u32+v%64 as u32) as u8,true)
+}
+function nl_hexdigit(v: u32): u8 {
+ if v<10 as u32 { return (v+48 as u32) as u8 }
+ return (v+87 as u32) as u8
+}
+function nl_write_string(d: []u8,a: usize,b: usize,key: bool,o: []u8,n: *usize): isize {
+ unsafe {
+ let i: usize=a+(1 as usize)
+ let end: usize=b-(1 as usize)
+ let v: u32=0 as u32
+ let bare: bool=i<end
+ let first: bool=true
+ while i<end {
+  let e: isize=nl_scalar(d,i,true,&v)
+  if e<0 as isize { return e }
+  if key {
+   if v>=128 as u32 { bare=false }
+   else if first&&!nl_letter(v as u8) { bare=false }
+   else if !first&&!nl_keychar(v as u8) { bare=false }
+  } else if !nl_safe_scalar(v) { bare=false }
+  first=false
+  i=e as usize
+ }
+ let start: usize=n[(0 as usize)]
+ if !bare&&!nl_put(o,n,(34 as u8),true) { return -2 as isize }
+ i=a+(1 as usize)
+ while i<end {
+  let e: isize=nl_scalar(d,i,true,&v)
+  if e<0 as isize { return e }
+  if !bare&&(v<32 as u32||v==34 as u32||v==92 as u32) {
+   if !nl_put(o,n,(92 as u8),true) { return -2 as isize }
+   let escaped: u8=(0 as u8)
+   if v==8 as u32 { escaped=(98 as u8) }
+   else if v==9 as u32 { escaped=(116 as u8) }
+   else if v==10 as u32 { escaped=(110 as u8) }
+   else if v==12 as u32 { escaped=(102 as u8) }
+   else if v==13 as u32 { escaped=(114 as u8) }
+   else if v==34 as u32||v==92 as u32 { escaped=v as u8 }
+   if escaped!=(0 as u8) {
+    if !nl_put(o,n,escaped,true) { return -2 as isize }
+   } else {
+    if !nl_put(o,n,(117 as u8),true)||!nl_put(o,n,(48 as u8),true)||!nl_put(o,n,(48 as u8),true)||!nl_put(o,n,nl_hexdigit(v/16 as u32),true)||!nl_put(o,n,nl_hexdigit(v%16 as u32),true) { return -2 as isize }
+   }
+  } else if !nl_utf8_out(v,o,n) { return -2 as isize }
+  i=e as usize
+ }
+ if !bare {
+  if !nl_put(o,n,(34 as u8),true) { return -2 as isize }
+ } else if !key&&(nl_number(o,start,n[(0 as usize)])||nl_reserved(o,start,n[(0 as usize)])) {
+  let stop: usize=n[(0 as usize)]
+  if len(o)-stop<(2 as usize) { return -2 as isize }
+  let j: usize=stop
+  while j>start { o[j]=o[j-(1 as usize)] j=j-(1 as usize) }
+  o[start]=(34 as u8)
+  o[stop+(1 as usize)]=(34 as u8)
+  n[(0 as usize)]=stop+(2 as usize)
+ }
+ return 0 as isize
+ }
+}
+// JSONL object input, preserving number lexemes. Input and output must not alias.
+function nl_json_parse(d: []u8,p: usize,kind: int,depth: usize,o: []u8,n: *usize,keys: []usize,used: *usize): isize {
+ unsafe {
+ if depth>(32 as usize) { return -3 as isize }
+ let i: usize=nl_skip(d,p)
+ if kind==0 {
+  if i>=len(d) { return -1 as isize }
+  if d[i]==(123 as u8) { return nl_json_parse(d,i,2,depth,o,n,keys,used) }
+  if d[i]==(91 as u8) { return nl_json_parse(d,i,3,depth,o,n,keys,used) }
+  if d[i]==(34 as u8) {
+   let q: isize=nl_quoted(d,i)
+   if q<0 as isize { return q }
+   let status: isize=nl_write_string(d,i,q as usize,false,o,n)
+   if status<0 as isize { return status }
+   return q
+  }
+  let e: usize=i
+  while e<len(d)&&!nl_ws(d[e])&&d[e]!=(44 as u8)&&d[e]!=(125 as u8)&&d[e]!=(93 as u8) { e=e+(1 as usize) }
+  if e==i||(!nl_number(d,i,e)&&!nl_reserved(d,i,e)) { return -1 as isize }
+  if e-i>(4096 as usize) { return -3 as isize }
+  if !nl_copy(d,i,e,o,n,true) { return -2 as isize }
+  return e as isize
+ }
+ let object: bool=kind!=3
+ let closing: u8=(93 as u8)
+ let opening: u8=(91 as u8)
+ if object { opening=(123 as u8) closing=(125 as u8) }
+ let scope: usize=used[(0 as usize)]
+ i=nl_skip(d,i+(1 as usize))
+ if i<len(d)&&d[i]==closing {
+  if !nl_put(o,n,opening,true)||!nl_put(o,n,closing,true) { return -2 as isize }
+  return (i+(1 as usize)) as isize
+ }
+ if kind!=1&&!nl_put(o,n,opening,true) { return -2 as isize }
+ let count: usize=(0 as usize)
+ while true {
+  i=nl_skip(d,i)
+  if i>=len(d) { return -1 as isize }
+  if count>(0 as usize)&&!nl_put(o,n,(32 as u8),true) { return -2 as isize }
+  if object {
+   let a: usize=i
+   if d[i]!=(34 as u8) { return -1 as isize }
+   let e: isize=nl_quoted(d,i)
+   if e<0 as isize { return e }
+   i=e as usize
+   let j: usize=scope
+   while j<used[(0 as usize)] {
+    if nl_equal(d,a,i,keys[j],keys[j+(1 as usize)]) { return -4 as isize }
+    j=j+(2 as usize)
+   }
+   if len(keys)-used[(0 as usize)]<(2 as usize) { return -3 as isize }
+   keys[used[(0 as usize)]]=a
+   keys[used[(0 as usize)]+(1 as usize)]=i
+   used[(0 as usize)]=used[(0 as usize)]+(2 as usize)
+   let status: isize=nl_write_string(d,a,i,true,o,n)
+   if status<0 as isize { return status }
+   if !nl_put(o,n,(61 as u8),true) { return -2 as isize }
+   i=nl_skip(d,i)
+   if i>=len(d)||d[i]!=(58 as u8) { return -1 as isize }
+   i=i+(1 as usize)
+  }
+  let next: isize=nl_json_parse(d,i,0,depth+(1 as usize),o,n,keys,used)
+  if next<0 as isize { return next }
+  i=nl_skip(d,next as usize)
+  count=count+(1 as usize)
+  if i>=len(d) { return -1 as isize }
+  if d[i]==closing { i=i+(1 as usize) break }
+  if d[i]!=(44 as u8) { return -1 as isize }
+  i=i+(1 as usize)
+ }
+ used[(0 as usize)]=scope
+ if kind!=1&&!nl_put(o,n,closing,true) { return -2 as isize }
+ return i as isize
+ }
+}
+export function nqonl_from_json(data: []u8,destination: []u8): isize {
+ if len(data)==(0 as usize)||len(data)>(1048576 as usize) { return -3 as isize }
+ let start: usize=nl_skip(data,(0 as usize))
+ if start>=len(data)||data[start]!=(123 as u8) { return -1 as isize }
+ let n: usize=(0 as usize)
+ let used: usize=(0 as usize)
+ let keys: [usize; 2048]
+ let e: isize=nl_json_parse(data,start,1,(0 as usize),destination,&n,slice(keys),&used)
+ if e<0 as isize { return e }
+ if nl_skip(data,e as usize)!=len(data) { return -1 as isize }
+ if n>(1048576 as usize) { return -3 as isize }
+ return n as isize
+}
+// Write one complete LF-terminated NQONL record.
+export function nqonl_write_json_line(data: []u8,destination: []u8): isize {
+ let size: isize=nqonl_from_json(data,destination)
+ if size<0 as isize { return size }
+ if size as usize>=len(destination) { return -2 as isize }
+ destination[size as usize]=(10 as u8)
+ return size+1 as isize
+}
+// Caller-owned streaming accumulator. 0 = need more bytes, 1 = record ready.
+// On 1, next contains payload length excluding CRLF; caller consumes then resets used.
+export function nqonl_stream_byte(buffer: []u8,used: usize,value: u8,next: *usize): isize {
+ unsafe {
+ if next==null||used>len(buffer) { return -1 as isize }
+ if value==(10 as u8) {
+  let stop: usize=used
+  if stop>(0 as usize)&&buffer[stop-(1 as usize)]==(13 as u8) { stop=stop-(1 as usize) }
+  if stop>(1048576 as usize) { return -3 as isize }
+  if stop==(0 as usize) { return -1 as isize }
+  next[(0 as usize)]=stop
+  return 1 as isize
+ }
+ if used>(1048576 as usize)||(used==(1048576 as usize)&&value!=(13 as u8)) { return -3 as isize }
+ if used==len(buffer) { return -2 as isize }
+ buffer[used]=value
+ next[(0 as usize)]=used+(1 as usize)
+ return 0 as isize
+ }
+}
