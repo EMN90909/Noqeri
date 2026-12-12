@@ -18,7 +18,7 @@ jobs:
       - name: Build pinned compiler
         run: |
           git clone --no-checkout https://github.com/EMN90909/Noqeri.git compiler
-          git -C compiler checkout 74b9d77ca005613c1f99167bf842230dd01371f4
+          git -C compiler checkout 67dc38349c9d794f4462e6c29319474ddc908d86
           cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
           cmake --build compiler/build --target noqeri --parallel 2
       - name: Record runner and toolchains
