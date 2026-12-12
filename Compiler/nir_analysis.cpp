@@ -61,11 +61,23 @@ void NirAnalyzer::analyze(const Program&program,NirProgram&nir)const{
 }
 void NirAnalyzer::analyze(const Program&program,NirProgram&nir,std::size_t jobs)const{
     std::unordered_map<std::string,std::shared_ptr<FunctionStmt>>astFunctions;std::unordered_map<std::string,Type>returns;
-    for(const auto&s:program.statements)if(auto f=std::dynamic_pointer_cast<FunctionStmt>(s)){astFunctions[f->name]=f;returns[f->name]=f->returnType?typeFromName(*f->returnType):simple(TypeKind::Void);}
+    // Record layouts have already been resolved by the type checker.
+    std::unordered_map<std::string,std::shared_ptr<RecordStmt>> recordLayouts;
+    for(const auto& s:program.statements)
+        if(auto record=std::dynamic_pointer_cast<RecordStmt>(s))recordLayouts.emplace(record->name,record);
+    auto resolvedSignatureType=[&](const std::string& name){
+        Type t=typeFromName(name);
+        if(t.kind==TypeKind::Record){
+            const auto it=recordLayouts.find(t.recordName);
+            if(it!=recordLayouts.end()){t.recordSize=it->second->size;t.recordAlignment=it->second->alignment;}
+        }
+        return t;
+    };
+    for(const auto&s:program.statements)if(auto f=std::dynamic_pointer_cast<FunctionStmt>(s)){astFunctions[f->name]=f;returns[f->name]=f->returnType?resolvedSignatureType(*f->returnType):simple(TypeKind::Void);}
     auto analyzeFunction=[&](NirFunction&fn){
         fn.registerTypes.assign(fn.nextReg,Type{});std::unordered_map<std::string,Type>variables;
         if(auto it=astFunctions.find(fn.name);it!=astFunctions.end()){
-            const auto&af=it->second;fn.paramTypes.clear();for(const auto&p:af->params){auto t=p.annotation?typeFromName(*p.annotation):Type{};fn.paramTypes.push_back(t);variables[p.name]=t;}fn.resultType=af->returnType?typeFromName(*af->returnType):simple(TypeKind::Void);
+            const auto&af=it->second;fn.paramTypes.clear();for(const auto&p:af->params){auto t=p.annotation?resolvedSignatureType(*p.annotation):Type{};fn.paramTypes.push_back(t);variables[p.name]=t;}fn.resultType=af->returnType?resolvedSignatureType(*af->returnType):simple(TypeKind::Void);
         }else{for(std::size_t i=0;i<fn.params.size()&&i<fn.paramTypes.size();++i)variables[fn.params[i]]=fn.paramTypes[i];}
         for(auto&in:fn.code){Type t;switch(in.op){
             case NirOp::Const:t=constType(in.literal);break;
