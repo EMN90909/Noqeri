@@ -42,7 +42,7 @@ jobs:
           trap 'kill "$fixture_pid" 2>/dev/null || true' EXIT
           for i in $(seq 1 100); do test -f fixture-ready && break; sleep 0.1; done
           test -f fixture-ready
-          for name in noqeri-compress noqeri-crypto noqeri-sqlite noqeri-net noqeri-http noqeri-regex noqeri-time noqeri-rand; do
+          for name in noqeri-compress noqeri-crypto noqeri-sqlite noqeri-net noqeri-http noqeri-regex noqeri-time noqeri-rand noqeri-log; do
             git clone --depth 1 "https://github.com/EMN90909/$name.git" "$name"
             provider=native/provider.c
             case "$name" in
@@ -53,6 +53,7 @@ jobs:
               noqeri-regex) provider=native/provider.cpp; libs=(-lre2 -lstdc++);;
               noqeri-time) libs=(-licui18n -licuuc);;
               noqeri-rand) libs=(-lcrypto);;
+              noqeri-log) libs=();;
             esac
             for backend in c llvm; do
               (
@@ -61,7 +62,9 @@ jobs:
                 "$nq" check tests/provider_smoke.noqeri || exit 1
                 "$nq" build-exe tests/provider_smoke.noqeri "$PWD/provider-test" "--backend=$backend" --dynamic -O3 --link "$provider" "${libs[@]}" || exit 1
                 test -x provider-test || exit 1
+                if [[ "$name" == noqeri-log ]]; then rm -f .noqeri-log-test.ndjson; fi
                 out="$(timeout 60 ./provider-test)" || exit 1
+                if [[ "$name" == noqeri-log ]]; then python3 -c 'import json; x=json.load(open(".noqeri-log-test.ndjson")); assert x["timestamp_ms"]==123 and x["level"]==2 and x["component"]=="api" and x["message"]==chr(34)+chr(10)+chr(92)+chr(233)' || exit 1; fi
                 printf '%s\n' "$out"
                 grep -Fxq 'provider tests: OK' <<< "$out" || exit 1
                 if grep -q NOQERI_TEST_FAILURE <<< "$out"; then exit 1; fi
