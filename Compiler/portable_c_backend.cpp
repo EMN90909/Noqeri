@@ -1082,9 +1082,21 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
         diagnostics.error("NQR-C8202",{},"portable native function exceeds bounded register/instruction/argument limits");
         return false;
     }
+    std::size_t aggregateArgumentBytes=0;
     for(const auto& t:fn.paramTypes){
-        if(!supportedScalar(t.kind)){
-            diagnostics.error("NQR-C8209",{},"portable C11 backend does not support pointer or aggregate function arguments");
+        // Internal Noqeri records travel as pointers to their checked layout.
+        // Copy at entry so writes never mutate the caller's value. C ABI records
+        // and aggregate returns remain unsupported until their ABI is qualified.
+        if(t.kind==TypeKind::Record && fn.abiName!="C"){
+            const auto bytes=t.size(), alignment=t.alignment();
+            if(bytes==0 || bytes>65536 || alignment==0 || alignment>64 ||
+               (alignment&(alignment-1))!=0 || aggregateArgumentBytes>65536-bytes){
+                diagnostics.error("NQR-C8209",{},"unsupported or oversized record parameter layout in '"+fn.name+"'");
+                return false;
+            }
+            aggregateArgumentBytes+=bytes;
+        }else if(!supportedScalar(t.kind)){
+            diagnostics.error("NQR-C8209",{},"unsupported aggregate function argument in '"+fn.name+"'");
             return false;
         }
     }
@@ -1635,7 +1647,15 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             out<<" uint64_t s_"<<pc<<"[2]={0};\n";
         }
     }
-    for(std::size_t i=0;i<fn.params.size();++i)out<<" v_"<<vars.at(fn.params[i])<<"=p"<<i<<";\n";
+    for(std::size_t i=0;i<fn.params.size();++i){
+        if(i<fn.paramTypes.size()&&fn.paramTypes[i].kind==TypeKind::Record){
+            const auto& t=fn.paramTypes[i];
+            out<<" _Alignas("<<t.alignment()<<") unsigned char arg_copy_"<<i<<"["<<t.size()<<"];\n";
+            out<<" if(NQ_UNLIKELY(!p"<<i<<"))nq_trap();\n";
+            out<<" memcpy(arg_copy_"<<i<<",(const void*)(uintptr_t)p"<<i<<","<<t.size()<<");\n";
+            out<<" v_"<<vars.at(fn.params[i])<<"=(uint64_t)(uintptr_t)arg_copy_"<<i<<";\n";
+        }else out<<" v_"<<vars.at(fn.params[i])<<"=p"<<i<<";\n";
+    }
     for(std::size_t pc=0;pc<fn.code.size();++pc){
         const auto& in=fn.code[pc];const auto dst=in.dest?reg(*in.dest):"r_dummy";
         const TypeKind srcKind=!in.args.empty()&&in.args[0]<fn.registerTypes.size()?
