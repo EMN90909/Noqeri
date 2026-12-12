@@ -1,0 +1,85 @@
+name: Noqeri ecosystem library qualification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ecosystem-libraries.yml'
+  workflow_call:
+    inputs:
+      library:
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 74b9d77ca005613c1f99167bf842230dd01371f4
+          path: compiler
+          persist-credentials: false
+      - name: Build compiler from pinned source
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --target noqeri --parallel 2
+      - name: Checkout library under test for reusable invocation
+        if: inputs.library != ''
+        uses: actions/checkout@v4
+        with:
+          path: libraries/${{ inputs.library }}
+          persist-credentials: false
+      - name: Qualify public libraries
+        env:
+          LIBRARY: ${{ inputs.library }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          nq="$PWD/compiler/build/noqeri"
+          names=(time test sqlite log fs std-io path sync compress crypto rand bytes url http cli regex json net)
+          mkdir -p libraries results
+          failures=0
+          for short in "${names[@]}"; do
+            name="noqeri-$short"
+            if [[ -n "$LIBRARY" && "$LIBRARY" != "$name" ]]; then continue; fi
+            if [[ ! -d "libraries/$name/.git" ]]; then
+              if ! git clone --depth 1 "https://github.com/EMN90909/$name.git" "libraries/$name"; then
+                echo "::error::$name checkout failed"; failures=$((failures+1)); continue
+              fi
+            fi
+            (
+              set -euo pipefail
+              cd "libraries/$name"
+              git rev-parse HEAD
+              test -f tests/release_smoke.noqeri
+              for opt in O0 O3; do
+                "$nq" check tests/release_smoke.noqeri || exit 1
+                output="$(timeout 180 "$nq" run tests/release_smoke.noqeri "-$opt")" || exit 1
+                printf '%s\n' "$output"
+                if grep -q 'NOQERI_TEST_FAILURE' <<< "$output"; then exit 1; fi
+                grep -Fq 'package tests: OK' <<< "$output" || exit 1
+              done
+              if [[ "$short" == cli ]]; then
+                node --test host/test/noqeri-cli.test.mjs || exit 1
+              fi
+            ) >"results/$name.log" 2>&1 && status=0 || status=$?
+            cat "results/$name.log"
+            if [[ "$status" != 0 ]]; then
+              echo "::error::$name qualification failed"
+              failures=$((failures+1))
+            else
+              echo "$name: reference smoke tests passed"
+            fi
+          done
+          if [[ -n "$LIBRARY" && ! -f "results/$LIBRARY.log" ]]; then exit 1; fi
+          test "$failures" = 0
+      - name: Preserve individual library evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: library-qualification
+          path: results/
+          if-no-files-found: warn
