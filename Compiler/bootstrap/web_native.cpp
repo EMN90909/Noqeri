@@ -17,9 +17,11 @@
 #include <type_traits>
 #include <cctype>
 #include <cstdlib>
+#include <cerrno>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <sstream>
@@ -1172,6 +1174,12 @@ fs::path uiSource(const char* argv0) {
 }
 void writeText(const fs::path& file,const std::string& content) {
     fs::create_directories(file.parent_path());
+    std::error_code ec;
+    if(fs::is_regular_file(file,ec)&&fs::file_size(file,ec)==content.size()&&!ec){
+        std::ifstream existing(file,std::ios::binary);
+        std::string current((std::istreambuf_iterator<char>(existing)),std::istreambuf_iterator<char>());
+        if(!existing.bad()&&current==content)return;
+    }
     std::ofstream output(file,std::ios::binary|std::ios::trunc);
     if (!output) throw std::runtime_error("cannot write output "+file.string());
     output << content;
@@ -1370,8 +1378,27 @@ void serve(const fs::path& input,int port) {
 #endif
 #include "web_native_db.hpp"
 #include "web_native_app.hpp"
+#if !defined(NOQERI_WEB_BUNDLED)
 #include "web_native_bundle.hpp"
+#endif
 } // namespace
+#if defined(NOQERI_WEB_ENGINE_OBJECT) && !defined(_WIN32)
+int noqeriWebBundledMain(int argc,char** argv,const char* embeddedSource,const char* embeddedUi) {
+    try {
+        const std::string source=embeddedSource,ui=embeddedUi;
+        if(argc>3)throw std::runtime_error("usage: app [port] [state-file]");
+        int port=8080;
+        if(argc>=2){
+            const std::string digits=argv[1];
+            if(digits.empty()||!std::all_of(digits.begin(),digits.end(),[](char c){return c>='0'&&c<='9';}))
+                throw std::runtime_error("invalid port");
+            port=std::stoi(digits);
+        }
+        serveApp(fs::current_path(),port,argc==3?fs::path(argv[2]):fs::path("noqeri-data/app-state.nqkv"),argv[0],&source,&ui);
+        return 0;
+    }catch(const std::exception& e){std::cerr<<"Noqeri app: "<<e.what()<<'\n';return 1;}
+}
+#endif
 #if !defined(NOQERI_WEB_BUNDLED)
 int main(int argc,char** argv) {
     try {
@@ -1426,9 +1453,18 @@ int main(int argc,char** argv) {
 #endif
             return 0;
         }
-        if(argc==4&&std::string(argv[1])=="compile") {
+        if(argc>=4&&std::string(argv[1])=="compile") {
 #if !defined(_WIN32)
-            compileApplication(argv[2],argv[3],argv[0]);return 0;
+            bool dev=false,timing=false,cache=true;
+            for(int i=4;i<argc;++i){
+                const std::string flag=argv[i];
+                if(flag=="--dev")dev=true;
+                else if(flag=="--release")dev=false;
+                else if(flag=="--time-passes")timing=true;
+                else if(flag=="--no-cache")cache=false;
+                else throw std::runtime_error("unknown web compile option: "+flag);
+            }
+            compileApplication(argv[2],argv[3],argv[0],dev,timing,cache);return 0;
 #else
             throw std::runtime_error("native app compiler requires a POSIX host");
 #endif
@@ -1481,7 +1517,7 @@ int main(int argc,char** argv) {
                  <<"       noqeri-web backend <file.noqeri> [port] [state-file]  (short backend command)\n"
                  <<"       noqeri-web run <file.noqeri> [port] [state-file]  (standalone one-file app, POSIX)\n"
                  <<"       noqeri-web drivers      show available external DB provider status\n"
-                 <<"       noqeri-web compile <source-dir> <native-executable> (POSIX, bootstrap)\n";
+                 <<"       noqeri-web compile <source-dir> <native-executable> [--dev|--release] [--time-passes] [--no-cache] (POSIX)\n";
         return 2;
     } catch (const std::exception& e) {
         std::cerr<<"noqeri-web: "<<e.what()<<"\n";
