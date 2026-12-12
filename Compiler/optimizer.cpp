@@ -3415,6 +3415,7 @@ OptimizationCapabilities inspectOptimizations(const NirFunction& fn) {
 // single-block leaf functions. Never inlines potentially throwing, trapping
 // or effectful operations.
 void PassManager::optimize(NirProgram& p) const {
+    if(level_==OptimizationLevel::O0)return;
     if (level_ == OptimizationLevel::O2 || level_ == OptimizationLevel::O3 ||
         level_ == OptimizationLevel::Oz) {
         std::unordered_map<std::string, NirValue> candidates;

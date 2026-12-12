@@ -6,6 +6,8 @@
 #include <fstream>
 #include <functional>
 #include <mutex>
+#include <stdexcept>
+#include <chrono>
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
@@ -46,6 +48,7 @@ ExprPtr cloneAstExpr(const ExprPtr& expr, SourceId sourceId) {
         auto out = std::make_shared<CallExpr>(*call);
         out->span = remapSpan(out->span, sourceId);
         out->callee = cloneAstExpr(call->callee, sourceId);
+        out->closureBody = cloneAstExpr(call->closureBody, sourceId);
         out->args.clear();
         out->args.reserve(call->args.size());
         for (const auto& arg : call->args) out->args.push_back(cloneAstExpr(arg, sourceId));
@@ -101,7 +104,15 @@ ExprPtr cloneAstExpr(const ExprPtr& expr, SourceId sourceId) {
         }
         return out;
     }
-    return expr;
+    if (auto cond=std::dynamic_pointer_cast<ConditionalExpr>(expr)) {
+        auto out=std::make_shared<ConditionalExpr>(*cond);out->span=remapSpan(out->span,sourceId);
+        out->condition=cloneAstExpr(cond->condition,sourceId);out->thenExpr=cloneAstExpr(cond->thenExpr,sourceId);out->elseExpr=cloneAstExpr(cond->elseExpr,sourceId);return out;
+    }
+    if (auto comp=std::dynamic_pointer_cast<ComprehensionExpr>(expr)) {
+        auto out=std::make_shared<ComprehensionExpr>(*comp);out->span=remapSpan(out->span,sourceId);
+        out->source=cloneAstExpr(comp->source,sourceId);out->filter=cloneAstExpr(comp->filter,sourceId);out->body=cloneAstExpr(comp->body,sourceId);return out;
+    }
+    throw std::logic_error("module cache: unhandled expression node");
 }
 StmtPtr cloneAstStmt(const StmtPtr& stmt, SourceId sourceId);
 std::shared_ptr<BlockStmt> cloneAstBlock(const std::shared_ptr<BlockStmt>& block, SourceId sourceId) {
@@ -190,7 +201,15 @@ StmtPtr cloneAstStmt(const StmtPtr& stmt, SourceId sourceId) {
         out->span = remapSpan(out->span, sourceId);
         return out;
     }
-    return stmt;
+    if(auto defer=std::dynamic_pointer_cast<DeferStmt>(stmt)) {
+        auto out=std::make_shared<DeferStmt>(*defer);out->span=remapSpan(out->span,sourceId);
+        out->action=cloneAstStmt(defer->action,sourceId);return out;
+    }
+    if(auto assertion=std::dynamic_pointer_cast<ComptimeAssertStmt>(stmt)) {
+        auto out=std::make_shared<ComptimeAssertStmt>(*assertion);out->span=remapSpan(out->span,sourceId);
+        out->condition=cloneAstExpr(assertion->condition,sourceId);return out;
+    }
+    throw std::logic_error("module cache: unhandled statement node");
 }
 Program cloneAstProgram(const Program& program, SourceId sourceId) {
     Program out;
@@ -199,23 +218,43 @@ Program cloneAstProgram(const Program& program, SourceId sourceId) {
     return out;
 }
 struct CachedModuleEntry {
-    std::filesystem::file_time_type mtime{};
-    std::uintmax_t fileSize = 0;
     std::string text;
     Program ast;
+    std::uint64_t lastUse=0;
 };
-std::mutex& moduleCacheMutex() {
-    static std::mutex mu;
-    return mu;
+std::mutex& moduleCacheMutex(){static std::mutex mu;return mu;}
+struct ParseCache {
+    std::unordered_map<std::string,std::shared_ptr<CachedModuleEntry>> entries;
+    std::size_t bytes=0;
+    std::uint64_t clock=0;
+};
+ParseCache& moduleCache(){static ParseCache cache;return cache;}
+std::shared_ptr<const CachedModuleEntry> lookupParsed(const std::string& key,const std::string& text){
+    std::lock_guard<std::mutex> lock(moduleCacheMutex());
+    auto& cache=moduleCache();auto it=cache.entries.find(key);
+    if(it==cache.entries.end()||it->second->text!=text)return {};
+    it->second->lastUse=++cache.clock;return it->second;
 }
-std::unordered_map<std::string, CachedModuleEntry>& moduleCache() {
-    static std::unordered_map<std::string, CachedModuleEntry> cache;
-    return cache;
+void rememberParsed(const std::string& key,const std::string& text,const Program& ast){
+    constexpr std::size_t maxBytes=16u*1024u*1024u,maxEntries=512;
+    if(text.size()>maxBytes)return;
+    auto entry=std::make_shared<CachedModuleEntry>();entry->text=text;entry->ast=cloneAstProgram(ast,0);
+    std::lock_guard<std::mutex> lock(moduleCacheMutex());auto& cache=moduleCache();
+    if(auto it=cache.entries.find(key);it!=cache.entries.end()){
+        cache.bytes-=it->second->text.size();cache.entries.erase(it);
+    }
+    while(!cache.entries.empty()&&(cache.entries.size()>=maxEntries||cache.bytes>maxBytes-text.size())){
+        auto victim=std::min_element(cache.entries.begin(),cache.entries.end(),[](const auto& a,const auto& b){return a.second->lastUse<b.second->lastUse;});
+        cache.bytes-=victim->second->text.size();cache.entries.erase(victim);
+    }
+    entry->lastUse=++cache.clock;cache.bytes+=text.size();cache.entries.emplace(key,std::move(entry));
 }
 } // namespace
 
 void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
     modules_.clear();
+    canonicalPathCache_.clear();
+    parseHits_=parseMisses_=0;
     sources_.clear();
     byCanonicalPath_.clear();
     overlays_.clear();
@@ -518,7 +557,23 @@ if(loadingModules_.count(key)){
     diagnostics.error("NQR-M6012",{},"circular module import detected involving '"+input.string()+"'");
     return false;
 }
-const auto overlay=overlays_.find(key);if(overlay==overlays_.end()&&!std::filesystem::exists(canonical)){diagnostics.error("NQR-M6000",{},"module source not found: "+input.string(),"check import paths relative to the importing file");return false;}loadingModules_.insert(key);const ModuleId id=static_cast<ModuleId>(modules_.size());const SourceId sourceId=static_cast<SourceId>(sources_.size()+1);byCanonicalPath_[key]=id;std::string text;Program ast;bool cacheHit=false;std::filesystem::file_time_type diskMtime{};std::uintmax_t diskSize=0;bool hasDiskStat=false;if(overlay!=overlays_.end()){text=overlay->second;}else{std::error_code statEc;diskMtime=std::filesystem::last_write_time(canonical,statEc);if(!statEc)diskSize=std::filesystem::file_size(canonical,statEc);hasDiskStat=!statEc;if(hasDiskStat){std::lock_guard<std::mutex> lock(moduleCacheMutex());auto it=moduleCache().find(key);if(it!=moduleCache().end()&&it->second.mtime==diskMtime&&it->second.fileSize==diskSize){text=it->second.text;ast=cloneAstProgram(it->second.ast,sourceId);cacheHit=true;}}if(!cacheHit){try{text=readTextFile(canonical);}catch(const std::exception&error){loadingModules_.erase(key);diagnostics.error("NQR-M6001",{},error.what());return false;}}}diagnostics.registerSource(sourceId,canonical.string(),text);sources_.push_back(SourceFile{sourceId,canonical,text});if(!cacheHit){auto syntax=preprocessGenericSyntax(text);Lexer lexer(syntax.source,diagnostics,sourceId,false);auto tokens=lexer.lex();if(diagnostics.hasErrors()){loadingModules_.erase(key);return false;}Parser parser(std::move(tokens),diagnostics);ast=parser.parse();applyGenericSyntax(ast,syntax);if(diagnostics.hasErrors()){loadingModules_.erase(key);return false;}if(overlay==overlays_.end()&&hasDiskStat){std::lock_guard<std::mutex> lock(moduleCacheMutex());if(moduleCache().size()>512)moduleCache().clear();moduleCache()[key]=CachedModuleEntry{diskMtime,diskSize,text,cloneAstProgram(ast,0)};}}ModuleUnit unit;unit.id=id;unit.source=sourceId;unit.path=canonical;unit.ast=ast;for(const auto&statement:ast.statements)if(auto module=std::dynamic_pointer_cast<ModuleStmt>(statement)){unit.declaredName=module->name;break;}modules_.push_back(std::move(unit));for(const auto&statement:ast.statements){auto imported=std::dynamic_pointer_cast<ImportStmt>(statement);if(!imported)continue;std::filesystem::path child=imported->path;
+const auto overlay=overlays_.find(key);if(overlay==overlays_.end()&&!std::filesystem::exists(canonical)){diagnostics.error("NQR-M6000",{},"module source not found: "+input.string(),"check import paths relative to the importing file");return false;}loadingModules_.insert(key);const ModuleId id=static_cast<ModuleId>(modules_.size());const SourceId sourceId=static_cast<SourceId>(sources_.size()+1);byCanonicalPath_[key]=id;std::string text;Program ast;
+if(overlay!=overlays_.end())text=overlay->second;
+else {try{text=readTextFile(canonical);}catch(const std::exception& error){loadingModules_.erase(key);diagnostics.error("NQR-M6001",{},error.what());return false;}}
+diagnostics.registerSource(sourceId,canonical.string(),text);
+sources_.push_back(SourceFile{sourceId,canonical,text});
+const auto cached=overlay==overlays_.end()?lookupParsed(key,text):nullptr;
+if(cached){
+    ast=cloneAstProgram(cached->ast,sourceId);++parseHits_;
+}else{
+    ++parseMisses_;
+    auto syntax=preprocessGenericSyntax(text);Lexer lexer(syntax.source,diagnostics,sourceId,false);auto tokens=lexer.lex();
+    if(diagnostics.hasErrors()){loadingModules_.erase(key);return false;}
+    Parser parser(std::move(tokens),diagnostics);ast=parser.parse();applyGenericSyntax(ast,syntax);
+    if(diagnostics.hasErrors()){loadingModules_.erase(key);return false;}
+    if(overlay==overlays_.end())rememberParsed(key,text,ast);
+}
+ModuleUnit unit;unit.id=id;unit.source=sourceId;unit.path=canonical;unit.ast=ast;for(const auto&statement:ast.statements)if(auto module=std::dynamic_pointer_cast<ModuleStmt>(statement)){unit.declaredName=module->name;break;}modules_.push_back(std::move(unit));for(const auto&statement:ast.statements){auto imported=std::dynamic_pointer_cast<ImportStmt>(statement);if(!imported)continue;std::filesystem::path child=imported->path;
         if(child.extension().empty())child+=".noqeri";
         const bool standard=imported->path.rfind("std/",0)==0 ||
                             imported->path.rfind("ai/",0)==0;

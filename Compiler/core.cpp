@@ -59,6 +59,12 @@ CompileResult compileProgram(Program program,Diagnostics diagnostics,const Compi
     CheckedIrEvaluator checked;if(!checked.validate(result.nir,result.diagnostics,nullptr,jobs))return result;
     if(!LeashVerifier{}.validate(result.nir,result.diagnostics,jobs))return result;
     reportPass("ir_validate_pre",t0);
+    if(options.optimization==OptimizationLevel::O0){
+        // O0 changes no instructions; analyze already built control flow and
+        // both checked IR and Leash verified this exact program above.
+        reportPass("optimize_skipped_o0",Clock::now());
+        return result;
+    }
     t0=Clock::now();
     Optimizer optimizer;optimizer.optimize(result.nir,options.optimization,jobs);
     reportPass("optimize",t0);
@@ -288,5 +294,14 @@ bool canAssign(Type target,Type value){
     return false;
 }
 std::string readTextFile(const std::filesystem::path&path){std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("cannot open file: "+path.string());std::ostringstream out;out<<in.rdbuf();if(in.bad()||(in.fail()&&!in.eof()))throw std::runtime_error("cannot read file: "+path.string());return out.str();}
-CompileResult compileSource(const std::string&source){return compileSource(source,CompileOptions{});}CompileResult compileSource(const std::string&source,const CompileOptions&options){Diagnostics d;d.registerSource(0,"<memory>",source);auto syntax=preprocessGenericSyntax(source);Lexer lexer(syntax.source,d);auto tokens=lexer.lex();if(d.hasErrors())return compileProgram({},std::move(d),options);Parser parser(std::move(tokens),d);auto program=parser.parse();applyGenericSyntax(program,syntax);return compileProgram(std::move(program),std::move(d),options);}CompileResult compileFile(const std::filesystem::path&path){return compileFile(path,CompileOptions{});}CompileResult compileFile(const std::filesystem::path&path,const CompileOptions&options){Diagnostics d;auto graph=std::make_shared<ModuleGraph>();if(!graph->load(path,d))return compileProgram({},std::move(d),options,graph);Program merged=graph->mergedProgram();return compileProgram(std::move(merged),std::move(d),options,std::move(graph));}
+CompileResult compileSource(const std::string&source){return compileSource(source,CompileOptions{});}CompileResult compileSource(const std::string&source,const CompileOptions&options){Diagnostics d;d.registerSource(0,"<memory>",source);auto syntax=preprocessGenericSyntax(source);Lexer lexer(syntax.source,d);auto tokens=lexer.lex();if(d.hasErrors())return compileProgram({},std::move(d),options);Parser parser(std::move(tokens),d);auto program=parser.parse();applyGenericSyntax(program,syntax);return compileProgram(std::move(program),std::move(d),options);}CompileResult compileFile(const std::filesystem::path&path){return compileFile(path,CompileOptions{});}CompileResult compileFile(const std::filesystem::path&path,const CompileOptions&options){
+    Diagnostics d;auto graph=std::make_shared<ModuleGraph>();const auto start=std::chrono::steady_clock::now();
+    const bool ok=graph->load(path,d);
+    if(options.timePasses||(std::getenv("NOQERI_TIME_PASSES")&&std::string(std::getenv("NOQERI_TIME_PASSES"))=="1")){
+        const auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+        std::cerr<<"[noqeri-time] modules_parse_resolve="<<us/1000.0<<"ms cache_hits="<<graph->parseCacheHits()<<" cache_misses="<<graph->parseCacheMisses()<<"\n";
+    }
+    if(!ok)return compileProgram({},std::move(d),options,graph);
+    Program merged=graph->mergedProgram();return compileProgram(std::move(merged),std::move(d),options,std::move(graph));
+}
 } // namespace noe
