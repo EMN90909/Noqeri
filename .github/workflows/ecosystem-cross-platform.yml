@@ -11,14 +11,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-14, windows-2022]
+        os: [ubuntu-24.04, macos-latest, windows-2022]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: 4aa167f7ff1dd02206b7a92da6c30f7c4d314009
+          ref: 77758e78a96c0038e5b4392e06ac2c76c9aece1b
           path: compiler
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -49,7 +49,8 @@ jobs:
                               p=subprocess.run([str(nq),cmd,'tests/release_smoke.noqeri',opt],cwd=repo,capture_output=True,text=True,timeout=120,encoding='utf-8',errors='replace')
                               log.write(p.stdout+p.stderr)
                               if p.returncode or (cmd=='run' and ('package tests: OK' not in p.stdout or 'NOQERI_TEST_FAILURE' in p.stdout)):
-                                  raise RuntimeError(f'{cmd} {opt} failed')
+                                  print(p.stdout,p.stderr,flush=True)
+                                  raise RuntimeError(f'{cmd} {opt} failed, returncode={p.returncode:#x}')
                   print(name,'PASS')
               except Exception as exc:
                   failures.append(name);print(name,'FAIL',exc)
