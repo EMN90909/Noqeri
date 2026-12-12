@@ -20,6 +20,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert r.returncode==0,(r.stdout,r.stderr)
         return (time.perf_counter()-t)*1000,r.stderr
     cold,profile=once("--dev","--time-passes","-j","4")
+    for backend in ("c","llvm"):
+        for opt in ("-O0","-O3"):
+            target=p/("app-"+backend+opt)
+            start=time.perf_counter()
+            built=subprocess.run([str(nq),"build-exe",str(root),str(target),"--dynamic","--backend="+backend,opt,"--time-passes"],capture_output=True,text=True,timeout=180)
+            assert built.returncode==0,(built.stdout,built.stderr)
+            assert backend+"_external_compile_link=" in built.stderr,built.stderr
+            assert subprocess.check_output([str(target)],text=True,timeout=10).strip()=="7"
+            print(json.dumps({"backend":backend,"optimization":opt,"wall_ms":(time.perf_counter()-start)*1000,"profile":built.stderr}))
     serial,serial_profile=once("--dev","--time-passes","--no-parallel")
     assert "parallel_parsed=0" in serial_profile
     assert "parallel_parsed=100" in profile,profile

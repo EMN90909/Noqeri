@@ -1,3 +1,5 @@
+#include <iostream>
+#include <chrono>
 #include "toolchain.hpp"
 #include "direct_llvm.hpp"
 #include "loan_checker.hpp"
@@ -929,6 +931,8 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     if(mkdirError) { d.error("NQR-K5200",{},"cannot create LLVM AOT output directory: "+mkdirError.message()); return false; }
     // Reuse the checked C bridge as the portable source of truth, then ask
     // clang to produce LLVM IR. This keeps interpreter, C and LLVM semantics aligned.
+    const auto lowerStart=std::chrono::steady_clock::now();
+    const auto report=[&](const char* stage,std::chrono::steady_clock::time_point start){if(options.timePasses)std::cerr<<"[noqeri-time] "<<stage<<"="<<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count()/1000.0<<"ms\n";};
     const auto c=output.string()+(options.directLlvm?".etch.ll":(cuda?".etch.cu":".etch.c"));
     if(options.directLlvm){
         std::string ir,error;
@@ -940,6 +944,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         if(!PortableCBackend{}.emitSource(program,c,d,options.freestanding,!options.freestanding))return false;
         if(!appendEmbeddedAssets(c,options.embeddedAssets,d))return false;
     }
+    report(options.directLlvm?"llvm_direct_lowering":"llvm_c_bridge_lowering",lowerStart);
     const auto optFlag=[&]() {
         switch (options.optimization) {
             case OptimizationLevel::O0:return std::string("-O0");
@@ -1087,7 +1092,9 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
         args.insert(args.begin(),"-x");
         args.insert(args.begin()+1,"cu");
     }
+    const auto compilerStart=std::chrono::steady_clock::now();
     const auto process=ProcessRunner{}.run(compiler,args,d);
+    report("llvm_external_compile_link",compilerStart);
     const int rc=process.launched?process.exitCode:-1;
     std::error_code ec; std::filesystem::remove(c,ec);
     if (!process.launched) {

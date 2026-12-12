@@ -1705,6 +1705,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         auto options = optionsFromArgs(argc, argv, selected->target);
+        const bool profileBuild=options.timePasses||(std::getenv("NOQERI_TIME_PASSES")&&std::string(std::getenv("NOQERI_TIME_PASSES"))=="1");
+        const auto reportBuild=[&](const char* stage,std::chrono::steady_clock::time_point start){if(profileBuild)std::cerr<<"[noqeri-time] "<<stage<<"="<<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count()/1000.0<<"ms\n";};
         if (cmd == "bootstrap-seed") options.allowUnsafe = true;
         const auto hasFlag=[&](const char* flag){return std::any_of(argv+2,argv+argc,[&](const char* arg){return std::string(arg)==flag;});};
         if(cmd=="check"&&(hasFlag("--session")||hasFlag("--watch"))){
@@ -2062,6 +2064,7 @@ int main(int argc, char** argv) {
                 toolchain.mapFile=options.mapFile;
                 toolchain.embeddedAssets=options.embeddedAssets;
                 toolchain.skipValidation=true;
+                toolchain.timePasses=profileBuild;
                 const auto isSharedOut = output.extension() == ".so" || output.extension() == ".dylib" || output.extension() == ".dll";
                 const auto isStaticOut = output.extension() == ".a";
                 const std::string optFlagStr = options.optimization == OptimizationLevel::O0 ? "-O0" :
@@ -2074,6 +2077,7 @@ int main(int argc, char** argv) {
                 };
                 const char* llvmEnv = std::getenv("NOQERI_LLVM");
                 const std::string ccTool = (llvmEnv && *llvmEnv) ? llvmEnv : "clang";
+                const auto ffiStart=std::chrono::steady_clock::now();
                 size_t rustCrateCount = 0;
                 for (const auto& inp : extraCInputs) {
                     const std::filesystem::path inpPath(inp);
@@ -2148,11 +2152,14 @@ int main(int argc, char** argv) {
                 }
                 for (const auto& ldir : extraLinkDirs) toolchain.extraLinkFlags.push_back(ldir);
                 for (const auto& llib : extraLinkLibs) toolchain.extraLinkFlags.push_back(llib);
+                reportBuild("llvm_ffi_build",ffiStart);
+                const auto etchStart=std::chrono::steady_clock::now();
                 std::vector<EtchInstance> etch;
                 if (!EtchSpecializer{}.specialize(compilation.nir,*isa,&etch,d)) {
                     cleanupTempObjs();
                     d.print(path.string()); return 1;
                 }
+                reportBuild("etch_specialization",etchStart);
                 const bool emitted = UnifiedAotBackend{}.emit(compilation.nir, output, toolchain, d);
                 cleanupTempObjs();
                 if (!emitted) {
@@ -2172,8 +2179,11 @@ int main(int argc, char** argv) {
             if (!output.parent_path().empty()) std::filesystem::create_directories(output.parent_path());
             const auto tempC = output.parent_path() / ("." + output.stem().string() + ".c-compat-tmp.c");
             Diagnostics d;
+            const auto lowerStart=std::chrono::steady_clock::now();
             if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding, !options.freestanding)) { d.print(path.string()); return 1; }
             if(!appendEmbeddedAssets(tempC,options.embeddedAssets,d)){std::error_code ec;std::filesystem::remove(tempC,ec);d.print(path.string());return 1;}
+            reportBuild("c_lowering",lowerStart);
+            const auto ffiStart=std::chrono::steady_clock::now();
             const std::string optLevel = options.optimization == OptimizationLevel::O0 ? "-O0" :
                 options.optimization == OptimizationLevel::O2 ? "-O2" : options.optimization == OptimizationLevel::O3 ? "-O3" :
                 options.optimization == OptimizationLevel::Os ? "-Os" : options.optimization == OptimizationLevel::Oz ? "-Oz" : "-O1";
@@ -2338,7 +2348,10 @@ int main(int argc, char** argv) {
             const std::filesystem::path staticObjPath = output.parent_path() / ("." + output.stem().string() + ".static.o");
             compileArgs.emplace_back("-o");
             compileArgs.push_back(std::filesystem::absolute(isStaticLib ? staticObjPath : output).string());
+            reportBuild("c_ffi_and_setup",ffiStart);
+            const auto ccStart=std::chrono::steady_clock::now();
             const auto process=ProcessRunner{}.run(compilerTool,compileArgs,d);
+            reportBuild("c_external_compile_link",ccStart);
             int ret=process.launched?process.exitCode:-1;
             if (ret == 0 && isStaticLib) {
                 std::error_code ec; std::filesystem::remove(output, ec);

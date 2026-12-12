@@ -43,3 +43,5 @@ contracts with a reverse-edge worklist. Standard import search results are reuse
 within each graph load only.
 
 Parallel local sibling parsing uses bounded batches (128 candidates, up to 8 automatic workers, 32 explicit workers). The ordinary loader revalidates each file's bytes and assigns deterministic source IDs. Failed speculative parses are rechecked serially for exact diagnostics. Use --no-parallel or -j 1 to disable it. This is not yet separate parallel module type checking.
+
+The native backend profiler separates FFI setup, Etch specialization, C or LLVM input lowering, and the external compile/link process. LLVM external compile/link includes optimization; use O0/O3 comparisons to isolate that cost. The benchmark compares matched C/LLVM builds and executes the binaries to confirm output.
