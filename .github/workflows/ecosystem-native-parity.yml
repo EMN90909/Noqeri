@@ -1,0 +1,67 @@
+name: Ecosystem native backend parity
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ecosystem-native-parity.yml'
+permissions:
+  contents: read
+jobs:
+  native-parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 74b9d77ca005613c1f99167bf842230dd01371f4
+          path: compiler
+          persist-credentials: false
+      - name: Build compiler
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --target noqeri --parallel 2
+      - name: Verify every public library across compiled backends
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p libraries results
+          nq="$PWD/compiler/build/noqeri"
+          failures=0
+          for short in time test sqlite log fs std-io path sync compress crypto rand bytes url http cli regex json net; do
+            name="noqeri-$short"
+            if ! git clone --depth 1 "https://github.com/EMN90909/$name.git" "libraries/$name"; then
+              echo "::error::$name checkout failed"
+              failures=$((failures+1))
+              continue
+            fi
+            for backend in c llvm; do
+              for opt in O0 O3; do
+                (
+                  cd "libraries/$name"
+                  git rev-parse HEAD
+                  expected="$(timeout 180 "$nq" run tests/release_smoke.noqeri "-$opt")" || exit 1
+                  grep -Fq 'package tests: OK' <<< "$expected" || exit 1
+                  if grep -q NOQERI_TEST_FAILURE <<< "$expected"; then exit 1; fi
+                  exe="$PWD/.qualification-$backend-$opt"
+                  timeout 180 "$nq" build-exe tests/release_smoke.noqeri "$exe" "--backend=$backend" "-$opt" || exit 1
+                  test -x "$exe" || exit 1
+                  actual="$(timeout 180 "$exe")" || exit 1
+                  printf 'reference: %s\nnative: %s\n' "$expected" "$actual"
+                  test "$actual" = "$expected" || exit 1
+                ) >"results/$name-$backend-$opt.log" 2>&1 && status=0 || status=$?
+                cat "results/$name-$backend-$opt.log"
+                if [[ "$status" != 0 ]]; then
+                  echo "::error::$name $backend $opt failed"
+                  failures=$((failures+1))
+                fi
+              done
+            done
+          done
+          echo "$failures failing native parity combinations"
+          test "$failures" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-parity-results
+          path: results/
