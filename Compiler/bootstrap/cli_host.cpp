@@ -828,7 +828,7 @@ int main(int argc, char** argv) {
         for (int i = 2; i < argc; ++i) {
             const std::string flag(argv[i]);
             if (flag == "--json" || flag == "--diagnostics=json" || flag == "--format=json" || flag == "--format=nqon" ||
-                flag == "--unsafe" || flag == "--safe" || flag == "--dev" || flag == "--time-passes" || flag == "--no-parallel" ||
+                flag == "--unsafe" || flag == "--safe" || flag == "--dev" || flag == "--session" || flag == "--watch" || flag == "--time-passes" || flag == "--no-parallel" ||
                 flag.rfind("--jobs=", 0) == 0 || parseOptimization(flag)) continue;
             if ((flag == "-j" || flag == "--jobs") && i + 1 < argc) { ++i; continue; }
             if (flag.rfind("-j", 0) == 0 && flag.size() > 2 && std::isdigit(static_cast<unsigned char>(flag[2]))) continue;
@@ -838,7 +838,7 @@ int main(int argc, char** argv) {
             diagnostics.error("NQR-C0004", {},
                 isSource ? "check accepts only one source file" :
                            "unknown check option: " + flag,
-                "Use noqeri check app.noqeri [--json|--format=json|nqon] [-O0|-O1|-O2|-O3|-Os|-Oz] [--time-passes] [--no-parallel] [-j N].");
+                "Use noqeri check app.noqeri [--dev] [--session|--watch] [--json|--format=json|nqon] [-O0|-O1|-O2|-O3|-Os|-Oz] [--time-passes] [--no-parallel] [-j N].");
             if (jsonCheck) {
                 std::cout << "{\"schema\":1,\"ok\":false,\"diagnostics\":"
                           << diagnostics.toJson() << "}\n";
@@ -1705,6 +1705,53 @@ int main(int argc, char** argv) {
         }
         auto options = optionsFromArgs(argc, argv, selected->target);
         if (cmd == "bootstrap-seed") options.allowUnsafe = true;
+        const auto hasFlag=[&](const char* flag){return std::any_of(argv+2,argv+argc,[&](const char* arg){return std::string(arg)==flag;});};
+        if(cmd=="check"&&(hasFlag("--session")||hasFlag("--watch"))){
+            const bool watch=hasFlag("--watch");
+            if((watch&&hasFlag("--session"))||nqonCheck||argc<3||std::filesystem::path(argv[2]).extension()!=".noqeri"){
+                std::cerr<<"check --session/--watch requires one explicit .noqeri file and text or JSON diagnostics\n";return 2;
+            }
+            // Successful whole-program check reuse is in-memory only. Re-resolve
+            // imports on every request; exact source bytes and archive digests
+            // must match. No persistent success marker can bypass safety checks.
+            std::vector<SourceFile> previous;
+            std::unordered_map<std::string,std::string> previousDigests;
+            bool previousValid=false;std::string lastOutput;
+            do {
+                Diagnostics d;auto graph=std::make_shared<ModuleGraph>();
+                const auto start=std::chrono::steady_clock::now();
+                const bool loaded=graph->load(path,d);
+                const auto& files=graph->sources();
+                bool hit=loaded&&previousValid&&previous.size()==files.size()&&previousDigests==graph->loadedNdlDigests();
+                if(hit)for(std::size_t i=0;i<files.size();++i){
+                    if(previous[i].path!=files[i].path||previous[i].text!=files[i].text){hit=false;break;}
+                }
+                if(options.timePasses)std::cerr<<"[noqeri-time] modules_parse_resolve="<<
+                    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count()/1000.0
+                    <<"ms cache_hits="<<graph->parseCacheHits()<<" cache_misses="<<graph->parseCacheMisses()<<"\n";
+                if(loaded&&!hit){
+                    auto result=compileProgram(graph->mergedProgram(),std::move(d),options,graph);
+                    d=std::move(result.diagnostics);
+                    previousValid=!d.hasErrors();
+                    if(previousValid){previous=files;previousDigests=graph->loadedNdlDigests();}
+                }else if(!loaded){previousValid=false;}
+                const bool ok=loaded&&!d.hasErrors();
+                if(!ok){previous.clear();previousDigests.clear();}
+                std::ostringstream out;
+                if(jsonCheck||!watch){
+                    out<<"{\"schema\":1,\"ok\":"<<(ok?"true":"false")<<",\"diagnostics\":"<<d.toJson(path.string())
+                       <<",\"modules\":"<<graph->modules().size()<<",\"reused\":"<<(hit?"true":"false")
+                       <<",\"parse_hits\":"<<graph->parseCacheHits()<<",\"parse_misses\":"<<graph->parseCacheMisses()<<"}";
+                }else{
+                    out<<(ok?"check succeeded: ":"check failed: ")<<path<<" modules="<<graph->modules().size();
+                    if(!ok)out<<" "<<d.toJson(path.string());
+                }
+                if(!watch||(!hit&&out.str()!=lastOutput)){std::cout<<out.str()<<std::endl;lastOutput=out.str();}
+                if(watch){std::this_thread::sleep_for(std::chrono::milliseconds(500));}
+                else{std::string request;if(!std::getline(std::cin,request))break;if(request=="quit")break;}
+            }while(true);
+            return 0;
+        }
         auto compilation = compileFile(path, options);
         if (compilation.diagnostics.hasErrors()) {
             if(jsonCheck) std::cout << "{\"schema\":1,\"ok\":false,\"diagnostics\":"

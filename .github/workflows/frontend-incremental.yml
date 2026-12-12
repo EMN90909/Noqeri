@@ -1,0 +1,30 @@
+name: Frontend incremental compiler and web latency
+on:
+  push:
+    paths:
+      - 'Compiler/**'
+      - 'Include/noqeri/**'
+      - 'tests/frontend_incremental.py'
+      - 'tests/web_incremental.py'
+      - '.github/workflows/frontend-incremental.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y ccache ninja-build
+      - run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build build --target noqeri noqeri-web --parallel 2
+      - name: Check cold and warm project builds and invalidation
+        run: python3 tests/frontend_incremental.py build/noqeri
+      - name: Web cold and warm builds and output stability
+        run: python3 tests/web_incremental.py build/noqeri-web
+      - name: Existing web regression
+        run: python3 tests/native_web_frontends.py build/noqeri-web
