@@ -1,0 +1,50 @@
+name: Ecosystem host API qualification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ecosystem-host-api.yml'
+permissions:
+  contents: read
+jobs:
+  host-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 74b9d77ca005613c1f99167bf842230dd01371f4
+          path: compiler
+          persist-credentials: false
+      - name: Build compiler
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --target noqeri --parallel 2
+      - name: Run real host operations
+        shell: bash
+        run: |
+          set -euo pipefail
+          nq="$PWD/compiler/build/noqeri"
+          mkdir -p results
+          failures=0
+          for name in noqeri-fs noqeri-time; do
+            git clone --depth 1 "https://github.com/EMN90909/$name.git" "$name"
+            (
+              cd "$name"
+              git rev-parse HEAD
+              "$nq" check tests/host_smoke.noqeri || exit 1
+              out="$(timeout 60 "$nq" run tests/host_smoke.noqeri)" || exit 1
+              printf '%s\n' "$out"
+              grep -Fq 'host tests: OK' <<< "$out" || exit 1
+              if grep -q NOQERI_TEST_FAILURE <<< "$out"; then exit 1; fi
+            ) >"results/$name.log" 2>&1 && status=0 || status=$?
+            cat "results/$name.log"
+            if [[ "$status" != 0 ]]; then failures=$((failures+1)); fi
+          done
+          test "$failures" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: host-api-evidence
+          path: results/
