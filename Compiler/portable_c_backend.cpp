@@ -152,7 +152,8 @@ static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     size_t left_len=strlen(left);
     size_t right_len=strlen(right);
     if(right_len>SIZE_MAX-left_len-1u)nq_trap();
-    char* out=nq_string_alloc(left_len+right_len+1u);
+    char* out=(char*)malloc(left_len+right_len+1u);
+    if(!out)nq_trap();
     memcpy(out,left,left_len);
     memcpy(out+left_len,right,right_len);
     out[left_len+right_len]='\0';
@@ -772,10 +773,17 @@ NQ_COLD_NORETURN static void nq_trap(void){abort();}
  * serialized for Swarm callers; freestanding string operations are separate. */
 struct nq_string_block { struct nq_string_block* next; char data[]; };
 static struct nq_string_block* nq_strings=NULL;
-static unsigned nq_strings_guard=0;
 static int nq_strings_registered=0;
+#if defined(_MSC_VER)
+#include <windows.h>
+static volatile LONG nq_strings_guard=0;
+static void nq_string_lock(void){while(InterlockedExchange(&nq_strings_guard,1)){}}
+static void nq_string_unlock(void){InterlockedExchange(&nq_strings_guard,0);}
+#else
+static unsigned nq_strings_guard=0;
 static void nq_string_lock(void){while(__atomic_exchange_n(&nq_strings_guard,1,__ATOMIC_ACQUIRE)){}}
 static void nq_string_unlock(void){__atomic_store_n(&nq_strings_guard,0,__ATOMIC_RELEASE);}
+#endif
 static void nq_string_cleanup(void){
     nq_string_lock();
     struct nq_string_block* p=nq_strings;
@@ -804,8 +812,7 @@ static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     size_t left_len=strlen(left);
     size_t right_len=strlen(right);
     if(right_len>SIZE_MAX-left_len-1u)nq_trap();
-    char* out=(char*)malloc(left_len+right_len+1u);
-    if(!out)nq_trap();
+    char* out=nq_string_alloc(left_len+right_len+1u);
     memcpy(out,left,left_len);
     memcpy(out+left_len,right,right_len);
     out[left_len+right_len]='\0';
