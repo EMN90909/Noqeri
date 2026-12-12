@@ -40,6 +40,7 @@ jobs:
       - name: Build Rust, Noqeri & Astro benchmark targets
         run: |
           ./build/noqeri-web compile benchmarks/web-compare/nq benchmarks/web-compare/nq/server --release
+          ./build/noqeri build-exe benchmarks/web-compare/rw/cpu.noqeri benchmarks/web-compare/rw/cpu_nq -O3
           rustc -O benchmarks/web-compare/rust/server.rs -o benchmarks/web-compare/rust/server
           rustc -O benchmarks/web-compare/rw/rw.rs -o benchmarks/web-compare/rw/rw_rs
           rustc -O benchmarks/web-compare/rw/cpu.rs -o benchmarks/web-compare/rw/cpu_rs

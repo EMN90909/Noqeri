@@ -98,7 +98,7 @@ void compileApplication(const fs::path& input,const fs::path& executable,const c
         const char* disable=std::getenv("NOQERI_WEB_CACHE");
         const bool useCache=cache&&(!disable||std::string(disable)!="0")&&webToolAvailable("ccache");
         const bool cloud=project.database.engine=="supabase"||project.database.engine=="firebase";
-        const std::string optimization=development?"-O0":"-O2";
+        const std::string optimization=development?"-O0":"-O3";
         auto compile=[&](std::vector<std::string> args,const char* stage){
             args.insert(args.begin(),cxx);
             if(useCache)args.insert(args.begin(),"ccache");
@@ -113,6 +113,7 @@ void compileApplication(const fs::path& input,const fs::path& executable,const c
         // literal changes on route/view edits. It does not include the engine.
         compile({"-std=c++17",optimization,"-c",driver.string(),"-o",appObject.string()},"web_app_compile");
         std::vector<std::string> link={cxx,"-pthread",engineObject.string(),appObject.string(),"-o",partial.string(),"-ldl"};
+        if(!development)link.emplace_back("-s");
         if(cloud)link.emplace_back("-lcurl");
         runWebCompiler(link,"web_link",timing);
         fs::rename(partial,destination);

@@ -301,7 +301,7 @@ def main():
         print(f"DONE {name}: {results[name]}", flush=True)
 
     rw_cmds = {
-        "Noqeri": ([NOQERI_BIN, "run", os.path.join(ROOT, "rw/rw.noqeri")], [NOQERI_BIN, "run", os.path.join(ROOT, "rw/cpu.noqeri")]),
+        "Noqeri": ([NOQERI_BIN, "run", os.path.join(ROOT, "rw/rw.noqeri")], [os.path.join(ROOT, "rw/cpu_nq")]),
         "Rust": ([os.path.join(ROOT, "rw/rw_rs")], [os.path.join(ROOT, "rw/cpu_rs")]),
         "JS": (["node", os.path.join(ROOT, "rw/rw.js")], ["node", os.path.join(ROOT, "rw/cpu.js")]),
         "TS": (["node", "--experimental-strip-types", "--no-warnings", os.path.join(ROOT, "rw/rw.js")], ["node", "--experimental-strip-types", "--no-warnings", os.path.join(ROOT, "rw/cpu.js")]),

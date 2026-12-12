@@ -26,18 +26,34 @@ class NqWebWorkerPool {
 public:
     explicit NqWebWorkerPool(std::size_t count) { if(count==0)count=1; for(std::size_t i=0;i<count;++i)workers_.emplace_back([this]{for(;;){std::function<void()> task;{std::unique_lock<std::mutex> lock(mutex_);cv_.wait(lock,[this]{return stopping_||!tasks_.empty();});if(tasks_.empty()&&stopping_)return;task=std::move(tasks_.front());tasks_.pop_front();}task();}}); }
     ~NqWebWorkerPool(){shutdown();}
-    bool submit(std::function<void()> task){if(!task)return false;std::lock_guard<std::mutex> lock(mutex_);if(stopping_||tasks_.size()>=256)return false;tasks_.push_back(std::move(task));cv_.notify_one();return true;}
+    bool submit(std::function<void()> task){if(!task)return false;std::lock_guard<std::mutex> lock(mutex_);if(stopping_||tasks_.size()>=4096)return false;tasks_.push_back(std::move(task));cv_.notify_one();return true;}
     void shutdown(){ {std::lock_guard<std::mutex> lock(mutex_);if(stopping_)return;stopping_=true;}cv_.notify_all();for(auto& worker:workers_)if(worker.joinable())worker.join(); }
 private:
     std::mutex mutex_;std::condition_variable cv_;std::deque<std::function<void()>> tasks_;std::vector<std::thread> workers_;bool stopping_=false;
 };
 std::string randomToken() {
     std::array<unsigned char,24> bytes{};
+#if defined(__linux__)
+    std::size_t off=0;
+    while (off<bytes.size()) {
+        const ssize_t got=::getrandom(bytes.data()+off,bytes.size()-off,0);
+        if (got>0) off+=static_cast<std::size_t>(got);
+        else if (got<0 && errno==EINTR) continue;
+        else break;
+    }
+    if (off!=bytes.size()) {
+        std::ifstream source("/dev/urandom",std::ios::binary);
+        if (!source.read(reinterpret_cast<char*>(bytes.data()),bytes.size()))
+            throw std::runtime_error("secure system randomness unavailable");
+    }
+#else
     std::ifstream source("/dev/urandom",std::ios::binary);
     if (!source.read(reinterpret_cast<char*>(bytes.data()),bytes.size()))
         throw std::runtime_error("secure system randomness unavailable");
+#endif
     static const char digits[]="0123456789abcdef";
     std::string result;
+    result.reserve(48);
     for (const auto b:bytes) { result+=digits[b>>4]; result+=digits[b&15]; }
     return result;
 }
@@ -572,12 +588,14 @@ std::string hiddenAction(const Node& n,const std::string& csrf) {
 }
 struct AppRenderContext {
     std::string path,csrf;
+    const std::map<std::string,std::string>* globals=nullptr;
 };
 std::string renderApp(const std::vector<Node>& nodes,const Project& p,
                       const AppRenderContext& ctx,
                       const std::map<std::string,std::string>& locals={},int depth=0,bool inForm=false,
                       const std::vector<Node>* slotNodes=nullptr,const ComponentSlot* componentSlot=nullptr) {
     if (depth>32) throw std::runtime_error("component recursion limit");
+    const auto& globals=ctx.globals?*ctx.globals:p.globals;
     std::string result;
     for(const auto& n:nodes) {
         if(n.kind=="slot") {
@@ -589,7 +607,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
             result+=renderApp(*slotNodes,p,ctx,locals,depth+1,inForm,nullptr);continue;
         }
         if (n.kind=="text") {
-            result+=escaped(evaluate(n.text,locals,p.globals)); continue;
+            result+=escaped(evaluate(n.text,locals,globals)); continue;
         }
         if (n.kind=="component") {
             std::string name=n.tag;
@@ -603,7 +621,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
                 throw std::runtime_error("invalid component call: "+name);
             std::map<std::string,std::string> args;
             for(std::size_t i=0;i<n.args.size();++i)
-                args[it->second.params[i]]=evaluate(n.args[i],locals,p.globals);
+                args[it->second.params[i]]=evaluate(n.args[i],locals,globals);
             validateComponentSlot(it->second,n);
             const ComponentSlot frame{n.children,locals,componentSlot};
             result+=renderApp(it->second.children,p,ctx,args,depth+1,inForm,slotNodes,&frame);
@@ -624,7 +642,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
         bool blankTarget=false,hasRel=false;
         for(const auto& [name,expr]:n.attrs) {
             const auto attr=safeAttr(name);
-            const auto value=evaluate(expr,locals,p.globals);
+            const auto value=evaluate(expr,locals,globals);
             if ((attr=="href"||attr=="src"||attr=="action")&&!safeUrl(value))
                 throw std::runtime_error("unsafe native URL attribute");
             if (attr=="method"&&value!="get") throw std::runtime_error("native forms only permit framework-owned POST");
@@ -729,32 +747,13 @@ struct AppRequest {
     bool hasOrigin=false;
     bool keepAlive=false;
 };
-AppRequest receiveAppRequest(int fd,std::string& pending) {
-    // An absolute per-request deadline prevents trickling one byte before every
-    // socket timeout (slowloris). Enforce it across both headers and body.
-    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(4);
-    timeval sendTimeout{};sendTimeout.tv_sec=4;
-    ::setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&sendTimeout,sizeof(sendTimeout));
-    std::string received=std::move(pending);
-    char buffer[4096];
-    auto receiveChunk=[&](std::size_t maximum)->std::size_t {
-        const auto remaining=std::chrono::duration_cast<std::chrono::microseconds>(
-            deadline-std::chrono::steady_clock::now()).count();
-        if(remaining<=0)throw std::runtime_error("HTTP request deadline exceeded");
-        timeval timeout{};
-        timeout.tv_sec=static_cast<decltype(timeout.tv_sec)>(remaining/1000000);
-        timeout.tv_usec=static_cast<decltype(timeout.tv_usec)>(remaining%1000000);
-        if(::setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout))!=0)
-            throw std::runtime_error("cannot set request timeout");
-        const auto n=::recv(fd,buffer,std::min(sizeof(buffer),maximum),0);
-        if(n<=0)throw std::runtime_error("incomplete or timed-out HTTP request");
-        return static_cast<std::size_t>(n);
-    };
-    while (received.find("\r\n\r\n")==std::string::npos) {
-        received.append(buffer,receiveChunk(4096));
-        if(received.size()>8192)throw std::runtime_error("HTTP headers too large");
-    }
+bool tryParseAppRequest(std::string& received,AppRequest& req) {
     const auto at=received.find("\r\n\r\n");
+    if(at==std::string::npos) {
+        if(received.size()>8192)throw std::runtime_error("HTTP headers too large");
+        return false;
+    }
+    if(at>8192)throw std::runtime_error("HTTP headers too large");
     // Require CRLF framing, rejecting ambiguous bare-LF and lone-CR headers
     // that an upstream reverse proxy might interpret differently.
     for(std::size_t i=0;i<at+4;++i) {
@@ -767,7 +766,8 @@ AppRequest receiveAppRequest(int fd,std::string& pending) {
     std::string first;std::getline(head,first);
     if(!first.empty()&&first.back()=='\r')first.pop_back();
     std::istringstream start(first);
-    AppRequest req;std::string protocol,extra;
+    req=AppRequest{};
+    std::string protocol,extra;
     start>>req.method>>req.path>>protocol>>extra;
     if(!extra.empty()||(protocol!="HTTP/1.0"&&protocol!="HTTP/1.1")||
        (req.method!="GET"&&req.method!="POST"&&req.method!="HEAD"&&
@@ -833,22 +833,46 @@ AppRequest receiveAppRequest(int fd,std::string& pending) {
         throw std::runtime_error("unsupported request body encoding");
     if(req.method=="POST" && req.hasOrigin && req.origin.empty())
         throw std::runtime_error("empty Origin is not valid");
-    // Older same-origin clients may omit Origin. Enable strict mode when the
-    // application can guarantee standards-compliant browser-only POSTs.
     if(req.method=="POST" && !req.hasOrigin) {
-        const char* strict=std::getenv("NOQERI_WEB_REQUIRE_ORIGIN");
-        if(strict && std::string(strict)=="1")
+        static const bool strictOrigin=[]{
+            const char* s=std::getenv("NOQERI_WEB_REQUIRE_ORIGIN");
+            return s&&std::string(s)=="1";
+        }();
+        if(strictOrigin)
             throw std::runtime_error("POST requires Origin in strict mode");
     }
     if(!isBodyMethod&&length!=0)throw std::runtime_error("unexpected request body");
-    req.body=received.substr(at+4);
-    if(req.body.size()>length) {
-        pending=req.body.substr(length);
-        req.body.resize(length);
+    const std::size_t bodyStart=at+4;
+    if(received.size()-bodyStart<length)return false;
+    req.body.assign(received,bodyStart,length);
+    if(received.size()==bodyStart+length) {
+        received.clear();
+    } else {
+        received.erase(0,bodyStart+length);
     }
-    while(req.body.size()<length) {
-        req.body.append(buffer,receiveChunk(length-req.body.size()));
+    return true;
+}
+AppRequest receiveAppRequest(int fd,std::string& pending) {
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(4);
+    timeval sendTimeout{};sendTimeout.tv_sec=4;
+    ::setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&sendTimeout,sizeof(sendTimeout));
+    std::string received=std::move(pending);
+    char buffer[4096];
+    AppRequest req;
+    while(!tryParseAppRequest(received,req)) {
+        const auto remaining=std::chrono::duration_cast<std::chrono::microseconds>(
+            deadline-std::chrono::steady_clock::now()).count();
+        if(remaining<=0)throw std::runtime_error("HTTP request deadline exceeded");
+        timeval timeout{};
+        timeout.tv_sec=static_cast<decltype(timeout.tv_sec)>(remaining/1000000);
+        timeout.tv_usec=static_cast<decltype(timeout.tv_usec)>(remaining%1000000);
+        if(::setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout))!=0)
+            throw std::runtime_error("cannot set request timeout");
+        const auto n=::recv(fd,buffer,sizeof(buffer),0);
+        if(n<=0)throw std::runtime_error("incomplete or timed-out HTTP request");
+        received.append(buffer,static_cast<std::size_t>(n));
     }
+    pending=std::move(received);
     return req;
 }
 std::string getSid(const std::string& cookie) {
@@ -870,41 +894,77 @@ std::string getSid(const std::string& cookie) {
 void appReply(int fd,int status,const std::string& data,const std::string& cookie="",
               const std::string& redirect="",bool head=false,const std::string& mime="text/html; charset=utf-8",
               const std::string& extraHeader="") {
-    const auto reason=status==200?"OK":status==303?"See Other":status==400?"Bad Request":
+    struct ReplyConfig {
+        bool reactive=false;
+        bool hasBearer=false;
+        bool secureCookie=false;
+        bool accessLog=false;
+        std::string secHeaders;
+        ReplyConfig() {
+            const char* r=std::getenv("NOQERI_WEB_REACTIVE");
+            reactive=r&&std::string(r)=="1";
+            hasBearer=std::getenv("NOQERI_WEB_BEARER_TOKEN")!=nullptr;
+            const char* sec=std::getenv("NOQERI_WEB_SECURE_COOKIE");
+            secureCookie=(sec&&std::string(sec)=="1")||(std::getenv("NOQERI_WEB_PUBLIC_ORIGIN")!=nullptr);
+            const char* al=std::getenv("NOQERI_WEB_ACCESS_LOG");
+            accessLog=al&&std::string(al)=="1";
+            secHeaders="\r\nX-Content-Type-Options: nosniff\r\n"
+                "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
+                "Cross-Origin-Opener-Policy: same-origin\r\n"
+                "Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()\r\n"
+                "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:"
+                +std::string(reactive?"; script-src 'self'; connect-src 'self'":"")
+                +"; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n";
+        }
+    };
+    static const ReplyConfig cfg;
+    const char* reason=status==200?"OK":status==303?"See Other":status==400?"Bad Request":
         status==401?"Unauthorized":status==403?"Forbidden":status==404?"Not Found":status==405?"Method Not Allowed":
         status==413?"Payload Too Large":
         status==422?"Unprocessable Content":status==429?"Too Many Requests":status==503?"Service Unavailable":"Internal Server Error";
-    std::string header="HTTP/1.1 "+std::to_string(status)+" "+reason+"\r\n"
-        "Content-Type: "+mime+"\r\nContent-Length: "+std::to_string(data.size())+
-        "\r\nCache-Control: "+(mime.rfind("text/css",0)==0 || mime.rfind("text/javascript",0)==0 ?
-             "private, max-age=300, must-revalidate" : "no-store")+
-        "\r\nConnection: "+std::string(nqCurrentKeepAlive?"keep-alive":"close")+"\r\nX-Content-Type-Options: nosniff\r\n"
-        "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
-        "Cross-Origin-Opener-Policy: same-origin\r\n"
-        "Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()\r\n"
-        "Referrer-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' data:"+
-        std::string(std::getenv("NOQERI_WEB_REACTIVE")&&
-                    std::string(std::getenv("NOQERI_WEB_REACTIVE"))=="1"?
-                    "; script-src 'self'; connect-src 'self'":"")+"; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n";
+    std::string header;
+    header.reserve(512);
+    header+="HTTP/1.1 ";
+    header+=std::to_string(status);
+    header+=' ';
+    header+=reason;
+    header+="\r\nContent-Type: ";
+    header+=mime;
+    header+="\r\nContent-Length: ";
+    header+=std::to_string(data.size());
+    header+="\r\nCache-Control: ";
+    header+=(mime.rfind("text/css",0)==0 || mime.rfind("text/javascript",0)==0 ?
+             "private, max-age=300, must-revalidate" : "no-store");
+    header+="\r\nConnection: ";
+    header+=(nqCurrentKeepAlive?"keep-alive":"close");
+    header+=cfg.secHeaders;
     if(!extraHeader.empty()) {
-        header+=extraHeader+"\r\n";
-    }
-    if(status==401 && extraHeader.find("WWW-Authenticate") == std::string::npos)header+=std::getenv("NOQERI_WEB_BEARER_TOKEN")?
-        "WWW-Authenticate: Bearer realm=\"Noqeri native preview\"\r\n":
-        "WWW-Authenticate: Basic realm=\"Noqeri native preview\", charset=\"UTF-8\"\r\n";
-    if(!cookie.empty()) {
-        const char* secure=std::getenv("NOQERI_WEB_SECURE_COOKIE");
-        header+="Set-Cookie: _nq_sid="+cookie+"; Path=/; HttpOnly; SameSite=Strict";
-        if((secure&&std::string(secure)=="1")||
-           (std::getenv("NOQERI_WEB_PUBLIC_ORIGIN")!=nullptr))
-            header+="; Secure";
+        header+=extraHeader;
         header+="\r\n";
     }
-    if(!redirect.empty())header+="Location: "+redirect+"\r\n";
-    sendAll(fd,header+"\r\n");
-    if(!head)sendAll(fd,data);
-    // No user-controlled path or request body enters structured access logs.
-    std::cerr<<"{\"service\":\"noqeri-web\",\"event\":\"http_response\",\"status\":"<<status<<"}\n";
+    if(status==401 && extraHeader.find("WWW-Authenticate")==std::string::npos) {
+        header+=cfg.hasBearer?
+            "WWW-Authenticate: Bearer realm=\"Noqeri native preview\"\r\n":
+            "WWW-Authenticate: Basic realm=\"Noqeri native preview\", charset=\"UTF-8\"\r\n";
+    }
+    if(!cookie.empty()) {
+        header+="Set-Cookie: _nq_sid=";
+        header+=cookie;
+        header+="; Path=/; HttpOnly; SameSite=Strict";
+        if(cfg.secureCookie) header+="; Secure";
+        header+="\r\n";
+    }
+    if(!redirect.empty()) {
+        header+="Location: ";
+        header+=redirect;
+        header+="\r\n";
+    }
+    header+="\r\n";
+    if(head || data.empty()) sendAll(fd,header);
+    else sendParts(fd,header,data);
+    if(cfg.accessLog) {
+        std::cerr<<"{\"service\":\"noqeri-web\",\"event\":\"http_response\",\"status\":"<<status<<"}\n";
+    }
 }
 void sessionPrune(AppStore& app,std::chrono::seconds ttl=std::chrono::hours(1)) {
     const auto now=std::chrono::steady_clock::now();
@@ -1345,7 +1405,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     if(::inet_pton(AF_INET,host.c_str(),&addr.sin_addr)!=1)
         throw std::runtime_error("invalid native web bind address");
     if(::bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0||
-       ::listen(server,16)!=0) {
+       ::listen(server,1024)!=0) {
         ::close(server);throw std::runtime_error("cannot bind native app port");
     }
     const int serverFlags=::fcntl(server,F_GETFL,0);
@@ -1409,42 +1469,20 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     std::mutex clientGuard;
     std::set<int> clientSockets;
     const auto hardware=std::thread::hardware_concurrency();
+#if defined(__linux__)
+    NqWebWorkerPool clientWorkers(std::min<std::size_t>(16,std::max<std::size_t>(4,hardware?hardware*2:4)));
+#else
     NqWebWorkerPool clientWorkers(std::min<std::size_t>(128,std::max<std::size_t>(64,hardware?hardware*8:64)));
-    for (;!nqWebStop;) {
-        pollfd listener{server,POLLIN,0};
-        const int readiness=::poll(&listener,1,250);
-        if(readiness<0) { if(errno==EINTR)continue; throw std::runtime_error("native listener reactor failed"); }
-        if(readiness==0)continue;
-        if(!(listener.revents&POLLIN)) { if(nqWebStop)break; continue; }
-        const int client=::accept(server,nullptr,nullptr);
-        if(client<0) { if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR)continue; if(nqWebStop)break; throw std::runtime_error("native listener accept failed"); }
-        if(activeClients.fetch_add(1)>=maxConcurrentClients) {
-            appReply(client,503,"Server at capacity");
-            ::close(client);
-            activeClients.fetch_sub(1);
-            continue;
-        }
-        {
-            std::lock_guard<std::mutex> lock(clientGuard);
-            clientSockets.insert(client);
-        }
-        try {
-        if(!clientWorkers.submit([&,client] {
-        try {
-            std::string pending;
-            unsigned requestCount=0;
-            for (;;) {
-            const AppRequest req=receiveAppRequest(client,pending);
-            nqCurrentKeepAlive=req.keepAlive && requestCount++<99;
+#endif
+    const auto allowedHostA="127.0.0.1:"+std::to_string(port);
+    const auto allowedHostB="localhost:"+std::to_string(port);
+    const auto allowedPublicHost=publicOrigin.empty()?std::string{}:publicOrigin.substr(8);
+    auto dispatchRequest=[&](int client,const AppRequest& req) {
             const auto routePath=req.path.substr(0,req.path.find('?'));
-            // These probes are deliberately outside application routing and
-            // authentication so an ingress/load balancer can determine
-            // liveness and readiness without depending on user sessions.
             if(routePath=="/healthz"||routePath=="/readyz") {
                 const bool ready=routePath=="/readyz";
                 appReply(client,200,ready?"{\"status\":\"ready\"}":"{\"status\":\"ok\"}","","",req.method=="HEAD","application/json; charset=utf-8");
-                if(!nqCurrentKeepAlive||nqWebStop)break;
-                continue;
+                return;
             }
             const auto authorization=authorizeRoute(routePermissions,req.method,routePath,req.authorization);
             // Authenticate and validate the origin before acquiring the state lock.
@@ -1460,9 +1498,6 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                          std::string("anonymous"):authorization.principal)) {
                 appReply(client,429,"Too Many Requests");
             } else {
-            const auto allowedHostA="127.0.0.1:"+std::to_string(port);
-            const auto allowedHostB="localhost:"+std::to_string(port);
-            const auto allowedPublicHost=publicOrigin.empty()?std::string{}:publicOrigin.substr(8);
             if(!req.host.empty()&&req.host!=allowedHostA&&req.host!=allowedHostB&&
                (allowedPublicHost.empty()||req.host!=allowedPublicHost))
                 throw std::runtime_error("Host is not a configured native origin");
@@ -1698,7 +1733,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         }
                     }
                 } else {
-                    Project rendered;
+                    std::map<std::string,std::string> reqGlobals;
                     std::string newCookie, sessionCsrf;
                     {
                     std::lock_guard<std::mutex> locked(stateGuard);
@@ -1744,25 +1779,246 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         sessionLease->commit();
                     }
 #endif
-                    rendered=app.project;
-                    rendered.globals=currentValues(app,session->second);
-                    for(const auto& [name,value]:page.params)rendered.globals[name]=value;
+                    if(!app.project.queries.empty()||!page.params.empty()||!app.project.mutableState.empty()||!app.project.persistentState.empty()) {
+                        reqGlobals=currentValues(app,session->second);
+                        for(const auto& [name,value]:page.params)reqGlobals[name]=value;
+                    }
                     sessionCsrf=session->second.csrf;
                     } // release state lock before slow, read-only database queries and rendering
-                    for(const auto& [name,statement]:rendered.queries)
-                        try {rendered.globals[name]=executeDatabase(rendered.database,statement,{});}
+                    for(const auto& [name,statement]:app.project.queries)
+                        try {reqGlobals[name]=executeDatabase(app.project.database,statement,{});}
                         catch(const std::exception&) {throw NativeDatabaseFailure{};}
-                    const AppRenderContext context{path,sessionCsrf};
-                    const auto body=rendered.hasLayout?
-                        renderApp(rendered.layout,rendered,context,{},0,false,page.nodes):
-                        renderApp(*page.nodes,rendered,context);
+                    const auto* globalsPtr=(!app.project.queries.empty()||!page.params.empty()||!app.project.mutableState.empty()||!app.project.persistentState.empty())
+                        ?&reqGlobals:&app.project.globals;
+                    const AppRenderContext context{path,sessionCsrf,globalsPtr};
+                    const auto body=app.project.hasLayout?
+                        renderApp(app.project.layout,app.project,context,{},0,false,page.nodes):
+                        renderApp(*page.nodes,app.project,context);
                     if(body.size()>1024*1024)throw std::runtime_error("generated HTML too large");
                     appReply(client,200,htmlPage(body,"/theme.css",reactive,&app.project),newCookie,"",head);
                 }
             }
             }
             }
-            if(!nqCurrentKeepAlive||nqWebStop)break;
+    };
+#if defined(__linux__)
+    const int epollFd=::epoll_create1(EPOLL_CLOEXEC);
+    if(epollFd<0)throw std::runtime_error("cannot create native epoll instance");
+    {
+        epoll_event sev{};
+        sev.events=EPOLLIN;
+        sev.data.fd=server;
+        if(::epoll_ctl(epollFd,EPOLL_CTL_ADD,server,&sev)!=0) {
+            ::close(epollFd);
+            throw std::runtime_error("cannot register native listener in epoll");
+        }
+    }
+    struct EpollConn {
+        int fd=-1;
+        std::string pending;
+        unsigned requestCount=0;
+        std::chrono::steady_clock::time_point deadline;
+        bool inFlight=false;
+        bool hasPartial=false;
+    };
+    std::map<int,std::shared_ptr<EpollConn>> epollConns;
+    auto closeConn=[&](const std::shared_ptr<EpollConn>& c) {
+        ::epoll_ctl(epollFd,EPOLL_CTL_DEL,c->fd,nullptr);
+        drainAndClose(c->fd);
+        nqCurrentKeepAlive=false;
+        {
+            std::lock_guard<std::mutex> lock(clientGuard);
+            clientSockets.erase(c->fd);
+            epollConns.erase(c->fd);
+        }
+        activeClients.fetch_sub(1);
+    };
+    std::array<epoll_event,128> epollEvents{};
+    auto nextSweep=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+    for(;!nqWebStop;) {
+        const int nfds=::epoll_wait(epollFd,epollEvents.data(),static_cast<int>(epollEvents.size()),250);
+        if(nfds<0) {
+            if(errno==EINTR)continue;
+            break;
+        }
+        const auto now=std::chrono::steady_clock::now();
+        for(int i=0;i<nfds;++i) {
+            const int fd=epollEvents[i].data.fd;
+            const uint32_t ev=epollEvents[i].events;
+            if(fd==server) {
+                for(;!nqWebStop;) {
+                    const int client=::accept(server,nullptr,nullptr);
+                    if(client<0)break;
+                    if(activeClients.fetch_add(1)>=maxConcurrentClients) {
+                        nqCurrentKeepAlive=false;
+                        appReply(client,503,"Server at capacity");
+                        ::close(client);
+                        activeClients.fetch_sub(1);
+                        continue;
+                    }
+                    const int cflags=::fcntl(client,F_GETFL,0);
+                    if(cflags<0||::fcntl(client,F_SETFL,cflags|O_NONBLOCK)!=0) {
+                        ::close(client);
+                        activeClients.fetch_sub(1);
+                        continue;
+                    }
+                    int nodelay=1;
+                    ::setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&nodelay,sizeof(nodelay));
+                    auto conn=std::make_shared<EpollConn>();
+                    conn->fd=client;
+                    conn->deadline=now+std::chrono::seconds(30);
+                    {
+                        std::lock_guard<std::mutex> lock(clientGuard);
+                        clientSockets.insert(client);
+                        epollConns[client]=conn;
+                    }
+                    epoll_event cev{};
+                    cev.events=EPOLLIN|EPOLLONESHOT|EPOLLRDHUP;
+                    cev.data.fd=client;
+                    if(::epoll_ctl(epollFd,EPOLL_CTL_ADD,client,&cev)!=0) {
+                        closeConn(conn);
+                    }
+                }
+                continue;
+            }
+            std::shared_ptr<EpollConn> conn;
+            {
+                std::lock_guard<std::mutex> lock(clientGuard);
+                auto it=epollConns.find(fd);
+                if(it!=epollConns.end()) conn=it->second;
+            }
+            if(!conn)continue;
+            if((ev&(EPOLLERR|EPOLLHUP)) && !(ev&EPOLLIN)) {
+                closeConn(conn);
+                continue;
+            }
+            conn->inFlight=true;
+            if(!clientWorkers.submit([&,conn] {
+                try {
+                    bool peerClosed=false;
+                    char buf[4096];
+                    for(;;) {
+                        const ssize_t n=::recv(conn->fd,buf,sizeof(buf),0);
+                        if(n>0) {
+                            conn->pending.append(buf,static_cast<std::size_t>(n));
+                            if(conn->pending.size()>16384)throw std::runtime_error("HTTP request too large");
+                        } else if(n==0) {
+                            peerClosed=true;
+                            break;
+                        } else {
+                            if(errno==EINTR)continue;
+                            if(errno==EAGAIN||errno==EWOULDBLOCK)break;
+                            peerClosed=true;
+                            break;
+                        }
+                    }
+                    while(!conn->pending.empty()) {
+                        AppRequest req;
+                        if(!tryParseAppRequest(conn->pending,req))break;
+                        nqCurrentKeepAlive=req.keepAlive && conn->requestCount++<10000;
+                        dispatchRequest(conn->fd,req);
+                        if(!nqCurrentKeepAlive||nqWebStop) {
+                            closeConn(conn);
+                            return;
+                        }
+                    }
+                    if(peerClosed) {
+                        if(!conn->pending.empty()) {
+                            nqCurrentKeepAlive=false;
+                            appReply(conn->fd,400,"Bad Request");
+                        }
+                        closeConn(conn);
+                        return;
+                    }
+                    const bool partial=!conn->pending.empty();
+                    if(!partial || !conn->hasPartial) {
+                        conn->deadline=std::chrono::steady_clock::now()+(partial?std::chrono::seconds(4):std::chrono::seconds(30));
+                    }
+                    conn->hasPartial=partial;
+                    conn->inFlight=false;
+                    epoll_event cev{};
+                    cev.events=EPOLLIN|EPOLLONESHOT|EPOLLRDHUP;
+                    cev.data.fd=conn->fd;
+                    if(::epoll_ctl(epollFd,EPOLL_CTL_MOD,conn->fd,&cev)!=0) {
+                        closeConn(conn);
+                    }
+                } catch(const RequestTooLarge&) {
+                    nqCurrentKeepAlive=false;
+                    appReply(conn->fd,413,"Payload Too Large");
+                    closeConn(conn);
+                } catch(const NativeDatabaseFailure&) {
+                    nqCurrentKeepAlive=false;
+                    std::cerr<<"{\"service\":\"noqeri-web\",\"event\":\"database_failure\"}\n";
+                    appReply(conn->fd,503,"Database temporarily unavailable");
+                    closeConn(conn);
+                } catch(const std::exception& e) {
+                    nqCurrentKeepAlive=false;
+                    std::cerr<<"noqeri-web request error: "<<e.what()<<"\n";
+                    appReply(conn->fd,400,"Bad Request");
+                    closeConn(conn);
+                }
+            })) {
+                nqCurrentKeepAlive=false;
+                appReply(conn->fd,503,"Server at capacity");
+                closeConn(conn);
+            }
+        }
+        if(now>=nextSweep) {
+            nextSweep=now+std::chrono::milliseconds(250);
+            std::vector<std::shared_ptr<EpollConn>> expired;
+            {
+                std::lock_guard<std::mutex> lock(clientGuard);
+                for(const auto& [cfd,conn]:epollConns) {
+                    if(!conn->inFlight && now>conn->deadline) expired.push_back(conn);
+                }
+            }
+            for(const auto& conn:expired) {
+                if(conn->hasPartial) {
+                    nqCurrentKeepAlive=false;
+                    appReply(conn->fd,400,"Bad Request");
+                }
+                closeConn(conn);
+            }
+        }
+    }
+    ::close(server);
+    {
+        std::lock_guard<std::mutex> lock(clientGuard);
+        for(const int client:clientSockets) ::shutdown(client,SHUT_RDWR);
+    }
+    clientWorkers.shutdown();
+    ::close(epollFd);
+#else
+    for (;!nqWebStop;) {
+        pollfd listener{server,POLLIN,0};
+        const int readiness=::poll(&listener,1,250);
+        if(readiness<0) { if(errno==EINTR)continue; throw std::runtime_error("native listener reactor failed"); }
+        if(readiness==0)continue;
+        if(!(listener.revents&POLLIN)) { if(nqWebStop)break; continue; }
+        const int client=::accept(server,nullptr,nullptr);
+        if(client<0) { if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR)continue; if(nqWebStop)break; throw std::runtime_error("native listener accept failed"); }
+        if(activeClients.fetch_add(1)>=maxConcurrentClients) {
+            appReply(client,503,"Server at capacity");
+            ::close(client);
+            activeClients.fetch_sub(1);
+            continue;
+        }
+        int nodelay=1;
+        ::setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&nodelay,sizeof(nodelay));
+        {
+            std::lock_guard<std::mutex> lock(clientGuard);
+            clientSockets.insert(client);
+        }
+        try {
+        if(!clientWorkers.submit([&,client] {
+        try {
+            std::string pending;
+            unsigned requestCount=0;
+            for (;;) {
+                const AppRequest req=receiveAppRequest(client,pending);
+                nqCurrentKeepAlive=req.keepAlive && requestCount++<10000;
+                dispatchRequest(client,req);
+                if(!nqCurrentKeepAlive||nqWebStop)break;
             }
         } catch(const RequestTooLarge&) {
             appReply(client,413,"Payload Too Large");
@@ -1797,5 +2053,6 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         for (const int client : clientSockets) ::shutdown(client,SHUT_RDWR);
     }
     clientWorkers.shutdown();
+#endif
 }
 #endif

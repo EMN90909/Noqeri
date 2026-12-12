@@ -43,7 +43,13 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <netinet/tcp.h>
 #include <poll.h>
+#include <sys/uio.h>
+#if defined(__linux__)
+#include <sys/epoll.h>
+#include <sys/random.h>
+#endif
 #include <dlfcn.h>
 #endif
 #include "web_native_noesql_v2.hpp"
@@ -1275,8 +1281,52 @@ void sendAll(int fd,const std::string& data) {
     std::size_t offset=0;
     while (offset<data.size()) {
         const auto sent=::send(fd,data.data()+offset,data.size()-offset,0);
-        if (sent<=0) return;
-        offset+=static_cast<std::size_t>(sent);
+        if (sent>0) {
+            offset+=static_cast<std::size_t>(sent);
+        } else if (sent<0 && errno==EINTR) {
+            continue;
+        } else if (sent<0 && (errno==EAGAIN||errno==EWOULDBLOCK)) {
+            pollfd pfd{fd,POLLOUT,0};
+            if (::poll(&pfd,1,4000)<=0) return;
+        } else {
+            return;
+        }
+    }
+}
+void sendParts(int fd,const std::string& head,const std::string& body) {
+    if (body.empty()) { sendAll(fd,head); return; }
+    std::size_t off0=0, off1=0;
+    while (off0<head.size() || off1<body.size()) {
+        struct iovec iov[2];
+        int iovcnt=0;
+        if (off0<head.size()) {
+            iov[iovcnt].iov_base=const_cast<char*>(head.data()+off0);
+            iov[iovcnt].iov_len=head.size()-off0;
+            ++iovcnt;
+        }
+        if (off1<body.size()) {
+            iov[iovcnt].iov_base=const_cast<char*>(body.data()+off1);
+            iov[iovcnt].iov_len=body.size()-off1;
+            ++iovcnt;
+        }
+        const auto sent=::writev(fd,iov,iovcnt);
+        if (sent>0) {
+            std::size_t rem=static_cast<std::size_t>(sent);
+            if (off0<head.size()) {
+                const std::size_t take=std::min(rem,head.size()-off0);
+                off0+=take; rem-=take;
+            }
+            if (rem>0 && off1<body.size()) {
+                off1+=std::min(rem,body.size()-off1);
+            }
+        } else if (sent<0 && errno==EINTR) {
+            continue;
+        } else if (sent<0 && (errno==EAGAIN||errno==EWOULDBLOCK)) {
+            pollfd pfd{fd,POLLOUT,0};
+            if (::poll(&pfd,1,4000)<=0) return;
+        } else {
+            return;
+        }
     }
 }
 void respond(int fd,int status,const std::string& mime,const std::string& data,bool head) {
