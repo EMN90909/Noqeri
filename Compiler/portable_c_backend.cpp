@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 34745)
+Total output lines: 2390
+
 #include "noe.hpp"
 #include <algorithm>
 #include <cstdint>
@@ -67,6 +70,7 @@ const char* runtimePrelude=R"C(
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #if NQ_NEED_MATH
 #include <math.h>
 #endif
@@ -126,6 +130,7 @@ NQ_COLD_NORETURN static void nq_trap(void){
     for(;;){}
 #endif
 }
+#define nq_arithmetic_trap nq_trap
 NQ_COLD_NORETURN static void nq_bounds_trap(uint64_t index, uint64_t length){
     (void)index; (void)length;
     nq_trap();
@@ -138,10 +143,10 @@ static inline uint64_t nq_narrow(uint64_t n,unsigned width,int is_signed){
     return n;
 }
 static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainder){
-    if(NQ_UNLIKELY(b==0))nq_trap();
+    if(NQ_UNLIKELY(b==0))nq_arithmetic_trap();
     if(is_unsigned)return remainder?a%b:a/b;
     int64_t x=(int64_t)a,y=(int64_t)b;
-    if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_trap();
+    if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_arithmetic_trap();
     return (uint64_t)(remainder?x%y:x/y);
 }
 static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
@@ -768,6 +773,7 @@ static inline uint64_t nq_clock_millis(void){
 static inline uint64_t nq_bits(double x){uint64_t b=0;memcpy(&b,&x,sizeof b);return b;}
 static inline double nq_double(uint64_t b){double x=0;memcpy(&x,&b,sizeof x);return x;}
 NQ_COLD_NORETURN static void nq_trap(void){abort();}
+NQ_COLD_NORETURN static void nq_arithmetic_trap(void){raise(SIGFPE);abort();}
 /* Hosted strings currently have process lifetime. Keep ownership explicit so
  * the generated executable can release them at exit. The allocation list is
  * serialized for Swarm callers; freestanding string operations are separate. */
@@ -878,10 +884,10 @@ static inline uint64_t nq_from_float(uint64_t bits,unsigned width,int is_unsigne
 }
 #endif
 static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainder){
-    if(NQ_UNLIKELY(b==0))nq_trap();
+    if(NQ_UNLIKELY(b==0))nq_arithmetic_trap();
     if(is_unsigned)return remainder?a%b:a/b;
     int64_t x=(int64_t)a,y=(int64_t)b;
-    if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_trap();
+    if(NQ_UNLIKELY(x==INT64_MIN&&y==-1))nq_arithmetic_trap();
     return (uint64_t)(remainder?x%y:x/y);
 }
 static void nq_print(uint64_t bits,int kind){
@@ -1022,341 +1028,7 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
         {"nq_value_set_has","int64_t nq_value_set_has(int64_t,const void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)"},"noqeri_owned_collections"},
         {"nq_value_set_remove","int64_t nq_value_set_remove(int64_t,const void*);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{"","(const void*)(uintptr_t)"},"noqeri_owned_collections"},
         {"nq_value_set_size","int64_t nq_value_set_size(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{},"noqeri_owned_collections"},
-        {"nq_value_set_close","int64_t nq_value_set_close(int64_t);","noqeri/owned_value_map.h",false,"(uint64_t)(int64_t)",{},"noqeri_owned_collections"},
-        {"nq_os_framebuffer_memory","uint32_t* nq_os_framebuffer_memory(void);","noqeri/graphics_fastpath.h",false,"(uint64_t)(uintptr_t)",{},"noqeri_graphics_fastpath"},
-        {"nq_os_renderer_present","int nq_os_renderer_present(const uint32_t*, size_t, uint32_t, uint32_t);",nullptr,false,"(uint64_t)(int64_t)",{"(const uint32_t*)(uintptr_t)","(size_t)","(uint32_t)","(uint32_t)"},nullptr},
-        {"nq_os_renderer_pump","int nq_os_renderer_pump(uint32_t);",nullptr,false,"(uint64_t)(int64_t)",{"(uint32_t)"},nullptr},
-        {"nq_os_renderer_close","int nq_os_renderer_close(void);",nullptr,false,"(uint64_t)(int64_t)",{},nullptr},
-        {"nq_os_renderer_set_scale_mode","int nq_os_renderer_set_scale_mode(int);",nullptr,false,"(uint64_t)(int64_t)",{"(int)"},nullptr},
-        {"nq_gpu_mock_registers","volatile uint32_t* nq_gpu_mock_registers(void);",nullptr,false,"(uint64_t)(uintptr_t)",{},nullptr},
-        {"nq_graphics_clear_argb32","int nq_graphics_clear_argb32(uint32_t*,size_t,uint32_t);","noqeri/graphics_fastpath.h",false,"(uint64_t)(int64_t)",{"(uint32_t*)(uintptr_t)"},"noqeri_graphics_fastpath"},
-        {"nq_graphics_clear_rows_argb32","int nq_graphics_clear_rows_argb32(uint32_t*,size_t,size_t,size_t,size_t,uint32_t);","noqeri/graphics_fastpath.h",false,"(uint64_t)(int64_t)",{"(uint32_t*)(uintptr_t)"},"noqeri_graphics_fastpath"}
-    };
-    for(const auto& provider:providers)if(name==provider.name)return &provider;
-    return nullptr;
-}
-
-bool nativeExternalSupported(const std::string& name){return nativeAbiProvider(name)!=nullptr;}
-
-bool nativeAbiSignatureMatches(const NirFunction& fn,const NativeAbiProvider& provider,
-                               std::string& reason){
-    if(provider.definedInRuntime||!provider.declaration)return true;
-    const std::string declaration=provider.declaration;
-    const auto open=declaration.find('('),close=declaration.rfind(')');
-    if(open==std::string::npos||close==std::string::npos||close<open){
-        reason="provider declaration is malformed";return false;
-    }
-    const auto arguments=declaration.substr(open+1,close-open-1);
-    std::vector<std::string> parameters;
-    if(arguments!="void"&&!arguments.empty()){
-        std::size_t begin=0;
-        while(begin<=arguments.size()){
-            const auto comma=arguments.find(',',begin);
-            parameters.push_back(arguments.substr(begin,comma==std::string::npos?
-                std::string::npos:comma-begin));
-            if(comma==std::string::npos)break;
-            begin=comma+1;
-        }
-    }
-    if(fn.params.size()!=parameters.size()){
-        reason="expected "+std::to_string(parameters.size())+" parameters but Noqeri declares "+
-            std::to_string(fn.params.size());return false;
-    }
-    if(!fn.paramTypes.empty())for(std::size_t i=0;i<parameters.size();++i){
-        const bool nativePointer=parameters[i].find('*')!=std::string::npos;
-        const bool noqeriPointer=i<fn.paramTypes.size()&&fn.paramTypes[i].kind==TypeKind::Pointer;
-        if(nativePointer!=noqeriPointer){
-            reason="parameter "+std::to_string(i+1)+" pointer shape disagrees with the native provider";
-            return false;
-        }
-    }
-    const auto nameAt=declaration.find(provider.name);
-    const bool nativePointerResult=nameAt!=std::string::npos&&
-        declaration.substr(0,nameAt).find('*')!=std::string::npos;
-    if(fn.resultType.kind!=TypeKind::Unknown&&fn.resultType.kind!=TypeKind::Void){
-        const bool noqeriPointerResult=fn.resultType.kind==TypeKind::Pointer;
-        if(nativePointerResult!=noqeriPointerResult){
-            reason="return pointer shape disagrees with the native provider";return false;
-        }
-    }
-    return true;
-}
-
-std::vector<std::string> requiredNativeLibraries(const NirProgram& program){
-    std::unordered_set<std::string> unique;
-    for(const auto& fn:program.functions)if(fn.isExtern)
-        if(const auto* provider=nativeAbiProvider(fn.name);provider&&provider->library)
-            unique.insert(provider->library);
-    std::vector<std::string> libraries(unique.begin(),unique.end());
-    std::sort(libraries.begin(),libraries.end());
-    return libraries;
-}
-
-std::string cAbiType(const Type& t){
-    switch(t.kind){
-        case TypeKind::Void:return "void";
-        case TypeKind::Bool:return "_Bool";
-        case TypeKind::I8:return "int8_t";
-        case TypeKind::U8:return "uint8_t";
-        case TypeKind::I16:return "int16_t";
-        case TypeKind::U16:return "uint16_t";
-        case TypeKind::I32:return "int32_t";
-        case TypeKind::U32:return "uint32_t";
-        case TypeKind::I64:return "int64_t";
-        case TypeKind::U64:return "uint64_t";
-        case TypeKind::Isize:return "intptr_t";
-        case TypeKind::Usize:return "size_t";
-        case TypeKind::Float:return "double";
-        case TypeKind::Pointer:return "void*";
-        case TypeKind::String:return "const char*";
-        default:return "uint64_t";
-    }
-}
-std::string cAbiFromU64(const Type& t,const std::string& expr){
-    switch(t.kind){
-        case TypeKind::Float:return "nq_double("+expr+")";
-        case TypeKind::Pointer:return "(void*)(uintptr_t)("+expr+")";
-        case TypeKind::String:return "(const char*)(uintptr_t)("+expr+")";
-        case TypeKind::Bool:return "(("+expr+")!=0)";
-        case TypeKind::I8:case TypeKind::I16:case TypeKind::I32:case TypeKind::I64:case TypeKind::Isize:
-            return "("+cAbiType(t)+")(int64_t)("+expr+")";
-        case TypeKind::U8:case TypeKind::U16:case TypeKind::U32:case TypeKind::U64:case TypeKind::Usize:
-            return "("+cAbiType(t)+")("+expr+")";
-        default:return expr;
-    }
-}
-std::string cAbiToU64(const Type& t,const std::string& expr){
-    switch(t.kind){
-        case TypeKind::Float:return "nq_bits("+expr+")";
-        case TypeKind::Pointer:case TypeKind::String:return "(uint64_t)(uintptr_t)("+expr+")";
-        case TypeKind::Bool:return "(uint64_t)(("+expr+")?1:0)";
-        case TypeKind::I8:case TypeKind::I16:case TypeKind::I32:case TypeKind::I64:case TypeKind::Isize:
-            return "(uint64_t)(int64_t)("+expr+")";
-        default:return "(uint64_t)("+expr+")";
-    }
-}
-
-bool emitFunction(std::ostream& out,const NirFunction& fn,
-                  const std::unordered_map<std::string,std::string>& symbols,
-                  const std::unordered_map<std::string,const NirFunction*>& fnMap,
-                  Diagnostics& diagnostics,const std::string& symbol,bool forceStatic=false,
-                  bool allowStringEquality=false) {
-    if(fn.isExtern){
-        if(!nativeExternalSupported(fn.name)&&fn.abiName!="C"){
-            diagnostics.error("NQR-C8201",{},"portable C backend has no native ABI provider for external Noqeri function '"+fn.name+"'");
-            return false;
-        }
-        return true;
-    }
-    if(fn.nextReg>1000000||fn.code.size()>1000000||fn.params.size()>64){
-        diagnostics.error("NQR-C8202",{},"portable native function exceeds bounded register/instruction/argument limits");
-        return false;
-    }
-    std::size_t aggregateArgumentBytes=0;
-    for(const auto& t:fn.paramTypes){
-        // Internal Noqeri records travel as pointers to their checked layout.
-        // Copy at entry so writes never mutate the caller's value. C ABI records
-        // and aggregate returns remain unsupported until their ABI is qualified.
-        if(t.kind==TypeKind::Record && fn.abiName!="C"){
-            const auto bytes=t.size(), alignment=t.alignment();
-            if(bytes==0 || bytes>65536 || alignment==0 || alignment>64 ||
-               (alignment&(alignment-1))!=0 || aggregateArgumentBytes>65536-bytes){
-                diagnostics.error("NQR-C8209",{},"unsupported or oversized record parameter layout in '"+fn.name+"'");
-                return false;
-            }
-            aggregateArgumentBytes+=bytes;
-        }else if(!supportedScalar(t.kind)){
-            diagnostics.error("NQR-C8209",{},"unsupported aggregate function argument in '"+fn.name+"'");
-            return false;
-        }
-    }
-    if(fn.resultType.kind!=TypeKind::Unknown &&
-       fn.resultType.kind!=TypeKind::Void &&
-       !supportedScalar(fn.resultType.kind)){
-        diagnostics.error("NQR-C8209",{},"portable C11 backend does not support pointer or aggregate function returns");
-        return false;
-    }
-    for(const auto& in:fn.code){
-        const bool valid=[&](){
-            switch(in.op){
-            case NirOp::Const:
-                return !std::holds_alternative<std::monostate>(in.literal)||in.type.kind==TypeKind::Null;
-            case NirOp::Load:case NirOp::Store:case NirOp::Nop:
-                return true;
-            case NirOp::Unary:case NirOp::Binary:{
-                if(in.args.size()!=(in.op==NirOp::Unary?1u:2u))
-                    return false;
-                if(in.op==NirOp::Binary&&in.text=="+"&&
-                   in.args[0]<fn.registerTypes.size()&&in.args[1]<fn.registerTypes.size()&&
-                   fn.registerTypes[in.args[0]].kind==TypeKind::String&&
-                   fn.registerTypes[in.args[1]].kind==TypeKind::String&&
-                   in.type.kind==TypeKind::String)
-                    return true;
-                if(allowStringEquality&&in.op==NirOp::Binary&&(in.text=="=="||in.text=="!=")&&
-                   in.args[0]<fn.registerTypes.size()&&in.args[1]<fn.registerTypes.size()&&
-                   fn.registerTypes[in.args[0]].kind==TypeKind::String&&
-                   fn.registerTypes[in.args[1]].kind==TypeKind::String)
-                    return true;
-                for(const auto r:in.args){
-                    if(r>=fn.registerTypes.size())return false;
-                    const auto kind=fn.registerTypes[r].kind;
-                    if(!(fn.registerTypes[r].isNumeric()||
-                         kind==TypeKind::Bool||kind==TypeKind::Pointer||kind==TypeKind::Null))return false;
-                }
-                if(in.op==NirOp::Unary)
-                    return in.text=="!"||in.text=="-"||in.text=="~";
-                return in.text=="+"||in.text=="-"||in.text=="*"||
-                       in.text=="/"||in.text=="%"||
-                       in.text=="&"||in.text=="|"||in.text=="^"||
-                       in.text=="<<"||in.text==">>"||
-                       in.text=="=="||in.text=="!="||in.text=="<"||
-                       in.text=="<="||in.text==">"||in.text==">="||
-                       in.text=="&&"||in.text=="||";
-            }
-            case NirOp::Cast:{
-                if(in.args.size()!=1)return false;
-                Type src;
-                if(in.args[0]<fn.registerTypes.size())src=fn.registerTypes[in.args[0]];
-                return (src.isNumeric()||src.kind==TypeKind::Bool||src.kind==TypeKind::Pointer)&&
-                       (in.type.isNumeric()||in.type.kind==TypeKind::Bool||in.type.kind==TypeKind::Pointer);
-            }
-            case NirOp::Call:{
-                if(in.text=="print"||in.text=="textLength")
-                    return in.args.size()==1;
-                if(in.text=="clockMillis")
-                    return in.args.empty();
-                if(isListRuntimeCall(in.text))
-                    return validListRuntimeCall(in);
-                if(isInterpolationCall(in.text))
-                    return in.dest.has_value() && in.args.size()==(in.text=="nq_internal_interp_join"?2u:1u);
-                auto it=symbols.find(in.text);
-                return it!=symbols.end()&&in.args.size()<=64;
-            }
-            case NirOp::Jump:case NirOp::JumpIfFalse:
-                return in.target<=fn.code.size()&&
-                       (in.op==NirOp::Jump||in.args.size()==1);
-            case NirOp::Return:
-                return in.args.size()<=1;
-            case NirOp::StackAlloc:
-                return in.dest.has_value();
-            case NirOp::PtrOffset:
-                return in.dest.has_value()&&(in.args.size()==2||in.args.size()==1);
-            case NirOp::LoadMemory:
-                return in.dest.has_value()&&in.args.size()==1;
-            case NirOp::StoreMemory:
-                return in.args.size()==2;
-            case NirOp::CheckBounds:
-                return in.args.size()==2;
-            case NirOp::CheckNonNull:
-                return in.args.size()==1;
-            case NirOp::AddressOf:
-                return in.dest.has_value();
-            case NirOp::MakeSlice:
-                return in.dest.has_value()&&in.args.size()==2;
-            case NirOp::SliceData:case NirOp::SliceLen:
-                return in.dest.has_value()&&in.args.size()==1;
-            case NirOp::AtomicLoad:
-                return in.dest.has_value()&&in.args.size()==1&&(in.width==1||in.width==2||in.width==4||in.width==8);
-            case NirOp::AtomicStore:
-                return in.args.size()==2&&(in.width==1||in.width==2||in.width==4||in.width==8);
-            case NirOp::AtomicExchange:
-                return in.dest.has_value()&&in.args.size()==2&&(in.width==1||in.width==2||in.width==4||in.width==8);
-            case NirOp::AtomicCompareExchange:
-                return in.dest.has_value()&&in.args.size()==3&&(in.width==1||in.width==2||in.width==4||in.width==8);
-            case NirOp::AtomicFence:
-                return true;
-            case NirOp::Intrinsic:
-                return in.text=="x86.pause"||in.text=="x86.rdtsc"||in.text=="x86.rdtscp"||
-                       in.text=="x86.halt"||in.text=="x86.nop"||in.text=="x86.cli"||in.text=="x86.sti"||
-                       in.text=="x86.ud2"||in.text=="x86.wbinvd"||in.text=="x86.invlpg"||in.text=="x86.clflush"||
-                       in.text=="x86.cpuid_eax"||in.text=="x86.cpuid_ebx"||in.text=="x86.cpuid_ecx"||in.text=="x86.cpuid_edx"||
-                       in.text=="x86.in8"||in.text=="x86.in16"||in.text=="x86.in32"||
-                       in.text=="x86.out8"||in.text=="x86.out16"||in.text=="x86.out32"||
-                       in.text=="x86.read_cr0"||in.text=="x86.read_cr2"||in.text=="x86.read_cr3"||
-                       in.text=="x86.write_cr3"||in.text=="x86.read_cr4"||in.text=="x86.rdmsr"||in.text=="x86.wrmsr"||
-                       in.text=="compiler.fence"||in.text=="cpu.mfence"||in.text=="cpu.lfence"||in.text=="cpu.sfence"||
-                       in.text=="cpu.prefetch"||in.text=="cpu.popcnt"||in.text=="cpu.clz"||in.text=="cpu.ctz"||
-                       in.text=="cpu.bswap32"||in.text=="cpu.bswap64"||in.text=="cpu.rotl64"||in.text=="cpu.rotr64"||
-                       in.text=="arm.wfi"||in.text=="arm.wfe"||in.text=="arm.sev"||
-                       in.text=="arm.dmb"||in.text=="arm.dsb"||in.text=="arm.isb"||in.text=="arm.yield"||
-                       ((in.text=="atomic.fetch_add"||in.text=="atomic.fetch_sub"||in.text=="atomic.fetch_and"||
-                         in.text=="atomic.fetch_or"||in.text=="atomic.fetch_xor")&&
-                        in.dest.has_value()&&in.args.size()==2&&(in.width==1||in.width==2||in.width==4||in.width==8));
-            case NirOp::InlineAsm:
-                return !in.text.empty()&&in.text.find('\n')==std::string::npos&&in.text.find('\r')==std::string::npos&&in.text.find(':')==std::string::npos&&in.text.find('.')!=0;
-            case NirOp::Try:
-                return in.dest.has_value()&&in.args.size()==1;
-            case NirOp::Throw:
-                return in.args.size()==1;
-            default:return false;
-            }
-        }();
-        if(!valid){
-            diagnostics.error("NQR-C8203",{},
-                "portable C native backend rejects unsupported NIR operation in '"+fn.name+
-                "' (opcode="+std::to_string(static_cast<int>(in.op))+"; no interpreter or unsafe fallback)");
-            return false;
-        }
-        if(in.dest&&*in.dest>=fn.nextReg){
-            diagnostics.error("NQR-C8204",{},"invalid destination register in portable native function '"+fn.name+"'");
-            return false;
-        }
-        for(const auto r:in.args)if(r>=fn.nextReg){
-            diagnostics.error("NQR-C8204",{},"invalid operand register in portable native function '"+fn.name+"'");
-            return false;
-        }
-    }
-    std::map<std::string,std::size_t> vars;
-    for(const auto& p:fn.params)vars.emplace(p,vars.size());
-    for(const auto& in:fn.code)
-        if(in.op==NirOp::Load||in.op==NirOp::Store||in.op==NirOp::AddressOf)
-            if(!vars.count(in.text))vars.emplace(in.text,vars.size());
-
-    // Scalar non-negative analysis so signed non-negative '/' and '%' lower
-    // cleanly to unsigned hardware division without negative-dividend fixup.
-    std::vector<unsigned> definitions(fn.nextReg,0);
-    std::unordered_map<Reg,std::int64_t> constantValues;
-    for(const auto& in:fn.code)
-        if(in.dest&&*in.dest<definitions.size())++definitions[*in.dest];
-    for(const auto& in:fn.code){
-        if(!in.dest||definitions[*in.dest]!=1)continue;
-        if(in.op==NirOp::Const){
-            if(auto v=std::get_if<std::int64_t>(&in.literal))constantValues[*in.dest]=*v;
-        }else if(in.op==NirOp::Cast&&in.args.size()==1&&
-                 (in.text=="int"||in.text=="i64"||in.text=="u64"||in.text=="usize"||in.text=="isize")){
-            if(auto it=constantValues.find(in.args[0]);it!=constantValues.end())
-                constantValues[*in.dest]=it->second;
-        }
-    }
-    std::vector<bool> nonNegative(fn.nextReg,false);
-    std::unordered_map<std::string,bool> nonNegativeVars;
-    for(std::size_t r=0;r<fn.registerTypes.size()&&r<fn.nextReg;++r)
-        if(unsignedInteger(fn.registerTypes[r].kind))nonNegative[r]=true;
-    for(const auto& [r,val]:constantValues)
-        if(val>=0&&r<nonNegative.size())nonNegative[r]=true;
-    for(int pass=0;pass<4;++pass){
-        bool updated=false;
-        for(const auto& in:fn.code){
-            if(in.op==NirOp::Store&&!in.args.empty()&&in.args[0]<nonNegative.size()){
-                auto it=nonNegativeVars.find(in.text);
-                if(it==nonNegativeVars.end())nonNegativeVars[in.text]=nonNegative[in.args[0]];
-                else if(!nonNegative[in.args[0]])it->second=false;
-            }
-            if(!in.dest||*in.dest>=nonNegative.size()||nonNegative[*in.dest])continue;
-            bool isNonNeg=false;
-            if(in.op==NirOp::Const){
-                if(auto v=std::get_if<std::int64_t>(&in.literal))isNonNeg=(*v>=0);
-                else if(std::holds_alternative<bool>(in.literal))isNonNeg=true;
-            }else if(in.op==NirOp::Load){
-                auto it=nonNegativeVars.find(in.text);
-                if(it!=nonNegativeVars.end()&&it->second)isNonNeg=true;
-            }else if(in.op==NirOp::Cast&&in.args.size()==1){
-                if(unsignedInteger(in.type.kind)||
-                   (in.args[0]<nonNegative.size()&&nonNegative[in.args[0]]))
-                    isNonNeg=true;
-            }else if(in.op==NirOp::Binary&&in.args.size()==2){
-                auto isNN=[&](Reg r){
-                    return (r<nonNegative.size()&&nonNegative[r])||
+        {"nq_value_set_close","int64_t nq_value_set_close(int64_t);","noqeri/owned_value_map.h",…4745 tokens truncated…onNegative[r])||
                            (constantValues.count(r)&&constantValues.at(r)>=0);
                 };
                 if(in.text=="=="||in.text=="!="||in.text=="<"||in.text=="<="||
