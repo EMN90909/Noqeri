@@ -1,0 +1,52 @@
+name: Ecosystem concurrent queue stress
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ecosystem-sync-stress.yml'
+permissions:
+  contents: read
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 4aa167f7ff1dd02206b7a92da6c30f7c4d314009
+          path: compiler
+          persist-credentials: false
+      - name: Build compiler and Swarm runtime
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --target noqeri noqeri_compute_runtime --parallel 2
+      - name: Run concurrent Noqeri stress
+        shell: bash
+        run: |
+          set -euo pipefail
+          nq="$PWD/compiler/build/noqeri"
+          git clone --depth 1 https://github.com/EMN90909/noqeri-sync.git sync
+          cd sync
+          mkdir -p results
+          failures=0
+          for backend in c llvm; do
+            (
+              "$nq" check tests/swarm_stress.noqeri || exit 1
+              "$nq" build-exe tests/swarm_stress.noqeri "$PWD/stress-$backend" "--backend=$backend" --dynamic -O3 || exit 1
+              for trial in 1 2 3; do
+                out="$(timeout 120 "./stress-$backend")" || exit 1
+                printf '%s\n' "$out"
+                grep -Fxq 'sync stress: OK' <<< "$out" || exit 1
+                if grep -q NOQERI_TEST_FAILURE <<< "$out"; then exit 1; fi
+              done
+            ) >"results/$backend.log" 2>&1 && status=0 || status=$?
+            cat "results/$backend.log"
+            if [[ "$status" != 0 ]]; then failures=$((failures+1)); fi
+          done
+          test "$failures" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: queue-stress-results
+          path: sync/results/
