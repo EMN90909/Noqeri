@@ -80,8 +80,6 @@ void setLocal(Bytes& code, std::uint32_t index) {
     uleb(code, index);
 }
 
-bool scalar(const Type& type) { return wasmType(type).has_value(); }
-
 bool addLayout(const NirFunction& fn, FunctionLayout& layout, Diagnostics& d) {
     for (const auto& type : fn.paramTypes) {
         const auto value = wasmType(type);
@@ -94,7 +92,8 @@ bool addLayout(const NirFunction& fn, FunctionLayout& layout, Diagnostics& d) {
     }
     layout.registers.resize(fn.nextReg);
     for (Reg reg = 0; reg < fn.nextReg; ++reg) {
-        const Type type = reg < fn.registerTypes.size() ? fn.registerTypes[reg] : Type{};
+        Type type;
+        if (reg < fn.registerTypes.size()) type = fn.registerTypes[reg];
         const auto value = wasmType(type);
         if (!value) {
             d.error("NQR-WASM1002", {}, "WASM backend cannot represent NIR register r" + std::to_string(reg),
@@ -114,8 +113,10 @@ bool addLayout(const NirFunction& fn, FunctionLayout& layout, Diagnostics& d) {
         Type type = instruction.type;
         if (instruction.op == NirOp::Store && !instruction.args.empty() && instruction.args[0] < fn.registerTypes.size())
             type = fn.registerTypes[instruction.args[0]];
-        if (instruction.op == NirOp::Load && instruction.type.kind == TypeKind::Unknown)
-            type = Type{TypeKind::I64};
+        if (instruction.op == NirOp::Load && instruction.type.kind == TypeKind::Unknown) {
+            type = Type{};
+            type.kind = TypeKind::I64;
+        }
         const auto value = wasmType(type);
         if (!value) {
             d.error("NQR-WASM1003", {}, "WASM backend cannot represent local '" + instruction.text + "'",
@@ -220,7 +221,8 @@ bool emitFunction(const NirFunction& fn, const std::unordered_map<std::string, s
             code.push_back(0x20); uleb(code, it->second); if (!set(in.dest)) return false;
         } else if (in.op == NirOp::Store) {
             if (in.args.size() != 1) { d.error("NQR-WASM1016", {}, "malformed NIR store"); return false; }
-            if (!get(in.args[0])) return false; const auto it = layout.variables.find(in.text);
+            if (!get(in.args[0])) return false;
+            const auto it = layout.variables.find(in.text);
             if (it == layout.variables.end()) { d.error("NQR-WASM1017", {}, "unknown NIR local '" + in.text + "'"); return false; }
             setLocal(code, it->second);
         } else if (in.op == NirOp::Unary) {

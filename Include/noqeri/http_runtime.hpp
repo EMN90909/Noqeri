@@ -34,6 +34,7 @@ struct HttpRequest {
     std::map<std::string,std::string> params;
     std::string body;
     bool keepAlive=true;
+    bool chunked=false;
 };
 struct HttpResponse {
     unsigned status=200;
@@ -101,6 +102,17 @@ private:
     std::string buffer_,error_;
     bool failed_=false;
 };
+
+struct MultipartPart {
+    std::map<std::string,std::string> headers;
+    std::string body;
+};
+
+// Bounded multipart/form-data decoding for handlers that choose to materialize
+// a part. Large uploads should consume BodyStream directly and apply the same
+// limits before persisting each part.
+std::optional<std::vector<MultipartPart>> parseMultipart(const HttpRequest& request,
+                                                          std::size_t maxParts=64);
 
 struct PoolStats { std::size_t idle=0, inUse=0, waiting=0, capacity=0; };
 

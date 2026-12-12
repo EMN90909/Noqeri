@@ -13,7 +13,8 @@ bool validToken(const std::string& value) { return !value.empty()&&std::all_of(v
 
 bool Cancellation::waitFor(std::chrono::milliseconds timeout) const { std::unique_lock<std::mutex> lock(mutex_); return cv_.wait_for(lock,timeout,[this]{return requested();}); }
 bool BodyStream::push(std::string chunk,Cancellation* cancellation) {
-    if(chunk.empty())return true; std::unique_lock<std::mutex> lock(mutex_);
+    if(chunk.empty())return true;
+    std::unique_lock<std::mutex> lock(mutex_);
     if(closed_||chunk.size()>maxBytes_||queuedBytes_+chunk.size()>maxBytes_)return false;
     if(cancellation&&cancellation->requested())return false;
     queuedBytes_+=chunk.size(); chunks_.push_back(std::move(chunk)); cv_.notify_one(); return true;
@@ -21,7 +22,8 @@ bool BodyStream::push(std::string chunk,Cancellation* cancellation) {
 std::optional<std::string> BodyStream::read(Cancellation* cancellation) {
     std::unique_lock<std::mutex> lock(mutex_);
     while(chunks_.empty()&&!closed_) { if(cancellation&&cancellation->requested())return std::nullopt; cv_.wait_for(lock,std::chrono::milliseconds(50)); }
-    if(chunks_.empty())return std::nullopt; auto value=std::move(chunks_.front()); chunks_.pop_front(); queuedBytes_-=value.size(); return value;
+    if(chunks_.empty())return std::nullopt;
+    auto value=std::move(chunks_.front()); chunks_.pop_front(); queuedBytes_-=value.size(); return value;
 }
 void BodyStream::close() { std::lock_guard<std::mutex> lock(mutex_); closed_=true; cv_.notify_all(); }
 std::size_t BodyStream::queuedBytes() const { std::lock_guard<std::mutex> lock(mutex_); return queuedBytes_; }
@@ -41,10 +43,94 @@ std::optional<HttpResponse> Router::dispatch(HttpRequest request,Cancellation& c
 bool Http1Parser::feed(const char* data,std::size_t size) { if(failed_||(!data&&size)||buffer_.size()+size>limits_.maxHeaderBytes+limits_.maxBodyBytes+limits_.maxHeaderBytes)return false; buffer_.append(data,size); return true; }
 bool Http1Parser::next(HttpRequest& request) { if(failed_)return false; try{return parseOne(request);}catch(const std::exception& e){failed_=true;error_=e.what();return false;} }
 bool Http1Parser::parseOne(HttpRequest& request) {
-    const auto end=buffer_.find("\r\n\r\n"); if(end==std::string::npos) { if(buffer_.size()>limits_.maxHeaderBytes)throw std::runtime_error("HTTP headers exceed configured limit"); return false; }
-    std::istringstream in(buffer_.substr(0,end)); std::string line; if(!std::getline(in,line))throw std::runtime_error("missing request line"); if(!line.empty()&&line.back()=='\r')line.pop_back(); std::istringstream first(line); std::string extra; HttpRequest parsed; first>>parsed.method>>parsed.target>>parsed.version>>extra; if(extra!=""||(parsed.version!="HTTP/1.1"&&parsed.version!="HTTP/1.0")||parsed.method.empty()||parsed.target.empty())throw std::runtime_error("invalid HTTP request line");
-    std::size_t contentLength=0; bool hasLength=false; std::size_t count=0; while(std::getline(in,line)) { if(!line.empty()&&line.back()=='\r')line.pop_back(); if(line.empty())break; if(++count>limits_.maxHeaders)throw std::runtime_error("too many HTTP headers"); const auto colon=line.find(':'); if(colon==std::string::npos)throw std::runtime_error("invalid HTTP header"); auto key=lower(line.substr(0,colon)); auto value=line.substr(colon+1); while(!value.empty()&&std::isspace(static_cast<unsigned char>(value.front())))value.erase(value.begin()); if(key=="transfer-encoding")throw std::runtime_error("chunked transfer requires streaming adapter"); if(key=="content-length") { if(hasLength||value.empty()||!std::all_of(value.begin(),value.end(),[](char c){return c>='0'&&c<='9';}))throw std::runtime_error("invalid content length"); hasLength=true; contentLength=static_cast<std::size_t>(std::stoull(value)); if(contentLength>limits_.maxBodyBytes)throw std::runtime_error("request body exceeds limit"); } parsed.headers[key]=value; if(key=="connection"&&lower(value)=="close")parsed.keepAlive=false; }
-    if(parsed.version=="HTTP/1.0"&&parsed.headers["connection"]!="keep-alive")parsed.keepAlive=false; const std::size_t total=end+4+contentLength; if(buffer_.size()<total)return false; parsed.body=buffer_.substr(end+4,contentLength); buffer_.erase(0,total); request=std::move(parsed); return true;
+    const auto end=buffer_.find("\r\n\r\n");
+    if(end==std::string::npos) {
+        if(buffer_.size()>limits_.maxHeaderBytes)throw std::runtime_error("HTTP headers exceed configured limit");
+        return false;
+    }
+    std::istringstream in(buffer_.substr(0,end));
+    std::string line;
+    if(!std::getline(in,line))throw std::runtime_error("missing request line");
+    if(!line.empty()&&line.back()=='\r')line.pop_back();
+    std::istringstream first(line); std::string extra; HttpRequest parsed;
+    first>>parsed.method>>parsed.target>>parsed.version>>extra;
+    if(extra!=""||(parsed.version!="HTTP/1.1"&&parsed.version!="HTTP/1.0")||
+       parsed.method.empty()||parsed.target.empty())throw std::runtime_error("invalid HTTP request line");
+
+    std::size_t contentLength=0; bool hasLength=false; bool chunked=false; std::size_t count=0;
+    while(std::getline(in,line)) {
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        if(line.empty())break;
+        if(++count>limits_.maxHeaders)throw std::runtime_error("too many HTTP headers");
+        const auto colon=line.find(':'); if(colon==std::string::npos)throw std::runtime_error("invalid HTTP header");
+        auto key=lower(line.substr(0,colon)); auto value=line.substr(colon+1);
+        while(!value.empty()&&std::isspace(static_cast<unsigned char>(value.front())))value.erase(value.begin());
+        if(key=="transfer-encoding") {
+            const auto encoding=lower(value);
+            if(encoding!="chunked")throw std::runtime_error("unsupported transfer encoding");
+            chunked=true;
+        }
+        if(key=="content-length") {
+            if(hasLength||value.empty()||!std::all_of(value.begin(),value.end(),[](char c){return c>='0'&&c<='9';}))
+                throw std::runtime_error("invalid content length");
+            hasLength=true; contentLength=static_cast<std::size_t>(std::stoull(value));
+            if(contentLength>limits_.maxBodyBytes)throw std::runtime_error("request body exceeds limit");
+        }
+        parsed.headers[key]=value;
+        if(key=="connection") {
+            const auto connection=lower(value);
+            if(connection.find("close")!=std::string::npos)parsed.keepAlive=false;
+            if(connection.find("keep-alive")!=std::string::npos)parsed.keepAlive=true;
+        }
+    }
+    if(chunked&&hasLength)throw std::runtime_error("content length with chunked transfer is ambiguous");
+    if(parsed.version=="HTTP/1.0"&&parsed.headers["connection"]!="keep-alive")parsed.keepAlive=false;
+    const auto bodyStart=end+4;
+    if(!chunked) {
+        const std::size_t total=bodyStart+contentLength;
+        if(buffer_.size()<total)return false;
+        parsed.body=buffer_.substr(bodyStart,contentLength); buffer_.erase(0,total);
+    } else {
+        std::size_t cursor=bodyStart; std::string decoded;
+        for(;;) {
+            const auto lineEnd=buffer_.find("\r\n",cursor);
+            if(lineEnd==std::string::npos)return false;
+            auto sizeText=buffer_.substr(cursor,lineEnd-cursor);
+            const auto extension=sizeText.find(';'); if(extension!=std::string::npos)sizeText.resize(extension);
+            if(sizeText.empty()||sizeText.size()>16||!std::all_of(sizeText.begin(),sizeText.end(),[](unsigned char c){return std::isxdigit(c)!=0;}))
+                throw std::runtime_error("invalid chunk size");
+            std::size_t chunkSize=0;
+            for(const unsigned char c:sizeText) { chunkSize*=16; chunkSize+=c<='9'?c-'0':(std::tolower(c)-'a'+10); }
+            if(chunkSize>limits_.maxBodyBytes-decoded.size())throw std::runtime_error("chunked body exceeds limit");
+            const auto chunkStart=lineEnd+2;
+            if(buffer_.size()<chunkStart+chunkSize+2)return false;
+            if(buffer_.compare(chunkStart+chunkSize,2,"\r\n")!=0)throw std::runtime_error("invalid chunk terminator");
+            decoded.append(buffer_,chunkStart,chunkSize); cursor=chunkStart+chunkSize+2;
+            if(chunkSize==0) { parsed.body=std::move(decoded); buffer_.erase(0,cursor); break; }
+        }
+        parsed.chunked=true;
+    }
+    request=std::move(parsed); return true;
+}
+std::optional<std::vector<MultipartPart>> parseMultipart(const HttpRequest& request,std::size_t maxParts) {
+    const auto typeIt=request.headers.find("content-type"); if(typeIt==request.headers.end())return std::nullopt;
+    const auto type=lower(typeIt->second); const auto marker=type.find("boundary=");
+    if(type.rfind("multipart/form-data",0)!=0||marker==std::string::npos)return std::nullopt;
+    auto boundary=typeIt->second.substr(marker+9); if(!boundary.empty()&&boundary.front()=='\"'&&boundary.back()=='\"')boundary=boundary.substr(1,boundary.size()-2);
+    if(boundary.empty()||boundary.size()>70)return std::nullopt;
+    const std::string delimiter="--"+boundary; std::vector<MultipartPart> parts; std::size_t cursor=0;
+    while(cursor<request.body.size()) {
+        const auto start=request.body.find(delimiter,cursor); if(start==std::string::npos)break;
+        cursor=start+delimiter.size(); if(request.body.compare(cursor,2,"--")==0)break;
+        if(request.body.compare(cursor,2,"\r\n")!=0)return std::nullopt;
+        cursor+=2;
+        const auto headersEnd=request.body.find("\r\n\r\n",cursor); if(headersEnd==std::string::npos)return std::nullopt;
+        MultipartPart part; std::istringstream headers(request.body.substr(cursor,headersEnd-cursor)); std::string line;
+        while(std::getline(headers,line)) { if(!line.empty()&&line.back()=='\r')line.pop_back(); const auto colon=line.find(':'); if(colon==std::string::npos)return std::nullopt; auto key=lower(line.substr(0,colon)); auto value=line.substr(colon+1); while(!value.empty()&&std::isspace(static_cast<unsigned char>(value.front())))value.erase(value.begin()); part.headers[key]=value; }
+        const auto bodyStart=headersEnd+4; const auto next=request.body.find("\r\n"+delimiter,bodyStart); if(next==std::string::npos)return std::nullopt;
+        part.body=request.body.substr(bodyStart,next-bodyStart); parts.push_back(std::move(part)); if(parts.size()>maxParts)return std::nullopt; cursor=next+2;
+    }
+    return parts;
 }
 RateLimitDecision FixedWindowLimiter::allow(const std::string& key) { std::lock_guard<std::mutex> lock(mutex_); const auto now=std::chrono::steady_clock::now(); auto& bucket=buckets_[key]; if(bucket.start.time_since_epoch().count()==0||now-bucket.start>=window_){bucket.start=now;bucket.used=0;} if(bucket.used>=limit_){auto remain=std::chrono::duration_cast<std::chrono::seconds>(window_-(now-bucket.start));return {false,0,remain};} ++bucket.used; return {true,limit_-bucket.used,std::chrono::seconds(0)}; }
 }

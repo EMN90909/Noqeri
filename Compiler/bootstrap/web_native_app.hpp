@@ -1340,6 +1340,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         ::close(server);throw std::runtime_error("cannot bind native app port");
     }
     ::signal(SIGPIPE,SIG_IGN);
+    nqWebStop=0;
     // Do not use signal() for lifecycle signals: several libc implementations
     // install SA_RESTART there, which leaves accept() blocked after SIGTERM.
     // A non-restarting handler lets the accept loop observe nqWebStop and
@@ -1392,6 +1393,9 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     };
     std::atomic<unsigned> activeClients{0};
     constexpr unsigned maxConcurrentClients=32;
+    std::mutex clientGuard;
+    std::set<int> clientSockets;
+    std::vector<std::thread> clientTasks;
     for (;!nqWebStop;) {
         const int client=::accept(server,nullptr,nullptr);
         if(client<0) { if(nqWebStop)break; continue; }
@@ -1401,7 +1405,12 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
             activeClients.fetch_sub(1);
             continue;
         }
-        std::thread([&,client] {
+        {
+            std::lock_guard<std::mutex> lock(clientGuard);
+            clientSockets.insert(client);
+        }
+        try {
+        clientTasks.emplace_back([&,client] {
         try {
             std::string pending;
             unsigned requestCount=0;
@@ -1747,8 +1756,27 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         }
         drainAndClose(client);
         nqCurrentKeepAlive=false;
+        {
+            std::lock_guard<std::mutex> lock(clientGuard);
+            clientSockets.erase(client);
+        }
         activeClients.fetch_sub(1);
-        }).detach();
+        });
+        } catch (...) {
+            {
+                std::lock_guard<std::mutex> lock(clientGuard);
+                clientSockets.erase(client);
+            }
+            ::close(client);
+            activeClients.fetch_sub(1);
+            throw;
+        }
     }
+    ::close(server);
+    {
+        std::lock_guard<std::mutex> lock(clientGuard);
+        for (const int client : clientSockets) ::shutdown(client,SHUT_RDWR);
+    }
+    for (auto& task : clientTasks) if (task.joinable()) task.join();
 }
 #endif
