@@ -1,0 +1,64 @@
+name: Ecosystem cross-platform qualification
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ecosystem-cross-platform.yml'
+permissions:
+  contents: read
+jobs:
+  qualify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-14, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 4aa167f7ff1dd02206b7a92da6c30f7c4d314009
+          path: compiler
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the same compiler revision
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --config Release --target noqeri --parallel 2
+      - name: Run portable library qualification
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib, subprocess, sys, os
+          root=pathlib.Path.cwd()
+          candidates=[root/'compiler/build/noqeri',root/'compiler/build/noqeri.exe',root/'compiler/build/Release/noqeri.exe',root/'compiler/build/Release/noqeri']
+          nq=next((p for p in candidates if p.is_file()),None)
+          if nq is None: raise RuntimeError('compiler binary not found')
+          results=root/'results';results.mkdir()
+          failures=[]
+          for short in 'time test sqlite log fs std-io path sync compress crypto rand bytes url http cli regex json net'.split():
+              name='noqeri-'+short; repo=root/name
+              try:
+                  subprocess.run(['git','clone','--depth','1','https://github.com/EMN90909/'+name+'.git',str(repo)],check=True,timeout=120)
+                  with (results/(name+'.log')).open('w',encoding='utf-8') as log:
+                      for opt in ['-O0','-O3']:
+                          for cmd in ['check','run']:
+                              p=subprocess.run([str(nq),cmd,'tests/release_smoke.noqeri',opt],cwd=repo,capture_output=True,text=True,timeout=120,encoding='utf-8',errors='replace')
+                              log.write(p.stdout+p.stderr)
+                              if p.returncode or (cmd=='run' and ('package tests: OK' not in p.stdout or 'NOQERI_TEST_FAILURE' in p.stdout)):
+                                  raise RuntimeError(f'{cmd} {opt} failed')
+                  print(name,'PASS')
+              except Exception as exc:
+                  failures.append(name);print(name,'FAIL',exc)
+          print('Failed libraries:',failures)
+          sys.exit(bool(failures))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portable-qualification-${{ matrix.os }}
+          path: results/
+          if-no-files-found: warn
