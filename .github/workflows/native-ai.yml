@@ -25,6 +25,8 @@ jobs:
         run: python3 tests/native_ai.py ./build-ai/noqeri ./build-ai/noqeri-ai examples/ai/online_learning.noqeri
       - name: Verify deterministic multi-layer checkpoint resume via CLI
         run: python3 tests/native_transformer_training.py ./build-ai/noqeri-ai
+      - name: Build all installed SDK targets
+        run: cmake --build build-ai --config Release --parallel 2
       - name: Verify installed CLI, public header, model library and .noqeri AI modules
         shell: bash
         run: |
