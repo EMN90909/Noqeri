@@ -104,10 +104,11 @@ jobs:
             mingw-w64-ucrt-x86_64-icu
       - name: Windows provider toolchain PATH
         if: runner.os == 'Windows'
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          if (!(Test-Path C:\msys64\ucrt64\bin\gcc.exe)) { throw "Missing native GCC" }
-          "C:\msys64\ucrt64\bin" >> $env:GITHUB_PATH
+          test -x /ucrt64/bin/gcc.exe
+          cygpath -w /ucrt64/bin >> "$GITHUB_PATH"
+          printf 'PKG_CONFIG_PATH=%s\n' "$(cygpath -w /ucrt64/lib/pkgconfig)" >> "$GITHUB_ENV"
       - name: Build pinned hosted compiler
         run: |
           cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
