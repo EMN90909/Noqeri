@@ -1941,7 +1941,7 @@ int main(int argc, char** argv) {
                 return 1;
             }
             Diagnostics d;
-            if (!PortableCBackend{}.emitSource(compilation.nir,output,d,options.freestanding)) {
+            if (!PortableCBackend{}.emitSource(compilation.nir,output,d,options.freestanding,!options.freestanding)) {
                 d.print(path.string());return 1;
             }
             std::cout << "emitted portable C11 from typed Noqeri NIR: " << output
