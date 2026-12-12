@@ -73,7 +73,7 @@ jobs:
               exit 1
             }
           done
-      - name: Qualify aggregate lowering, text concatenation and unsupported text comparison
+      - name: Qualify aggregate lowering, text concatenation and hosted text equality
         shell: bash
         run: |
           set -euo pipefail
@@ -90,10 +90,13 @@ jobs:
             test "$("build-portable/text-$level")" = "$expected"
           done
           ./build-portable/noqeri check tests/portable_native_unsupported_text.noqeri
-          if ./build-portable/noqeri emit-c tests/portable_native_unsupported_text.noqeri build-portable/rejected_text.c -O0; then
-            echo "unsupported text comparison was incorrectly emitted"; exit 1
-          fi
-          test ! -e build-portable/rejected_text.c
+          for level in O0 O3; do
+            ./build-portable/noqeri emit-c tests/portable_native_unsupported_text.noqeri "build-portable/equality-$level.c" "-$level"
+            cc -std=c11 -O2 -Werror "build-portable/equality-$level.c" -lm -o "build-portable/equality-$level"
+            expected="$(./build-portable/noqeri run tests/portable_native_unsupported_text.noqeri "-$level")"
+            test "$expected" = "false"
+            test "$("build-portable/equality-$level")" = "$expected"
+          done
       - name: Trap invalid float conversion on the C11 native path
         shell: bash
         run: |
