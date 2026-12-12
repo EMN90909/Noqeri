@@ -23,13 +23,16 @@ public:
     const std::vector<SourceFile>& sources() const { return sources_; }
     const std::unordered_map<std::string,std::string>& loadedNdlDigests() const { return loadedNdlDigests_; }
     Program mergedProgram() const;
+    void setParseJobs(std::size_t jobs) { parseJobs_=jobs; }
+    std::size_t parallelParsed() const { return parallelParsed_; }
     std::size_t parseCacheHits() const { return parseHits_; }
     std::size_t parseCacheMisses() const { return parseMisses_; }
 private:
     void resetGraphState(const std::filesystem::path& rootHint);
     std::filesystem::path resolveNdlArchiveCandidate(const std::string& spec,const std::string& requiredVersion,const std::filesystem::path& fromDir) const;
     bool loadOne(const std::filesystem::path& path,Diagnostics& diagnostics,ModuleId* out);
-    std::size_t parseHits_=0,parseMisses_=0;
+    void prefetchLocalImports(const std::filesystem::path& parent,const Program& ast);
+    std::size_t parseJobs_=1,parseHits_=0,parseMisses_=0,parallelParsed_=0;
     std::vector<ModuleUnit> modules_;
     std::vector<SourceFile> sources_;
     std::unordered_map<std::string,ModuleId> byCanonicalPath_;

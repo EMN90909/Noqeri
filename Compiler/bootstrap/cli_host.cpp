@@ -1720,7 +1720,7 @@ int main(int argc, char** argv) {
             std::unordered_map<std::string,std::string> previousDigests;
             bool previousValid=false;std::string lastOutput;
             do {
-                Diagnostics d;auto graph=std::make_shared<ModuleGraph>();
+                Diagnostics d;auto graph=std::make_shared<ModuleGraph>();graph->setParseJobs(options.parallel?options.jobs:1);
                 const auto start=std::chrono::steady_clock::now();
                 const bool loaded=graph->load(path,d);
                 const auto& files=graph->sources();
@@ -1732,7 +1732,7 @@ int main(int argc, char** argv) {
                 }
                 if(options.timePasses)std::cerr<<"[noqeri-time] modules_parse_resolve="<<
                     std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count()/1000.0
-                    <<"ms cache_hits="<<graph->parseCacheHits()<<" cache_misses="<<graph->parseCacheMisses()<<"\n";
+                    <<"ms cache_hits="<<graph->parseCacheHits()<<" cache_misses="<<graph->parseCacheMisses()<<" parallel_parsed="<<graph->parallelParsed()<<"\n";
                 if(loaded&&!hit){
                     auto result=compileProgram(graph->mergedProgram(),std::move(d),options,graph);
                     d=std::move(result.diagnostics);
@@ -1745,7 +1745,7 @@ int main(int argc, char** argv) {
                 if(jsonCheck||!watch){
                     out<<"{\"schema\":1,\"ok\":"<<(ok?"true":"false")<<",\"diagnostics\":"<<d.toJson(path.string())
                        <<",\"modules\":"<<graph->modules().size()<<",\"reused\":"<<(hit?"true":"false")
-                       <<",\"parse_hits\":"<<graph->parseCacheHits()<<",\"parse_misses\":"<<graph->parseCacheMisses()<<"}";
+                       <<",\"parse_hits\":"<<graph->parseCacheHits()<<",\"parse_misses\":"<<graph->parseCacheMisses()<<",\"parallel_parsed\":"<<graph->parallelParsed()<<"}";
                 }else{
                     out<<(ok?"check succeeded: ":"check failed: ")<<path<<" modules="<<graph->modules().size();
                     if(!ok)out<<" "<<d.toJson(path.string());

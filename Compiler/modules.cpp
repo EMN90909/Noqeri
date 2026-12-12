@@ -8,6 +8,8 @@
 #include <mutex>
 #include <stdexcept>
 #include <chrono>
+#include <thread>
+#include <atomic>
 #include <sstream>
 #include <system_error>
 #include <unordered_map>
@@ -235,6 +237,9 @@ std::shared_ptr<const CachedModuleEntry> lookupParsed(const std::string& key,con
     if(it==cache.entries.end()||it->second->text!=text)return {};
     it->second->lastUse=++cache.clock;return it->second;
 }
+bool hasParsedKey(const std::string& key){
+    std::lock_guard<std::mutex> lock(moduleCacheMutex());return moduleCache().entries.count(key)!=0;
+}
 void rememberParsed(const std::string& key,const std::string& text,const Program& ast){
     constexpr std::size_t maxBytes=16u*1024u*1024u,maxEntries=512;
     if(text.size()>maxBytes)return;
@@ -255,7 +260,7 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
     modules_.clear();
     canonicalPathCache_.clear();
     standardPathCache_.clear();
-    parseHits_=parseMisses_=0;
+    parseHits_=parseMisses_=parallelParsed_=0;
     sources_.clear();
     byCanonicalPath_.clear();
     overlays_.clear();
@@ -426,6 +431,62 @@ bool ModuleGraph::loadNdlBuffer(const std::string& logicalName,const std::string
     else ndlBuffers_.erase(canonical.generic_string());
     return ok;
 }
+// Parse independent, previously unseen local siblings concurrently. Graph
+// resolution and source-ID assignment remain serial and deterministic.
+// Workers publish only successful syntax trees; failures are diagnosed by
+// the normal loader with the original source ID. No semantic state is shared.
+void ModuleGraph::prefetchLocalImports(const std::filesystem::path& parent,const Program& ast){
+    std::size_t workers=parseJobs_;
+    if(workers==1)return;
+    if(!workers)workers=std::min<std::size_t>(8,std::max(1u,std::thread::hardware_concurrency()));
+    if(workers<=1)return;
+    std::vector<std::pair<std::string,std::filesystem::path>> candidates;
+    std::unordered_set<std::string> seen;
+    for(const auto& stmt:ast.statements){
+        const auto imp=std::dynamic_pointer_cast<ImportStmt>(stmt);if(!imp)continue;
+        if(imp->path.rfind("std/",0)==0||imp->path.rfind("ai/",0)==0)continue;
+        auto file=std::filesystem::path(imp->path);
+        if(file.extension().empty())file+=".noqeri";
+        if(file.extension()!=".noqeri")continue;
+        if(file.is_relative())file=parent/file;
+        std::error_code ec;
+        if(!std::filesystem::is_regular_file(file,ec)||ec)continue;
+        const auto canonical=std::filesystem::weakly_canonical(file,ec);
+        if(ec)continue;
+        const auto key=canonical.lexically_normal().generic_string();
+        if(byCanonicalPath_.count(key)||overlays_.count(key)||hasParsedKey(key)||!seen.insert(key).second)continue;
+        candidates.emplace_back(key,canonical);
+    }
+    if(candidates.size()<4)return;
+    if(candidates.size()>128)candidates.resize(128);
+    workers=std::min<std::size_t>(std::min(workers,candidates.size()),32);
+    std::atomic<std::size_t> next{0},completed{0};
+    const auto worker=[&](){
+        for(;;){
+            const auto i=next.fetch_add(1,std::memory_order_relaxed);if(i>=candidates.size())break;
+            try{
+                const auto& [key,file]=candidates[i];
+                std::error_code ec;
+                const auto size=std::filesystem::file_size(file,ec);
+                if(ec||size>1024u*1024u)continue;
+                const auto text=readTextFile(file);
+                if(text.size()>1024u*1024u)continue;
+                Diagnostics diagnostics;
+                auto syntax=preprocessGenericSyntax(text);Lexer lexer(syntax.source,diagnostics,0,false);auto tokens=lexer.lex();
+                if(diagnostics.hasErrors())continue;
+                Parser parser(std::move(tokens),diagnostics);auto parsed=parser.parse();applyGenericSyntax(parsed,syntax);
+                if(diagnostics.hasErrors())continue;
+                rememberParsed(key,text,parsed);completed.fetch_add(1,std::memory_order_relaxed);
+            }catch(...){/* ordinary loading retries and reports the error */}
+        }
+    };
+    std::vector<std::thread> threads;
+    threads.reserve(workers-1);
+    try{for(std::size_t i=1;i<workers;++i)threads.emplace_back(worker);}
+    catch(...){/* continue with fewer workers */}
+    worker();for(auto& thread:threads)thread.join();
+    parallelParsed_+=completed.load(std::memory_order_relaxed);
+}
 bool ModuleGraph::loadOne(const std::filesystem::path&input,Diagnostics&diagnostics,ModuleId*out){std::error_code ec;auto canonical=std::filesystem::weakly_canonical(input,ec);if(ec){canonical=std::filesystem::absolute(input,ec);if(ec){diagnostics.error("NQR-M6000",{},"module source not found: "+input.string(),"check import paths relative to the importing file");return false;}}canonical=canonical.lexically_normal();const auto key=canonical.generic_string();if(auto found=byCanonicalPath_.find(key);found!=byCanonicalPath_.end()){if(out)*out=found->second;return true;}
 if(canonical.extension()==".ndl"||ndlBuffers_.count(key)){
     if(loadingNdlArchives_.count(key)){
@@ -574,7 +635,7 @@ if(cached){
     if(diagnostics.hasErrors()){loadingModules_.erase(key);return false;}
     if(overlay==overlays_.end())rememberParsed(key,text,ast);
 }
-ModuleUnit unit;unit.id=id;unit.source=sourceId;unit.path=canonical;unit.ast=ast;for(const auto&statement:ast.statements)if(auto module=std::dynamic_pointer_cast<ModuleStmt>(statement)){unit.declaredName=module->name;break;}modules_.push_back(std::move(unit));for(const auto&statement:ast.statements){auto imported=std::dynamic_pointer_cast<ImportStmt>(statement);if(!imported)continue;std::filesystem::path child=imported->path;
+ModuleUnit unit;unit.id=id;unit.source=sourceId;unit.path=canonical;unit.ast=ast;for(const auto&statement:ast.statements)if(auto module=std::dynamic_pointer_cast<ModuleStmt>(statement)){unit.declaredName=module->name;break;}modules_.push_back(std::move(unit));prefetchLocalImports(canonical.parent_path(),ast);for(const auto&statement:ast.statements){auto imported=std::dynamic_pointer_cast<ImportStmt>(statement);if(!imported)continue;std::filesystem::path child=imported->path;
         if(child.extension().empty())child+=".noqeri";
         const bool standard=imported->path.rfind("std/",0)==0 ||
                             imported->path.rfind("ai/",0)==0;

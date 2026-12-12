@@ -295,11 +295,11 @@ bool canAssign(Type target,Type value){
 }
 std::string readTextFile(const std::filesystem::path&path){std::ifstream in(path,std::ios::binary);if(!in)throw std::runtime_error("cannot open file: "+path.string());std::ostringstream out;out<<in.rdbuf();if(in.bad()||(in.fail()&&!in.eof()))throw std::runtime_error("cannot read file: "+path.string());return out.str();}
 CompileResult compileSource(const std::string&source){return compileSource(source,CompileOptions{});}CompileResult compileSource(const std::string&source,const CompileOptions&options){Diagnostics d;d.registerSource(0,"<memory>",source);auto syntax=preprocessGenericSyntax(source);Lexer lexer(syntax.source,d);auto tokens=lexer.lex();if(d.hasErrors())return compileProgram({},std::move(d),options);Parser parser(std::move(tokens),d);auto program=parser.parse();applyGenericSyntax(program,syntax);return compileProgram(std::move(program),std::move(d),options);}CompileResult compileFile(const std::filesystem::path&path){return compileFile(path,CompileOptions{});}CompileResult compileFile(const std::filesystem::path&path,const CompileOptions&options){
-    Diagnostics d;auto graph=std::make_shared<ModuleGraph>();const auto start=std::chrono::steady_clock::now();
+    Diagnostics d;auto graph=std::make_shared<ModuleGraph>();graph->setParseJobs(options.parallel?options.jobs:1);const auto start=std::chrono::steady_clock::now();
     const bool ok=graph->load(path,d);
     if(options.timePasses||(std::getenv("NOQERI_TIME_PASSES")&&std::string(std::getenv("NOQERI_TIME_PASSES"))=="1")){
         const auto us=std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
-        std::cerr<<"[noqeri-time] modules_parse_resolve="<<us/1000.0<<"ms cache_hits="<<graph->parseCacheHits()<<" cache_misses="<<graph->parseCacheMisses()<<"\n";
+        std::cerr<<"[noqeri-time] modules_parse_resolve="<<us/1000.0<<"ms cache_hits="<<graph->parseCacheHits()<<" cache_misses="<<graph->parseCacheMisses()<<" parallel_parsed="<<graph->parallelParsed()<<"\n";
     }
     if(!ok)return compileProgram({},std::move(d),options,graph);
     Program merged=graph->mergedProgram();return compileProgram(std::move(merged),std::move(d),options,std::move(graph));

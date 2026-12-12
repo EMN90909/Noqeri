@@ -19,7 +19,10 @@ with tempfile.TemporaryDirectory() as tmp:
         r=subprocess.run([str(nq),"check",str(root),*args],capture_output=True,text=True,timeout=120)
         assert r.returncode==0,(r.stdout,r.stderr)
         return (time.perf_counter()-t)*1000,r.stderr
-    cold,profile=once("--dev","--time-passes")
+    cold,profile=once("--dev","--time-passes","-j","4")
+    serial,serial_profile=once("--dev","--time-passes","--no-parallel")
+    assert "parallel_parsed=0" in serial_profile
+    assert "parallel_parsed=100" in profile,profile
     assert "modules_parse_resolve=" in profile and "optimize_skipped_o0" in profile
     # JSON-lines session: first result is immediate; a newline requests a new check.
     session=subprocess.Popen([str(nq),"check",str(root),"--dev","--session","--json"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
@@ -49,7 +52,7 @@ with tempfile.TemporaryDirectory() as tmp:
         (p/"mod0.noqeri").unlink()
         deleted,_=check()
         assert not deleted["ok"] and not deleted["reused"],deleted
-        print(json.dumps({"cold_check_ms":cold,"warm_session_check_ms":ms,"dependency_edit_ms":edit_ms,"modules":102,"warm_parse_hits":warm["parse_hits"]}))
+        print(json.dumps({"cold_check_ms":cold,"serial_cold_check_ms":serial,"warm_session_check_ms":ms,"dependency_edit_ms":edit_ms,"modules":102,"warm_parse_hits":warm["parse_hits"]}))
     finally:
         if session.poll() is None:
             session.stdin.write("quit\n");session.stdin.flush()

@@ -41,3 +41,5 @@ Cold frontend work also avoids generic instantiation when there are no templates
 indexes inferred private-parameter call sites by callee, and propagates effect
 contracts with a reverse-edge worklist. Standard import search results are reused
 within each graph load only.
+
+Parallel local sibling parsing uses bounded batches (128 candidates, up to 8 automatic workers, 32 explicit workers). The ordinary loader revalidates each file's bytes and assigns deterministic source IDs. Failed speculative parses are rechecked serially for exact diagnostics. Use --no-parallel or -j 1 to disable it. This is not yet separate parallel module type checking.
