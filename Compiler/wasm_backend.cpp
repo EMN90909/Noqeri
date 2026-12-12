@@ -167,7 +167,12 @@ bool emitBinary(Bytes& code, const NirInstruction& in, ValType type, const NirFu
                             in.text == ">" || in.text == ">=";
     const TypeKind source = registerType(fn, in.args[0]).kind;
     if (type == ValType::F64) {
-        static const std::map<std::string, unsigned char> ops{{"+",0xa0},{"-",0xa1},{"*",0xa2},{"/",0xa3},{"==",0x61},{"!=",0x62},{"<",0x63},{">",0x64},{"<=",0x65},{">=",0x66}};
+        static const std::map<std::string, unsigned char> ops{
+            {"+",static_cast<unsigned char>(0xa0)},{"-",static_cast<unsigned char>(0xa1)},
+            {"*",static_cast<unsigned char>(0xa2)},{"/",static_cast<unsigned char>(0xa3)},
+            {"==",static_cast<unsigned char>(0x61)},{"!=",static_cast<unsigned char>(0x62)},
+            {"<",static_cast<unsigned char>(0x63)},{">",static_cast<unsigned char>(0x64)},
+            {"<=",static_cast<unsigned char>(0x65)},{">=",static_cast<unsigned char>(0x66)}};
         auto it = ops.find(in.text); if (it == ops.end()) { d.error("NQR-WASM1009", {}, "unsupported f64 operator '" + in.text + "'"); return false; }
         code.push_back(it->second); return true;
     }
