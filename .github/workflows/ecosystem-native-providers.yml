@@ -1,6 +1,11 @@
 name: Ecosystem native providers
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      library:
+        required: true
+        type: string
   push:
     paths:
       - '.github/workflows/ecosystem-native-providers.yml'
@@ -13,13 +18,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          repository: EMN90909/Noqeri
+          ref: d244bc0a8bcffd83c5d7383b10174612f8c6c10b
           path: qualification
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: 4aa167f7ff1dd02206b7a92da6c30f7c4d314009
+          ref: 31dda1752926fcd05f8bbf4508d89cdc1102fbe0
           path: compiler
+          persist-credentials: false
+      - name: Checkout library caller for reusable invocation
+        if: inputs.library != ''
+        uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.library }}
           persist-credentials: false
       - name: Install maintained native providers
         run: |
@@ -30,6 +43,8 @@ jobs:
           cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
           cmake --build compiler/build --target noqeri --parallel 2
       - name: Qualify real native libraries
+        env:
+          LIBRARY: ${{ inputs.library }}
         shell: bash
         run: |
           set -euo pipefail
@@ -43,7 +58,8 @@ jobs:
           for i in $(seq 1 100); do test -f fixture-ready && break; sleep 0.1; done
           test -f fixture-ready
           for name in noqeri-compress noqeri-crypto noqeri-sqlite noqeri-net noqeri-http noqeri-regex noqeri-time noqeri-rand noqeri-log; do
-            git clone --depth 1 "https://github.com/EMN90909/$name.git" "$name"
+            if [[ -n "$LIBRARY" && "$LIBRARY" != "$name" ]]; then continue; fi
+            if [[ ! -d "$name/.git" ]]; then git clone --depth 1 "https://github.com/EMN90909/$name.git" "$name"; fi
             provider=native/provider.c
             case "$name" in
               noqeri-compress) libs=(-lz -lzstd);;
@@ -73,6 +89,7 @@ jobs:
               if [[ "$status" != 0 ]]; then failures=$((failures+1)); fi
             done
           done
+          if [[ -n "$LIBRARY" && ! -f "results/$LIBRARY-c.log" ]]; then exit 1; fi
           test "$failures" = 0
       - uses: actions/upload-artifact@v4
         if: always()
