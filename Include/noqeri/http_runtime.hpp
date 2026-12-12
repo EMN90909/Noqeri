@@ -107,6 +107,13 @@ struct MultipartPart {
     std::map<std::string,std::string> headers;
     std::string body;
 };
+using MultipartHeadersCallback=std::function<bool(const std::map<std::string,std::string>&)>;
+using MultipartChunkCallback=std::function<bool(const char*,std::size_t)>;
+// Incremental multipart consumer. It never constructs the complete request
+// body; each part's bytes are delivered as soon as the next boundary is known.
+bool streamMultipart(BodyStream& body,const std::string& contentType,
+                     std::size_t maxBytes,MultipartHeadersCallback onHeaders,
+                     MultipartChunkCallback onChunk,Cancellation* cancellation=nullptr);
 
 // Bounded multipart/form-data decoding for handlers that choose to materialize
 // a part. Large uploads should consume BodyStream directly and apply the same

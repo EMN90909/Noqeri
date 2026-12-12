@@ -24,6 +24,12 @@ int nq_redis_streams_read_group(nq_redis_streams *, const char *group,
                                 char **response, size_t *response_size);
 int nq_redis_streams_ack(nq_redis_streams *, const char *stream,
                          const char *group, const char *const *ids, size_t count);
+/* Atomic distributed fixed-window admission. The counter and expiry are
+ * committed by Redis itself, so all Noqeri workers share one limit. Returns
+ * 1 when admitted, 0 when rejected, or a negative errno-style failure. */
+int nq_redis_rate_limit_allow(nq_redis_streams *, const char *key,
+                              uint64_t limit, uint64_t window_ms,
+                              uint64_t *remaining, uint64_t *retry_after_ms);
 void nq_redis_free(char *value);
 void nq_redis_streams_close(nq_redis_streams *);
 #ifdef __cplusplus

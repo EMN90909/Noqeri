@@ -1,5 +1,6 @@
 #include "noqeri/redis_streams.h"
 #include <cerrno>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -80,6 +81,16 @@ static int command(nq_redis_streams *r, const std::vector<std::string> &args, st
   for (int i = 0; i < 2048 && !complete(response); ++i) { rc = read_more(r, response); if (rc) return rc; }
   return complete(response) ? 0 : -EPROTO;
 }
+static bool resp_integer(const std::string &response, std::size_t &cursor, std::int64_t &value) {
+  if(cursor>=response.size()||response[cursor++]!=':')return false;
+  const auto end=response.find("\r\n",cursor); if(end==std::string::npos)return false;
+  try { value=std::stoll(response.substr(cursor,end-cursor)); } catch (...) { return false; }
+  cursor=end+2; return true;
+}
+static bool resp_two_integers(const std::string &response, std::int64_t &first, std::int64_t &second) {
+  if(response.rfind("*2\r\n",0)!=0)return false;
+  std::size_t cursor=4; return resp_integer(response,cursor,first)&&resp_integer(response,cursor,second);
+}
 static int connect_socket(const char *host, uint16_t port, uint32_t timeout) {
   addrinfo hints{}; hints.ai_socktype = SOCK_STREAM; hints.ai_family = AF_UNSPEC;
   addrinfo *list = nullptr; const std::string service = std::to_string(port);
@@ -152,6 +163,18 @@ int nq_redis_streams_ack(nq_redis_streams *r, const char *stream, const char *gr
   for (size_t i = 0; i < count; ++i) { if (!safe(ids[i])) return -EINVAL; args.emplace_back(ids[i]); }
   std::string response;
   return command(r, args, response);
+}
+int nq_redis_rate_limit_allow(nq_redis_streams *r, const char *key,
+                              uint64_t limit, uint64_t window_ms,
+                              uint64_t *remaining, uint64_t *retry_after_ms) {
+  if(!r||!safe(key)||!limit||!window_ms||!remaining||!retry_after_ms||window_ms>86400000ULL)return -EINVAL;
+  // INCR and PEXPIRE are made atomic by EVAL. The key is namespaced so a
+  // caller cannot accidentally collide with application data.
+  static const char *script="local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]) end; return {n,redis.call('PTTL',KEYS[1])}";
+  std::string response; const int rc=command(r,{"EVAL",script,"1",std::string("nq:rl:")+key,std::to_string(window_ms)},response); if(rc)return rc;
+  std::int64_t used=0,ttl=0; if(!resp_two_integers(response,used,ttl)||used<0||ttl<0)return -EPROTO;
+  *remaining=used>=static_cast<std::int64_t>(limit)?0:limit-static_cast<uint64_t>(used);
+  *retry_after_ms=static_cast<uint64_t>(ttl); return used<=static_cast<std::int64_t>(limit)?1:0;
 }
 void nq_redis_free(char *value) { std::free(value); }
 void nq_redis_streams_close(nq_redis_streams *r) { if (r) {

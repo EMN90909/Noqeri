@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <chrono>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -29,6 +31,8 @@ struct JwtPolicy {
     std::string issuer;
     std::string audience;
     std::int64_t clockSkewSeconds=30;
+    std::int64_t jwksRefreshSeconds=300;
+    std::int64_t jwksStaleGraceSeconds=900;
 };
 
 class JwksKeySet {
@@ -46,9 +50,16 @@ public:
     explicit JwtVerifier(JwtPolicy policy={}):policy_(std::move(policy)){}
     void replaceJwks(std::vector<Jwk> keys) { keys_.replace(std::move(keys)); }
     bool rotateKey(const Jwk& key) { return keys_.rotate(key); }
+    using Fetcher=std::function<std::optional<std::string>()>;
+    void setJwksFetcher(Fetcher fetcher) { std::lock_guard<std::mutex> lock(refreshMutex_); fetcher_=std::move(fetcher); }
+    bool refreshJwks(std::int64_t nowSeconds,std::string* error=nullptr) const;
     std::optional<JwtClaims> verify(const std::string& compact,std::int64_t nowSeconds,std::string* error=nullptr) const;
 private:
-    JwtPolicy policy_; JwksKeySet keys_;
+    JwtPolicy policy_; mutable JwksKeySet keys_;
+    mutable std::mutex refreshMutex_;
+    mutable Fetcher fetcher_;
+    mutable std::int64_t lastRefresh_=0;
+    mutable std::int64_t lastSuccessfulRefresh_=0;
 };
 
 } // namespace noe::auth

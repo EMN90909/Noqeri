@@ -22,6 +22,15 @@ struct AppStore {
 inline volatile sig_atomic_t nqWebStop = 0;
 inline thread_local bool nqCurrentKeepAlive = false;
 inline void nqWebSignal(int) { nqWebStop = 1; }
+class NqWebWorkerPool {
+public:
+    explicit NqWebWorkerPool(std::size_t count) { if(count==0)count=1; for(std::size_t i=0;i<count;++i)workers_.emplace_back([this]{for(;;){std::function<void()> task;{std::unique_lock<std::mutex> lock(mutex_);cv_.wait(lock,[this]{return stopping_||!tasks_.empty();});if(tasks_.empty()&&stopping_)return;task=std::move(tasks_.front());tasks_.pop_front();}task();}}); }
+    ~NqWebWorkerPool(){shutdown();}
+    bool submit(std::function<void()> task){if(!task)return false;std::lock_guard<std::mutex> lock(mutex_);if(stopping_||tasks_.size()>=256)return false;tasks_.push_back(std::move(task));cv_.notify_one();return true;}
+    void shutdown(){ {std::lock_guard<std::mutex> lock(mutex_);if(stopping_)return;stopping_=true;}cv_.notify_all();for(auto& worker:workers_)if(worker.joinable())worker.join(); }
+private:
+    std::mutex mutex_;std::condition_variable cv_;std::deque<std::function<void()>> tasks_;std::vector<std::thread> workers_;bool stopping_=false;
+};
 std::string randomToken() {
     std::array<unsigned char,24> bytes{};
     std::ifstream source("/dev/urandom",std::ios::binary);
@@ -1395,7 +1404,8 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     constexpr unsigned maxConcurrentClients=32;
     std::mutex clientGuard;
     std::set<int> clientSockets;
-    std::vector<std::thread> clientTasks;
+    const auto hardware=std::thread::hardware_concurrency();
+    NqWebWorkerPool clientWorkers(std::min<std::size_t>(8,std::max<std::size_t>(2,hardware?hardware:2)));
     for (;!nqWebStop;) {
         const int client=::accept(server,nullptr,nullptr);
         if(client<0) { if(nqWebStop)break; continue; }
@@ -1410,7 +1420,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
             clientSockets.insert(client);
         }
         try {
-        clientTasks.emplace_back([&,client] {
+        if(!clientWorkers.submit([&,client] {
         try {
             std::string pending;
             unsigned requestCount=0;
@@ -1761,7 +1771,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
             clientSockets.erase(client);
         }
         activeClients.fetch_sub(1);
-        });
+        })) throw std::runtime_error("native web worker pool is at capacity");
         } catch (...) {
             {
                 std::lock_guard<std::mutex> lock(clientGuard);
@@ -1777,6 +1787,6 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         std::lock_guard<std::mutex> lock(clientGuard);
         for (const int client : clientSockets) ::shutdown(client,SHUT_RDWR);
     }
-    for (auto& task : clientTasks) if (task.joinable()) task.join();
+    clientWorkers.shutdown();
 }
 #endif

@@ -132,5 +132,21 @@ std::optional<std::vector<MultipartPart>> parseMultipart(const HttpRequest& requ
     }
     return parts;
 }
+bool streamMultipart(BodyStream& body,const std::string& contentType,std::size_t maxBytes,MultipartHeadersCallback onHeaders,MultipartChunkCallback onChunk,Cancellation* cancellation) {
+    const auto type=lower(contentType); const auto marker=type.find("boundary="); if(type.rfind("multipart/form-data",0)!=0||marker==std::string::npos||!onHeaders||!onChunk)return false;
+    auto boundary=contentType.substr(marker+9); if(!boundary.empty()&&boundary.front()=='"'&&boundary.back()=='"')boundary=boundary.substr(1,boundary.size()-2); if(boundary.empty()||boundary.size()>70)return false;
+    const std::string delimiter="--"+boundary; std::string pending; std::size_t total=0; bool started=false,headersDone=false; std::map<std::string,std::string> headers;
+    for(;;) {
+        auto chunk=body.read(cancellation); if(!chunk)break; total+=chunk->size(); if(total>maxBytes)return false; pending+=*chunk;
+        for(;;) {
+            if(!started) { auto pos=pending.find(delimiter); if(pos==std::string::npos){if(pending.size()>delimiter.size())pending.erase(0,pending.size()-delimiter.size());break;} pending.erase(0,pos+delimiter.size()); if(pending.rfind("--",0)==0)return true; if(pending.rfind("\r\n",0)!=0)return false; pending.erase(0,2); started=true; }
+            if(!headersDone) { auto end=pending.find("\r\n\r\n"); if(end==std::string::npos)break; std::istringstream input(pending.substr(0,end)); std::string line; while(std::getline(input,line)){if(!line.empty()&&line.back()=='\r')line.pop_back(); auto colon=line.find(':'); if(colon==std::string::npos)return false; auto key=lower(line.substr(0,colon)); auto value=line.substr(colon+1); while(!value.empty()&&std::isspace(static_cast<unsigned char>(value.front())))value.erase(value.begin()); headers[key]=value;} if(!onHeaders(headers))return false; pending.erase(0,end+4); headersDone=true; }
+            const auto next=pending.find("\r\n"+delimiter); if(next==std::string::npos) { const auto safe=pending.size()>delimiter.size()+2?pending.size()-delimiter.size()-2:0; if(safe&& !onChunk(pending.data(),safe))return false; if(safe)pending.erase(0,safe); break; }
+            if(next&&!onChunk(pending.data(),next))return false;
+            pending.erase(0,next+2); started=false; headersDone=false; headers.clear();
+        }
+    }
+    return false;
+}
 RateLimitDecision FixedWindowLimiter::allow(const std::string& key) { std::lock_guard<std::mutex> lock(mutex_); const auto now=std::chrono::steady_clock::now(); auto& bucket=buckets_[key]; if(bucket.start.time_since_epoch().count()==0||now-bucket.start>=window_){bucket.start=now;bucket.used=0;} if(bucket.used>=limit_){auto remain=std::chrono::duration_cast<std::chrono::seconds>(window_-(now-bucket.start));return {false,0,remain};} ++bucket.used; return {true,limit_-bucket.used,std::chrono::seconds(0)}; }
 }

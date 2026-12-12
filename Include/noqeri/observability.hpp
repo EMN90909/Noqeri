@@ -4,8 +4,10 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <functional>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
@@ -38,6 +40,44 @@ public:
 private:
     struct Job { std::function<bool(web::Cancellation&)> fn; JobOptions options; };
     mutable std::mutex mutex_; std::condition_variable cv_; std::vector<std::thread> workers_; std::deque<Job> jobs_; std::size_t limit_=0; bool stopping_=false;
+};
+
+// Durable, lease-based jobs. The journal is append-only and compacted on
+// every mutation, so a committed enqueue survives process termination and an
+// expired lease becomes claimable after restart.
+struct DurableJob {
+    std::string id, topic, payload, worker;
+    unsigned maxAttempts=3, attempts=0;
+    std::int64_t availableAt=0, leaseUntil=0;
+    bool completed=false;
+};
+class DurableJobQueue {
+public:
+    explicit DurableJobQueue(std::filesystem::path directory);
+    bool enqueue(DurableJob job);
+    std::optional<DurableJob> claim(const std::string& worker,std::int64_t nowSeconds,std::int64_t leaseSeconds);
+    bool complete(const std::string& id,bool success,std::int64_t nowSeconds);
+    std::size_t recover(std::int64_t nowSeconds);
+    std::vector<DurableJob> pending() const;
+private:
+    bool loadLocked();
+    bool persistLocked() const;
+    std::filesystem::path directory_, stateFile_;
+    mutable std::mutex mutex_;
+    std::map<std::string,DurableJob> jobs_;
+};
+
+class OtlpExporter {
+public:
+    using Sender=std::function<bool(const std::string& endpoint,const std::string& body)>;
+    explicit OtlpExporter(std::string endpoint={},Sender sender={});
+    bool exportSpan(const std::string& traceId,const std::string& spanId,
+                    const std::string& name,std::int64_t startUnixNano,
+                    std::int64_t endUnixNano,bool error=false,
+                    std::map<std::string,std::string> attributes={});
+    std::size_t exported() const noexcept { return exported_.load(); }
+private:
+    std::string endpoint_; Sender sender_; std::atomic<std::size_t> exported_{0};
 };
 
 struct OAuth2Config { std::string authorizationEndpoint,clientId,redirectUri,scope="openid profile email"; };
