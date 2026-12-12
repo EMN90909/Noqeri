@@ -1,0 +1,63 @@
+name: Ecosystem native providers
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ecosystem-native-providers.yml'
+permissions:
+  contents: read
+jobs:
+  providers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 4aa167f7ff1dd02206b7a92da6c30f7c4d314009
+          path: compiler
+          persist-credentials: false
+      - name: Install maintained native providers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y zlib1g-dev libzstd-dev libssl-dev libsqlite3-dev libcurl4-openssl-dev
+      - name: Build compiler
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --target noqeri --parallel 2
+      - name: Qualify real native libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          nq="$PWD/compiler/build/noqeri"
+          mkdir -p results
+          failures=0
+          for name in noqeri-compress noqeri-crypto noqeri-sqlite; do
+            git clone --depth 1 "https://github.com/EMN90909/$name.git" "$name"
+            case "$name" in
+              noqeri-compress) libs=(-lz -lzstd);;
+              noqeri-crypto) libs=(-lcrypto);;
+              noqeri-sqlite) libs=(-lsqlite3);;
+            esac
+            for backend in c llvm; do
+              (
+                cd "$name"
+                git rev-parse HEAD
+                "$nq" check tests/provider_smoke.noqeri || exit 1
+                "$nq" build-exe tests/provider_smoke.noqeri "$PWD/provider-test" "--backend=$backend" --dynamic -O3 --link native/provider.c "${libs[@]}" || exit 1
+                test -x provider-test || exit 1
+                out="$(timeout 60 ./provider-test)" || exit 1
+                printf '%s\n' "$out"
+                grep -Fxq 'provider tests: OK' <<< "$out" || exit 1
+                if grep -q NOQERI_TEST_FAILURE <<< "$out"; then exit 1; fi
+              ) >"results/$name-$backend.log" 2>&1 && status=0 || status=$?
+              cat "results/$name-$backend.log"
+              if [[ "$status" != 0 ]]; then failures=$((failures+1)); fi
+            done
+          done
+          test "$failures" = 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-provider-results
+          path: results/
