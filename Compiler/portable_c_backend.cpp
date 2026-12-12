@@ -1967,6 +1967,10 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             else if(in.width==2)out<<" "<<dst<<"=*(const uint16_t*)(uintptr_t)"<<lhs<<";\n";
             else if(in.width==4)out<<" "<<dst<<"=*(const uint32_t*)(uintptr_t)"<<lhs<<";\n";
             else out<<" "<<dst<<"=*(const uint64_t*)(uintptr_t)"<<lhs<<";\n";
+            // Narrow memory loads are bit patterns. Sign-extend signed values
+            // according to the checked NIR result type before any 64-bit use.
+            if(in.width<8&&in.type.isInteger()&&!unsignedInteger(in.type.kind))
+                out<<" "<<dst<<"=nq_narrow("<<dst<<","<<(in.width*8)<<",1);\n";
             break;
         case NirOp::StoreMemory:
             if(in.width==8&&in.args.size()==2){
