@@ -1,0 +1,30 @@
+name: Ecosystem differential fuzz corpus
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tests/ecosystem_fuzz.py'
+      - '.github/workflows/ecosystem-fuzz.yml'
+permissions:
+  contents: read
+jobs:
+  corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qualification
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: 31dda1752926fcd05f8bbf4508d89cdc1102fbe0
+          path: compiler
+          persist-credentials: false
+      - name: Build compiler
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --target noqeri --parallel 2
+      - name: Compare actual library results with reference data
+        run: python3 qualification/tests/ecosystem_fuzz.py compiler/build/noqeri corpus
