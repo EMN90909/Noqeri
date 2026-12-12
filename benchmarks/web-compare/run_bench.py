@@ -17,7 +17,7 @@ NOQERI_WEB = os.path.join(REPO, "build/noqeri-web")
 NOQERI_BIN = os.path.join(REPO, "build/noqeri")
 
 STACKS = {
-    "Noqeri": ([NOQERI_WEB, "serve-app", "nq", "{p}"], ROOT, {}),
+    "Noqeri": ([os.path.join(ROOT, "nq/server"), "{p}"], ROOT, {}),
     "Rust": ([os.path.join(ROOT, "rust/server"), "{p}"], ROOT, {}),
     "JS": (["node", "js/server.js", "{p}"], ROOT, {}),
     "TS": (["node", "--experimental-strip-types", "--no-warnings", "ts/server.ts", "{p}"], ROOT, {}),

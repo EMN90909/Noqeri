@@ -1405,11 +1405,11 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         ++budget.used;return true;
     };
     std::atomic<unsigned> activeClients{0};
-    constexpr unsigned maxConcurrentClients=32;
+    constexpr unsigned maxConcurrentClients=1024;
     std::mutex clientGuard;
     std::set<int> clientSockets;
     const auto hardware=std::thread::hardware_concurrency();
-    NqWebWorkerPool clientWorkers(std::min<std::size_t>(8,std::max<std::size_t>(2,hardware?hardware:2)));
+    NqWebWorkerPool clientWorkers(std::min<std::size_t>(128,std::max<std::size_t>(64,hardware?hardware*8:64)));
     for (;!nqWebStop;) {
         pollfd listener{server,POLLIN,0};
         const int readiness=::poll(&listener,1,250);

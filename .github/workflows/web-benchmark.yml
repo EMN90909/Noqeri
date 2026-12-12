@@ -37,8 +37,9 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON
           cmake --build build --config Release --target noqeri noqeri-web -j$(nproc)
 
-      - name: Build Rust & Astro benchmark targets
+      - name: Build Rust, Noqeri & Astro benchmark targets
         run: |
+          ./build/noqeri-web compile benchmarks/web-compare/nq benchmarks/web-compare/nq/server --release
           rustc -O benchmarks/web-compare/rust/server.rs -o benchmarks/web-compare/rust/server
           rustc -O benchmarks/web-compare/rw/rw.rs -o benchmarks/web-compare/rw/rw_rs
           rustc -O benchmarks/web-compare/rw/cpu.rs -o benchmarks/web-compare/rw/cpu_rs
