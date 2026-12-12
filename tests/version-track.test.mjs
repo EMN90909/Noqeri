@@ -16,7 +16,7 @@ test('active public language and toolchain release fields agree on 0.1.5.6', asy
     ['tests/release-qualification.test.mjs', /report\.version, '0\.1\.5\.6'/],
     ['Runtime/native/nodule_pack.cpp', /m\.languageVersion\.empty\(\) \? "0\.1\.5\.6"/],
     ['AndroidApp/app/build.gradle', /versionName '0\.1\.5\.6'/],
-    ['README.md', /Version on \x60main\x60: 0\.1\.5\.6/]
+    ['README.md', /Current hosted compiler: \x600\.1\.5\.6\x60/]
   ]
   for (const [file, pattern] of checks)
     assert.match(await read(file), pattern, 'incorrect active version in ' + file)
