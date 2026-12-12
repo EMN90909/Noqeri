@@ -1,0 +1,16 @@
+let count = 0
+let last = "none"
+route "/" { h1 { "bench" } }
+route "/hello" { p { "hello" } }
+route "/echo/:x" { p { x } }
+route "/read" { p { last + ":" + count } }
+route "/write" {
+  form on.submit {
+    validate(v, 1, 64)
+    last = form.v
+    count = count + 1
+  } {
+    input name: "v" type: "text" {}
+    button type: "submit" { "go" }
+  }
+}

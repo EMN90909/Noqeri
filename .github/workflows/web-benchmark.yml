@@ -1,0 +1,75 @@
+name: Web & Native Benchmark
+
+on:
+  workflow_dispatch:
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+
+      - name: Cache Noqeri build
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: noqeri-bench-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'Compiler/**', 'Runtime/**', 'Include/**') }}
+          restore-keys: |
+            noqeri-bench-${{ runner.os }}-
+
+      - name: Build Noqeri
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON
+          cmake --build build --config Release --target noqeri noqeri-web -j$(nproc)
+
+      - name: Build Rust & Astro benchmark targets
+        run: |
+          rustc -O benchmarks/web-compare/rust/server.rs -o benchmarks/web-compare/rust/server
+          rustc -O benchmarks/web-compare/rw/rw.rs -o benchmarks/web-compare/rw/rw_rs
+          rustc -O benchmarks/web-compare/rw/cpu.rs -o benchmarks/web-compare/rw/cpu_rs
+
+          npm install -g autocannon
+
+          mkdir -p benchmarks/web-compare/astro/src/pages/echo
+          cd benchmarks/web-compare/astro
+          npm init -y
+          npm install astro @astrojs/node
+          cat > astro.config.mjs <<'EOF'
+          import { defineConfig } from 'astro/config';
+          import node from '@astrojs/node';
+          export default defineConfig({ output: 'server', adapter: node({ mode: 'standalone' }) });
+          EOF
+          echo '<p>hello</p>' > src/pages/hello.astro
+          printf -- '---\nconst {x}=Astro.params;\n---\n<p>{x}</p>\n' > 'src/pages/echo/[x].astro'
+          echo 'export const s={last:"none",count:0};' > src/state.js
+          printf -- '---\nimport {s} from "../state.js";\n---\n<p>{s.last}:{s.count}</p>\n' > src/pages/read.astro
+          cat > src/pages/write.js <<'EOF'
+          import {s} from '../state.js';
+          export const prerender=false;
+          export async function POST({request}){const f=await request.formData();s.last=f.get('v');s.count++;return new Response('ok')}
+          EOF
+          npx astro build
+
+      - name: Run Benchmark Suite
+        run: python3 benchmarks/web-compare/run_bench.py
+
+      - name: Upload results
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmarks/web-compare/results.json

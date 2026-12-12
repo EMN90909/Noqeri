@@ -1,0 +1,10 @@
+const fs = require('fs');
+const b = Buffer.alloc(65536, 65);
+const fd = fs.openSync('/tmp/bench_js.bin', 'w');
+for (let i = 0; i < 1600; i++) fs.writeSync(fd, b);
+fs.closeSync(fd);
+const r = fs.openSync('/tmp/bench_js.bin', 'r');
+let t = 0, n;
+while ((n = fs.readSync(r, b, 0, 65536, null)) > 0) t += n;
+fs.closeSync(r);
+console.log(t);

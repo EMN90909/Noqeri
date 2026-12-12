@@ -1,0 +1,11 @@
+function main(): int {
+    let s: i64 = 0 as i64
+    let i: i64 = 0 as i64
+    while i < 50000000 as i64 {
+        s = s + (i * i) % 7 as i64
+        i = i + 1 as i64
+    }
+    print(s)
+    return 0
+}
+main()
