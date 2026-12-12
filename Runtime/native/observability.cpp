@@ -57,7 +57,15 @@ DurableJobQueue::~DurableJobQueue() {
 }
 bool DurableJobQueue::loadLocked() {
     jobs_.clear(); std::ifstream input(stateFile_); std::string line;
-    while(std::getline(input,line)) { auto fields=splitTab(line); if(fields.size()!=10||fields[0]!="job") continue; DurableJob job; job.id=fields[1]; job.topic=fields[2]; job.payload=fields[3]; job.worker=fields[4]; job.maxAttempts=static_cast<unsigned>(toInt(fields[5])); job.attempts=static_cast<unsigned>(toInt(fields[6])); job.availableAt=toInt(fields[7]); job.leaseUntil=toInt(fields[8]); job.completed=toInt(fields[9])!=0; jobs_[job.id]=std::move(job); }
+    while(std::getline(input,line)) {
+        // A process killed while appending must not turn a partially written
+        // final record into a valid job. A complete record always ends in the
+        // journal's newline delimiter; malformed complete records are ignored.
+        if(input.eof()) continue;
+        auto fields=splitTab(line);
+        if(fields.size()!=10||fields[0]!="job") continue;
+        DurableJob job; job.id=fields[1]; job.topic=fields[2]; job.payload=fields[3]; job.worker=fields[4]; job.maxAttempts=static_cast<unsigned>(toInt(fields[5])); job.attempts=static_cast<unsigned>(toInt(fields[6])); job.availableAt=toInt(fields[7]); job.leaseUntil=toInt(fields[8]); job.completed=toInt(fields[9])!=0; jobs_[job.id]=std::move(job);
+    }
     return true;
 }
 bool DurableJobQueue::persistLocked() const {
@@ -77,7 +85,12 @@ bool DurableJobQueue::persistLocked() const {
         return false;
     }
     for(const auto& [id,job]:jobs_) output<<"job\t"<<journalField(job.id)<<'\t'<<journalField(job.topic)<<'\t'<<journalField(job.payload)<<'\t'<<journalField(job.worker)<<'\t'<<job.maxAttempts<<'\t'<<job.attempts<<'\t'<<job.availableAt<<'\t'<<(job.completed?0:job.leaseUntil)<<'\t'<<(job.completed?1:0)<<'\n';
-    output.flush(); if(!output){output.close();std::filesystem::remove(temporary);return false;} output.close();
+    output.flush(); if(!output){output.close();std::filesystem::remove(temporary);
+#if defined(__unix__) || defined(__APPLE__)
+        if(lockFd_>=0)::flock(lockFd_,LOCK_UN);
+#endif
+        return false;
+    } output.close();
 #if defined(__unix__) || defined(__APPLE__)
     const int dataFd=::open(temporary.c_str(),O_RDONLY); if(dataFd<0||::fsync(dataFd)!=0){if(dataFd>=0)::close(dataFd);std::filesystem::remove(temporary);if(lockFd_>=0)::flock(lockFd_,LOCK_UN);return false;} ::close(dataFd);
 #endif
