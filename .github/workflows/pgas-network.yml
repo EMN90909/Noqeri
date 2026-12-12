@@ -1,5 +1,6 @@
 name: PGAS network namespace integration
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'Runtime/native/pgas_*.cpp'
