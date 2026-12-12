@@ -237,7 +237,9 @@ def micro(cmd):
     ts = []
     for _ in range(3):
         t = time.time()
-        subprocess.run(cmd, capture_output=True)
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        if p.returncode != 0:
+            raise RuntimeError(f"microbenchmark failed: {cmd}\n{p.stderr}")
         ts.append(time.time() - t)
     ts.sort()
     return round(ts[1], 3)

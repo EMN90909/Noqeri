@@ -1,4 +1,4 @@
-import "../../Lib/std/file.noqeri"
+import "../../../Lib/std/file.noqeri"
 
 function main(): int {
     let buf: [u8; 65536]
