@@ -1818,7 +1818,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                     if(constantValues.count(in.args[1])&&constantValues.at(in.args[1])>0){
                         out<<" "<<dst<<"=(uint64_t)((uint32_t)"<<lhs<<" "<<in.text<<" UINT32_C("<<constantValues.at(in.args[1])<<"));\n";
                     }else{
-                        out<<" { uint32_t _nq_d=(uint32_t)"<<rhs<<"; if(NQ_UNLIKELY(_nq_d==0))nq_trap(); "
+                        out<<" { uint32_t _nq_d=(uint32_t)"<<rhs<<"; if(NQ_UNLIKELY(_nq_d==0))nq_arithmetic_trap(); "
                            <<dst<<"=(uint64_t)((uint32_t)"<<lhs<<" "<<in.text<<" _nq_d); }\n";
                     }
                 }else{
