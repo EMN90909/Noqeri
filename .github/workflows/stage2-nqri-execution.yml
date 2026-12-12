@@ -1,5 +1,10 @@
 name: Stage-2 NQRI source execution parity
 on:
+  workflow_call:
+    inputs:
+      compiler_ref:
+        required: true
+        type: string
   push:
     branches: [main]
     paths:
@@ -35,6 +40,9 @@ jobs:
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.compiler_ref || github.sha }}
+          persist-credentials: false
       - name: Build NQRI VM and validate pinned compiler
         run: |
           set -euo pipefail

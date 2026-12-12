@@ -1,6 +1,11 @@
 name: NQRI self-host and native AOT qualification
 
 on:
+  workflow_call:
+    inputs:
+      compiler_ref:
+        required: true
+        type: string
   workflow_dispatch:
   push:
     branches: [main]
@@ -58,6 +63,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.compiler_ref || github.sha }}
+          persist-credentials: false
       - name: Verify Stage-1 pin metadata
         run: node --test tests/bootstrap_seed_pin.test.mjs
       - name: Reject legacy source and portable-module extensions
@@ -363,6 +371,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.compiler_ref || github.sha }}
+          persist-credentials: false
       - name: Download Stage-1 GCC candidate
         uses: actions/download-artifact@v8
         with:

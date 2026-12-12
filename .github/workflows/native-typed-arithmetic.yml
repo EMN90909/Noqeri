@@ -1,5 +1,10 @@
 name: Native typed arithmetic and bounds qualification
 on:
+  workflow_call:
+    inputs:
+      compiler_ref:
+        required: true
+        type: string
   push:
     branches: [main]
     paths:
@@ -49,6 +54,9 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.compiler_ref || github.sha }}
+          persist-credentials: false
       - name: Configure strict Stage-0 compiler
         run: cmake -S . -B build-typed -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DNOQERI_WARNINGS_AS_ERRORS=ON
       - name: Compile compiler and optimizer tests

@@ -1,5 +1,10 @@
 name: PGAS experimental native tests
 on:
+  workflow_call:
+    inputs:
+      compiler_ref:
+        required: true
+        type: string
   workflow_dispatch:
   push:
     paths:
@@ -49,6 +54,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.compiler_ref || github.sha }}
+          persist-credentials: false
       - name: Install RDMA user-space headers (no fabric hardware implied)
         run: |
           sudo apt-get update -qq

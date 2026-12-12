@@ -1,5 +1,10 @@
 name: PGAS network namespace integration
 on:
+  workflow_call:
+    inputs:
+      compiler_ref:
+        required: true
+        type: string
   workflow_dispatch:
   pull_request:
     paths:
@@ -23,6 +28,9 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.compiler_ref || github.sha }}
+          persist-credentials: false
       - name: Compile two independent client and server programs
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -pthread -IInclude Runtime/native/pgas_runtime.cpp Runtime/native/pgas_tls_gateway.cpp tests/cpp/pgas_remote_node.cpp -lssl -lcrypto -o /tmp/pgas_remote_node
