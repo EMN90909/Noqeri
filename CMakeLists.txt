@@ -105,6 +105,11 @@ if(NOQERI_PRECOMPILED_HEADERS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16")
 endif()
 add_executable(noqeri $<TARGET_OBJECTS:noqeri_frontend_objs> ${NOQERI_BACKEND_SOURCES})
 target_link_libraries(noqeri PRIVATE Threads::Threads)
+# MSVC's default 1 MiB stack is much smaller than hosted POSIX stacks.
+# Reserve an equivalent compiler-only stack for recursive frontend analysis.
+if(MSVC)
+ target_link_options(noqeri PRIVATE /STACK:8388608)
+endif()
 if(NOQERI_PRECOMPILED_HEADERS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16")
  target_precompile_headers(noqeri PRIVATE
   <algorithm> <cstdint> <filesystem> <fstream> <functional> <iostream>
