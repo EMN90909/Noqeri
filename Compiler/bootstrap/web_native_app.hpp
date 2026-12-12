@@ -1340,8 +1340,16 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         ::close(server);throw std::runtime_error("cannot bind native app port");
     }
     ::signal(SIGPIPE,SIG_IGN);
-    ::signal(SIGINT,nqWebSignal);
-    ::signal(SIGTERM,nqWebSignal);
+    // Do not use signal() for lifecycle signals: several libc implementations
+    // install SA_RESTART there, which leaves accept() blocked after SIGTERM.
+    // A non-restarting handler lets the accept loop observe nqWebStop and
+    // close the listening socket before the process exits.
+    struct sigaction stopAction{};
+    stopAction.sa_handler=nqWebSignal;
+    sigemptyset(&stopAction.sa_mask);
+    stopAction.sa_flags=0;
+    ::sigaction(SIGINT,&stopAction,nullptr);
+    ::sigaction(SIGTERM,&stopAction,nullptr);
     std::cout<<"noqeri-web: server-rendered app at http://"<<host<<":"<<port
              <<" (no Node or JavaScript; set NOQERI_WEB_HOST=0.0.0.0 for VPS/cloud ingress)\n"<<std::flush;
     std::mutex stateGuard;
