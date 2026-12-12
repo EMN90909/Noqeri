@@ -340,13 +340,17 @@ bool TypeChecker::check(const Program&program){
 
     // Collect all callsites before checking bodies. Missing annotations on
     // private functions are accepted only with consistent literal evidence.
-    std::vector<std::shared_ptr<CallExpr>> calls;
+    std::unordered_map<std::string,std::vector<std::shared_ptr<CallExpr>>> calls;
+    std::unordered_set<std::string> inferenceTargets;
+    for(const auto& stmt:program.statements)if(auto fn=std::dynamic_pointer_cast<FunctionStmt>(stmt))
+        if(std::any_of(fn->params.begin(),fn->params.end(),[](const Parameter& p){return !p.annotation;}))inferenceTargets.insert(fn->name);
     std::function<void(const ExprPtr&)> gatherExpr;
     std::function<void(const StmtPtr&)> gatherStmt;
     gatherExpr=[&](const ExprPtr& expr) {
         if(!expr)return;
         if(auto call=std::dynamic_pointer_cast<CallExpr>(expr)){
-            calls.push_back(call);gatherExpr(call->callee);
+            if(auto name=std::dynamic_pointer_cast<NameExpr>(call->callee);name&&inferenceTargets.count(name->name))calls[name->name].push_back(call);
+            gatherExpr(call->callee);
             for(const auto& arg:call->args)gatherExpr(arg);
         } else if(auto binary=std::dynamic_pointer_cast<BinaryExpr>(expr)){
             gatherExpr(binary->left);gatherExpr(binary->right);
@@ -394,7 +398,7 @@ bool TypeChecker::check(const Program&program){
             gatherExpr(loop->condition);gatherStmt(loop->body);
         }
     };
-    for(const auto& stmt:program.statements)gatherStmt(stmt);
+    if(!inferenceTargets.empty())for(const auto& stmt:program.statements)gatherStmt(stmt);
     for(const auto& stmt:program.statements){
         auto fn=std::dynamic_pointer_cast<FunctionStmt>(stmt);
         if(!fn)continue;
@@ -411,9 +415,8 @@ bool TypeChecker::check(const Program&program){
             }
             std::optional<Type> inferred;
             bool conflict=false;
-            for(const auto& call:calls){
-                auto name=std::dynamic_pointer_cast<NameExpr>(call->callee);
-                if(!name||name->name!=fn->name||i>=call->args.size())continue;
+            for(const auto& call:calls[fn->name]){
+                if(i>=call->args.size())continue;
                 auto evidence=privateLiteralParameterType(call->args[i]);
                 if(!evidence)continue;
                 if(inferred&&*inferred!=*evidence){conflict=true;break;}
@@ -480,16 +483,19 @@ bool TypeChecker::check(const Program&program){
         };
         scanStmt(fn->body);
     }
-    bool prop=true;
-    while(prop){
-        prop=false;
-        for(const auto&[caller,callees]:callGraph){
-            for(const auto&callee:callees){
-                if(allocatesDirect.count(callee)&&allocatesDirect.insert(caller).second)prop=true;
-                if(blocksDirect.count(callee)&&blocksDirect.insert(caller).second)prop=true;
-            }
+    // Reverse-edge worklist visits affected functions once per effect instead
+    // of scanning the entire graph repeatedly along deep call chains.
+    std::unordered_map<std::string,std::vector<std::string>> callers;
+    for(const auto& [caller,callees]:callGraph)
+        for(const auto& callee:callees)callers[callee].push_back(caller);
+    const auto propagate=[&](std::unordered_set<std::string>& effects){
+        std::vector<std::string> work(effects.begin(),effects.end());
+        for(std::size_t i=0;i<work.size();++i){
+            const auto found=callers.find(work[i]);if(found==callers.end())continue;
+            for(const auto& caller:found->second)if(effects.insert(caller).second)work.push_back(caller);
         }
-    }
+    };
+    propagate(allocatesDirect);propagate(blocksDirect);
     for(const auto&stmt:program.statements){
         auto fn=std::dynamic_pointer_cast<FunctionStmt>(stmt);
         if(!fn||fn->isExtern||fn->isForward)continue;

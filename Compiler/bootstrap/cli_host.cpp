@@ -173,6 +173,7 @@ std::optional<OptimizationLevel> parseOptimization(const std::string& arg) {
 CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target) {
     CompileOptions options;
     options.target = target.empty() ? NOQERI_DEFAULT_TARGET : target;
+    if(argc>=2&&std::string(argv[1])=="check")options.optimization=OptimizationLevel::O0;
     // Loom is the default for host executables. Library/object/assembly
     // emission remains dynamic-neutral and can still be selected explicitly.
     if (argc >= 2 && std::string(argv[1]) == "build-exe") options.staticLink = true;
@@ -1715,6 +1716,7 @@ int main(int argc, char** argv) {
             // imports on every request; exact source bytes and archive digests
             // must match. No persistent success marker can bypass safety checks.
             std::vector<SourceFile> previous;
+            std::vector<std::vector<ModuleId>> previousEdges;
             std::unordered_map<std::string,std::string> previousDigests;
             bool previousValid=false;std::string lastOutput;
             do {
@@ -1723,6 +1725,8 @@ int main(int argc, char** argv) {
                 const bool loaded=graph->load(path,d);
                 const auto& files=graph->sources();
                 bool hit=loaded&&previousValid&&previous.size()==files.size()&&previousDigests==graph->loadedNdlDigests();
+                if(hit&&previousEdges.size()!=graph->modules().size())hit=false;
+                if(hit)for(std::size_t i=0;i<previousEdges.size();++i)if(previousEdges[i]!=graph->modules()[i].imports){hit=false;break;}
                 if(hit)for(std::size_t i=0;i<files.size();++i){
                     if(previous[i].path!=files[i].path||previous[i].text!=files[i].text){hit=false;break;}
                 }
@@ -1733,10 +1737,10 @@ int main(int argc, char** argv) {
                     auto result=compileProgram(graph->mergedProgram(),std::move(d),options,graph);
                     d=std::move(result.diagnostics);
                     previousValid=!d.hasErrors();
-                    if(previousValid){previous=files;previousDigests=graph->loadedNdlDigests();}
+                    if(previousValid){previous=files;previousDigests=graph->loadedNdlDigests();previousEdges.clear();for(const auto& mod:graph->modules())previousEdges.push_back(mod.imports);}
                 }else if(!loaded){previousValid=false;}
                 const bool ok=loaded&&!d.hasErrors();
-                if(!ok){previous.clear();previousDigests.clear();}
+                if(!ok){previous.clear();previousDigests.clear();previousEdges.clear();}
                 std::ostringstream out;
                 if(jsonCheck||!watch){
                     out<<"{\"schema\":1,\"ok\":"<<(ok?"true":"false")<<",\"diagnostics\":"<<d.toJson(path.string())
@@ -1746,7 +1750,7 @@ int main(int argc, char** argv) {
                     out<<(ok?"check succeeded: ":"check failed: ")<<path<<" modules="<<graph->modules().size();
                     if(!ok)out<<" "<<d.toJson(path.string());
                 }
-                if(!watch||(!hit&&out.str()!=lastOutput)){std::cout<<out.str()<<std::endl;lastOutput=out.str();}
+                if(!watch||(!hit&&(ok||out.str()!=lastOutput))){std::cout<<out.str()<<std::endl;lastOutput=out.str();}
                 if(watch){std::this_thread::sleep_for(std::chrono::milliseconds(500));}
                 else{std::string request;if(!std::getline(std::cin,request))break;if(request=="quit")break;}
             }while(true);

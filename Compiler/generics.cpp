@@ -348,6 +348,15 @@ private:
 
 GenericSyntaxInfo preprocessGenericSyntax(const std::string&source){GenericSyntaxInfo info;info.source=source;scanGenericDeclarations(source,info);rewriteTypeApplications(info.source);return info;}
 void applyGenericSyntax(Program&program,const GenericSyntaxInfo&syntax){for(auto&s:program.statements){if(auto fn=std::dynamic_pointer_cast<FunctionStmt>(s)){auto it=syntax.constraints.find(fn->name);if(it!=syntax.constraints.end())fn->genericConstraints=it->second;}else if(auto record=std::dynamic_pointer_cast<RecordStmt>(s)){auto it=syntax.recordParams.find(record->name);if(it!=syntax.recordParams.end())record->genericParams=it->second;}}}
-bool GenericEngine::monomorphize(Program&program,Diagnostics&diagnostics)const{return Monomorphizer(program,diagnostics).run();}
+bool GenericEngine::monomorphize(Program&program,Diagnostics&diagnostics)const{
+    // With no templates there is nothing to instantiate, substitute or
+    // diagnose in this pass. Builtin generic types are checked by TypeChecker.
+    bool hasTemplates=false;
+    for(const auto& s:program.statements){
+        if(auto f=std::dynamic_pointer_cast<FunctionStmt>(s);f&&!f->genericParams.empty()){hasTemplates=true;break;}
+        if(auto r=std::dynamic_pointer_cast<RecordStmt>(s);r&&!r->genericParams.empty()){hasTemplates=true;break;}
+    }
+    return hasTemplates?Monomorphizer(program,diagnostics).run():!diagnostics.hasErrors();
+}
 
 } // namespace noe

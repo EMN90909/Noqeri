@@ -254,6 +254,7 @@ void rememberParsed(const std::string& key,const std::string& text,const Program
 void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
     modules_.clear();
     canonicalPathCache_.clear();
+    standardPathCache_.clear();
     parseHits_=parseMisses_=0;
     sources_.clear();
     byCanonicalPath_.clear();
@@ -586,6 +587,9 @@ ModuleUnit unit;unit.id=id;unit.source=sourceId;unit.path=canonical;unit.ast=ast
                     "use a module path such as import \"std/list\"");
                 return false;
             }
+            const auto lookup=canonical.parent_path().generic_string()+"\n"+relative.generic_string();
+            if(auto found=standardPathCache_.find(lookup);found!=standardPathCache_.end())child=found->second;
+            else {
             std::vector<std::filesystem::path> roots;
             if(const char* root=std::getenv("NOQERI_STDLIB_ROOT");root&&*root)
                 roots.emplace_back(root);
@@ -608,6 +612,8 @@ ModuleUnit unit;unit.id=id;unit.source=sourceId;unit.path=canonical;unit.ast=ast
                     "standard module '"+imported->path+"' was not found",
                     "install the Noqeri Lib tree or set NOQERI_STDLIB_ROOT to its absolute directory");
                 return false;
+            }
+            standardPathCache_.emplace(lookup,child);
             }
         } else if(child.is_relative()) child=canonical.parent_path()/child;
         const auto childKey=[&](const std::filesystem::path& p){

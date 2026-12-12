@@ -20,7 +20,7 @@ The parse cache is process-local, content-validated, bounded to 512 entries and
 16 MiB of source text (AST memory is additional). No persistent success marker
 bypasses safety verification.
 
-Development mode uses O0, skips the redundant post-optimization validation only
+The ordinary check command defaults to O0 unless an explicit optimization flag is supplied. Development mode uses O0, skips the redundant post-optimization validation only
 when the optimizer performs no work, and preserves the first safety/Leash/IR
 validation. Explicit optimization flags can override --dev in CLI order.
 
@@ -36,3 +36,8 @@ The frontend-incremental workflow records cold checks, warm checks, dependency
 edits, and native web cold/edit builds. These synthetic results do not establish
 the cause or magnitude of a specific 31-minute Tern project build. Profile that
 project with --time-passes before making production performance claims.
+
+Cold frontend work also avoids generic instantiation when there are no templates,
+indexes inferred private-parameter call sites by callee, and propagates effect
+contracts with a reverse-edge worklist. Standard import search results are reused
+within each graph load only.
