@@ -1,0 +1,225 @@
+name: Noqeri coordinated ecosystem release gate
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        default: false
+        description: Publish new immutable versions only if every qualification succeeds
+  push:
+    paths:
+      - 'release/ecosystem-lock.json'
+      - 'scripts/release/ecosystem_release.py'
+      - '.github/workflows/ecosystem-release-gate.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ecosystem-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    outputs:
+      compiler: ${{ steps.lock.outputs.compiler }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: lock
+        run: |
+          python3 scripts/release/ecosystem_release.py lock
+          echo "compiler=$(python3 -c 'import json;print(json.load(open("release/ecosystem-lock.json"))["compiler"]["commit"])')" >> "$GITHUB_OUTPUT"
+      - run: python3 scripts/release/ecosystem_release.py pack
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exact-release-archives
+          path: release-archives/
+          if-no-files-found: error
+          retention-days: 30
+  platform:
+    needs: stage
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+          - os: windows-2022
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: ${{ needs.stage.outputs.compiler }}
+          path: compiler
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-release-archives
+          path: release-archives
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang pkg-config zlib1g-dev libzstd-dev libssl-dev libsqlite3-dev libcurl4-openssl-dev libre2-dev libicu-dev
+      - name: macOS dependencies
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          brew install pkgconf zlib zstd openssl@3 sqlite curl re2 icu4c
+          paths=""
+          for dep in zlib zstd openssl@3 sqlite curl re2 icu4c; do
+            paths="$paths:$(brew --prefix "$dep")/lib/pkgconfig"
+          done
+          echo "PKG_CONFIG_PATH=${paths#:}" >> "$GITHUB_ENV"
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-zstd
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-sqlite3
+            mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-re2
+            mingw-w64-ucrt-x86_64-icu
+      - name: Windows provider toolchain PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Test-Path C:\msys64\ucrt64\bin\gcc.exe)) { throw "Missing native GCC" }
+          "C:\msys64\ucrt64\bin" >> $env:GITHUB_PATH
+      - name: Build pinned hosted compiler
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --config Release --target noqeri --parallel 2
+      - name: Test exact staged packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]]; then nq=compiler/build/Release/noqeri.exe; else nq=compiler/build/noqeri; fi
+          python -c 'import platform,os; arch=platform.machine().lower(); expected=os.environ["EXPECTED_ARCH"]; assert arch in (("aarch64","arm64") if expected=="arm64" else ("x86_64","amd64")),arch'
+          python scripts/release/ecosystem_release.py portable --compiler "$nq" --work core-qualified
+          python scripts/release/ecosystem_release.py providers --compiler "$nq" --work provider-qualified
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+  sanitizers:
+    needs: stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CC: clang
+      CXX: clang++
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Noqeri
+          ref: ${{ needs.stage.outputs.compiler }}
+          path: compiler
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-release-archives
+          path: release-archives
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang pkg-config zlib1g-dev libzstd-dev libssl-dev libsqlite3-dev libcurl4-openssl-dev libre2-dev libicu-dev
+      - name: Build ASan and UBSan compiler
+        run: |
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build compiler/build --target noqeri --parallel 2
+      - name: Qualify instrumented compiler, generated C and provider code
+        run: |
+          python3 scripts/release/ecosystem_release.py portable --compiler compiler/build/noqeri --work asan-core --sanitize
+          python3 scripts/release/ecosystem_release.py providers --compiler compiler/build/noqeri --work asan-providers --sanitize
+      - name: Mutation fuzz with libFuzzer and sanitizers
+        run: python3 scripts/release/ecosystem_release.py fuzz --compiler compiler/build/noqeri --work fuzz-qualified
+  typed:
+    needs: stage
+    uses: ./.github/workflows/native-typed-arithmetic.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  c11:
+    needs: stage
+    uses: ./.github/workflows/portable-native-c.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  selfhost:
+    needs: stage
+    uses: ./.github/workflows/native-selfhost-runtime.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  rebuild:
+    needs: stage
+    permissions:
+      contents: write
+    uses: ./.github/workflows/stage2-rebuild-candidate.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  stage2:
+    needs: stage
+    uses: ./.github/workflows/stage2-nqri-execution.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  memory:
+    needs: stage
+    uses: ./.github/workflows/stage2-memory.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  pgas:
+    needs: stage
+    uses: ./.github/workflows/pgas-native.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  pgas-network:
+    needs: stage
+    uses: ./.github/workflows/pgas-network.yml
+    with:
+      compiler_ref: ${{ needs.stage.outputs.compiler }}
+  release-ready:
+    needs: [stage, platform, sanitizers, typed, c11, selfhost, rebuild, stage2, memory, pgas, pgas-network]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "Every release qualification passed on compiler ${{ needs.stage.outputs.compiler }}"
+  publish:
+    needs: [stage, release-ready]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: stashes-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: exact-release-archives
+          path: release-archives
+      - name: Preflight immutable identities, publish and verify downloads
+        env:
+          STASHES_URL: ${{ vars.STASHES_URL }}
+          STASHES_PUBLISH_TOKEN: ${{ secrets.STASHES_PUBLISH_TOKEN }}
+        run: python3 scripts/release/ecosystem_release.py publish
