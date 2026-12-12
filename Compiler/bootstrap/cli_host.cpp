@@ -1856,8 +1856,20 @@ int main(int argc, char** argv) {
                 }
             }
             for (const auto& ldir : runLinkDirs) compileArgs.push_back(ldir);
-            for (const auto& lib : requiredLibs) compileArgs.push_back("-l" + lib);
+            for (const auto& lib : requiredLibs) {
+                const auto local = exeDir / ("lib" + lib + ".a");
+                const auto sdk = exeDir / "../lib" / ("lib" + lib + ".a");
+                if (std::filesystem::is_regular_file(local)) compileArgs.push_back(local.string());
+                else if (std::filesystem::is_regular_file(sdk)) compileArgs.push_back(sdk.string());
+                else compileArgs.push_back("-l" + lib);
+            }
             if (needsStdCpp) compileArgs.emplace_back("-lstdc++");
+#if !defined(_WIN32)
+            if (std::find(requiredLibs.begin(), requiredLibs.end(), "noqeri_compute_runtime") != requiredLibs.end()) {
+                compileArgs.emplace_back("-lm");
+                compileArgs.emplace_back("-pthread");
+            }
+#endif
             for (const auto& llib : runLinkLibs) compileArgs.push_back(llib);
             compileArgs.emplace_back("-o"); compileArgs.push_back(tempExe.string());
             const auto ccProc = ProcessRunner{}.run("gcc", compileArgs, d);
@@ -2261,6 +2273,14 @@ int main(int argc, char** argv) {
                     else compileArgs.push_back("-l" + lib);
                 }
                 if (needsStdCpp) compileArgs.emplace_back("-lstdc++");
+#if !defined(_WIN32)
+                // The compute archive includes math kernels and the Swarm worker pool.
+                // Put its system dependencies after the archive for --as-needed linkers.
+                if (std::find(requiredLibs.begin(), requiredLibs.end(), "noqeri_compute_runtime") != requiredLibs.end()) {
+                    compileArgs.emplace_back("-lm");
+                    compileArgs.emplace_back("-pthread");
+                }
+#endif
                 for (const auto& llib : extraLinkLibs) compileArgs.push_back(llib);
             }
             const std::filesystem::path staticObjPath = output.parent_path() / ("." + output.stem().string() + ".static.o");
