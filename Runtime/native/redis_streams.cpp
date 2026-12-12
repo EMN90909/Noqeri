@@ -12,6 +12,8 @@
 #include <new>
 #include <string>
 #include <vector>
+#include <mutex>
+#include <condition_variable>
 #if defined(NOQERI_HAS_OPENSSL)
 #include <openssl/ssl.h>
 #endif
@@ -23,6 +25,13 @@ struct nq_redis_streams {
   SSL_CTX *tls_ctx{};
   SSL *tls_ssl{};
 #endif
+};
+struct nq_redis_pool {
+  std::mutex mutex;
+  std::condition_variable cv;
+  std::vector<nq_redis_streams*> idle;
+  std::vector<nq_redis_streams*> all;
+  bool closing{false};
 };
 #if defined(NOQERI_HAS_OPENSSL)
 struct redis_tls_state { SSL_CTX *ctx{}; SSL *ssl{}; };
@@ -81,6 +90,11 @@ static int command(nq_redis_streams *r, const std::vector<std::string> &args, st
   for (int i = 0; i < 2048 && !complete(response); ++i) { rc = read_more(r, response); if (rc) return rc; }
   return complete(response) ? 0 : -EPROTO;
 }
+static int authenticate(nq_redis_streams* r,const char* username,const char* password) {
+  if(!r||!safe(username)||!safe(password))return -EINVAL;
+  std::string response; const int rc=command(r,{"AUTH",username,password},response);
+  return rc?rc:(response.rfind("+OK",0)==0?0:-EACCES);
+}
 static bool resp_integer(const std::string &response, std::size_t &cursor, std::int64_t &value) {
   if(cursor>=response.size()||response[cursor++]!=':')return false;
   const auto end=response.find("\r\n",cursor); if(end==std::string::npos)return false;
@@ -112,6 +126,9 @@ nq_redis_streams *nq_redis_streams_connect(const char *host, uint16_t port, uint
   auto *r = new (std::nothrow) nq_redis_streams{fd, timeout, max_response};
   if (!r) close(fd);
   return r;
+}
+nq_redis_streams *nq_redis_streams_connect_auth(const char *host,uint16_t port,const char* username,const char* password,uint32_t timeout,size_t max_response) {
+  auto* result=nq_redis_streams_connect(host,port,timeout,max_response); if(!result)return nullptr; if(authenticate(result,username,password)!=0){nq_redis_streams_close(result);return nullptr;} return result;
 }
 nq_redis_streams *nq_redis_streams_connect_tls(const char *host, uint16_t port, const char *ca_file,
                                                const char *server_name, uint32_t timeout, size_t max_response) {
@@ -176,6 +193,15 @@ int nq_redis_rate_limit_allow(nq_redis_streams *r, const char *key,
   *remaining=used>=static_cast<std::int64_t>(limit)?0:limit-static_cast<uint64_t>(used);
   *retry_after_ms=static_cast<uint64_t>(ttl); return used<=static_cast<std::int64_t>(limit)?1:0;
 }
+ nq_redis_pool *nq_redis_pool_create(const char* host,uint16_t port,const char* username,const char* password,size_t capacity,uint32_t timeout,size_t max_response) {
+  if(!safe(host)||!safe(username)||!safe(password)||capacity==0||capacity>256)return nullptr;
+  auto* pool=new(std::nothrow)nq_redis_pool; if(!pool)return nullptr;
+  for(size_t i=0;i<capacity;++i){auto* connection=nq_redis_streams_connect_auth(host,port,username,password,timeout,max_response); if(!connection){nq_redis_pool_destroy(pool);return nullptr;} pool->all.push_back(connection);pool->idle.push_back(connection);}
+  return pool;
+}
+nq_redis_streams *nq_redis_pool_acquire(nq_redis_pool* pool,uint32_t timeout_ms) { if(!pool||!timeout_ms)return nullptr; std::unique_lock<std::mutex> lock(pool->mutex); if(!pool->cv.wait_for(lock,std::chrono::milliseconds(timeout_ms),[pool]{return pool->closing||!pool->idle.empty();})||pool->closing)return nullptr; auto* result=pool->idle.back();pool->idle.pop_back();return result; }
+int nq_redis_pool_release(nq_redis_pool* pool,nq_redis_streams* connection) { if(!pool||!connection)return -EINVAL; std::lock_guard<std::mutex> lock(pool->mutex); if(pool->closing)return -ESHUTDOWN; if(std::find(pool->all.begin(),pool->all.end(),connection)==pool->all.end())return -EINVAL; if(std::find(pool->idle.begin(),pool->idle.end(),connection)!=pool->idle.end())return -EALREADY; pool->idle.push_back(connection);pool->cv.notify_one();return 0; }
+void nq_redis_pool_destroy(nq_redis_pool* pool) { if(!pool)return; std::vector<nq_redis_streams*> connections; {std::lock_guard<std::mutex> lock(pool->mutex);if(pool->closing)return;pool->closing=true;connections.swap(pool->all);pool->idle.clear();} pool->cv.notify_all();for(auto* connection:connections)nq_redis_streams_close(connection);delete pool; }
 void nq_redis_free(char *value) { std::free(value); }
 void nq_redis_streams_close(nq_redis_streams *r) { if (r) {
 #if defined(NOQERI_HAS_OPENSSL)

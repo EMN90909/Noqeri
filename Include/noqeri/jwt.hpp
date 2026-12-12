@@ -52,6 +52,9 @@ public:
     bool rotateKey(const Jwk& key) { return keys_.rotate(key); }
     using Fetcher=std::function<std::optional<std::string>()>;
     void setJwksFetcher(Fetcher fetcher) { std::lock_guard<std::mutex> lock(refreshMutex_); fetcher_=std::move(fetcher); }
+    // Configures the built-in TLS HTTP JWKS client. The URL must be HTTPS;
+    // certificate and hostname verification are delegated to libcurl.
+    bool setJwksUrl(std::string url,std::uint32_t timeoutMs=5000);
     bool refreshJwks(std::int64_t nowSeconds,std::string* error=nullptr) const;
     std::optional<JwtClaims> verify(const std::string& compact,std::int64_t nowSeconds,std::string* error=nullptr) const;
 private:
@@ -60,6 +63,8 @@ private:
     mutable Fetcher fetcher_;
     mutable std::int64_t lastRefresh_=0;
     mutable std::int64_t lastSuccessfulRefresh_=0;
+    mutable std::string jwksUrl_;
+    mutable std::uint32_t jwksTimeoutMs_=5000;
 };
 
 } // namespace noe::auth

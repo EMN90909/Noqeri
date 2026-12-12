@@ -15,13 +15,17 @@ jobs:
       - name: Install optional SQL SDKs
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libsqlite3-dev libpq-dev libmariadb-dev
+          sudo apt-get install -y libsqlite3-dev libpq-dev libmariadb-dev redis-server
+          redis-server --daemonize yes --port 16379 --requirepass release-password
       - name: Configure native C++ bootstrap
         run: cmake -S . -B build-native-web -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
       - name: Build Noqeri native web and runtime component gates
-        run: cmake --build build-native-web --target noqeri noqeri-web noqeri-websocket-frame-test noqeri-native-immediate-test noqeri-async-runtime-test noqeri-http-runtime-test noqeri-ops-test noqeri-jwt-test noqeri-websocket-server-test noqeri-redis-streams-test -j2
+        run: cmake --build build-native-web --target noqeri noqeri-web noqeri-websocket-frame-test noqeri-native-immediate-test noqeri-async-runtime-test noqeri-http-runtime-test noqeri-ops-test noqeri-jwt-test noqeri-websocket-server-test noqeri-redis-streams-test noqeri-database-pool-test -j2
       - name: Native static web and RFC6455 frame regression tests
-        run: ctest --test-dir build-native-web -R '^(noqeri-native-web|noqeri-native-immediates|noqeri-websocket-frame|noqeri-async-runtime|noqeri-http-runtime|noqeri-ops|noqeri-jwt|noqeri-websocket-server|noqeri-redis-streams)$' --output-on-failure
+        env:
+          NOQERI_REDIS_PORT: 16379
+          NOQERI_REDIS_PASSWORD: release-password
+        run: ctest --test-dir build-native-web -R '^(noqeri-native-web|noqeri-native-immediates|noqeri-websocket-frame|noqeri-async-runtime|noqeri-http-runtime|noqeri-ops|noqeri-jwt|noqeri-websocket-server|noqeri-redis-streams|noqeri-database-pool)$' --output-on-failure
       - name: Ensure static site uses HTML/CSS only
         run: |
           ./build-native-web/noqeri-web build examples/native_web_static build-native-web/website

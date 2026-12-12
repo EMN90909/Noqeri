@@ -6,8 +6,14 @@
 extern "C" {
 #endif
 typedef struct nq_redis_streams nq_redis_streams;
+typedef struct nq_redis_pool nq_redis_pool;
 nq_redis_streams *nq_redis_streams_connect(const char *host, uint16_t port,
                                            uint32_t timeout_ms, size_t max_response);
+nq_redis_streams *nq_redis_streams_connect_auth(const char *host, uint16_t port,
+                                                const char *username,
+                                                const char *password,
+                                                uint32_t timeout_ms,
+                                                size_t max_response);
 nq_redis_streams *nq_redis_streams_connect_tls(const char *host, uint16_t port,
                                                const char *ca_file,
                                                const char *server_name,
@@ -30,6 +36,13 @@ int nq_redis_streams_ack(nq_redis_streams *, const char *stream,
 int nq_redis_rate_limit_allow(nq_redis_streams *, const char *key,
                               uint64_t limit, uint64_t window_ms,
                               uint64_t *remaining, uint64_t *retry_after_ms);
+nq_redis_pool *nq_redis_pool_create(const char *host, uint16_t port,
+                                    const char *username, const char *password,
+                                    size_t capacity, uint32_t timeout_ms,
+                                    size_t max_response);
+nq_redis_streams *nq_redis_pool_acquire(nq_redis_pool *, uint32_t timeout_ms);
+int nq_redis_pool_release(nq_redis_pool *, nq_redis_streams *);
+void nq_redis_pool_destroy(nq_redis_pool *);
 void nq_redis_free(char *value);
 void nq_redis_streams_close(nq_redis_streams *);
 #ifdef __cplusplus

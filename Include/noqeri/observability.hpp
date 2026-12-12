@@ -54,6 +54,7 @@ struct DurableJob {
 class DurableJobQueue {
 public:
     explicit DurableJobQueue(std::filesystem::path directory);
+    ~DurableJobQueue();
     bool enqueue(DurableJob job);
     std::optional<DurableJob> claim(const std::string& worker,std::int64_t nowSeconds,std::int64_t leaseSeconds);
     bool complete(const std::string& id,bool success,std::int64_t nowSeconds);
@@ -65,6 +66,7 @@ private:
     std::filesystem::path directory_, stateFile_;
     mutable std::mutex mutex_;
     std::map<std::string,DurableJob> jobs_;
+    int lockFd_=-1;
 };
 
 class OtlpExporter {
@@ -81,6 +83,20 @@ private:
 };
 
 struct OAuth2Config { std::string authorizationEndpoint,clientId,redirectUri,scope="openid profile email"; };
+struct OidcProvider {
+    std::string issuer,authorizationEndpoint,tokenEndpoint,jwksUri;
+};
+struct OidcToken { std::string accessToken,idToken,tokenType; std::int64_t expiresIn=0; };
+class OidcClient {
+public:
+    using Http=std::function<std::optional<std::string>(const std::string& url,const std::string& method,const std::string& body)>;
+    explicit OidcClient(Http http={});
+    std::optional<OidcProvider> discover(const std::string& issuer) const;
+    std::optional<OidcToken> exchangeCode(const OidcProvider& provider,const OAuth2Config& config,
+                                          const std::string& code,const std::string& verifier) const;
+private:
+    Http http_;
+};
 std::string oauthAuthorizeUrl(const OAuth2Config& config,const std::string& state,const std::string& codeChallenge);
 bool oauthStateMatches(const std::string& expected,const std::string& received);
 

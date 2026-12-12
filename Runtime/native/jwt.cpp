@@ -13,9 +13,24 @@
 #include <openssl/rsa.h>
 #include <openssl/bn.h>
 #endif
+#if defined(NOQERI_HAS_CURL)
+#include <curl/curl.h>
+#endif
 
 namespace noe::auth {
 namespace {
+#if defined(NOQERI_HAS_CURL)
+size_t jwksWrite(char* data,size_t size,size_t count,void* user) { auto* out=static_cast<std::string*>(user); const auto bytes=size*count; if(out->size()+bytes>1024*1024)return 0; out->append(data,bytes); return bytes; }
+std::optional<std::string> fetchHttps(const std::string& url,std::uint32_t timeoutMs) {
+    if(url.rfind("https://",0)!=0)return std::nullopt;
+    static std::once_flag init; std::call_once(init,[]{curl_global_init(CURL_GLOBAL_DEFAULT);});
+    CURL* curl=curl_easy_init(); if(!curl)return std::nullopt; std::string body;
+    curl_easy_setopt(curl,CURLOPT_URL,url.c_str()); curl_easy_setopt(curl,CURLOPT_WRITEFUNCTION,jwksWrite); curl_easy_setopt(curl,CURLOPT_WRITEDATA,&body); curl_easy_setopt(curl,CURLOPT_FOLLOWLOCATION,0L); curl_easy_setopt(curl,CURLOPT_SSL_VERIFYPEER,1L); curl_easy_setopt(curl,CURLOPT_SSL_VERIFYHOST,2L); curl_easy_setopt(curl,CURLOPT_CONNECTTIMEOUT_MS,static_cast<long>(timeoutMs)); curl_easy_setopt(curl,CURLOPT_TIMEOUT_MS,static_cast<long>(timeoutMs));
+    const auto result=curl_easy_perform(curl); long status=0; curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status); curl_easy_cleanup(curl);
+    if(result!=CURLE_OK||status<200||status>=300)return std::nullopt;
+    return body;
+}
+#endif
 std::string b64url(std::string text) { for(char& c:text) { if(c=='-')c='+'; else if(c=='_')c='/'; } while(text.size()%4)text+='='; return text; }
 std::optional<std::string> decode64(const std::string& input) {
     const auto value=b64url(input); std::string out; out.resize(value.size()*3/4+3); int val=0,bits=-8; std::size_t n=0;
@@ -81,6 +96,14 @@ bool verifyRsa(const Jwk& key,const std::string& input,const std::string& signat
 void JwksKeySet::replace(std::vector<Jwk> keys) { std::lock_guard<std::mutex> lock(mutex_); keys_.clear(); for(auto& key:keys)if(!key.kid.empty()&&!key.alg.empty())keys_[key.kid]=std::move(key); }
 bool JwksKeySet::rotate(const Jwk& key) { if(key.kid.empty()||key.alg.empty())return false; std::lock_guard<std::mutex> lock(mutex_); keys_[key.kid]=key; return true; }
 std::optional<Jwk> JwksKeySet::find(const std::string& kid) const { std::lock_guard<std::mutex> lock(mutex_); auto it=keys_.find(kid); return it==keys_.end()?std::nullopt:std::optional<Jwk>(it->second); }
+bool JwtVerifier::setJwksUrl(std::string url,std::uint32_t timeoutMs) {
+    if(url.rfind("https://",0)!=0||url.size()>2048||timeoutMs==0||timeoutMs>120000)return false;
+#if defined(NOQERI_HAS_CURL)
+    std::lock_guard<std::mutex> lock(refreshMutex_); jwksUrl_=std::move(url); jwksTimeoutMs_=timeoutMs; fetcher_=[this] { return fetchHttps(jwksUrl_,jwksTimeoutMs_); }; lastRefresh_=0; return true;
+#else
+    (void)url; (void)timeoutMs; return false;
+#endif
+}
 bool JwtVerifier::refreshJwks(std::int64_t nowSeconds,std::string* error) const {
     Fetcher fetcher;
     {

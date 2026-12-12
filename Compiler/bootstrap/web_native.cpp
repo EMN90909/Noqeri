@@ -43,6 +43,7 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <dlfcn.h>
 #endif
 #include "web_native_noesql_v2.hpp"

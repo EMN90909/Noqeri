@@ -1348,6 +1348,10 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
        ::listen(server,16)!=0) {
         ::close(server);throw std::runtime_error("cannot bind native app port");
     }
+    const int serverFlags=::fcntl(server,F_GETFL,0);
+    if(serverFlags<0||::fcntl(server,F_SETFL,serverFlags|O_NONBLOCK)!=0) {
+        ::close(server); throw std::runtime_error("cannot make native listener nonblocking");
+    }
     ::signal(SIGPIPE,SIG_IGN);
     nqWebStop=0;
     // Do not use signal() for lifecycle signals: several libc implementations
@@ -1407,8 +1411,13 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     const auto hardware=std::thread::hardware_concurrency();
     NqWebWorkerPool clientWorkers(std::min<std::size_t>(8,std::max<std::size_t>(2,hardware?hardware:2)));
     for (;!nqWebStop;) {
+        pollfd listener{server,POLLIN,0};
+        const int readiness=::poll(&listener,1,250);
+        if(readiness<0) { if(errno==EINTR)continue; throw std::runtime_error("native listener reactor failed"); }
+        if(readiness==0)continue;
+        if(!(listener.revents&POLLIN)) { if(nqWebStop)break; continue; }
         const int client=::accept(server,nullptr,nullptr);
-        if(client<0) { if(nqWebStop)break; continue; }
+        if(client<0) { if(errno==EAGAIN||errno==EWOULDBLOCK||errno==EINTR)continue; if(nqWebStop)break; throw std::runtime_error("native listener accept failed"); }
         if(activeClients.fetch_add(1)>=maxConcurrentClients) {
             appReply(client,503,"Server at capacity");
             ::close(client);
