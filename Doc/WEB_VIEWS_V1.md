@@ -21,6 +21,26 @@ Run on Node 22+: `node Runtime/web-project.mjs examples/web_view /tmp/noqeri-web
 
 **Data:** `load status from "/api/status"` performs a bounded, same-origin JSON fetch and exposes `status.data`, `status.loading`, and `status.error`. The backend may later be written in Noqeri and served by a qualified host. It is **not** currently an automatically generated Noqeri server.
 
+## WASM islands
+
+Content and route markup is still prerendered as HTML, while compute-heavy
+browser work can be isolated in a local WASM module:
+
+```noqeri
+import wasm "./search.wasm" as search
+view { section id: "search" { p { "SSR first" } } }
+island search on "#search" when visible
+```
+
+The builder validates and copies the `.wasm` file and emits
+`__noqeri/manifest.json`. `when visible` defers instantiation until the
+section enters the viewport; `when load` activates it after the view mounts.
+The runtime provides only a bounded controller with `nq_init`, `nq_dispose`,
+and numeric `nq_*` exports. It does not grant WASM an unrestricted DOM handle,
+so the SSR/hydration tree remains owned by Noqeri. See
+[Web frontend architecture](WEB_FRONTEND.md) for the ABI and deployment
+model.
+
 ## JavaScript interop
 
 ```noqeri

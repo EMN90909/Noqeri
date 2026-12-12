@@ -294,7 +294,7 @@ The native web toolchain builds static sites and server-rendered applications fr
 ./build/noqeri web serve-app examples/native_web_fullstack 8080 /tmp/app-state.nqkv
 ```
 
-These native paths emit HTML/CSS and server responses without Node.js, JavaScript, or `.mjs` files. Declared motion, scroll effects and document page transitions lower to CSS/browser primitives with reduced-motion handling; ordinary links remain the fallback. `build-app` also emits `noqeri-application.json` for a native window/WebView host. The optional `build-client` and `NOQERI_WEB_REACTIVE=1` paths add bounded async loads, WebSockets, hydration, in-place route reconciliation and imperative Web Animations API control. See [Web Views](Doc/WEB_VIEWS_V1.md) · [Motion](Doc/WEB_MOTION.md), [native web](Doc/WEB_NATIVE.md), and [web implementation status](Doc/WEB_PROJECT_STATUS.md).
+These native paths emit HTML/CSS and server responses without Node.js, JavaScript, or `.mjs` files. Declared motion, scroll effects and document page transitions lower to CSS/browser primitives with reduced-motion handling; ordinary links remain the fallback. `build-app` also emits `noqeri-application.json` for a native window/WebView host. The optional `build-client` and `NOQERI_WEB_REACTIVE=1` paths add bounded async loads, WebSockets, hydration, in-place route reconciliation and imperative Web Animations API control. The HTML-first view frontend also supports explicit local WASM islands for compute-heavy browser work while retaining native SSR. See [Web frontend architecture](Doc/WEB_FRONTEND.md) · [Web Views](Doc/WEB_VIEWS_V1.md) · [Motion](Doc/WEB_MOTION.md), [native web](Doc/WEB_NATIVE.md), and [web implementation status](Doc/WEB_PROJECT_STATUS.md).
 
 </details>
 

@@ -172,6 +172,111 @@ export function formFields(event) {
   }
   return values;
 }
+
+// WASM islands are the explicit high-performance escape hatch for browser
+// work. SSR and hydration still own the DOM; the module is loaded only for
+// the selector it declares. The small ABI keeps the boundary auditable:
+// optional zero-argument nq_init/nq_dispose hooks plus numeric nq_* calls.
+const wasmUrl = value => {
+  if (value instanceof URL) {
+    if (typeof location !== 'undefined' && value.origin !== location.origin)
+      throw Error('Noqeri WASM islands must use same-origin modules');
+    return value.href;
+  }
+  if (typeof value !== 'string' || !/^(?:\/(?!\/)|\.\.?\/)/.test(value) || value.includes('..//'))
+    throw Error('Noqeri WASM island URL must be a same-origin relative path');
+  return value;
+};
+const wasmSelector = value => {
+  if (typeof value !== 'string' || !/^#[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(value))
+    throw Error('Noqeri WASM island selector must be a safe #id selector');
+  return value;
+};
+const wasmFunction = value => {
+  if (typeof value !== 'string' || !/^nq_[a-z][a-z0-9_]{0,63}$/.test(value))
+    throw Error('Noqeri WASM export names must use the nq_ prefix');
+  return value;
+};
+
+export function mountWasmIsland(root,{url,selector,when='load'}={}) {
+  if (!root || typeof root.querySelectorAll !== 'function')
+    throw TypeError('Noqeri WASM island requires a DOM root');
+  if (when !== 'load' && when !== 'visible') throw Error('Noqeri WASM island timing must be load or visible');
+  const source = wasmUrl(url), target = wasmSelector(selector);
+  const hosts = Array.from(root.querySelectorAll(target)).slice(0,16);
+  if (!hosts.length) throw Error('Noqeri WASM island target was not found: '+target);
+  let disposed=false,observer=null,instance=null;
+  const controller={
+    ready:null,
+    get instance(){return instance},
+    call(name,...args){
+      if(disposed)throw Error('Noqeri WASM island is disposed');
+      const fn=instance?.exports?.[wasmFunction(name)];
+      if(typeof fn!=='function')throw Error('Noqeri WASM export is unavailable: '+name);
+      if(args.length>8||args.some(value=>typeof value!=='number'||!Number.isFinite(value)))
+        throw Error('Noqeri WASM calls accept at most eight finite numeric arguments');
+      const result=fn(...args);
+      if(typeof result==='bigint'){
+        const numeric=Number(result);
+        if(!Number.isFinite(numeric))throw Error('Noqeri WASM result must be finite');
+        return numeric;
+      }
+      if(result!==undefined&&(typeof result!=='number'||!Number.isFinite(result)))throw Error('Noqeri WASM result must be a finite number');
+      return result;
+    },
+    dispose(){
+      if(disposed)return;
+      disposed=true;observer?.disconnect();
+      const dispose=instance?.exports?.nq_dispose;
+      if(dispose!==undefined&&(typeof dispose!=='function'||dispose.length!==0))throw Error('Noqeri WASM nq_dispose must be a zero-argument function');
+      if(typeof dispose==='function')dispose();
+      for(const host of hosts){
+        host.removeAttribute('data-noqeri-wasm');
+        host.removeAttribute('data-noqeri-wasm-status');
+      }
+      instance=null;
+    }
+  };
+  const activate=async()=>{
+    if(disposed||instance)return controller;
+    for(const host of hosts)host.setAttribute('data-noqeri-wasm-status','loading');
+    try{
+      if(typeof fetch!=='function')throw Error('Noqeri WASM fetch is unavailable');
+      const response=await fetch(source,{credentials:'same-origin',redirect:'error',headers:{Accept:'application/wasm'}});
+      if(!response.ok)throw Error('WASM island returned HTTP '+response.status);
+      const bytes=await response.arrayBuffer();
+      if(bytes.byteLength<8||bytes.byteLength>16*1024*1024)throw Error('Noqeri WASM island size is outside the 8-byte/16-MiB limit');
+      const magic=new Uint8Array(bytes,0,4);
+      if(magic[0]!==0||magic[1]!==97||magic[2]!==115||magic[3]!==109)throw Error('Noqeri WASM island has an invalid module header');
+      const result=await WebAssembly.instantiate(bytes,{});
+      if(disposed)return controller;
+      instance=result.instance;
+      const init=instance.exports.nq_init;
+      if(init!==undefined&&(typeof init!=='function'||init.length!==0))throw Error('Noqeri WASM nq_init must be a zero-argument function');
+      if(typeof init==='function')init();
+      for(const host of hosts){
+        host.setAttribute('data-noqeri-wasm','ready');
+        host.setAttribute('data-noqeri-wasm-status','ready');
+      }
+      return controller;
+    }catch(error){
+      for(const host of hosts)host.setAttribute('data-noqeri-wasm-status','error');
+      throw error;
+    }
+  };
+  controller.ready=when==='visible'&&typeof IntersectionObserver==='function'
+    ? new Promise((resolve,reject)=>{
+        let started=false;
+        observer=new IntersectionObserver(entries=>{
+          if(started||!entries.some(entry=>entry.isIntersecting))return;
+          started=true;observer.disconnect();activate().then(resolve,reject);
+        },{root:null,threshold:0.01});
+        hosts.forEach(host=>observer.observe(host));
+      })
+    : activate();
+  return controller;
+}
+
 export function createApp(root,render,{hydrate=false}={}) {
   if(!root||!root.ownerDocument||typeof render!=='function')throw Error('Noqeri browser root/document unavailable');
   let current=null,queued=false,disposed=false;

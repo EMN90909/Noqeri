@@ -21,6 +21,10 @@ class FakeNode{
  replaceChildren(...nodes){this.childNodes=[];for(const node of nodes)this.appendChild(node)}
  setAttribute(k,v){this.attrs.set(k,String(v))}
  removeAttribute(k){this.attrs.delete(k)}
+ querySelectorAll(selector){
+  const result=[];const matches=node=>selector.startsWith('#')?node.attrs.get('id')===selector.slice(1):false
+  const visit=node=>{for(const child of node.childNodes){if(matches(child))result.push(child);visit(child)}};visit(this);return result
+ }
  addEventListener(k,handler){this.listeners.set(k,handler)}
  removeEventListener(k){this.listeners.delete(k)}
  fire(kind){const listener=this.listeners.get(kind);if(!listener)throw Error('missing event '+kind);listener({preventDefault(){}})}
@@ -189,4 +193,38 @@ test('same-origin reactive WebSocket subscription reconnects only while mounted'
   if(oldLocation===undefined)delete globalThis.location;else globalThis.location=oldLocation;
   if(oldSocket===undefined)delete globalThis.WebSocket;else globalThis.WebSocket=oldSocket;
  }
+});
+
+test('WASM islands keep SSR markup and activate a bounded native module',async()=>fixture(async dir=>{
+ const wasm=new Uint8Array([
+  0,97,115,109,1,0,0,0,
+  1,8,2,96,0,0,96,0,1,127,
+  3,3,2,0,1,
+  7,22,2,7,110,113,95,105,110,105,116,0,0,8,110,113,95,118,97,108,117,101,0,1,
+  10,9,2,2,0,11,4,0,65,42,11
+ ]);
+ const src=join(dir,'src'),dist=join(dir,'dist');await mkdir(src);
+ await writeFile(join(src,'main.noqeri'),'import wasm "./counter.wasm" as counter\nview { section id: "counter" { p { "SSR content" } } }\nisland counter on "#counter"');
+ await writeFile(join(src,'counter.wasm'),wasm);
+ await buildWebProject({source:src,out:dist});
+ const manifest=JSON.parse(await readFile(join(dist,'__noqeri/manifest.json'),'utf8'));
+ assert.deepEqual(manifest.wasm_islands,[{module:'counter',src:'./counter.wasm',selector:'#counter',when:'load'}]);
+ assert.equal((await readFile(join(dist,'counter.wasm'))).length,wasm.length);
+ const oldFetch=globalThis.fetch;
+ globalThis.fetch=async()=>({ok:true,arrayBuffer:async()=>wasm.buffer});
+ try{
+  const module=await import(pathToFileURL(join(dist,'main.mjs')).href+'?wasm-test');
+  const doc=new FakeDocument(),root=doc.createElement('main'),ssr=doc.createElement('section');ssr.setAttribute('id','counter');root.appendChild(ssr);
+  const app=module.mount(root),host=find(root,'section');await app.wasm.counter.ready;
+  assert.equal(host.attrs.get('data-noqeri-wasm'),'ready');
+  assert.equal(app.wasm.counter.call('nq_value'),42);
+  app.wasm.counter.dispose();app.dispose();
+  assert.equal(host.attrs.has('data-noqeri-wasm'),false);
+ }finally{globalThis.fetch=oldFetch}
+}));
+
+test('WASM island syntax fails closed for remote modules, unsafe selectors and unknown imports',()=>{
+ assert.throws(()=>parseView('import wasm "https://bad.test/x.wasm" as x\nview { p { "x" } }'),/local relative/);
+ assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland missing on "#x"\nview { p { "x" } }'),/must reference/);
+ assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland x on ".card"\nview { p { "x" } }'),/safe #id/);
 });

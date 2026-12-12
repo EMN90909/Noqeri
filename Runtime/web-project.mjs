@@ -5,7 +5,7 @@ import { cp, lstat, mkdir, readFile, readdir, realpath, writeFile } from 'node:f
 import { resolve, relative, join, dirname, extname, sep } from 'node:path'
 import { compileWeb } from './web-compiler.mjs'
 
-const extensions = new Set(['.html','.htm','.css','.js','.mjs','.json','.svg','.png','.jpg','.jpeg','.gif','.webp','.ico','.woff','.woff2','.txt','.webmanifest'])
+const extensions = new Set(['.html','.htm','.css','.js','.mjs','.json','.svg','.png','.jpg','.jpeg','.gif','.webp','.ico','.woff','.woff2','.txt','.webmanifest','.wasm'])
 function inside(root, file) {
   const rel = relative(root, file)
   return rel === '' || (rel !== '..' && !rel.startsWith('..'+sep))

@@ -7,7 +7,7 @@ import {renderToHtml} from './noqeri-web-runtime.mjs'
 import {compileView,isViewSource,parseView} from './web-view-compiler.mjs'
 import {compileWeb} from './web-compiler.mjs'
 import {compileTheme} from './noqeri-web-theme.mjs'
-const ASSETS=new Set('.css .html .htm .js .mjs .json .svg .png .jpg .jpeg .gif .webp .ico .woff .woff2 .txt .webmanifest'.split(' '))
+const ASSETS=new Set('.css .html .htm .js .mjs .json .svg .png .jpg .jpeg .gif .webp .ico .woff .woff2 .txt .webmanifest .wasm'.split(' '))
 const under=(root,path)=>{const rel=relative(root,path);return rel===''||(rel!=='..'&&!rel.startsWith('..'+sep)&&!rel.startsWith(sep))}
 export async function buildViewProject({source,out,checkSource=null}={}) {
  if(checkSource!==null && typeof checkSource!=='function')throw TypeError('checkSource must be a function')
@@ -40,7 +40,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   if(outputPaths.has(target))throw Error('duplicate output asset: '+target)
   outputPaths.add(target)
  }
- if(outputPaths.has('__noqeri/runtime.mjs')||outputPaths.has('__noqeri/theme.css'))throw Error('reserved Noqeri framework output path')
+ if(outputPaths.has('__noqeri/runtime.mjs')||outputPaths.has('__noqeri/theme.css')||outputPaths.has('__noqeri/manifest.json'))throw Error('reserved Noqeri framework output path')
  const mapFile=join(input,'web.importmap.json')
  let importmap=null
  if(all.includes(mapFile)){
@@ -58,6 +58,13 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  }
  let usesNativeUI=false;
  for(const [file,ast] of viewAst){
+  for(const wasm of ast.wasmImports){
+   const path=resolve(dirname(file),wasm.specifier)
+   if(!under(input,path)||!all.includes(path))throw Error('missing or unsafe WASM module: '+wasm.specifier)
+   const bytes=await readFile(path)
+   if(bytes.byteLength<8||bytes.byteLength>16*1024*1024||bytes[0]!==0||bytes[1]!==97||bytes[2]!==115||bytes[3]!==109)
+    throw Error('invalid WASM module: '+wasm.specifier)
+  }
   for(const i of ast.imports){
    if(i.kind==='js'){
     if(i.specifier.startsWith('.')){
@@ -124,6 +131,14 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  await mkdir(join(output,'__noqeri'),{recursive:true})
  await copyFile(fileURLToPath(new URL('./noqeri-web-runtime.mjs',import.meta.url)),join(output,'__noqeri/runtime.mjs'));
  await writeFile(join(output,'__noqeri/theme.css'),compileTheme(mainAst.theme));
+ const wasmIslands=mainAst.islands.map(island=>{
+  const wasm=mainAst.wasmImports.find(item=>item.alias===island.module);
+  return {module:island.module,src:wasm.specifier,selector:island.selector,when:island.when};
+ });
+ await writeFile(join(output,'__noqeri/manifest.json'),JSON.stringify({
+  schema:1,framework:'noqeri-web',rendering:'ssr-hydrate',server:'native-noqeri',
+  javascript:'explicit-interop',wasm_islands:wasmIslands,routes:mainAst.routes.map(route=>route.path)
+ },null,2)+'\n');
  if(usesNativeUI){
   const ui=await readFile(fileURLToPath(new URL('../Lib/web/ui.noqeri',import.meta.url)),'utf8');
   await mkdir(join(output,'noqeri'),{recursive:true});
@@ -161,5 +176,5 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    routePages++;
   }
  }
- return {files:all.length+(htmlFiles.length?0:1)+2+(usesNativeUI?1:0)+routePages,html:Math.max(1,htmlFiles.length)+routePages,compiled:entries.size,views:viewAst.size,source:input,output}
+ return {files:all.length+(htmlFiles.length?0:1)+3+(usesNativeUI?1:0)+routePages,html:Math.max(1,htmlFiles.length)+routePages,compiled:entries.size,views:viewAst.size,wasmIslands:wasmIslands.length,source:input,output}
 }

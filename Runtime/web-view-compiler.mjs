@@ -10,7 +10,7 @@ const THEME_KEYS = new Set(['primary','background','surface','text','muted','bor
 const OPS = {'||':1,'&&':2,'==':3,'!=':3,'<':4,'>':4,'<=':4,'>=':4,'+':5,'-':5,'*':6,'/':6,'%':6};
 const isIdent = x => /^[A-Za-z_][A-Za-z_0-9]*$/.test(x) && !BAD.has(x);
 export function isViewSource(source) {
-  return /(?:^|\n)\s*(?:view\s*\{|component\s+[A-Za-z_]|on\.mount\b|import\s+js\s+|function\s+[A-Za-z_]|load\s+[A-Za-z_]|subscribe\s+[A-Za-z_]|persist\s+[A-Za-z_]|route\s+\"|motion\s+[A-Za-z_]|timeline\s+[A-Za-z_])/m.test(source);
+  return /(?:^|\n)\s*(?:view\s*\{|component\s+[A-Za-z_]|on\.mount\b|import\s+(?:js|wasm)\s+|function\s+[A-Za-z_]|load\s+[A-Za-z_]|subscribe\s+[A-Za-z_]|persist\s+[A-Za-z_]|island\s+[A-Za-z_]|route\s+\"|motion\s+[A-Za-z_]|timeline\s+[A-Za-z_])/m.test(source);
 }
 function tokenize(source) {
   if (typeof source !== 'string' || source.length > 1024 * 1024) throw Error('Noqeri view: source must be at most 1 MiB');
@@ -91,7 +91,7 @@ export function parseView(source) {
     }
     need('}');return actions;
   };
-  const components=[],functions=[],states=[],loads=[],subscriptions=[],imports=[],mounts=[],routes=[],motions=[],timelines=[];
+  const components=[],functions=[],states=[],loads=[],subscriptions=[],imports=[],wasmImports=[],islands=[],mounts=[],routes=[],motions=[],timelines=[];
   let view=null,theme=null;
   function children(){
     return nest(()=>{
@@ -132,6 +132,12 @@ export function parseView(source) {
         const local=/^(?:\.\/|\.\.\/)[a-zA-Z0-9._/-]+$/.test(value)&&!value.includes('//');
         if(!bare&&!local)fail('unsafe JavaScript module specifier');
         need('as');imports.push({kind:'js',specifier:value,alias:ident()});
+      }else if(accept('wasm')){
+        const spec=take();
+        if(spec.kind!=='str'||!/^\.\.?\/[A-Za-z0-9._/-]+\.wasm$/.test(spec.value)||spec.value.includes('..//'))
+          fail('import wasm requires a local relative .wasm module');
+        need('as');
+        wasmImports.push({kind:'wasm',specifier:spec.value,alias:ident()});
       }else{
         let specifier,alias;
         if(tokens[at].kind==='str'){
@@ -158,6 +164,22 @@ export function parseView(source) {
       if(url.kind!=='str'||!/^\/(?!\/)[A-Za-z0-9/_-]{1,256}$/.test(url.value)||
          url.value.includes('..')||url.value.includes('//'))fail('WebSocket subscription requires fixed same-origin path');
       subscriptions.push({name,url:url.value});
+    }else if(accept('island')){
+      const module=ident();
+      if(!wasmImports.some(item=>item.alias===module))fail('island must reference an imported wasm module: '+module);
+      need('on');
+      const selector=take();
+      if(selector.kind!=='str'||!/^#[A-Za-z_][A-Za-z0-9_-]{0,63}$/.test(selector.value))
+        fail('wasm island selector must be a safe #id selector');
+      let when='load';
+      if(accept('when')){
+        const timing=ident();
+        if(timing!=='load'&&timing!=='visible')fail('wasm island timing must be load or visible');
+        when=timing;
+      }
+      if(islands.some(item=>item.module===module||item.selector===selector.value))
+        fail('duplicate wasm island module or selector');
+      islands.push({module,selector:selector.value,when});
     }else if(accept('function')){
       const name=ident();need('(');const params=[];
       while(!is(')')){
@@ -250,7 +272,7 @@ export function parseView(source) {
   }
   if(!view&&!routes.length&&!components.length&&!functions.length)fail('view, route, component or function declaration required');
   const symbols=new Set();
-  for(const item of [...imports,...states,...loads,...subscriptions,...components,...functions]){
+  for(const item of [...imports,...wasmImports,...states,...loads,...subscriptions,...components,...functions]){
     const name=item.alias??item.name;
     if(symbols.has(name)||BAD.has(name)||!isIdent(name)||name==='input'||name==='form')fail('duplicate or forbidden binding '+name);
     symbols.add(name);
@@ -266,7 +288,7 @@ export function parseView(source) {
   }
   for(const motion of motions)if(motion.trigger==='timeline'&&!allocated.has(motion.name))
     fail('timeline motion is missing a timeline: '+motion.name);
-  return {imports,states,loads,subscriptions,components,functions,view,mounts,routes,theme,motions,timelines};
+  return {imports,wasmImports,islands,states,loads,subscriptions,components,functions,view,mounts,routes,theme,motions,timelines};
 }
 export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) {
   const ast=parseView(source);
@@ -326,7 +348,7 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
     const source=imp.kind==='js'?imp.specifier:'./'+imp.specifier+'.mjs';
     lines.push('import * as '+imp.alias+' from '+JSON.stringify(source)+';');
   }
-  lines.push('import { element as __h, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+' } from '+JSON.stringify(runtimeImport)+';');
+  lines.push('import { element as __h, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+(ast.islands.length?', mountWasmIsland as __mountWasmIsland':'')+' } from '+JSON.stringify(runtimeImport)+';');
   for(const state of ast.states)lines.push((state.mutable?'let ':'const ')+state.name+' = '+(state.persistent?'__readStored('+JSON.stringify(state.name)+','+jsExpr(state.value)+')':jsExpr(state.value))+';');
   for(const res of ast.loads)lines.push('let '+res.name+' = {loading:true,data:null,error:null};');
   for(const res of ast.subscriptions)lines.push('let '+res.name+' = {connected:false,data:null,error:null};');
@@ -360,10 +382,18 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
     }
     if(ast.mounts.length)lines.push('  '+actions(ast.mounts,new Set()));
     if(ast.motions.length)lines.push('  const __motion=__createMotion(root,'+JSON.stringify(ast.motions)+','+JSON.stringify(ast.timelines)+');app.motion=__motion;');
-    if(ast.routes.length||ast.motions.length)
+    if(ast.islands.length){
+      lines.push('  app.wasm=Object.create(null);');
+      for(const island of ast.islands){
+        const wasm=ast.wasmImports.find(item=>item.alias===island.module);
+        lines.push('  app.wasm['+JSON.stringify(island.module)+']=__mountWasmIsland(root,{url:new URL('+JSON.stringify(wasm.specifier)+',import.meta.url),selector:'+JSON.stringify(island.selector)+',when:'+JSON.stringify(island.when)+'});');
+      }
+    }
+    if(ast.routes.length||ast.motions.length||ast.islands.length)
       lines.push('  const __dispose=app.dispose.bind(app);app.dispose=()=>{'+
         (ast.motions.length?'__motion.dispose();':'')+
         (ast.routes.length?'__router?.dispose();__router=null;':'')+
+        (ast.islands.length?'for(const __island of Object.values(app.wasm||{}))__island.dispose();':'')+
         '__schedule=()=>{};__dispose();};');
     lines.push('  return app;');
     lines.push('}');
