@@ -215,7 +215,7 @@ jobs:
           set -euo pipefail
           for level in O0 O3; do
             reference="$(./build-typed/noqeri run tests/interpolated_string_smoke.noqeri "-$level")"
-            test "$reference" = "$(printf '%s\n' 'Hello Noqeri: 42, true, -2.500000!' '{literal braces}' 'u64=18446744073709551615' 'raw {name}')"
+            test "$reference" = "$(printf '%s\n' 'Hello Noqeri: 42, true, -2.500000!' '{literal braces}' 'u64=18446744073709551615' 'next=43, squared=81, label=ok' 'raw {name}')"
             node scripts/native-build.mjs tests/interpolated_string_smoke.noqeri "build-typed/interpolation-$level" --compiler=build-typed/noqeri "--opt=-$level"
             test "$("build-typed/interpolation-$level")" = "$reference"
           done
