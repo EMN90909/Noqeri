@@ -1,0 +1,183 @@
+{
+  "schema": 1,
+  "compiler": {
+    "repository": "EMN90909/Noqeri",
+    "commit": "0e68b4f6b24d8abc080018d59f1c1545484937b6",
+    "version": "0.1.5.6"
+  },
+  "archive_format": "stash-1",
+  "packages": [
+    {
+      "name": "noqeri/time",
+      "repository": "EMN90909/noqeri-time",
+      "commit": "ee156b8893031c76213dd9851b53ff4ad203e3b7",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": [
+          "icu-i18n",
+          "icu-uc"
+        ]
+      }
+    },
+    {
+      "name": "noqeri/test",
+      "repository": "EMN90909/noqeri-test",
+      "commit": "f20f01c4286b2d189b57277df840f4300a6ed7f9",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/sqlite",
+      "repository": "EMN90909/noqeri-sqlite",
+      "commit": "3f365d3e7377cbe9460816656b7640d858144b15",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": [
+          "sqlite3"
+        ]
+      }
+    },
+    {
+      "name": "noqeri/log",
+      "repository": "EMN90909/noqeri-log",
+      "commit": "ed2e7dd9f806b42c4b75aea7196e4706307ccbc6",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": []
+      }
+    },
+    {
+      "name": "noqeri/fs",
+      "repository": "EMN90909/noqeri-fs",
+      "commit": "30d185bf55f83b431f8e76ade3b75b3fd79ba56a",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/std-io",
+      "repository": "EMN90909/noqeri-std-io",
+      "commit": "e7030a650715e86b648f17c707bcb9026be7fa43",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/path",
+      "repository": "EMN90909/noqeri-path",
+      "commit": "dcdd0eabd07ff53c54aaff60db7684d0810d0bd3",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/sync",
+      "repository": "EMN90909/noqeri-sync",
+      "commit": "b59bcd1d7eba9444310df969fea5b1e017dd6233",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/compress",
+      "repository": "EMN90909/noqeri-compress",
+      "commit": "716c8448c6648ec22604dfb037c04a80994fff58",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": [
+          "zlib",
+          "libzstd"
+        ]
+      }
+    },
+    {
+      "name": "noqeri/crypto",
+      "repository": "EMN90909/noqeri-crypto",
+      "commit": "09d41493f06a2faaeb731e6fddbc93173647cb79",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": [
+          "openssl"
+        ]
+      }
+    },
+    {
+      "name": "noqeri/rand",
+      "repository": "EMN90909/noqeri-rand",
+      "commit": "33c54cf475623fb28eb396cb169e2decdb64bb24",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": [
+          "openssl"
+        ]
+      }
+    },
+    {
+      "name": "noqeri/bytes",
+      "repository": "EMN90909/noqeri-bytes",
+      "commit": "1a765012e64d2e318190f02596190ed956c601a1",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/url",
+      "repository": "EMN90909/noqeri-url",
+      "commit": "0ea1f0cfe4e4e893231f2fb2fb3df16004a82fff",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/http",
+      "repository": "EMN90909/noqeri-http",
+      "commit": "cffd8fb127fb96e8c4095c3e1e837845d7c9a398",
+      "version": "2.0.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": [
+          "libcurl"
+        ]
+      }
+    },
+    {
+      "name": "noqeri/cli",
+      "repository": "EMN90909/noqeri-cli",
+      "commit": "0b2b0e252dcd148f126cd51e07e4201ec0687395",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/regex",
+      "repository": "EMN90909/noqeri-regex",
+      "commit": "cfc17302cac96cda4a661f44916a9e5bd1c6c3f7",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.cpp",
+        "pkg_config": [
+          "re2"
+        ]
+      }
+    },
+    {
+      "name": "noqeri/json",
+      "repository": "EMN90909/noqeri-json",
+      "commit": "b1b66d7e2d75df61e8ce81bf64bc612306620a9b",
+      "version": "1.2.0"
+    },
+    {
+      "name": "noqeri/net",
+      "repository": "EMN90909/noqeri-net",
+      "commit": "cf6e49444317b366b44da3fb3bac006a95d2bfa2",
+      "version": "1.2.0",
+      "provider": {
+        "source": "native/provider.c",
+        "pkg_config": [
+          "libcurl"
+        ]
+      }
+    }
+  ],
+  "excluded": [
+    {
+      "repository": "EMN90909/noqeri-web",
+      "reason": "repository inaccessible; not silently replaced by Noqeriweb"
+    },
+    {
+      "repository": "EMN90909/noqeri-registry-private",
+      "reason": "legacy service; production Stashes qualification is separate"
+    }
+  ]
+}
