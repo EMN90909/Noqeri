@@ -355,6 +355,9 @@ void buildClient(const fs::path& input,const fs::path& output,const char* execut
         pages.emplace(target,head);
     }
     // Parse and render ALL routes before writing output: fail closed.
+    // Client motion is owned by the WAAPI runtime. Shadow the native CSS
+    // fallback for this bundle so each element receives exactly one motion.
+    const auto motionCss = [](const auto&) -> std::string { return {}; };
     const auto styles=css(htmlProject.theme,htmlProject.styles)+motionCss(htmlProject)+navigationCss(htmlProject);
     const auto runtime=readText(clientRuntimePath(executable));
     fs::create_directories(out/"__noqeri");

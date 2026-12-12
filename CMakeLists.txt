@@ -86,7 +86,7 @@ set(NOQERI_FRONTEND_SOURCES
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
 set(NOQERI_BACKEND_SOURCES
-	 Compiler/native_backend.cpp Compiler/web_backend.cpp Compiler/nqri_backend.cpp Compiler/shader_backend.cpp
+ Compiler/native_backend.cpp Compiler/web_backend.cpp Compiler/nqri_backend.cpp Compiler/shader_backend.cpp Compiler/wasm_backend.cpp
  Compiler/bootstrap/cli_host.cpp Compiler/bootstrap/formatter_host.cpp Compiler/bootstrap/package_host.cpp Compiler/bootstrap/lsp_host.cpp
  Compiler/bootstrap/test_runner_host.cpp Compiler/bootstrap/production_doctor_host.cpp
  Compiler/bootstrap/security_audit_host.cpp)
@@ -889,6 +889,66 @@ if(UNIX OR WIN32)
   noqeri_apply_warnings(noqeri-async-socket-test)
   add_test(NAME noqeri-async-socket COMMAND noqeri-async-socket-test)
  endif()
+endif()
+
+# Cancellation-aware bounded async task runtime.  Socket readiness remains in
+# noqeri_async_socket; this layer owns task admission, cancellation tokens and
+# graceful draining so HTTP/database adapters share one lifecycle contract.
+add_library(noqeri_async_runtime STATIC Runtime/native/async_runtime.cpp)
+target_include_directories(noqeri_async_runtime PUBLIC Include)
+target_compile_features(noqeri_async_runtime PUBLIC cxx_std_17)
+target_link_libraries(noqeri_async_runtime PUBLIC Threads::Threads)
+if(BUILD_TESTING)
+ add_executable(noqeri-async-runtime-test tests/cpp/async_runtime_test.cpp)
+ target_link_libraries(noqeri-async-runtime-test PRIVATE noqeri_async_runtime)
+ add_test(NAME noqeri-async-runtime COMMAND noqeri-async-runtime-test)
+endif()
+
+add_library(noqeri_http_runtime STATIC Runtime/native/http_runtime.cpp)
+target_include_directories(noqeri_http_runtime PUBLIC Include)
+target_compile_features(noqeri_http_runtime PUBLIC cxx_std_17)
+target_link_libraries(noqeri_http_runtime PUBLIC Threads::Threads)
+if(BUILD_TESTING)
+ add_executable(noqeri-http-runtime-test tests/cpp/http_runtime_test.cpp)
+ target_link_libraries(noqeri-http-runtime-test PRIVATE noqeri_http_runtime)
+ add_test(NAME noqeri-http-runtime COMMAND noqeri-http-runtime-test)
+endif()
+
+if(BUILD_TESTING AND Python3_FOUND)
+ add_test(NAME noqeri-wasm-nir-smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/wasm_nir_smoke.py $<TARGET_FILE:noqeri>)
+endif()
+
+add_library(noqeri_jwt STATIC Runtime/native/jwt.cpp)
+target_include_directories(noqeri_jwt PUBLIC Include)
+target_compile_features(noqeri_jwt PUBLIC cxx_std_17)
+find_package(OpenSSL QUIET)
+if(OpenSSL_FOUND)
+ target_compile_definitions(noqeri_jwt PRIVATE NOQERI_HAS_OPENSSL=1)
+ target_link_libraries(noqeri_jwt PUBLIC OpenSSL::Crypto)
+endif()
+
+add_library(noqeri_ops STATIC Runtime/native/observability.cpp)
+target_include_directories(noqeri_ops PUBLIC Include)
+target_compile_features(noqeri_ops PUBLIC cxx_std_17)
+target_link_libraries(noqeri_ops PUBLIC Threads::Threads noqeri_http_runtime)
+if(BUILD_TESTING)
+ add_executable(noqeri-ops-test tests/cpp/observability_test.cpp)
+ target_link_libraries(noqeri-ops-test PRIVATE noqeri_ops)
+ add_test(NAME noqeri-ops COMMAND noqeri-ops-test)
+endif()
+
+add_library(noqeri_websocket_server STATIC Runtime/native/websocket_server.cpp)
+target_include_directories(noqeri_websocket_server PUBLIC Include)
+target_compile_features(noqeri_websocket_server PUBLIC cxx_std_17)
+if(BUILD_TESTING)
+ add_executable(noqeri-websocket-server-test tests/cpp/websocket_server_test.cpp)
+ target_link_libraries(noqeri-websocket-server-test PRIVATE noqeri_websocket_server)
+ add_test(NAME noqeri-websocket-server COMMAND noqeri-websocket-server-test)
+endif()
+if(BUILD_TESTING AND OpenSSL_FOUND)
+ add_executable(noqeri-jwt-test tests/cpp/jwt_test.cpp)
+ target_link_libraries(noqeri-jwt-test PRIVATE noqeri_jwt)
+ add_test(NAME noqeri-jwt COMMAND noqeri-jwt-test)
 endif()
 
 # Linux-only experimental mailbox TLS/reactor/durable message helpers.

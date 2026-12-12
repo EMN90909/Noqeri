@@ -63,6 +63,25 @@ owned by Noqeri, which prevents an island from silently replacing the page or
 introducing an unsafe HTML sink. JavaScript remains explicit through
 `import js`, with local files or entries resolved by `web.importmap.json`.
 
+## Compiler pipeline
+
+The compiler now has an explicit, testable browser code-generation path for
+the scalar NIR subset:
+
+```text
+Noqeri source -> parser/type checker -> typed Noqeri NIR -> WASM module
+```
+
+```sh
+noqeri wasm app.noqeri build/app.wasm
+```
+
+The direct backend supports scalar integers, booleans, `f64`, locals,
+arithmetic, comparisons, direct Noqeri calls and returns. It rejects memory,
+aggregates, host effects and unstructured control flow with diagnostics until
+their linear-memory and structured-control ABI is qualified. This is a real
+NIR-to-WASM path, not a JavaScript transpilation path.
+
 ## Build modes
 
 ```sh
@@ -76,9 +95,9 @@ node Runtime/web-project.mjs examples/web_view dist
 # and __noqeri/manifest.json.
 ```
 
-The current view frontend is still a bounded frontend compiler and is not a
-claim of complete Stage-2 NIR parity. Its value is the explicit architecture:
+The view frontend and WASM backend are intentionally separate contracts:
 native SSR and server work stay in the qualified native path, content can be
 sent as HTML first, and only declared interactive or compute-heavy islands
-cross into the browser. Full typed-NIR browser code generation remains a
-separate compiler qualification milestone.
+cross into the browser. Full aggregate-memory lowering, structured control
+flow, async browser imports and complete Stage-2 browser parity remain explicit
+qualification work rather than hidden claims.

@@ -19,6 +19,9 @@ struct AppStore {
     std::map<std::string,AppSession> sessions;
     std::string styles;
 };
+inline volatile sig_atomic_t nqWebStop = 0;
+inline thread_local bool nqCurrentKeepAlive = false;
+inline void nqWebSignal(int) { nqWebStop = 1; }
 std::string randomToken() {
     std::array<unsigned char,24> bytes{};
     std::ifstream source("/dev/urandom",std::ios::binary);
@@ -715,14 +718,15 @@ struct RequestTooLarge : std::runtime_error {
 struct AppRequest {
     std::string method,path,host,origin,body,cookie,type,authorization;
     bool hasOrigin=false;
+    bool keepAlive=false;
 };
-AppRequest receiveAppRequest(int fd) {
+AppRequest receiveAppRequest(int fd,std::string& pending) {
     // An absolute per-request deadline prevents trickling one byte before every
     // socket timeout (slowloris). Enforce it across both headers and body.
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(4);
     timeval sendTimeout{};sendTimeout.tv_sec=4;
     ::setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&sendTimeout,sizeof(sendTimeout));
-    std::string received;
+    std::string received=std::move(pending);
     char buffer[4096];
     auto receiveChunk=[&](std::size_t maximum)->std::size_t {
         const auto remaining=std::chrono::duration_cast<std::chrono::microseconds>(
@@ -764,6 +768,7 @@ AppRequest receiveAppRequest(int fd) {
        req.path.find("//")!=std::string::npos||req.path.find("..")!=std::string::npos||
        req.path.find('\\')!=std::string::npos)
         throw std::runtime_error("unsafe HTTP path");
+    req.keepAlive=protocol=="HTTP/1.1";
     std::string line;std::size_t length=0;bool hasLength=false;
     std::set<std::string> singletonHeaders;
     std::size_t headerCount=0;
@@ -799,6 +804,12 @@ AppRequest receiveAppRequest(int fd) {
         if(name=="origin"){req.origin=val;req.hasOrigin=true;}
         if(name=="host")req.host=val;
         if(name=="authorization")req.authorization=val;
+        if(name=="connection") {
+            const auto connection=lower(val);
+            if(connection=="close")req.keepAlive=false;
+            else if(connection=="keep-alive")req.keepAlive=true;
+            else throw std::runtime_error("unsupported Connection directive");
+        }
     }
     if(protocol=="HTTP/1.1"&&req.host.empty())
         throw std::runtime_error("missing HTTP Host header");
@@ -822,7 +833,10 @@ AppRequest receiveAppRequest(int fd) {
     }
     if(!isBodyMethod&&length!=0)throw std::runtime_error("unexpected request body");
     req.body=received.substr(at+4);
-    if(req.body.size()>length)throw std::runtime_error("excess request body");
+    if(req.body.size()>length) {
+        pending=req.body.substr(length);
+        req.body.resize(length);
+    }
     while(req.body.size()<length) {
         req.body.append(buffer,receiveChunk(length-req.body.size()));
     }
@@ -855,7 +869,7 @@ void appReply(int fd,int status,const std::string& data,const std::string& cooki
         "Content-Type: "+mime+"\r\nContent-Length: "+std::to_string(data.size())+
         "\r\nCache-Control: "+(mime.rfind("text/css",0)==0 || mime.rfind("text/javascript",0)==0 ?
              "private, max-age=300, must-revalidate" : "no-store")+
-        "\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
+        "\r\nConnection: "+std::string(nqCurrentKeepAlive?"keep-alive":"close")+"\r\nX-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
         "Cross-Origin-Opener-Policy: same-origin\r\n"
         "Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()\r\n"
@@ -1326,6 +1340,8 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         ::close(server);throw std::runtime_error("cannot bind native app port");
     }
     ::signal(SIGPIPE,SIG_IGN);
+    ::signal(SIGINT,nqWebSignal);
+    ::signal(SIGTERM,nqWebSignal);
     std::cout<<"noqeri-web: server-rendered app at http://"<<host<<":"<<port
              <<" (no Node or JavaScript; set NOQERI_WEB_HOST=0.0.0.0 for VPS/cloud ingress)\n"<<std::flush;
     std::mutex stateGuard;
@@ -1368,9 +1384,9 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     };
     std::atomic<unsigned> activeClients{0};
     constexpr unsigned maxConcurrentClients=32;
-    for (;;) {
+    for (;!nqWebStop;) {
         const int client=::accept(server,nullptr,nullptr);
-        if(client<0)continue;
+        if(client<0) { if(nqWebStop)break; continue; }
         if(activeClients.fetch_add(1)>=maxConcurrentClients) {
             appReply(client,503,"Server at capacity");
             ::close(client);
@@ -1379,8 +1395,21 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         }
         std::thread([&,client] {
         try {
-            const AppRequest req=receiveAppRequest(client);
+            std::string pending;
+            unsigned requestCount=0;
+            for (;;) {
+            const AppRequest req=receiveAppRequest(client,pending);
+            nqCurrentKeepAlive=req.keepAlive && requestCount++<99;
             const auto routePath=req.path.substr(0,req.path.find('?'));
+            // These probes are deliberately outside application routing and
+            // authentication so an ingress/load balancer can determine
+            // liveness and readiness without depending on user sessions.
+            if(routePath=="/healthz"||routePath=="/readyz") {
+                const bool ready=routePath=="/readyz";
+                appReply(client,200,ready?"{\"status\":\"ready\"}":"{\"status\":\"ok\"}","","",req.method=="HEAD","application/json; charset=utf-8");
+                if(!nqCurrentKeepAlive||nqWebStop)break;
+                continue;
+            }
             const auto authorization=authorizeRoute(routePermissions,req.method,routePath,req.authorization);
             // Authenticate and validate the origin before acquiring the state lock.
             // GET rendering and independent database reads can now run concurrently.
@@ -1697,6 +1726,8 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
             }
             }
             }
+            if(!nqCurrentKeepAlive||nqWebStop)break;
+            }
         } catch(const RequestTooLarge&) {
             appReply(client,413,"Payload Too Large");
         } catch(const NativeDatabaseFailure&) {
@@ -1707,6 +1738,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
             appReply(client,400,"Bad Request");
         }
         drainAndClose(client);
+        nqCurrentKeepAlive=false;
         activeClients.fetch_sub(1);
         }).detach();
     }

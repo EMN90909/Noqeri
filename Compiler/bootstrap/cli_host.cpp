@@ -2,6 +2,7 @@
 #include "shader_backend.hpp"
 #include "noqeri/compute_lowering.hpp"
 #include "noqeri/gpu_backend.hpp"
+#include "noqeri/wasm_backend.hpp"
 #include <iomanip>
 #include <locale>
 #include <cmath>
@@ -128,6 +129,7 @@ void usage() {
               << "  pkg pack|publish|add|install|resolve|vendor|audit ...  native registry package tools\n"
               << "  emit-c [file] [out.c] [-O...]     emit checked portable C11 for native compilation\n"
               << "  nqri [file] [module.nqri]          emit portable NQRI module\n"
+              << "  wasm [file] [module.wasm]          emit direct scalar NIR-to-WASM module\n"
               << "  bootstrap-seed <file.noqeri> [out] emit trusted Stage-1 NQRI seed\n"
               << "  web [file] [module.mjs]            emit checked browser ES module\n"
               << "  ai train|predict|agent ...          offline CPU training and bounded agent tools\n"
@@ -1970,6 +1972,19 @@ int main(int argc, char** argv) {
             Diagnostics d;
             if (!NqriBackend{}.emitModule(compilation.nir, compilation.modules.get(), output, d)) { d.print(path.string()); return 1; }
             std::cout << "emitted portable NQRI module: " << output << "\n";
+            return 0;
+        }
+        if (cmd == "wasm") {
+            std::filesystem::path output = argc >= 4 && argv[3][0] != '-' ? std::filesystem::path(argv[3]) : std::filesystem::path("build") / (selected->projectName + ".wasm");
+            if (output.extension().empty()) output += ".wasm";
+            if (output.extension() != ".wasm") {
+                std::cerr << "NQR-WASM1030: WASM output must use the .wasm extension\n";
+                return 1;
+            }
+            Diagnostics d;
+            if (!WasmBackend{}.emitModule(compilation.nir, output, d)) { d.print(path.string()); return 1; }
+            std::cout << "emitted WebAssembly from Noqeri NIR: " << output
+                      << "\nsource->nir->wasm=direct\n";
             return 0;
         }
         if (cmd == "web") {

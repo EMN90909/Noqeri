@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory(prefix="noqeri-motion-") as temp:
     assert 'steps:["hero","subtitle"]' in js
     assert "Noqeri Motion" in (dest/"index.html").read_text()
     assert "export function createMotion(" in (dest/"__noqeri/runtime.mjs").read_text()
+    assert "@keyframes nq-motion-" not in (dest/"theme.css").read_text()
     native,dest=run(source,"build","native")
     assert native.returncode==0,(native.stdout,native.stderr)
     native_html=(dest/"index.html").read_text()
