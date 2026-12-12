@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: EMN90909/Noqeri
-          ref: 4aa167f7ff1dd02206b7a92da6c30f7c4d314009
+          ref: 77758e78a96c0038e5b4392e06ac2c76c9aece1b
           path: compiler
           persist-credentials: false
       - name: Build compiler
