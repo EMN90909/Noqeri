@@ -1,0 +1,34 @@
+name: Ecosystem library benchmark
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tests/ecosystem_benchmark.py'
+      - '.github/workflows/ecosystem-benchmark.yml'
+permissions:
+  contents: read
+jobs:
+  matched-input:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build pinned compiler
+        run: |
+          git clone --no-checkout https://github.com/EMN90909/Noqeri.git compiler
+          git -C compiler checkout 74b9d77ca005613c1f99167bf842230dd01371f4
+          cmake -S compiler -B compiler/build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build compiler/build --target noqeri --parallel 2
+      - name: Record runner and toolchains
+        run: |
+          mkdir -p benchmark-results
+          { uname -a; lscpu; cc --version; rustc --version; go version; python3 --version; } > benchmark-results/environment.txt
+      - name: Run matched input benchmark
+        run: python3 tests/ecosystem_benchmark.py compiler/build/noqeri benchmark-work benchmark-results/checksum.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecosystem-benchmark
+          path: benchmark-results/
