@@ -420,13 +420,13 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             NirInstruction flagPtr;flagPtr.op=NirOp::PtrOffset;flagPtr.dest=fn.nextReg++;
             flagPtr.args={base};flagPtr.target=e->tryOkOffset;flagPtr.width=1;emit(fn,flagPtr);
             NirInstruction flag;flag.op=NirOp::LoadMemory;flag.dest=fn.nextReg++;
-            flag.args={*flagPtr.dest};flag.width=1;emit(fn,flag);
+            flag.args={*flagPtr.dest};flag.width=1;flag.type.kind=TypeKind::Bool;emit(fn,flag);
             NirInstruction bad;bad.op=NirOp::JumpIfFalse;bad.args={*flag.dest};
             const auto badIndex=fn.code.size();emit(fn,bad);
             NirInstruction valPtr;valPtr.op=NirOp::PtrOffset;valPtr.dest=fn.nextReg++;
             valPtr.args={base};valPtr.target=e->tryValueOffset;valPtr.width=1;emit(fn,valPtr);
             NirInstruction load;load.op=NirOp::LoadMemory;load.dest=fn.nextReg++;
-            load.args={*valPtr.dest};load.width=e->tryValueWidth;emit(fn,load);
+            load.args={*valPtr.dest};load.width=e->tryValueWidth;load.type=e->memoryType;emit(fn,load);
             NirInstruction skip;skip.op=NirOp::Jump;const auto skipIndex=fn.code.size();emit(fn,skip);
             fn.code[badIndex].target=fn.code.size();
             runDeferredStatements(fn,0);
