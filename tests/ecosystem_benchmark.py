@@ -123,8 +123,8 @@ try:
         for name, body in [("bench.c",csrc),("bench.rs",rustsrc),("bench.go",gosrc),("bench.py",pysrc)]:
             (tmp / name).write_text(body)
         variants = [
-            ("Noqeri native C compatibility", [NQ,"build-exe",src,"--backend=c","-O3","--output",tmp/"nq-c"], [tmp/"nq-c"]),
-            ("Noqeri LLVM AOT", [NQ,"build-exe",src,"--backend=llvm","-O3","--output",tmp/"nq-llvm"], [tmp/"nq-llvm"]),
+            ("Noqeri native C compatibility", [NQ,"build-exe",src,tmp/"nq-c","--backend=c","-O3"], [tmp/"nq-c"]),
+            ("Noqeri LLVM AOT", [NQ,"build-exe",src,tmp/"nq-llvm","--backend=llvm","-O3"], [tmp/"nq-llvm"]),
             ("C GCC O3", ["cc","-O3",tmp/"bench.c","-o",tmp/"c"], [tmp/"c"]),
             ("Rust O3", ["rustc","-C","opt-level=3",tmp/"bench.rs","-o",tmp/"rust"], [tmp/"rust"]),
             ("Go default optimization", ["go","build","-o",tmp/"go",tmp/"bench.go"], [tmp/"go"]),
@@ -133,7 +133,10 @@ try:
         for name, build, run in variants:
             try:
                 start = time.perf_counter()
-                if build: call(build, capture_output=True)
+                if build:
+                    completed = call(build, capture_output=True)
+                    if not pathlib.Path(run[0]).is_file():
+                        raise RuntimeError(f"compiler produced no executable: {completed.stdout} {completed.stderr}")
                 elapsed = (time.perf_counter()-start)*1000 if build else None
                 result = measure(run, expected, tmp)
                 result["build_ms"] = elapsed
