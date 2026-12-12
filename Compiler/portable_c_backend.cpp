@@ -23,6 +23,11 @@ bool supportedScalar(TypeKind k) {
            k==TypeKind::Pointer||k==TypeKind::Slice||
            (t.isInteger()&&t.size()>0&&t.size()<=8);
 }
+bool isInterpolationCall(const std::string& name) {
+    return name=="nq_internal_interp_join"||name=="nq_internal_interp_i64"||
+           name=="nq_internal_interp_u64"||name=="nq_internal_interp_bool"||
+           name=="nq_internal_interp_float";
+}
 bool isListRuntimeCall(const std::string& name) {
     return name=="nq_list_new"||name=="nq_list_append"||
            name=="nq_list_length"||name=="nq_list_close"||
@@ -147,8 +152,7 @@ static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     size_t left_len=strlen(left);
     size_t right_len=strlen(right);
     if(right_len>SIZE_MAX-left_len-1u)nq_trap();
-    char* out=(char*)malloc(left_len+right_len+1u);
-    if(!out)nq_trap();
+    char* out=nq_string_alloc(left_len+right_len+1u);
     memcpy(out,left,left_len);
     memcpy(out+left_len,right,right_len);
     out[left_len+right_len]='\0';
@@ -763,6 +767,35 @@ static inline uint64_t nq_clock_millis(void){
 static inline uint64_t nq_bits(double x){uint64_t b=0;memcpy(&b,&x,sizeof b);return b;}
 static inline double nq_double(uint64_t b){double x=0;memcpy(&x,&b,sizeof x);return x;}
 NQ_COLD_NORETURN static void nq_trap(void){abort();}
+/* Hosted strings currently have process lifetime. Keep ownership explicit so
+ * the generated executable can release them at exit. The allocation list is
+ * serialized for Swarm callers; freestanding string operations are separate. */
+struct nq_string_block { struct nq_string_block* next; char data[]; };
+static struct nq_string_block* nq_strings=NULL;
+static unsigned nq_strings_guard=0;
+static int nq_strings_registered=0;
+static void nq_string_lock(void){while(__atomic_exchange_n(&nq_strings_guard,1,__ATOMIC_ACQUIRE)){}}
+static void nq_string_unlock(void){__atomic_store_n(&nq_strings_guard,0,__ATOMIC_RELEASE);}
+static void nq_string_cleanup(void){
+    nq_string_lock();
+    struct nq_string_block* p=nq_strings;
+    nq_strings=NULL;
+    while(p){struct nq_string_block* next=p->next;free(p);p=next;}
+    nq_string_unlock();
+}
+static char* nq_string_alloc(size_t n){
+    if(n>SIZE_MAX-sizeof(struct nq_string_block))nq_trap();
+    struct nq_string_block* p=(struct nq_string_block*)malloc(sizeof(*p)+n);
+    if(!p)nq_trap();
+    nq_string_lock();
+    if(!nq_strings_registered){
+        if(atexit(nq_string_cleanup)!=0){nq_string_unlock();free(p);nq_trap();}
+        nq_strings_registered=1;
+    }
+    p->next=nq_strings;nq_strings=p;
+    nq_string_unlock();
+    return p->data;
+}
 static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     const char* left=(const char*)(uintptr_t)left_bits;
     const char* right=(const char*)(uintptr_t)right_bits;
@@ -776,6 +809,25 @@ static inline uint64_t nq_concat(uint64_t left_bits,uint64_t right_bits){
     memcpy(out,left,left_len);
     memcpy(out+left_len,right,right_len);
     out[left_len+right_len]='\0';
+    return (uint64_t)(uintptr_t)out;
+}
+static inline uint64_t nq_interp_join(uint64_t a,uint64_t b){
+    const char* x=(const char*)(uintptr_t)a;const char* y=(const char*)(uintptr_t)b;
+    if(!x||!y)nq_trap();
+    size_t nx=strlen(x),ny=strlen(y);
+    if(nx>1048576u||ny>1048576u-nx)nq_trap();
+    return nq_concat(a,b);
+}
+static inline uint64_t nq_interp_format(uint64_t v,int kind){
+    if(kind==2)return (uint64_t)(uintptr_t)(v?"true":"false");
+    char buf[512];int n;
+    if(kind==0)n=snprintf(buf,sizeof(buf),"%" PRId64,(int64_t)v);
+    else if(kind==1)n=snprintf(buf,sizeof(buf),"%" PRIu64,v);
+    else if(kind==3)n=snprintf(buf,sizeof(buf),"%.6f",nq_double(v));
+    else nq_trap();
+    if(n<0||(size_t)n>=sizeof(buf))nq_trap();
+    char* out=nq_string_alloc((size_t)n+1);
+    memcpy(out,buf,(size_t)n+1);
     return (uint64_t)(uintptr_t)out;
 }
 static inline uint64_t nq_str_eq(uint64_t left_bits,uint64_t right_bits){
@@ -826,7 +878,17 @@ static inline uint64_t nq_div(uint64_t a,uint64_t b,int is_unsigned,int remainde
     return (uint64_t)(remainder?x%y:x/y);
 }
 static void nq_print(uint64_t bits,int kind){
-    char buf[128];
+    // snprintf reports the required length even on truncation. Never read
+    // beyond a fixed formatting buffer; string output can be arbitrarily long.
+    if(kind==4){
+        if(!bits)nq_trap();
+        const char* s=(const char*)(uintptr_t)bits;
+        size_t n=strlen(s);
+        if(nq_abi_write){nq_abi_write(nq_abi_ctx,s,n);nq_abi_write(nq_abi_ctx,"\n",1);}
+        else {fwrite(s,1,n,stdout);fwrite("\n",1,1,stdout);}
+        return;
+    }
+    char buf[512];
     int len=0;
     switch(kind){
       case 0:len=snprintf(buf,sizeof(buf),"%" PRId64 "\n",(int64_t)bits);break;
@@ -836,6 +898,7 @@ static void nq_print(uint64_t bits,int kind){
       case 4:if(!bits)nq_trap();len=snprintf(buf,sizeof(buf),"%s\n",(const char*)(uintptr_t)bits);break;
       default:nq_trap();
     }
+    if(len<0||(size_t)len>=sizeof(buf))nq_trap();
     if(nq_abi_write&&len>0){
         nq_abi_write(nq_abi_ctx,buf,(size_t)len);
     }else if(len>0){
@@ -1157,6 +1220,8 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                     return in.args.empty();
                 if(isListRuntimeCall(in.text))
                     return validListRuntimeCall(in);
+                if(isInterpolationCall(in.text))
+                    return in.dest.has_value() && in.args.size()==(in.text=="nq_internal_interp_join"?2u:1u);
                 auto it=symbols.find(in.text);
                 return it!=symbols.end()&&in.args.size()<=64;
             }
@@ -1806,6 +1871,13 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 out<<" "<<dst<<"=(uint64_t)(("<<lhs<<")?strlen((const char*)(uintptr_t)"<<lhs<<"):0);\n";
             }else if(in.text=="clockMillis"){
                 out<<" "<<dst<<"=nq_clock_millis();\n";
+            }else if(isInterpolationCall(in.text)){
+                if(in.text=="nq_internal_interp_join")
+                    out<<" "<<dst<<"=nq_interp_join("<<lhs<<","<<rhs<<");\n";
+                else {
+                    const int kind=in.text=="nq_internal_interp_u64"?1:in.text=="nq_internal_interp_bool"?2:in.text=="nq_internal_interp_float"?3:0;
+                    out<<" "<<dst<<"=nq_interp_format("<<lhs<<","<<kind<<");\n";
+                }
             }else if(isListRuntimeCall(in.text)){
                 out<<" "<<dst<<"="<<in.text<<"(";
                 for(std::size_t i=0;i<in.args.size();++i){if(i)out<<",";out<<args(in,i);}
@@ -2075,7 +2147,7 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     for(const auto& f:program.functions)collectCalls(f);
     if(freestanding){
         for(const auto& c:calledFunctions){
-            if(isListRuntimeCall(c)||c.rfind("http",0)==0||c.rfind("websocket",0)==0||c=="clockMillis"||c=="platform"||
+            if(isListRuntimeCall(c)||isInterpolationCall(c)||c.rfind("http",0)==0||c.rfind("websocket",0)==0||c=="clockMillis"||c=="platform"||
                c=="nq_host_read_bytes"||c=="nq_host_replace_bytes"){
                 diagnostics.error("NQR-C8220",{},"freestanding target cannot call hosted runtime service '"+c+"'",
                     "remove hosted allocations/IO or target a hosted environment");
