@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Prove the native static and SSR toolchain runs with no Node executable on PATH."""
 import http.client
+import gzip
 import os
 from pathlib import Path
 import socket
@@ -24,6 +25,56 @@ with tempfile.TemporaryDirectory(prefix="noqeri-node-free-") as folder:
     assert (root/"site"/"index.html").is_file()
     assert not list((root/"site").rglob("*.js"))
     assert not list((root/"site").rglob("*.mjs"))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port=sock.getsockname()[1]
+    # Exercise the actual static server, including negotiated gzip and validation.
+    site=root/"site"
+    raw=b"body { color: red; }\n"*200
+    (site/"cache-test.css").write_bytes(raw)
+    (site/"cache-test.css.gz").write_bytes(gzip.compress(raw))
+    (site/"module.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    preview=subprocess.Popen([str(native),"serve",str(site),str(port)],env=environment,
+      stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+    def get(path,headers=None,method="GET"):
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=2)
+        try:
+            conn.request(method,path,headers=headers or {})
+            response=conn.getresponse()
+            return response.status,dict((k.lower(),v) for k,v in response.getheaders()),response.read()
+        finally:
+            conn.close()
+    try:
+        for _ in range(80):
+            if preview.poll() is not None:
+                raise AssertionError(preview.stderr.read().decode())
+            try:
+                status,headers,body=get("/cache-test.css",{"Accept-Encoding":"gzip"})
+                break
+            except OSError:
+                time.sleep(.05)
+        else:
+            raise AssertionError("static preview did not start")
+        assert status==200 and headers["content-encoding"]=="gzip"
+        assert gzip.decompress(body)==raw and headers["vary"]=="Accept-Encoding"
+        assert headers["cache-control"]=="public, no-cache"
+        tag=headers["etag"]
+        status,headers,body=get("/cache-test.css",{"Accept-Encoding":"gzip","If-None-Match":tag})
+        assert status==304 and not body and headers["etag"]==tag
+        status,headers,body=get("/cache-test.css",{"Accept-Encoding":"gzip;q=0"})
+        assert status==200 and "content-encoding" not in headers and body==raw
+        assert headers["etag"]!=tag
+        status,headers,body=get("/module.wasm")
+        assert status==200 and headers["content-type"]=="application/wasm" and body.startswith(b"\x00asm")
+        status,headers,body=get("/cache-test.css",method="HEAD")
+        assert status==200 and not body and int(headers["content-length"])==len(raw)
+    finally:
+        preview.terminate()
+        try:
+            preview.communicate(timeout=4)
+        except subprocess.TimeoutExpired:
+            preview.kill()
+            preview.communicate()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1",0))
         port=sock.getsockname()[1]
