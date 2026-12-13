@@ -12,6 +12,9 @@ const fixture=async fn=>{
 }
 class FakeNode{
  constructor(document,tag,text=''){this.ownerDocument=document;this.tag=tag;this.text=text;this.childNodes=[];this.parent=null;this.attrs=new Map();this.listeners=new Map()}
+ get nodeType(){return this.tag==='#text'?3:1}
+ get tagName(){return this.tag==='#text'?undefined:this.tag.toUpperCase()}
+ get attributes(){return Array.from(this.attrs,([name,value])=>({name,value}))}
  get textContent(){return this.tag==='#text'?this.text:this.childNodes.map(n=>n.textContent).join('')}
  set textContent(x){if(this.tag==='#text')this.text=String(x);else{this.childNodes=[];this.appendChild(this.ownerDocument.createTextNode(String(x)))}}
  get lastChild(){return this.childNodes.at(-1)}
@@ -211,13 +214,21 @@ test('WASM islands keep SSR markup and activate a bounded native module',async()
  assert.deepEqual(manifest.wasm_islands,[{module:'counter',src:'./counter.wasm',selector:'#counter',when:'load'}]);
  assert.equal((await readFile(join(dist,'counter.wasm'))).length,wasm.length);
  const oldFetch=globalThis.fetch;
- globalThis.fetch=async()=>({ok:true,arrayBuffer:async()=>wasm.buffer});
+ let fetches=0;
+  globalThis.fetch=async()=>{fetches++;return new Response(wasm,{headers:{'Content-Type':'application/wasm'}})};
  try{
   const module=await import(pathToFileURL(join(dist,'main.mjs')).href+'?wasm-test');
   const doc=new FakeDocument(),root=doc.createElement('main'),ssr=doc.createElement('section');ssr.setAttribute('id','counter');root.appendChild(ssr);
   const app=module.mount(root),host=find(root,'section');await app.wasm.counter.ready;
   assert.equal(host.attrs.get('data-noqeri-wasm'),'ready');
   assert.equal(app.wasm.counter.call('nq_value'),42);
+   const first=app.wasm.counter.instance;
+   app.wasm.counter.dispose();
+   const second=module.mount(root);await second.wasm.counter.ready;
+   assert.equal(second.wasm.counter.call('nq_value'),42);
+   assert.notEqual(second.wasm.counter.instance,first);
+   assert.equal(fetches,1);
+   second.dispose();
   app.wasm.counter.dispose();app.dispose();
   assert.equal(host.attrs.has('data-noqeri-wasm'),false);
  }finally{globalThis.fetch=oldFetch}
@@ -228,3 +239,27 @@ test('WASM island syntax fails closed for remote modules, unsafe selectors and u
  assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland missing on "#x"\nview { p { "x" } }'),/must reference/);
  assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland x on ".card"\nview { p { "x" } }'),/safe #id/);
 });
+
+test('noninteractive prerender ships no bootstrap and compresses generated assets',()=>fixture(async dir=>{
+ const src=join(dir,'src'),dist=join(dir,'dist');await mkdir(src);
+ await writeFile(join(src,'main.noqeri'),'view { p { "Static content" } }');
+ const css='body { color: red; }\n'.repeat(200);
+ await writeFile(join(src,'styles.css'),css);
+ await buildWebProject({source:src,out:dist});
+ const html=await readFile(join(dist,'index.html'),'utf8');
+ assert.match(html,/Static content/);
+ const assets=JSON.parse(await readFile(join(dist,'__noqeri/assets.json'),'utf8'));
+ const {createHash}=await import('node:crypto');
+ const digest=createHash('sha256').update(css).digest('hex');
+ assert.equal(assets['styles.css'],'__noqeri/immutable/'+digest+'.css');
+ assert.ok(html.includes(assets['styles.css']));
+ assert.equal(await readFile(join(dist,assets['styles.css']),'utf8'),css);
+ assert.doesNotMatch(html,/<script[^>]*src="[^"]*main\.mjs"/);
+ const {brotliDecompressSync,gunzipSync}=await import('node:zlib');
+ assert.equal(brotliDecompressSync(await readFile(join(dist,'styles.css.br'))).toString(),css);
+ assert.equal(gunzipSync(await readFile(join(dist,'styles.css.gz'))).toString(),css);
+ await writeFile(join(src,'styles.css'),'p { color: blue; }');
+ await buildWebProject({source:src,out:dist});
+ await assert.rejects(readFile(join(dist,'styles.css.br')),/ENOENT/);
+ await assert.rejects(readFile(join(dist,'styles.css.gz')),/ENOENT/);
+}));

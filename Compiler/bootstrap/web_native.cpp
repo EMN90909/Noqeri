@@ -1331,20 +1331,119 @@ void sendParts(int fd,const std::string& head,const std::string& body) {
         }
     }
 }
-void respond(int fd,int status,const std::string& mime,const std::string& data,bool head) {
+// Static preview workers own one connection at a time.
+thread_local bool previewKeepAlive=false;
+void respond(int fd,int status,const std::string& mime,const std::string& data,bool head,const std::string& cache="no-store",const std::string& extraHeaders="") {
     const std::string reason=status==200?"OK":status==404?"Not Found":
-                             status==405?"Method Not Allowed":"Bad Request";
+                             status==405?"Method Not Allowed":status==304?"Not Modified":"Bad Request";
     const std::string header="HTTP/1.1 "+std::to_string(status)+" "+reason+"\r\n"
-        "Content-Type: "+mime+"\r\nContent-Length: "+std::to_string(data.size())+
-        "\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Type: "+mime+"\r\n"+(status==304?std::string{}:"Content-Length: "+std::to_string(data.size())+"\r\n")+
+        (previewKeepAlive?std::string("Connection: keep-alive\r\nKeep-Alive: timeout=2, max=100\r\n"):std::string("Connection: close\r\n"))+
+        "X-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
         "Cross-Origin-Opener-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\n"
         "Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()\r\n"
-        "Cache-Control: no-store\r\n"
-        "Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; "
+        "Cache-Control: "+cache+"\r\n"+extraHeaders+
+        "Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
         "connect-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n";
     sendAll(fd,header);
-    if (!head) sendAll(fd,data);
+    if (!head && status!=304) sendAll(fd,data);
+}
+std::string previewTrim(std::string s){
+    const auto a=s.find_first_not_of(" \t"),b=s.find_last_not_of(" \t");
+    return a==std::string::npos?std::string{}:s.substr(a,b-a+1);
+}
+std::string previewHeader(const std::string& request,const std::string& name) {
+    std::istringstream in(request);std::string line;std::getline(in,line);std::string result;
+    while(std::getline(in,line)){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();if(line.empty())break;
+        const auto pos=line.find(':');if(pos==std::string::npos)continue;
+        auto key=line.substr(0,pos);for(char& c:key)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if(key==name){if(!result.empty())result+=",";result+=line.substr(pos+1);}
+    }
+    return result;
+}
+double previewQuality(const std::string& header,const std::string& encoding){
+    std::istringstream in(header);std::string item;double wildcard=0;
+    while(std::getline(in,item,',')){
+        const auto semi=item.find(';');auto name=previewTrim(item.substr(0,semi));
+        for(char& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        double q=1;
+        if(semi!=std::string::npos){
+            const auto param=previewTrim(item.substr(semi+1));
+            try{std::size_t used=0;if(param.rfind("q=",0)!=0)q=0;else {q=std::stod(param.substr(2),&used);if(used!=param.size()-2||!std::isfinite(q)||q<0||q>1)q=0;}}catch(...){q=0;}
+        }
+        if(name==encoding)return q;if(name=="*")wildcard=q;
+    }
+    return wildcard;
+}
+std::string previewAsset(const fs::path& path){
+    std::ifstream stream(path,std::ios::binary);
+    if(!stream)throw std::runtime_error("cannot open static asset");
+    std::string data;char bytes[16384];
+    while(stream.read(bytes,sizeof bytes)||stream.gcount()){
+        if(data.size()+static_cast<std::size_t>(stream.gcount())>16*1024*1024)throw std::runtime_error("static asset too large");
+        data.append(bytes,static_cast<std::size_t>(stream.gcount()));
+    }
+    if(stream.bad())throw std::runtime_error("cannot read static asset");return data;
+}
+// SHA-256 validates content-addressed filenames before granting immutable cache
+// policy. This is a public asset hash, not a signature or authentication token.
+std::string previewSha256(const std::string& data){
+    static constexpr std::uint32_t k[64]={
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2};
+    std::uint32_t h[8]={0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+    const auto rot=[](std::uint32_t x,unsigned n){return (x>>n)|(x<<(32-n));};
+    const auto bits=static_cast<std::uint64_t>(data.size())*8;
+    const std::size_t padded=((data.size()+9+63)/64)*64;
+    for(std::size_t off=0;off<padded;off+=64){
+        std::uint32_t w[64]={};
+        for(unsigned i=0;i<64;++i){
+            const auto pos=off+i;
+            unsigned byte=0;
+            if(pos<data.size())byte=static_cast<unsigned char>(data[pos]);
+            else if(pos==data.size())byte=128;
+            else if(pos>=padded-8)byte=static_cast<unsigned>((bits>>((padded-1-pos)*8))&255);
+            w[i/4]|=static_cast<std::uint32_t>(byte)<<(24-8*(i%4));
+        }
+        for(unsigned i=16;i<64;++i){
+            const auto a=w[i-15],b=w[i-2];
+            w[i]=w[i-16]+(rot(a,7)^rot(a,18)^(a>>3))+w[i-7]+(rot(b,17)^rot(b,19)^(b>>10));
+        }
+        auto a=h[0],b=h[1],c=h[2],d=h[3],e=h[4],f=h[5],g=h[6],j=h[7];
+        for(unsigned i=0;i<64;++i){
+            const auto t1=j+(rot(e,6)^rot(e,11)^rot(e,25))+((e&f)^((~e)&g))+k[i]+w[i];
+            const auto t2=(rot(a,2)^rot(a,13)^rot(a,22))+((a&b)^(a&c)^(b&c));
+            j=g;g=f;f=e;e=d+t1;d=c;c=b;b=a;a=t1+t2;
+        }
+        h[0]+=a;h[1]+=b;h[2]+=c;h[3]+=d;h[4]+=e;h[5]+=f;h[6]+=g;h[7]+=j;
+    }
+    std::ostringstream out;out<<std::hex<<std::setfill('0');
+    for(auto x:h)out<<std::setw(8)<<x;
+    return out.str();
+}
+bool previewImmutable(const fs::path& relative,const std::string& data){
+    if(relative.parent_path().generic_string()!="__noqeri/immutable")return false;
+    const auto hash=relative.stem().string();
+    return hash.size()==64&&hash==previewSha256(data);
+}
+std::string previewEtag(const std::string& data,const std::string& encoding){
+    // Weak cache validator, not an integrity or authentication hash.
+    std::uint64_t h=14695981039346656037ULL;
+    for(unsigned char c:data){h^=c;h*=1099511628211ULL;}
+    std::ostringstream tag;tag<<"W/\""<<std::hex<<h<<"-"<<data.size()<<"-"<<encoding<<"\"";return tag.str();
+}
+bool previewMatch(const std::string& header,const std::string& tag){
+    std::istringstream in(header);std::string item;
+    while(std::getline(in,item,',')){item=previewTrim(item);if(item=="*"||item==tag||"W/"+item==tag)return true;}
+    return false;
 }
 std::string nativeStaticHost() {
     const char* configured=std::getenv("NOQERI_WEB_HOST");
@@ -1353,6 +1452,57 @@ std::string nativeStaticHost() {
     if(host!="localhost"&&::inet_pton(AF_INET,host.c_str(),&parsed)!=1)
         throw std::runtime_error("NOQERI_WEB_HOST must be localhost or an IPv4 address");
     return host=="localhost"?"127.0.0.1":host;
+}
+bool previewReadRequest(int client,std::string& buffered,std::string& request){
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    for(;;){
+        const auto end=buffered.find("\r\n\r\n");
+        if(end!=std::string::npos){
+            if(end+4>8192)return false;
+            request=buffered.substr(0,end+4);buffered.erase(0,end+4);return true;
+        }
+        if(buffered.size()>=8192)return false;
+        const auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
+        if(remaining<=0)return false;
+        pollfd pfd{client,POLLIN,0};
+        const int ready=::poll(&pfd,1,static_cast<int>(remaining));
+        if(ready<0&&errno==EINTR)continue;
+        if(ready<=0)return false;
+        char bytes[4096];const auto got=::recv(client,bytes,sizeof bytes,0);
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0)return false;
+        buffered.append(bytes,static_cast<std::size_t>(got));
+    }
+}
+bool previewHeadersValid(const std::string& request,bool http11){
+    std::istringstream in(request);std::string line;std::getline(in,line);
+    unsigned host=0,cl=0;
+    while(std::getline(in,line)){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();else return false;
+        if(line.empty())break;
+        const auto pos=line.find(':');if(pos==0||pos==std::string::npos)return false;
+        auto key=line.substr(0,pos);
+        for(char& ch:key){
+            const unsigned char c=static_cast<unsigned char>(ch);
+            if(!(std::isalnum(c)||std::string("!#$%&'*+-.^_").find(ch)!=std::string::npos||ch=='\x60'||ch=='|'||ch=='~'))return false;
+            ch=static_cast<char>(std::tolower(c));
+        }
+        const auto val=previewTrim(line.substr(pos+1));
+        for(unsigned char ch:val)if((ch<32&&ch!='\t')||ch==127)return false;
+        if(key=="host"){if(++host>1||val.empty()||val.find(',')!=std::string::npos)return false;}
+        if(key=="transfer-encoding"||key=="expect"||key=="upgrade")return false;
+        if(key=="content-length"&&(++cl>1||val!="0"))return false;
+    }
+    return !http11||host==1;
+}
+bool previewConnectionToken(const std::string& request,const std::string& token){
+    std::istringstream in(previewHeader(request,"connection"));std::string value;
+    while(std::getline(in,value,',')){
+        value=previewTrim(value);
+        for(char& c:value)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if(value==token)return true;
+    }
+    return false;
 }
 void serve(const fs::path& input,int port) {
     if (port<1024||port>65535) throw std::runtime_error("port must be 1024..65535");
@@ -1373,27 +1523,35 @@ void serve(const fs::path& input,int port) {
     }
     ::signal(SIGPIPE,SIG_IGN);
     std::cout<<"noqeri-web: serving http://"<<host<<":"<<port<<" (Ctrl+C to stop)\n"<<std::flush;
-    for (;;) {
-        const int client=::accept(server,nullptr,nullptr);
-        if (client<0) continue;
-        timeval timeout{}; timeout.tv_sec=3;
+    // Bounded workers avoid a single idle persistent connection blocking all
+    // other clients. Each worker handles complete request framing and pipelining.
+    std::mutex guard;std::condition_variable ready;std::deque<int> queue;
+    auto handle=[&](int client){
+        timeval timeout{};timeout.tv_sec=2;
         ::setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
-        char request[8193];
-        const auto length=::recv(client,request,8192,0);
-        if (length<=0) { ::close(client); continue; }
-        std::string line(request,static_cast<std::size_t>(length));
+        ::setsockopt(client,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+        std::string buffered,line;
+        for(unsigned requestCount=0;requestCount<100;++requestCount){
+        previewKeepAlive=false;
+        if(!previewReadRequest(client,buffered,line))break;
         const auto end=line.find("\r\n");
         const auto first=line.substr(0,end);
         std::istringstream parts(first);
         std::string method,path,protocol,extra;
         parts>>method>>path>>protocol>>extra;
         const bool head=method=="HEAD";
-        if (method!="GET"&&!head) respond(client,405,"text/plain","Method Not Allowed",false);
-        else if (!extra.empty()||(protocol!="HTTP/1.1"&&protocol!="HTTP/1.0")||
+        const bool validProtocol=protocol=="HTTP/1.1"||protocol=="HTTP/1.0";
+        if(!validProtocol||!previewHeadersValid(line,protocol=="HTTP/1.1")){
+            respond(client,400,"text/plain","Bad Request",head);break;
+        }
+        previewKeepAlive=requestCount<99&&!previewConnectionToken(line,"close")&&
+            (protocol=="HTTP/1.1"||previewConnectionToken(line,"keep-alive"));
+        if (method!="GET"&&!head){previewKeepAlive=false;respond(client,405,"text/plain","Method Not Allowed",false);break;}
+        if (!extra.empty()||(protocol!="HTTP/1.1"&&protocol!="HTTP/1.0")||
                  path.empty()||path[0]!='/'||path.find('%')!=std::string::npos||
                  path.find('\\')!=std::string::npos||path.find("//")!=std::string::npos||
                  path.find("..")!=std::string::npos||path.find('\0')!=std::string::npos) {
-            respond(client,400,"text/plain","Bad Request",head);
+            previewKeepAlive=false;respond(client,400,"text/plain","Bad Request",head);
         } else {
             path=path.substr(0,path.find('?'));
             if (path=="/") path="/index.html";
@@ -1415,20 +1573,56 @@ void serve(const fs::path& input,int port) {
                 {".png","image/png"},
                 {".webp","image/webp"},
                 {".ico","image/x-icon"},
-                {".woff2","font/woff2"}
+                {".woff2","font/woff2"},{".woff","font/woff"},{".wasm","application/wasm"},{".jpg","image/jpeg"},{".jpeg","image/jpeg"},{".gif","image/gif"},{".txt","text/plain; charset=utf-8"},{".webmanifest","application/manifest+json"}
             };
             const auto accepted=previewTypes.find(canonicalFile.extension().string());
             if (inside && fs::is_regular_file(canonicalFile,ec) &&
-                fs::file_size(canonicalFile,ec)<=1024*1024 &&
+                fs::file_size(canonicalFile,ec)<=16*1024*1024 &&
                 accepted!=previewTypes.end()) {
-                respond(client,200,accepted->second,readText(canonicalFile),head);
+                try{
+                    const auto acceptEncoding=previewHeader(line,"accept-encoding");
+                    fs::path selected=canonicalFile;std::string encoding="identity";
+                    const double br=previewQuality(acceptEncoding,"br"),gz=previewQuality(acceptEncoding,"gzip");
+                    std::array<std::pair<std::string,double>,2> choices{{{"br",br},{"gzip",gz}}};
+                    if(gz>br)std::swap(choices[0],choices[1]);
+                    for(const auto& choice:choices){
+                        if(choice.second<=0)continue;
+                        auto candidate=fs::weakly_canonical(canonicalFile.string()+(choice.first=="br"?".br":".gz"),ec);
+                        auto rel=candidate.lexically_relative(root);
+                        if(ec||rel.empty()||rel.is_absolute()||*rel.begin()==".."||!fs::is_regular_file(candidate,ec))continue;
+                        if(fs::file_size(candidate,ec)>16*1024*1024||ec)continue;
+                        auto modified=fs::last_write_time(candidate,ec);if(ec)continue;
+                        auto original=fs::last_write_time(canonicalFile,ec);if(ec||modified<original)continue;
+                        selected=candidate;encoding=choice.first;break;
+                    }
+                    const auto data=previewAsset(selected),tag=previewEtag(data,encoding);
+                    const bool immutable=relativeFile.parent_path().generic_string()=="__noqeri/immutable"&&previewImmutable(relativeFile,encoding=="identity"?data:previewAsset(canonicalFile));
+                    std::string headers="Vary: Accept-Encoding\r\nETag: "+tag+"\r\n";
+                    if(encoding!="identity")headers+="Content-Encoding: "+encoding+"\r\n";
+                    const bool unchanged=previewMatch(previewHeader(line,"if-none-match"),tag);
+                    respond(client,unchanged?304:200,accepted->second,data,head,immutable?"public, max-age=31536000, immutable":"public, no-cache",headers);
+                }catch(const std::exception&){respond(client,404,"text/plain","Not Found",head);}
             } else {
                 const auto fallback=root/"404.html";
                 const auto data=fs::is_regular_file(fallback,ec)?readText(fallback):std::string("Not Found");
                 respond(client,404,"text/html; charset=utf-8",data,head);
             }
         }
-        ::close(client);
+        if(!previewKeepAlive)break;
+        }
+        previewKeepAlive=false;::close(client);
+    };
+    for(unsigned i=0;i<8;++i)std::thread([&]{
+        for(;;){int client;{
+            std::unique_lock<std::mutex> lock(guard);ready.wait(lock,[&]{return !queue.empty();});
+            client=queue.front();queue.pop_front();
+        }try{handle(client);}catch(...){previewKeepAlive=false;::close(client);}}
+    }).detach();
+    for(;;){
+        const int client=::accept(server,nullptr,nullptr);if(client<0)continue;
+        std::lock_guard<std::mutex> lock(guard);
+        if(queue.size()>=32){::close(client);continue;}
+        queue.push_back(client);ready.notify_one();
     }
 }
 #endif

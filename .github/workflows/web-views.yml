@@ -30,3 +30,19 @@ jobs:
           test -s /tmp/noqeri-native-web/about/index.html
           test -s /tmp/noqeri-native-web/noqeri/ui.mjs
           test -s /tmp/noqeri-native-web/__noqeri/theme.css
+
+      - name: Build production split and minified routes
+        run: |
+          npm install --prefix /tmp/noqeri-web-tools --no-save esbuild@0.25.12
+          NOQERI_WEB_ESBUILD=/tmp/noqeri-web-tools/node_modules/.bin/esbuild node Runtime/web-project.mjs examples/native_web /tmp/noqeri-production
+          test -s /tmp/noqeri-production/__noqeri/bundle-meta.json
+          grep -q '__noqeri/bundle/entry-' /tmp/noqeri-production/index.html
+          test "$(find /tmp/noqeri-production/__noqeri/bundle -name '*.mjs' | wc -l)" -gt 1
+
+      - name: Real browser production route and hydration regression
+        env:
+          NOQERI_WEB_ESBUILD: /tmp/noqeri-web-tools/node_modules/.bin/esbuild
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/web_production_browser.py

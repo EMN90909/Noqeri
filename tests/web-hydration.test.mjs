@@ -15,7 +15,8 @@ class FakeNode {
   getAttribute(k){return this.attrs.get(k)??null}
   setAttribute(k,v){this.attrs.set(k,String(v));this.attributes=[...this.attrs].map(([name,value])=>({name,value}))}
   removeAttribute(k){this.attrs.delete(k);this.attributes=[...this.attrs].map(([name,value])=>({name,value}))}
-  appendChild(n){this.children.push(n);n.parentNode=this;return n}
+  appendChild(n){return this.insertBefore(n,null)}
+  insertBefore(n,ref){if(n===ref)return n;if(n.parentNode){const i=n.parentNode.children.indexOf(n);if(i>=0)n.parentNode.children.splice(i,1)}const i=ref===null?this.children.length:this.children.indexOf(ref);if(i<0)throw Error('missing reference');this.children.splice(i,0,n);n.parentNode=this;return n}
   replaceChild(n,old){const i=this.children.indexOf(old);this.children[i]=n;n.parentNode=this;return old}
   removeChild(n){this.children.splice(this.children.indexOf(n),1)}
   replaceChildren(){this.children=[]}
@@ -111,8 +112,9 @@ test('zero-HTML Noqeri views prerender real per-route HTML for browser hydration
     await writeFile(join(src,'main.noqeri'),
       'let count = 0\nroute "/" { main { h1 { "Landing" } button on.click { count = count + 1 } { "Clicks: " + count } } }\nroute "/about" { main { h1 { "Details" } } }');
     await buildWebProject({source:src,out});
-    const home=await readFile(join(out,'index.html'),'utf8');
-    const about=await readFile(join(out,'about/index.html'),'utf8');
+    const clean=html=>html.replace(/ data-noqeri-static="[0-9a-f]+"/g,'');
+    const home=clean(await readFile(join(out,'index.html'),'utf8'));
+    const about=clean(await readFile(join(out,'about/index.html'),'utf8'));
     assert.match(home,/<main id="app"><div><main><h1>Landing<\/h1>/);
     assert.match(home,/Clicks: 0/);
     assert.doesNotMatch(home,/<h1>Details<\/h1>/);
@@ -133,4 +135,54 @@ test('async Noqeri views remain client-rendered when pre-rendering would be misl
     await buildWebProject({source:src,out});
     assert.match(await readFile(join(out,'index.html'),'utf8'),/<main id="app"><\/main>/);
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test('keyed reconciliation moves, inserts and removes without losing DOM identity',async()=>{
+  const {root}=fixture();let ids=['a','b','c'],clicked='';
+  const app=createApp(root,()=>element('div',{},ids.map(id=>element('button',{'data-noqeri-key':id},[id],{click:()=>{clicked=id}}))));
+  const parent=root.childNodes[0],a=parent.childNodes[0],c=parent.childNodes[2];
+  ids=['c','d','a'];app.schedule();await Promise.resolve();
+  assert.equal(parent.childNodes[0],c);
+  assert.equal(parent.childNodes[2],a);
+  assert.equal(parent.textContent,'cda');
+  a.listeners.get('click')({});assert.equal(clicked,'a');
+  app.dispose();
+});
+test('compiler hoists genuinely static subtrees across renders',async()=>{
+  const {compileView}=await import('../Runtime/web-view-compiler.mjs');
+  const code=compileView('let count = 0\\nview { div { h1 { "Title" } button on.click { count = count + 1 } { count } } }'.replace('\\n','\n'),{runtimeImport:'./noqeri-web-runtime.mjs'});
+  assert.match(code,/const __static\d+=__staticNode/);
+  assert.match(code,/__staticNode\(__h\("h1"/);
+});
+
+test('pure memo cells do not recalculate unaffected state subtrees',async()=>{
+  const {memoNode}=await import('../Runtime/noqeri-web-runtime.mjs');
+  const memo=memoNode();let calls=0;
+  const render=x=>memo([x],()=>{calls++;return element('p',{},[x])});
+  const first=render(1);assert.equal(render(1),first);assert.equal(calls,1);
+  assert.notEqual(render(2),first);assert.equal(calls,2);
+});
+test('matching server static marker skips hydration descendants but binds interactive siblings',async()=>{
+  const {staticNode,renderToHtml}=await import('../Runtime/noqeri-web-runtime.mjs');
+  const {doc,root}=fixture(),wrapper=doc.createElement('div'),section=doc.createElement('section'),button=doc.createElement('button');
+  section.setAttribute('data-noqeri-static','abc');
+  const text=doc.createTextNode('Static');section.appendChild(text);
+  button.appendChild(doc.createTextNode('Click'));
+  wrapper.appendChild(section);wrapper.appendChild(button);root.appendChild(wrapper);
+  const staticTree=staticNode(element('section',{},['Static']),'abc');
+  assert.match(renderToHtml(staticTree,{markers:true}),/data-noqeri-static="abc"/);
+  let clicks=0;
+  createApp(root,()=>element('div',{},[staticTree,element('button',{},['Click'],{click:()=>clicks++})]),{hydrate:true});
+  assert.equal(section.childNodes[0],text);
+  button.listeners.get('click')({});assert.equal(clicks,1);
+});
+
+test('route compiler emits lazy chunks with live state setters',async()=>{
+  const {compileView}=await import('../Runtime/web-view-compiler.mjs');
+  const chunks=new Map();
+  const code=compileView('let count = 0\nroute "/" { button on.click { count = count + 1 } { count } }\nroute "/about" { p { count } }',{routeChunks:chunks});
+  assert.equal(chunks.size,2);
+  assert.match(code,/import\("\.\/__noqeri_route_0\.mjs"\)/);
+  assert.match(chunks.get('__noqeri_route_0.mjs'),/__routeSet\("count",/);
+  assert.match(chunks.get('__noqeri_route_1.mjs'),/import \{.*count.*\} from "\.\/main\.browser\.mjs"/);
 });

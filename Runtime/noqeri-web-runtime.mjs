@@ -38,7 +38,7 @@ const SSR_VOID = new Set(['br','hr','img','input']);
 const escapeHtml = value => String(value).replace(/[&<>"']/g, ch => ({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 })[ch]);
-export function renderToHtml(vnode) {
+export function renderToHtml(vnode,{markers=false}={}) {
   let size = 0;
   function emit(value) {
     size += value.length;
@@ -51,7 +51,7 @@ export function renderToHtml(vnode) {
     const node = normalize(value);
     if (node.text !== undefined) return emit(escapeHtml(node.text));
     if (!SSR_TAGS.has(node.tag)) throw Error('Unsafe Noqeri prerender tag '+node.tag);
-    let attrs = '';
+    let attrs = markers&&node.__noqeriMarker?' data-noqeri-static="'+escapeHtml(node.__noqeriMarker)+'"':'';
     for (const [key,val] of Object.entries(node.attrs||{})) {
       if (!safeKey(key) || !allowed(key)) throw Error('Unsafe Noqeri attribute '+key);
       if (val == null || val === false) continue;
@@ -110,13 +110,73 @@ function syncEvents(node,previous,next){
     }
   }
 }
+// Keys are explicit DOM-safe data attributes, shared by SSR and the client.
+// The keyed path reuses nodes by identity, while mixed unkeyed children are
+// matched in their original unkeyed order.
+const vnodeKey=v=>isNode(v)&&v.attrs?.['data-noqeri-key']!=null?String(v.attrs['data-noqeri-key']):null;
+function patchChildren(dom,old,next,hydrating){
+  const previous=old||[];
+  const seen=new Set();for(const child of next){const key=vnodeKey(child);if(key!==null){if(seen.has(key))throw Error('Duplicate Noqeri key: '+key);seen.add(key)}}
+  if(hydrating||!previous.some(v=>vnodeKey(v)!==null)&&!next.some(v=>vnodeKey(v)!==null)){
+    for(let i=0;i<next.length;i++)patch(dom,previous[i],next[i],i,hydrating);
+    while(dom.childNodes.length>next.length)dom.removeChild(dom.lastChild);
+    return;
+  }
+  const check=children=>{const keys=new Set();for(const child of children){const key=vnodeKey(child);if(key!==null){if(keys.has(key))throw Error('Duplicate Noqeri key: '+key);keys.add(key)}}};
+  check(previous);check(next);
+  // External DOM mutation invalidates the old VNode/DOM pairing. Rebuild
+  // rather than attaching the wrong handlers or preserving the wrong inputs.
+  if(dom.childNodes.length!==previous.length){
+    while(dom.childNodes.length)dom.removeChild(dom.lastChild);
+    for(let i=0;i<next.length;i++)patch(dom,null,next[i],i);
+    return;
+  }
+  const keyed=new Map(),unkeyed=[];
+  previous.forEach((v,i)=>{const pair={v,node:dom.childNodes[i]},key=vnodeKey(v);if(key===null)unkeyed.push(pair);else keyed.set(key,pair)});
+  let cursor=0;
+  for(let i=0;i<next.length;i++){
+    const v=next[i],key=vnodeKey(v),pair=key===null?unkeyed[cursor++]:keyed.get(key);
+    if(pair){
+      if(dom.childNodes[i]!==pair.node)dom.insertBefore(pair.node,dom.childNodes[i]||null);
+      patch(dom,pair.v,v,i);
+    }else{
+      // Insert a placeholder so patch cannot replace an unmatched old node.
+      dom.insertBefore(dom.ownerDocument.createTextNode(''),dom.childNodes[i]||null);
+      patch(dom,null,v,i);
+    }
+  }
+  while(dom.childNodes.length>next.length)dom.removeChild(dom.lastChild);
+}
+export function staticNode(node,marker=null){
+  if(!isNode(node)||Object.isFrozen(node))return node;
+  node.__noqeriStatic=true;
+  if(marker)node.__noqeriMarker=marker;
+  for(const child of node.children)staticNode(child);
+  Object.freeze(node.attrs);Object.freeze(node.events);Object.freeze(node.children);
+  return Object.freeze(node);
+}
+// Compiler memo cells track precisely the primitive dependencies of pure
+// eventless subtrees. Nonprimitive inputs conservatively disable reuse.
+export function memoNode(){
+  let previous=null,cached=null;
+  return (deps,render)=>{
+    if(!deps.every(v=>v===null||typeof v!=='object'&&typeof v!=='function'))return render();
+    if(previous&&deps.length===previous.length&&deps.every((v,i)=>Object.is(v,previous[i])))return cached;
+    const next=staticNode(render());previous=deps.slice();cached=next;return next;
+  };
+}
 function patch(parent,oldVNode,newVNode,index,hydrating=false){
+  if(!hydrating&&typeof newVNode==='string'&&oldVNode===newVNode&&parent.childNodes[index]?.nodeType===3)return;
   const doc=parent.ownerDocument;
   const old=oldVNode?normalize(oldVNode):null,now=normalize(newVNode);
+  if(!hydrating&&oldVNode===newVNode&&now.__noqeriStatic&&parent.childNodes[index]?.tagName?.toLowerCase()===now.tag)return;
   let dom=parent.childNodes[index];
   // Adopt matching server-rendered nodes on the first pass instead of replacing them.
   const compatible=dom&&((now.text!==undefined&&dom.nodeType===3)||(now.tag&&dom.nodeType===1&&dom.tagName?.toLowerCase()===now.tag));
-  const same=Boolean(dom) && (old?((old.text!==undefined&&now.text!==undefined)||(old.tag&&old.tag===now.tag)):(hydrating&&compatible));
+  const same=Boolean(dom) && compatible && (old?((old.text!==undefined&&now.text!==undefined)||(old.tag&&old.tag===now.tag&&vnodeKey(old)===vnodeKey(now))):(hydrating&&compatible));
+  // A matching marker is emitted only for compiler-proven literal subtrees.
+  // These contain no events, resources or state; skip their hydration walk.
+  if(hydrating&&compatible&&now.__noqeriMarker&&dom.getAttribute?.('data-noqeri-static')===now.__noqeriMarker)return;
   if(!same){
     const made=now.text!==undefined?doc.createTextNode(now.text):doc.createElement(now.tag);
     if(dom)parent.replaceChild(made,dom);else parent.appendChild(made);
@@ -126,6 +186,7 @@ function patch(parent,oldVNode,newVNode,index,hydrating=false){
     if(dom.textContent!==now.text)dom.textContent=now.text;
     return;
   }
+  if(!hydrating&&old?.__noqeriMarker!==now.__noqeriMarker)dom.removeAttribute('data-noqeri-static');
   if(hydrating&&!old){
     // Remove stale SSR attributes, but never touch browser-owned input properties.
     for(const item of Array.from(dom.attributes||[]))if(!Object.hasOwn(now.attrs,item.name))dom.removeAttribute(item.name);
@@ -133,8 +194,7 @@ function patch(parent,oldVNode,newVNode,index,hydrating=false){
   for(const [name,value] of Object.entries(now.attrs))if(!old||old.attrs?.[name]!==value)attribute(dom,name,value);
   if(now.attrs.target==='_blank'&&!now.attrs.rel)dom.setAttribute('rel','noopener noreferrer');
   syncEvents(dom,old?.events||{},now.events);
-  for(let i=0;i<now.children.length;i++)patch(dom,old?.children?.[i],now.children[i],i,hydrating&&!old);
-  while(dom.childNodes.length>now.children.length)dom.removeChild(dom.lastChild);
+  patchChildren(dom,same?old?.children:[],now.children,hydrating&&!old);
 }
 // Explicit browser persistence is for nonsecret primitive UI preferences only.
 export function readStored(name,fallback) {
@@ -198,6 +258,43 @@ const wasmFunction = value => {
   return value;
 };
 
+// Share compiled modules, never instances; keep the decoded byte limit.
+const wasmModules=new Map(),wasmMax=16*1024*1024;
+async function compileIsland(source){
+  if(typeof fetch!=='function')throw Error('Noqeri WASM fetch is unavailable');
+  const response=await fetch(source,{credentials:'same-origin',redirect:'error',headers:{Accept:'application/wasm'}});
+  if(!response.ok)throw Error('WASM island returned HTTP '+response.status);
+  if(Number(response.headers?.get('content-length'))>wasmMax)throw Error('Noqeri WASM island exceeds 16 MiB');
+  if(typeof WebAssembly.compileStreaming==='function'&&typeof TransformStream==='function'&&response.body&&response.headers?.get('content-type')?.split(';')[0].trim().toLowerCase()==='application/wasm'){
+    let total=0;
+    const stream=response.body.pipeThrough(new TransformStream({
+      transform(chunk,controller){total+=chunk.byteLength;if(total>wasmMax)throw Error('Noqeri WASM island exceeds 16 MiB');controller.enqueue(chunk)},
+      flush(){if(total<8)throw Error('Noqeri WASM island is truncated')}
+    }));
+    return WebAssembly.compileStreaming(new Response(stream,{headers:{'Content-Type':'application/wasm'}}));
+  }
+  let bytes;
+  if(response.body?.getReader){
+    const reader=response.body.getReader(),chunks=[];let total=0;
+    try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>wasmMax)throw Error('Noqeri WASM island exceeds 16 MiB');chunks.push(value)}
+      bytes=new Uint8Array(total);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.byteLength}
+    }catch(error){await reader.cancel().catch(()=>{});throw error}finally{reader.releaseLock()}
+  }else bytes=new Uint8Array(await response.arrayBuffer());
+  if(bytes.byteLength<8||bytes.byteLength>wasmMax)throw Error('Noqeri WASM island size is outside the 8-byte/16-MiB limit');
+  if(bytes[0]!==0||bytes[1]!==97||bytes[2]!==115||bytes[3]!==109)throw Error('Noqeri WASM island has an invalid module header');
+  return WebAssembly.compile(bytes);
+}
+function sharedWasmModule(source,root){
+  const base=root.ownerDocument?.baseURI;
+  const key=base?new URL(source,base).href:source;
+  let pending=wasmModules.get(key);
+  if(pending){wasmModules.delete(key);wasmModules.set(key,pending);return pending}
+  pending=compileIsland(source);
+  wasmModules.set(key,pending);
+  pending.catch(()=>{if(wasmModules.get(key)===pending)wasmModules.delete(key)});
+  while(wasmModules.size>16)wasmModules.delete(wasmModules.keys().next().value);
+  return pending;
+}
 export function mountWasmIsland(root,{url,selector,when='load'}={}) {
   if (!root || typeof root.querySelectorAll !== 'function')
     throw TypeError('Noqeri WASM island requires a DOM root');
@@ -241,16 +338,11 @@ export function mountWasmIsland(root,{url,selector,when='load'}={}) {
     if(disposed||instance)return controller;
     for(const host of hosts)host.setAttribute('data-noqeri-wasm-status','loading');
     try{
-      if(typeof fetch!=='function')throw Error('Noqeri WASM fetch is unavailable');
-      const response=await fetch(source,{credentials:'same-origin',redirect:'error',headers:{Accept:'application/wasm'}});
-      if(!response.ok)throw Error('WASM island returned HTTP '+response.status);
-      const bytes=await response.arrayBuffer();
-      if(bytes.byteLength<8||bytes.byteLength>16*1024*1024)throw Error('Noqeri WASM island size is outside the 8-byte/16-MiB limit');
-      const magic=new Uint8Array(bytes,0,4);
-      if(magic[0]!==0||magic[1]!==97||magic[2]!==115||magic[3]!==109)throw Error('Noqeri WASM island has an invalid module header');
-      const result=await WebAssembly.instantiate(bytes,{});
+      const module=await sharedWasmModule(source,root);
       if(disposed)return controller;
-      instance=result.instance;
+      const loaded=await WebAssembly.instantiate(module,{});
+      if(disposed)return controller;
+      instance=loaded;
       const init=instance.exports.nq_init;
       if(init!==undefined&&(typeof init!=='function'||init.length!==0))throw Error('Noqeri WASM nq_init must be a zero-argument function');
       if(typeof init==='function')init();
@@ -293,6 +385,7 @@ export function createApp(root,render,{hydrate=false}={}) {
     queued=true;queueMicrotask(()=>{queued=false;paint()});
   };
   paint();
+  root.setAttribute?.('data-noqeri-hydrated','true');
   return {
     schedule,
     async load(url,onSuccess,onError){
@@ -357,6 +450,7 @@ export function createApp(root,render,{hydrate=false}={}) {
       for(const timer of reconnects)clearTimeout(timer);
       reconnects.clear();
       // Removing the root's DOM tree removes every registered event handler.
+      root.removeAttribute?.('data-noqeri-hydrated');
       root.replaceChildren();current=null;
     }
   };
