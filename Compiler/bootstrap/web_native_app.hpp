@@ -17,6 +17,9 @@ struct AppStore {
     fs::path stateFile;
     std::map<std::string,std::string> persisted;
     std::unordered_map<std::string,AppSession> sessions;
+    // Process-local sessions only. Oldest at front; stateGuard owns both indexes.
+    std::list<std::string> sessionRecency;
+    std::unordered_map<std::string,std::list<std::string>::iterator> sessionPositions;
     std::string styles;
 };
 inline volatile sig_atomic_t nqWebStop = 0;
@@ -780,7 +783,7 @@ bool tryParseAppRequest(std::string& received,AppRequest& req) {
         throw std::runtime_error("unsafe HTTP path");
     req.keepAlive=protocol=="HTTP/1.1";
     std::string line;std::size_t length=0;bool hasLength=false;
-    std::set<std::string> singletonHeaders;
+    unsigned singletonHeaders=0;
     std::size_t headerCount=0;
     while(std::getline(head,line)) {
         if(++headerCount>64)throw std::runtime_error("too many HTTP headers");
@@ -796,11 +799,15 @@ bool tryParseAppRequest(std::string& received,AppRequest& req) {
         if(std::any_of(val.begin(),val.end(),[](unsigned char c){
             return c==0||c==127||(c<32&&c!=9);
         }))throw std::runtime_error("control byte in HTTP header");
-        if((name=="host"||name=="origin"||name=="cookie"||name=="content-type"||
-            name=="content-length"||name=="transfer-encoding"||name=="authorization") &&
-           !singletonHeaders.insert(name).second)
+        const unsigned singletonBit=name=="host"?1u:name=="origin"?2u:name=="cookie"?4u:
+            name=="content-type"?8u:name=="content-length"?16u:
+            name=="transfer-encoding"?32u:name=="authorization"?64u:0u;
+        if(singletonHeaders&singletonBit)
             throw std::runtime_error("duplicate HTTP routing or framing header");
-        while(!val.empty()&&(val.front()==' '||val.front()=='\t'))val.erase(val.begin());
+        singletonHeaders|=singletonBit;
+        const auto firstValue=val.find_first_not_of(" \t");
+        if(firstValue==std::string::npos)val.clear();
+        else if(firstValue)val.erase(0,firstValue);
         if(name=="transfer-encoding"||name=="expect")throw std::runtime_error("unsupported HTTP transfer mode");
         if(name=="content-length") {
             if(hasLength||val.empty()||val.size()>5||
@@ -924,7 +931,7 @@ void appReply(int fd,int status,const std::string& data,const std::string& cooki
         status==413?"Payload Too Large":
         status==422?"Unprocessable Content":status==429?"Too Many Requests":status==503?"Service Unavailable":"Internal Server Error";
     std::string header;
-    header.reserve(512);
+    header.reserve(768);
     header+="HTTP/1.1 ";
     header+=std::to_string(status);
     header+=' ';
@@ -967,7 +974,44 @@ void appReply(int fd,int status,const std::string& data,const std::string& cooki
         std::cerr<<"{\"service\":\"noqeri-web\",\"event\":\"http_response\",\"status\":"<<status<<"}\n";
     }
 }
-void sessionPrune(AppStore& app,std::chrono::seconds ttl=std::chrono::hours(1)) {
+// Only called while stateGuard is held. SQLite-loaded sessions retain the
+// original timestamp-based pruning path because their recency is shared.
+void forgetLocalSession(AppStore& app,const std::string& sid) {
+    const auto position=app.sessionPositions.find(sid);
+    if(position!=app.sessionPositions.end()) {
+        app.sessionRecency.erase(position->second);
+        app.sessionPositions.erase(position);
+    }
+}
+void touchLocalSession(AppStore& app,const std::string& sid) {
+    const auto position=app.sessionPositions.find(sid);
+    if(position!=app.sessionPositions.end()) {
+        app.sessionRecency.splice(app.sessionRecency.end(),app.sessionRecency,position->second);
+    } else {
+        app.sessionRecency.push_back(sid);
+        try {
+            app.sessionPositions.emplace(sid,std::prev(app.sessionRecency.end()));
+        } catch(...) {
+            app.sessionRecency.pop_back();
+            throw;
+        }
+    }
+}
+void sessionPrune(AppStore& app,std::chrono::seconds ttl,bool localSessions) {
+    if(localSessions) {
+        const auto now=std::chrono::steady_clock::now();
+        // Recency is ordered by successful touches, so a live front means
+        // all later entries are live. Eviction does not scan all 256 entries.
+        while(!app.sessionRecency.empty()) {
+            const auto& sid=app.sessionRecency.front();
+            const auto session=app.sessions.find(sid);
+            if(session!=app.sessions.end()&&app.sessions.size()<256&&now-session->second.seen<=ttl)break;
+            if(session!=app.sessions.end())app.sessions.erase(session);
+            app.sessionPositions.erase(sid);
+            app.sessionRecency.pop_front();
+        }
+        return;
+    }
     const auto now=std::chrono::steady_clock::now();
     for(auto i=app.sessions.begin();i!=app.sessions.end();) {
         if(now-i->second.seen>ttl)i=app.sessions.erase(i);
@@ -1397,6 +1441,11 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     if(std::getenv("NOQERI_WEB_SESSION_SQLITE"))
         throw std::runtime_error("SQLite session backend requires NOQERI_WEB_SQLITE build option");
 #endif
+#if defined(NOQERI_WEB_SQLITE)
+    const bool localSessions=!sqliteSessions;
+#else
+    const bool localSessions=true;
+#endif
     const int server=::socket(AF_INET,SOCK_STREAM,0);
     if(server<0)throw std::runtime_error("cannot create native app socket");
     int reuse=1;::setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse));
@@ -1724,6 +1773,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                                 session->second.values[name]=updated.at(name);
                             session->second.csrf=randomToken(); // invalidate replayed form posts
                             session->second.seen=std::chrono::steady_clock::now();
+                            if(localSessions)touchLocalSession(app,sid);
 #if defined(NOQERI_WEB_SQLITE)
                             if(sqliteSessions) {
                                 sqliteSessions->save(sid,session->second);
@@ -1753,6 +1803,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                     auto session=app.sessions.find(sid);
                     if(session!=app.sessions.end() &&
                        std::chrono::steady_clock::now()-session->second.seen>sessionTtl) {
+                        if(localSessions)forgetLocalSession(app,sid);
                         app.sessions.erase(session);
                         session=app.sessions.end();
                     }
@@ -1760,7 +1811,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                        session->second.principal!=authorization.principal)
                         session=app.sessions.end();
                     if(session==app.sessions.end()) {
-                        sessionPrune(app,sessionTtl);
+                        sessionPrune(app,sessionTtl,localSessions);
 #if defined(NOQERI_WEB_SQLITE)
                         if(sqliteSessions)sqliteSessions->prune(sessionTtl);
 #endif
@@ -1775,6 +1826,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         newCookie=sid;
                     }
                     session->second.seen=std::chrono::steady_clock::now();
+                    if(localSessions)touchLocalSession(app,sid);
 #if defined(NOQERI_WEB_SQLITE)
                     if(sqliteSessions) {
                         sqliteSessions->save(sid,session->second);

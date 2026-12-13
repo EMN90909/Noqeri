@@ -68,3 +68,65 @@ with tempfile.TemporaryDirectory() as directory:
         except subprocess.TimeoutExpired:
             process.kill();process.communicate()
 print("PASS: strict Origin opt-in, expiry, replay rejection and fresh sessions")
+
+# Use a fresh server and long TTL to test capacity eviction independently of expiry.
+with tempfile.TemporaryDirectory() as directory:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port=sock.getsockname()[1]
+    env={**os.environ,"NOQERI_WEB_SESSION_TTL_SECONDS":"120"}
+    env.pop("NOQERI_WEB_SESSION_SQLITE",None)
+    process=subprocess.Popen([str(binary),"serve-app",str(app),str(port),
+                              str(Path(directory)/"state.nqkv")],
+                             env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    def issued_cookie():
+        status,headers,_=request()
+        if status!=200 or not headers.get("Set-Cookie"):
+            raise AssertionError("expected fresh local session")
+        return headers["Set-Cookie"].split(";",1)[0]
+    try:
+        for _ in range(70):
+            if process.poll() is not None:
+                raise AssertionError("native app exited during startup")
+            try:
+                first=issued_cookie()
+                break
+            except OSError:
+                time.sleep(.07)
+        else:
+            raise AssertionError("native app did not start")
+        second=issued_cookie()
+        for _ in range(254):
+            issued_cookie()
+        # Refresh the oldest session without changing its identity.
+        status,headers,_=request(cookie=first)
+        if status!=200 or headers.get("Set-Cookie"):
+            raise AssertionError("live session was unexpectedly replaced")
+        issued_cookie()
+        status,headers,_=request(cookie=first)
+        if status!=200 or headers.get("Set-Cookie"):
+            raise AssertionError("recently refreshed session was evicted")
+        status,headers,_=request(cookie=second)
+        if status!=200 or not headers.get("Set-Cookie"):
+            raise AssertionError("least recently used session was not evicted")
+        # Exercise repeated requests on a single persistent connection.
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=4)
+        try:
+            original=None
+            for _ in range(64):
+                conn.request("GET","/",headers={"Cookie":first})
+                response=conn.getresponse()
+                response.read()
+                if response.status!=200 or response.will_close or response.getheader("Set-Cookie"):
+                    raise AssertionError("persistent session request failed")
+                if original is None:original=conn.sock
+                elif conn.sock is not original:
+                    raise AssertionError("persistent socket was replaced")
+        finally:
+            conn.close()
+    finally:
+        process.terminate()
+        try:process.communicate(timeout=4)
+        except subprocess.TimeoutExpired:
+            process.kill();process.communicate()
+print("PASS: bounded local LRU sessions and persistent connection reuse")
