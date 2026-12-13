@@ -1331,20 +1331,69 @@ void sendParts(int fd,const std::string& head,const std::string& body) {
         }
     }
 }
-void respond(int fd,int status,const std::string& mime,const std::string& data,bool head) {
+void respond(int fd,int status,const std::string& mime,const std::string& data,bool head,const std::string& cache="no-store",const std::string& extraHeaders="") {
     const std::string reason=status==200?"OK":status==404?"Not Found":
-                             status==405?"Method Not Allowed":"Bad Request";
+                             status==405?"Method Not Allowed":status==304?"Not Modified":"Bad Request";
     const std::string header="HTTP/1.1 "+std::to_string(status)+" "+reason+"\r\n"
-        "Content-Type: "+mime+"\r\nContent-Length: "+std::to_string(data.size())+
-        "\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Type: "+mime+"\r\n"+(status==304?std::string{}:"Content-Length: "+std::to_string(data.size())+"\r\n")+
+        "Connection: close\r\nX-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
         "Cross-Origin-Opener-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\n"
         "Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()\r\n"
-        "Cache-Control: no-store\r\n"
-        "Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self'; "
+        "Cache-Control: "+cache+"\r\n"+extraHeaders+
+        "Content-Security-Policy: default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; "
         "connect-src 'self'; img-src 'self' data:; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'\r\n\r\n";
     sendAll(fd,header);
-    if (!head) sendAll(fd,data);
+    if (!head && status!=304) sendAll(fd,data);
+}
+std::string previewTrim(std::string s){
+    const auto a=s.find_first_not_of(" \t"),b=s.find_last_not_of(" \t");
+    return a==std::string::npos?std::string{}:s.substr(a,b-a+1);
+}
+std::string previewHeader(const std::string& request,const std::string& name) {
+    std::istringstream in(request);std::string line;std::getline(in,line);std::string result;
+    while(std::getline(in,line)){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();if(line.empty())break;
+        const auto pos=line.find(':');if(pos==std::string::npos)continue;
+        auto key=line.substr(0,pos);for(char& c:key)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if(key==name){if(!result.empty())result+=",";result+=line.substr(pos+1);}
+    }
+    return result;
+}
+double previewQuality(const std::string& header,const std::string& encoding){
+    std::istringstream in(header);std::string item;double wildcard=0;
+    while(std::getline(in,item,',')){
+        const auto semi=item.find(';');auto name=previewTrim(item.substr(0,semi));
+        for(char& c:name)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        double q=1;
+        if(semi!=std::string::npos){
+            const auto param=previewTrim(item.substr(semi+1));
+            try{std::size_t used=0;if(param.rfind("q=",0)!=0)q=0;else {q=std::stod(param.substr(2),&used);if(used!=param.size()-2||!std::isfinite(q)||q<0||q>1)q=0;}}catch(...){q=0;}
+        }
+        if(name==encoding)return q;if(name=="*")wildcard=q;
+    }
+    return wildcard;
+}
+std::string previewAsset(const fs::path& path){
+    std::ifstream stream(path,std::ios::binary);
+    if(!stream)throw std::runtime_error("cannot open static asset");
+    std::string data;char bytes[16384];
+    while(stream.read(bytes,sizeof bytes)||stream.gcount()){
+        if(data.size()+static_cast<std::size_t>(stream.gcount())>16*1024*1024)throw std::runtime_error("static asset too large");
+        data.append(bytes,static_cast<std::size_t>(stream.gcount()));
+    }
+    if(stream.bad())throw std::runtime_error("cannot read static asset");return data;
+}
+std::string previewEtag(const std::string& data,const std::string& encoding){
+    // Weak cache validator, not an integrity or authentication hash.
+    std::uint64_t h=14695981039346656037ULL;
+    for(unsigned char c:data){h^=c;h*=1099511628211ULL;}
+    std::ostringstream tag;tag<<"W/\""<<std::hex<<h<<"-"<<data.size()<<"-"<<encoding<<"\"";return tag.str();
+}
+bool previewMatch(const std::string& header,const std::string& tag){
+    std::istringstream in(header);std::string item;
+    while(std::getline(in,item,',')){item=previewTrim(item);if(item=="*"||item==tag||"W/"+item==tag)return true;}
+    return false;
 }
 std::string nativeStaticHost() {
     const char* configured=std::getenv("NOQERI_WEB_HOST");
@@ -1415,13 +1464,34 @@ void serve(const fs::path& input,int port) {
                 {".png","image/png"},
                 {".webp","image/webp"},
                 {".ico","image/x-icon"},
-                {".woff2","font/woff2"}
+                {".woff2","font/woff2"},{".woff","font/woff"},{".wasm","application/wasm"},{".jpg","image/jpeg"},{".jpeg","image/jpeg"},{".gif","image/gif"},{".txt","text/plain; charset=utf-8"},{".webmanifest","application/manifest+json"}
             };
             const auto accepted=previewTypes.find(canonicalFile.extension().string());
             if (inside && fs::is_regular_file(canonicalFile,ec) &&
-                fs::file_size(canonicalFile,ec)<=1024*1024 &&
+                fs::file_size(canonicalFile,ec)<=16*1024*1024 &&
                 accepted!=previewTypes.end()) {
-                respond(client,200,accepted->second,readText(canonicalFile),head);
+                try{
+                    const auto acceptEncoding=previewHeader(line,"accept-encoding");
+                    fs::path selected=canonicalFile;std::string encoding="identity";
+                    const double br=previewQuality(acceptEncoding,"br"),gz=previewQuality(acceptEncoding,"gzip");
+                    std::array<std::pair<std::string,double>,2> choices{{{"br",br},{"gzip",gz}}};
+                    if(gz>br)std::swap(choices[0],choices[1]);
+                    for(const auto& choice:choices){
+                        if(choice.second<=0)continue;
+                        auto candidate=fs::weakly_canonical(canonicalFile.string()+(choice.first=="br"?".br":".gz"),ec);
+                        auto rel=candidate.lexically_relative(root);
+                        if(ec||rel.empty()||rel.is_absolute()||*rel.begin()==".."||!fs::is_regular_file(candidate,ec))continue;
+                        if(fs::file_size(candidate,ec)>16*1024*1024||ec)continue;
+                        auto modified=fs::last_write_time(candidate,ec);if(ec)continue;
+                        auto original=fs::last_write_time(canonicalFile,ec);if(ec||modified<original)continue;
+                        selected=candidate;encoding=choice.first;break;
+                    }
+                    const auto data=previewAsset(selected),tag=previewEtag(data,encoding);
+                    std::string headers="Vary: Accept-Encoding\r\nETag: "+tag+"\r\n";
+                    if(encoding!="identity")headers+="Content-Encoding: "+encoding+"\r\n";
+                    const bool unchanged=previewMatch(previewHeader(line,"if-none-match"),tag);
+                    respond(client,unchanged?304:200,accepted->second,data,head,"public, no-cache",headers);
+                }catch(const std::exception&){respond(client,404,"text/plain","Not Found",head);}
             } else {
                 const auto fallback=root/"404.html";
                 const auto data=fs::is_regular_file(fallback,ec)?readText(fallback):std::string("Not Found");

@@ -211,13 +211,21 @@ test('WASM islands keep SSR markup and activate a bounded native module',async()
  assert.deepEqual(manifest.wasm_islands,[{module:'counter',src:'./counter.wasm',selector:'#counter',when:'load'}]);
  assert.equal((await readFile(join(dist,'counter.wasm'))).length,wasm.length);
  const oldFetch=globalThis.fetch;
- globalThis.fetch=async()=>({ok:true,arrayBuffer:async()=>wasm.buffer});
+ let fetches=0;
+  globalThis.fetch=async()=>{fetches++;return new Response(wasm,{headers:{'Content-Type':'application/wasm'}})};
  try{
   const module=await import(pathToFileURL(join(dist,'main.mjs')).href+'?wasm-test');
   const doc=new FakeDocument(),root=doc.createElement('main'),ssr=doc.createElement('section');ssr.setAttribute('id','counter');root.appendChild(ssr);
   const app=module.mount(root),host=find(root,'section');await app.wasm.counter.ready;
   assert.equal(host.attrs.get('data-noqeri-wasm'),'ready');
   assert.equal(app.wasm.counter.call('nq_value'),42);
+   const first=app.wasm.counter.instance;
+   app.wasm.counter.dispose();
+   const second=module.mount(root);await second.wasm.counter.ready;
+   assert.equal(second.wasm.counter.call('nq_value'),42);
+   assert.notEqual(second.wasm.counter.instance,first);
+   assert.equal(fetches,1);
+   second.dispose();
   app.wasm.counter.dispose();app.dispose();
   assert.equal(host.attrs.has('data-noqeri-wasm'),false);
  }finally{globalThis.fetch=oldFetch}

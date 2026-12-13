@@ -111,6 +111,7 @@ function syncEvents(node,previous,next){
   }
 }
 function patch(parent,oldVNode,newVNode,index,hydrating=false){
+  if(!hydrating&&typeof newVNode==='string'&&oldVNode===newVNode&&parent.childNodes[index]?.nodeType===3)return;
   const doc=parent.ownerDocument;
   const old=oldVNode?normalize(oldVNode):null,now=normalize(newVNode);
   let dom=parent.childNodes[index];
@@ -198,6 +199,43 @@ const wasmFunction = value => {
   return value;
 };
 
+// Share compiled modules, never instances; keep the decoded byte limit.
+const wasmModules=new Map(),wasmMax=16*1024*1024;
+async function compileIsland(source){
+  if(typeof fetch!=='function')throw Error('Noqeri WASM fetch is unavailable');
+  const response=await fetch(source,{credentials:'same-origin',redirect:'error',headers:{Accept:'application/wasm'}});
+  if(!response.ok)throw Error('WASM island returned HTTP '+response.status);
+  if(Number(response.headers?.get('content-length'))>wasmMax)throw Error('Noqeri WASM island exceeds 16 MiB');
+  if(typeof WebAssembly.compileStreaming==='function'&&typeof TransformStream==='function'&&response.body&&response.headers?.get('content-type')?.split(';')[0].trim().toLowerCase()==='application/wasm'){
+    let total=0;
+    const stream=response.body.pipeThrough(new TransformStream({
+      transform(chunk,controller){total+=chunk.byteLength;if(total>wasmMax)throw Error('Noqeri WASM island exceeds 16 MiB');controller.enqueue(chunk)},
+      flush(){if(total<8)throw Error('Noqeri WASM island is truncated')}
+    }));
+    return WebAssembly.compileStreaming(new Response(stream,{headers:{'Content-Type':'application/wasm'}}));
+  }
+  let bytes;
+  if(response.body?.getReader){
+    const reader=response.body.getReader(),chunks=[];let total=0;
+    try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>wasmMax)throw Error('Noqeri WASM island exceeds 16 MiB');chunks.push(value)}
+      bytes=new Uint8Array(total);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.byteLength}
+    }catch(error){await reader.cancel().catch(()=>{});throw error}finally{reader.releaseLock()}
+  }else bytes=new Uint8Array(await response.arrayBuffer());
+  if(bytes.byteLength<8||bytes.byteLength>wasmMax)throw Error('Noqeri WASM island size is outside the 8-byte/16-MiB limit');
+  if(bytes[0]!==0||bytes[1]!==97||bytes[2]!==115||bytes[3]!==109)throw Error('Noqeri WASM island has an invalid module header');
+  return WebAssembly.compile(bytes);
+}
+function sharedWasmModule(source,root){
+  const base=root.ownerDocument?.baseURI;
+  const key=base?new URL(source,base).href:source;
+  let pending=wasmModules.get(key);
+  if(pending){wasmModules.delete(key);wasmModules.set(key,pending);return pending}
+  pending=compileIsland(source);
+  wasmModules.set(key,pending);
+  pending.catch(()=>{if(wasmModules.get(key)===pending)wasmModules.delete(key)});
+  while(wasmModules.size>16)wasmModules.delete(wasmModules.keys().next().value);
+  return pending;
+}
 export function mountWasmIsland(root,{url,selector,when='load'}={}) {
   if (!root || typeof root.querySelectorAll !== 'function')
     throw TypeError('Noqeri WASM island requires a DOM root');
@@ -241,16 +279,11 @@ export function mountWasmIsland(root,{url,selector,when='load'}={}) {
     if(disposed||instance)return controller;
     for(const host of hosts)host.setAttribute('data-noqeri-wasm-status','loading');
     try{
-      if(typeof fetch!=='function')throw Error('Noqeri WASM fetch is unavailable');
-      const response=await fetch(source,{credentials:'same-origin',redirect:'error',headers:{Accept:'application/wasm'}});
-      if(!response.ok)throw Error('WASM island returned HTTP '+response.status);
-      const bytes=await response.arrayBuffer();
-      if(bytes.byteLength<8||bytes.byteLength>16*1024*1024)throw Error('Noqeri WASM island size is outside the 8-byte/16-MiB limit');
-      const magic=new Uint8Array(bytes,0,4);
-      if(magic[0]!==0||magic[1]!==97||magic[2]!==115||magic[3]!==109)throw Error('Noqeri WASM island has an invalid module header');
-      const result=await WebAssembly.instantiate(bytes,{});
+      const module=await sharedWasmModule(source,root);
       if(disposed)return controller;
-      instance=result.instance;
+      const loaded=await WebAssembly.instantiate(module,{});
+      if(disposed)return controller;
+      instance=loaded;
       const init=instance.exports.nq_init;
       if(init!==undefined&&(typeof init!=='function'||init.length!==0))throw Error('Noqeri WASM nq_init must be a zero-argument function');
       if(typeof init==='function')init();

@@ -1,6 +1,7 @@
 // First-generation Noqeri-only web app builder. Does not silently treat
 // the bounded view DSL as Stage-2 typed NIR or auto-install npm packages.
-import {lstat, mkdir, readFile, readdir, realpath, copyFile, writeFile} from 'node:fs/promises'
+import {lstat, mkdir, readFile, readdir, realpath, copyFile, writeFile, rm} from 'node:fs/promises'
+import {brotliCompressSync,gzipSync,constants as zlibConstants} from 'node:zlib'
 import {resolve,relative,join,dirname,extname,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {renderToHtml} from './noqeri-web-runtime.mjs'
@@ -145,6 +146,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   await writeFile(join(output,'noqeri/ui.mjs'),compileView(ui,{runtimeImport:'../__noqeri/runtime.mjs'}));
  }
  let routePages=0;
+ const generatedPages=[];
  // Only prerender the restricted Noqeri view subset. External JS, async data,
  // subscriptions, persistence and on.mount are browser-only: never execute
  // third-party packages or browser-dependent behavior during a build.
@@ -154,18 +156,22 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    [...viewAst.values()].every(ast=>ast.imports.every(i=>i.kind!=='js') &&
       !ast.mounts.length && !ast.loads.length && !ast.subscriptions.length &&
       !ast.states.some(s=>s.persistent));
- let prerender=null;
+ const containsEvents=node=>Array.isArray(node)?node.some(containsEvents):Boolean(node&&typeof node==='object'&&(Object.keys(node.events||{}).length||(node.children||[]).some(containsEvents)));
+ const staticOnly=safePrerender&&!mainAst.routes.length&&[...viewAst.values()].every(ast=>!ast.states.some(s=>s.mutable)&&!ast.motions.length&&!ast.islands.length&&!ast.mounts.length&&!ast.loads.length&&!ast.subscriptions.length);
+ let prerender=null,staticMarkup=null;
  if(safePrerender){
    const entry=await import(pathToFileURL(join(output,'main.mjs')).href);
    if(typeof entry.render!=='function')throw Error('Noqeri prerender entry has no render function');
    prerender=route=>renderToHtml(entry.render(route));
+   if(staticOnly){const tree=entry.render('/');if(!containsEvents(tree))staticMarkup=renderToHtml(tree);}
  }
  if(!htmlFiles.length){
   const htmlFor=(prefix,route='/')=>{
    const css=all.includes(join(input,'styles.css'))?'<link rel="stylesheet" href="'+prefix+'styles.css">':'';
-   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title><link rel="stylesheet" href="'+prefix+'__noqeri/theme.css">'+css+importScript(prefix)+'</head><body><main id="app">'+(prerender?prerender(route):'')+'</main><script type="module" src="'+prefix+'main.mjs"></script></body></html>\n';
+   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title><link rel="stylesheet" href="'+prefix+'__noqeri/theme.css">'+css+importScript(prefix)+'</head><body><main id="app">'+(staticMarkup??(prerender?prerender(route):''))+'</main>'+(staticMarkup===null?'<script type="module" src="'+prefix+'main.mjs"></script>':'')+'</body></html>\n';
   };
   await writeFile(join(output,'index.html'),htmlFor('./'));
+  generatedPages.push('index.html');
   for(const route of mainAst.routes){
    if(route.path==='/')continue;
    const segments=route.path.slice(1).split('/');
@@ -173,7 +179,20 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    if(outputPaths.has(join(...segments,'index.html')))throw Error('route output collides with source asset: '+route.path);
    await mkdir(dirname(location),{recursive:true});
    await writeFile(location,htmlFor('../'.repeat(segments.length),route.path));
+   generatedPages.push(relative(output,location));
    routePages++;
+  }
+ }
+ const compressible=/\.(?:html?|css|m?js|json|svg|wasm|txt|webmanifest)$/i;
+ const emitted=new Set([...outputPaths,'__noqeri/runtime.mjs','__noqeri/theme.css','__noqeri/manifest.json',...generatedPages,...(usesNativeUI?['noqeri/ui.mjs']:[])]);
+ for(const name of emitted){
+  if(!compressible.test(name))continue;
+  const path=join(output,name),stat=await lstat(path);
+  if(stat.isSymbolicLink()||!stat.isFile())throw Error('unsafe compression input: '+name);
+  const bytes=stat.size>=1024&&stat.size<=16*1024*1024?await readFile(path):null;
+  for(const [suffix,compress] of [['.br',b=>brotliCompressSync(b,{params:{[zlibConstants.BROTLI_PARAM_QUALITY]:5}})],['.gz',b=>gzipSync(b,{level:6})]]){
+   const sidecar=path+suffix;await rm(sidecar,{force:true});
+   if(bytes){const encoded=compress(bytes);if(encoded.length<bytes.length)await writeFile(sidecar,encoded,{flag:'wx'});}
   }
  }
  return {files:all.length+(htmlFiles.length?0:1)+3+(usesNativeUI?1:0)+routePages,html:Math.max(1,htmlFiles.length)+routePages,compiled:entries.size,views:viewAst.size,wasmIslands:wasmIslands.length,source:input,output}
