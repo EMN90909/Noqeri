@@ -2,6 +2,14 @@ name: Web & Native Benchmark
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "Compiler/bootstrap/web_native_app.hpp"
+      - "Compiler/bootstrap/web_native.cpp"
+      - "Compiler/bootstrap/web_native_client.hpp"
+      - "benchmarks/web-compare/**"
+      - ".github/workflows/web-benchmark.yml"
 
 jobs:
   benchmark:
@@ -75,3 +83,4 @@ jobs:
         with:
           name: benchmark-results
           path: benchmarks/web-compare/results.json
+
