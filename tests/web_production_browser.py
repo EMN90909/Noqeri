@@ -35,6 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.on("request",lambda req:requests.append(req.url))
             base=f"http://127.0.0.1:{server.server_port}"
             page.goto(base+"/")
+            page.wait_for_selector('#app[data-noqeri-hydrated="true"]')
             page.locator("#inc").click()
             page.locator("#inc").filter(has_text="Clicks: 1").wait_for(timeout=5000)
             assert not any(url.endswith("/"+route2[0]) for url in requests),requests

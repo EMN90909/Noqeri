@@ -385,6 +385,7 @@ export function createApp(root,render,{hydrate=false}={}) {
     queued=true;queueMicrotask(()=>{queued=false;paint()});
   };
   paint();
+  root.setAttribute?.('data-noqeri-hydrated','true');
   return {
     schedule,
     async load(url,onSuccess,onError){
@@ -449,6 +450,7 @@ export function createApp(root,render,{hydrate=false}={}) {
       for(const timer of reconnects)clearTimeout(timer);
       reconnects.clear();
       // Removing the root's DOM tree removes every registered event handler.
+      root.removeAttribute?.('data-noqeri-hydrated');
       root.replaceChildren();current=null;
     }
   };

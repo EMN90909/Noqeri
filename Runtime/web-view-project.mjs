@@ -45,7 +45,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   if(outputPaths.has(target))throw Error('duplicate output asset: '+target)
   outputPaths.add(target)
  }
- if(outputPaths.has('__noqeri/runtime.mjs')||outputPaths.has('__noqeri/theme.css')||outputPaths.has('__noqeri/manifest.json'))throw Error('reserved Noqeri framework output path')
+ if(outputPaths.has('__noqeri/runtime.mjs')||outputPaths.has('__noqeri/theme.css')||outputPaths.has('__noqeri/manifest.json')||outputPaths.has('__noqeri/assets.json'))throw Error('reserved Noqeri framework output path')
  const mapFile=join(input,'web.importmap.json')
  let importmap=null
  if(all.includes(mapFile)){
@@ -177,7 +177,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  }
  const assetManifest=Object.fromEntries([...fingerprints,['__noqeri/runtime.mjs',runtimeName]]);
  await writeFile(join(output,'__noqeri/assets.json'),JSON.stringify(assetManifest,null,2)+'\n');
- const browserEntries=[];
+ const browserEntries=[],routePreloads=new Map();
  let browserEntry='main.mjs';
  // Route modules share live ESM state from the entry. They are imported only
  // when visited, and the previous route stays rendered until the new chunk loads.
@@ -190,6 +190,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    await writeFile(join(output,name),code);browserEntries.push(name);
   }
   browserEntry='main.browser.mjs';
+  mainAst.routes.forEach((route,index)=>routePreloads.set(route.path,'__noqeri_route_'+index+'.mjs'));
  }
  // Explicit build-time optimizer; native static/SSR builds remain Node-free.
  const optimizer=process.env.NOQERI_WEB_ESBUILD;
@@ -202,6 +203,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   const info=JSON.parse(await readFile(join(output,meta),'utf8'));
   const entry=Object.entries(info.outputs).find(([,item])=>item.entryPoint===browserEntry);
   if(!entry)throw Error('optimizer did not produce browser entry');
+  for(const [route,name] of routePreloads){const chunk=Object.entries(info.outputs).find(([,item])=>item.entryPoint===name);if(chunk)routePreloads.set(route,chunk[0]);else routePreloads.delete(route);}
   browserEntry=entry[0];browserEntries.push(...Object.keys(info.outputs),meta);
  }
  let routePages=0;
@@ -240,7 +242,8 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
     styles='<link rel="stylesheet" href="'+prefix+criticalName+'">';
     if(loader)styles+='<link rel="stylesheet" href="'+full+'" media="print" data-noqeri-deferred-style><noscript><link rel="stylesheet" href="'+full+'"></noscript>';
    }
-   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title>'+styles+css+importScript(prefix)+'</head><body><main id="app">'+markup+'</main>'+(loader?'<script type="module" src="'+prefix+loader+'"></script>':'')+(staticMarkup===null?'<script type="module" src="'+prefix+browserEntry+'"></script>':'')+'</body></html>\n';
+   const preload=routePreloads.has(route)?'<link rel="modulepreload" href="'+prefix+routePreloads.get(route)+'">':'';
+   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title>'+styles+css+preload+importScript(prefix)+'</head><body><main id="app">'+markup+'</main>'+(loader?'<script type="module" src="'+prefix+loader+'"></script>':'')+(staticMarkup===null?'<script type="module" src="'+prefix+browserEntry+'"></script>':'')+'</body></html>\n';
   };
   await writeFile(join(output,'index.html'),await htmlFor('./'));
   generatedPages.push('index.html');
