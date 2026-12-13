@@ -78,6 +78,19 @@ with tempfile.TemporaryDirectory(prefix="noqeri-node-free-") as folder:
         assert status==200 and headers["content-type"]=="application/wasm" and body.startswith(b"\x00asm")
         status,headers,body=get("/cache-test.css",method="HEAD")
         assert status==200 and not body and int(headers["content-length"])==len(raw)
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=2)
+        try:
+            conn.request("GET","/cache-test.css")
+            res=conn.getresponse();assert res.status==200 and res.getheader("Connection")=="keep-alive"
+            assert res.read()==raw
+            first=conn.sock
+            conn.request("GET","/module.wasm",headers={"Connection":"close"})
+            res=conn.getresponse();assert res.status==200 and res.read().startswith(b"\x00asm")
+            assert res.getheader("Connection")=="close" and first is not None
+        finally:conn.close()
+        with socket.create_connection(("127.0.0.1",port),timeout=2) as rawsock:
+            rawsock.sendall(b"GET /cache-test.css HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\nx")
+            assert b"400 Bad Request" in rawsock.recv(4096)
     finally:
         preview.terminate()
         try:

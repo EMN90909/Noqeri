@@ -12,6 +12,9 @@ const fixture=async fn=>{
 }
 class FakeNode{
  constructor(document,tag,text=''){this.ownerDocument=document;this.tag=tag;this.text=text;this.childNodes=[];this.parent=null;this.attrs=new Map();this.listeners=new Map()}
+ get nodeType(){return this.tag==='#text'?3:1}
+ get tagName(){return this.tag==='#text'?undefined:this.tag.toUpperCase()}
+ get attributes(){return Array.from(this.attrs,([name,value])=>({name,value}))}
  get textContent(){return this.tag==='#text'?this.text:this.childNodes.map(n=>n.textContent).join('')}
  set textContent(x){if(this.tag==='#text')this.text=String(x);else{this.childNodes=[];this.appendChild(this.ownerDocument.createTextNode(String(x)))}}
  get lastChild(){return this.childNodes.at(-1)}

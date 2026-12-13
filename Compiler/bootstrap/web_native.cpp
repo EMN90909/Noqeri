@@ -1331,12 +1331,15 @@ void sendParts(int fd,const std::string& head,const std::string& body) {
         }
     }
 }
+// Static preview workers own one connection at a time.
+thread_local bool previewKeepAlive=false;
 void respond(int fd,int status,const std::string& mime,const std::string& data,bool head,const std::string& cache="no-store",const std::string& extraHeaders="") {
     const std::string reason=status==200?"OK":status==404?"Not Found":
                              status==405?"Method Not Allowed":status==304?"Not Modified":"Bad Request";
     const std::string header="HTTP/1.1 "+std::to_string(status)+" "+reason+"\r\n"
         "Content-Type: "+mime+"\r\n"+(status==304?std::string{}:"Content-Length: "+std::to_string(data.size())+"\r\n")+
-        "Connection: close\r\nX-Content-Type-Options: nosniff\r\n"
+        (previewKeepAlive?std::string("Connection: keep-alive\r\nKeep-Alive: timeout=2, max=100\r\n"):std::string("Connection: close\r\n"))+
+        "X-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
         "Cross-Origin-Opener-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\n"
         "Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()\r\n"
@@ -1450,6 +1453,57 @@ std::string nativeStaticHost() {
         throw std::runtime_error("NOQERI_WEB_HOST must be localhost or an IPv4 address");
     return host=="localhost"?"127.0.0.1":host;
 }
+bool previewReadRequest(int client,std::string& buffered,std::string& request){
+    const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+    for(;;){
+        const auto end=buffered.find("\r\n\r\n");
+        if(end!=std::string::npos){
+            if(end+4>8192)return false;
+            request=buffered.substr(0,end+4);buffered.erase(0,end+4);return true;
+        }
+        if(buffered.size()>=8192)return false;
+        const auto remaining=std::chrono::duration_cast<std::chrono::milliseconds>(deadline-std::chrono::steady_clock::now()).count();
+        if(remaining<=0)return false;
+        pollfd pfd{client,POLLIN,0};
+        const int ready=::poll(&pfd,1,static_cast<int>(remaining));
+        if(ready<0&&errno==EINTR)continue;
+        if(ready<=0)return false;
+        char bytes[4096];const auto got=::recv(client,bytes,sizeof bytes,0);
+        if(got<0&&errno==EINTR)continue;
+        if(got<=0)return false;
+        buffered.append(bytes,static_cast<std::size_t>(got));
+    }
+}
+bool previewHeadersValid(const std::string& request,bool http11){
+    std::istringstream in(request);std::string line;std::getline(in,line);
+    unsigned host=0,cl=0;
+    while(std::getline(in,line)){
+        if(!line.empty()&&line.back()=='\r')line.pop_back();else return false;
+        if(line.empty())break;
+        const auto pos=line.find(':');if(pos==0||pos==std::string::npos)return false;
+        auto key=line.substr(0,pos);
+        for(char& ch:key){
+            const unsigned char c=static_cast<unsigned char>(ch);
+            if(!(std::isalnum(c)||std::string("!#$%&'*+-.^_").find(ch)!=std::string::npos||ch=='\x60'||ch=='|'||ch=='~'))return false;
+            ch=static_cast<char>(std::tolower(c));
+        }
+        const auto val=previewTrim(line.substr(pos+1));
+        for(unsigned char ch:val)if((ch<32&&ch!='\t')||ch==127)return false;
+        if(key=="host"){if(++host>1||val.empty()||val.find(',')!=std::string::npos)return false;}
+        if(key=="transfer-encoding"||key=="expect"||key=="upgrade")return false;
+        if(key=="content-length"&&(++cl>1||val!="0"))return false;
+    }
+    return !http11||host==1;
+}
+bool previewConnectionToken(const std::string& request,const std::string& token){
+    std::istringstream in(previewHeader(request,"connection"));std::string value;
+    while(std::getline(in,value,',')){
+        value=previewTrim(value);
+        for(char& c:value)c=static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if(value==token)return true;
+    }
+    return false;
+}
 void serve(const fs::path& input,int port) {
     if (port<1024||port>65535) throw std::runtime_error("port must be 1024..65535");
     const auto root=fs::canonical(input);
@@ -1469,27 +1523,35 @@ void serve(const fs::path& input,int port) {
     }
     ::signal(SIGPIPE,SIG_IGN);
     std::cout<<"noqeri-web: serving http://"<<host<<":"<<port<<" (Ctrl+C to stop)\n"<<std::flush;
-    for (;;) {
-        const int client=::accept(server,nullptr,nullptr);
-        if (client<0) continue;
-        timeval timeout{}; timeout.tv_sec=3;
+    // Bounded workers avoid a single idle persistent connection blocking all
+    // other clients. Each worker handles complete request framing and pipelining.
+    std::mutex guard;std::condition_variable ready;std::deque<int> queue;
+    auto handle=[&](int client){
+        timeval timeout{};timeout.tv_sec=2;
         ::setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
-        char request[8193];
-        const auto length=::recv(client,request,8192,0);
-        if (length<=0) { ::close(client); continue; }
-        std::string line(request,static_cast<std::size_t>(length));
+        ::setsockopt(client,SOL_SOCKET,SO_SNDTIMEO,&timeout,sizeof(timeout));
+        std::string buffered,line;
+        for(unsigned requestCount=0;requestCount<100;++requestCount){
+        previewKeepAlive=false;
+        if(!previewReadRequest(client,buffered,line))break;
         const auto end=line.find("\r\n");
         const auto first=line.substr(0,end);
         std::istringstream parts(first);
         std::string method,path,protocol,extra;
         parts>>method>>path>>protocol>>extra;
         const bool head=method=="HEAD";
-        if (method!="GET"&&!head) respond(client,405,"text/plain","Method Not Allowed",false);
-        else if (!extra.empty()||(protocol!="HTTP/1.1"&&protocol!="HTTP/1.0")||
+        const bool validProtocol=protocol=="HTTP/1.1"||protocol=="HTTP/1.0";
+        if(!validProtocol||!previewHeadersValid(line,protocol=="HTTP/1.1")){
+            respond(client,400,"text/plain","Bad Request",head);break;
+        }
+        previewKeepAlive=requestCount<99&&!previewConnectionToken(line,"close")&&
+            (protocol=="HTTP/1.1"||previewConnectionToken(line,"keep-alive"));
+        if (method!="GET"&&!head){previewKeepAlive=false;respond(client,405,"text/plain","Method Not Allowed",false);break;}
+        if (!extra.empty()||(protocol!="HTTP/1.1"&&protocol!="HTTP/1.0")||
                  path.empty()||path[0]!='/'||path.find('%')!=std::string::npos||
                  path.find('\\')!=std::string::npos||path.find("//")!=std::string::npos||
                  path.find("..")!=std::string::npos||path.find('\0')!=std::string::npos) {
-            respond(client,400,"text/plain","Bad Request",head);
+            previewKeepAlive=false;respond(client,400,"text/plain","Bad Request",head);
         } else {
             path=path.substr(0,path.find('?'));
             if (path=="/") path="/index.html";
@@ -1546,7 +1608,21 @@ void serve(const fs::path& input,int port) {
                 respond(client,404,"text/html; charset=utf-8",data,head);
             }
         }
-        ::close(client);
+        if(!previewKeepAlive)break;
+        }
+        previewKeepAlive=false;::close(client);
+    };
+    for(unsigned i=0;i<8;++i)std::thread([&]{
+        for(;;){int client;{
+            std::unique_lock<std::mutex> lock(guard);ready.wait(lock,[&]{return !queue.empty();});
+            client=queue.front();queue.pop_front();
+        }try{handle(client);}catch(...){previewKeepAlive=false;::close(client);}}
+    }).detach();
+    for(;;){
+        const int client=::accept(server,nullptr,nullptr);if(client<0)continue;
+        std::lock_guard<std::mutex> lock(guard);
+        if(queue.size()>=32){::close(client);continue;}
+        queue.push_back(client);ready.notify_one();
     }
 }
 #endif
