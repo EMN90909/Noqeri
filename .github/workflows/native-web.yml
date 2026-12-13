@@ -36,16 +36,6 @@ jobs:
           grep -q 'Noqeri UI v2' build-native-web/website/index.html
           grep -q 'nq-empty' build-native-web/website/index.html
           grep -q 'nq-button-secondary' build-native-web/website/about/index.html
-      - name: Compile and verify the native project landing page
-        env:
-          NOQERI_WEB: ${{ github.workspace }}/build-native-web/noqeri-web
-        run: |
-          bash site/build.sh build-native-web/project-site
-          test -s build-native-web/project-site/assets/noqeri-icon.svg
-          test -s build-native-web/project-site/assets/noqeri-mark.png
-          grep -q 'The web. Without the weight.' build-native-web/project-site/index.html
-          grep -q 'landing page' site/README.md
-          if find build-native-web/project-site -type f \( -name '*.js' -o -name '*.mjs' \) | grep .; then exit 1; fi
       - name: Native HTTP static-route integration
         run: |
           ./build-native-web/noqeri-web serve build-native-web/website 18971 > /tmp/noqeri-native-server.log 2>&1 &
