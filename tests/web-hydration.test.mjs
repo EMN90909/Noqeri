@@ -112,8 +112,9 @@ test('zero-HTML Noqeri views prerender real per-route HTML for browser hydration
     await writeFile(join(src,'main.noqeri'),
       'let count = 0\nroute "/" { main { h1 { "Landing" } button on.click { count = count + 1 } { "Clicks: " + count } } }\nroute "/about" { main { h1 { "Details" } } }');
     await buildWebProject({source:src,out});
-    const home=await readFile(join(out,'index.html'),'utf8');
-    const about=await readFile(join(out,'about/index.html'),'utf8');
+    const clean=html=>html.replace(/ data-noqeri-static="[0-9a-f]+"/g,'');
+    const home=clean(await readFile(join(out,'index.html'),'utf8'));
+    const about=clean(await readFile(join(out,'about/index.html'),'utf8'));
     assert.match(home,/<main id="app"><div><main><h1>Landing<\/h1>/);
     assert.match(home,/Clicks: 0/);
     assert.doesNotMatch(home,/<h1>Details<\/h1>/);
@@ -152,4 +153,26 @@ test('compiler hoists genuinely static subtrees across renders',async()=>{
   const code=compileView('let count = 0\\nview { div { h1 { "Title" } button on.click { count = count + 1 } { count } } }'.replace('\\n','\n'),{runtimeImport:'./noqeri-web-runtime.mjs'});
   assert.match(code,/const __static\d+=__staticNode/);
   assert.match(code,/__staticNode\(__h\("h1"/);
+});
+
+test('pure memo cells do not recalculate unaffected state subtrees',async()=>{
+  const {memoNode}=await import('../Runtime/noqeri-web-runtime.mjs');
+  const memo=memoNode();let calls=0;
+  const render=x=>memo([x],()=>{calls++;return element('p',{},[x])});
+  const first=render(1);assert.equal(render(1),first);assert.equal(calls,1);
+  assert.notEqual(render(2),first);assert.equal(calls,2);
+});
+test('matching server static marker skips hydration descendants but binds interactive siblings',async()=>{
+  const {staticNode,renderToHtml}=await import('../Runtime/noqeri-web-runtime.mjs');
+  const {doc,root}=fixture(),wrapper=doc.createElement('div'),section=doc.createElement('section'),button=doc.createElement('button');
+  section.setAttribute('data-noqeri-static','abc');
+  const text=doc.createTextNode('Static');section.appendChild(text);
+  button.appendChild(doc.createTextNode('Click'));
+  wrapper.appendChild(section);wrapper.appendChild(button);root.appendChild(wrapper);
+  const staticTree=staticNode(element('section',{},['Static']),'abc');
+  assert.match(renderToHtml(staticTree,{markers:true}),/data-noqeri-static="abc"/);
+  let clicks=0;
+  createApp(root,()=>element('div',{},[staticTree,element('button',{},['Click'],{click:()=>clicks++})]),{hydrate:true});
+  assert.equal(section.childNodes[0],text);
+  button.listeners.get('click')({});assert.equal(clicks,1);
 });

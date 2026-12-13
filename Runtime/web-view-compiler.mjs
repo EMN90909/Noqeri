@@ -336,6 +336,24 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
   const staticDeclarations=[];
   const literal=e=>e.kind==='literal';
   const staticTree=n=>n.kind==='child'?literal(n.value):!n.events.length&&n.attrs.every(([,v])=>literal(v))&&n.children.every(staticTree);
+  const stateNames=new Set(ast.states.map(x=>x.name));
+  function dependencies(node,local){
+    const deps=new Set();
+    const expr=e=>{
+      if(e.kind==='literal')return true;
+      if(e.kind==='name'&&(stateNames.has(e.name)||local.has(e.name))){deps.add(e.name);return true;}
+      if(e.kind==='unary')return expr(e.right);
+      if(e.kind==='binary')return expr(e.left)&&expr(e.right);
+      return false; // Imported calls, object/member accesses can have effects.
+    };
+    const walk=n=>n.kind==='child'?expr(n.value):!n.events.length&&n.attrs.every(([,v])=>expr(v))&&n.children.every(walk);
+    return walk(node)?[...deps].sort():null;
+  }
+  const staticMarker=n=>{
+    let hash=14695981039346656037n;
+    for(const ch of JSON.stringify(n)){hash=BigInt.asUintN(64,(hash^BigInt(ch.codePointAt(0)))*1099511628211n);}
+    return hash.toString(16).padStart(16,'0');
+  };
   function nodes(items,local=new Set(),hoist=true){
     return '['+items.map(n=>{
       if(n.kind==='child')return jsExpr(n.value,local);
@@ -343,7 +361,13 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
       if(VOID.has(n.tag)&&n.children.length)throw Error('Noqeri view: void tag cannot have children: '+n.tag);
       const attrs='{'+n.attrs.map(([name,val])=>JSON.stringify(name.replace(/^(aria|data)_/,'$1-').replaceAll('_','-'))+':'+jsExpr(val,local)).join(',')+'}';
       const events='{'+n.events.map(([name,body])=>JSON.stringify(name)+':(__event)=>{const input=__inputEvent(__event);const form=__formFields(__event);'+actions(body,new Set([...local,'input','form']))+'}').join(',')+'}';
-      if(hoist&&staticTree(n)){const name='__static'+staticDeclarations.length;staticDeclarations.push('const '+name+'=__staticNode(__h('+JSON.stringify(n.tag)+','+attrs+','+nodes(n.children,local,false)+','+events+'));');return name;}
+      if(n.attrs.some(([name])=>name==='data_noqeri_static'))throw Error('Noqeri view: reserved static hydration marker');
+      if(hoist&&staticTree(n)){const name='__static'+staticDeclarations.length;staticDeclarations.push('const '+name+'=__staticNode(__h('+JSON.stringify(n.tag)+','+attrs+','+nodes(n.children,local,false)+','+events+'),'+JSON.stringify(staticMarker(n))+');');return name;}
+      const deps=hoist?dependencies(n,local):null;
+      if(deps?.length){
+        const name='__memo'+staticDeclarations.length;staticDeclarations.push('const '+name+'=__memoNode();');
+        return name+'(['+deps.join(',')+'],()=>__h('+JSON.stringify(n.tag)+','+attrs+','+nodes(n.children,local,false)+','+events+'))';
+      }
       return '__h('+JSON.stringify(n.tag)+','+attrs+','+nodes(n.children,local,hoist)+','+events+')';
     }).join(',')+']';
   }
@@ -352,7 +376,7 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
     const source=imp.kind==='js'?imp.specifier:'./'+imp.specifier+'.mjs';
     lines.push('import * as '+imp.alias+' from '+JSON.stringify(source)+';');
   }
-  lines.push('import { element as __h, staticNode as __staticNode, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+(ast.islands.length?', mountWasmIsland as __mountWasmIsland':'')+' } from '+JSON.stringify(runtimeImport)+';');
+  lines.push('import { element as __h, staticNode as __staticNode, memoNode as __memoNode, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+(ast.islands.length?', mountWasmIsland as __mountWasmIsland':'')+' } from '+JSON.stringify(runtimeImport)+';');
   const staticAt=lines.length;
   for(const state of ast.states)lines.push((state.mutable?'let ':'const ')+state.name+' = '+(state.persistent?'__readStored('+JSON.stringify(state.name)+','+jsExpr(state.value)+')':jsExpr(state.value))+';');
   for(const res of ast.loads)lines.push('let '+res.name+' = {loading:true,data:null,error:null};');

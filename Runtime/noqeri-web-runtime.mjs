@@ -38,7 +38,7 @@ const SSR_VOID = new Set(['br','hr','img','input']);
 const escapeHtml = value => String(value).replace(/[&<>"']/g, ch => ({
   '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
 })[ch]);
-export function renderToHtml(vnode) {
+export function renderToHtml(vnode,{markers=false}={}) {
   let size = 0;
   function emit(value) {
     size += value.length;
@@ -51,7 +51,7 @@ export function renderToHtml(vnode) {
     const node = normalize(value);
     if (node.text !== undefined) return emit(escapeHtml(node.text));
     if (!SSR_TAGS.has(node.tag)) throw Error('Unsafe Noqeri prerender tag '+node.tag);
-    let attrs = '';
+    let attrs = markers&&node.__noqeriMarker?' data-noqeri-static="'+escapeHtml(node.__noqeriMarker)+'"':'';
     for (const [key,val] of Object.entries(node.attrs||{})) {
       if (!safeKey(key) || !allowed(key)) throw Error('Unsafe Noqeri attribute '+key);
       if (val == null || val === false) continue;
@@ -147,12 +147,23 @@ function patchChildren(dom,old,next,hydrating){
   }
   while(dom.childNodes.length>next.length)dom.removeChild(dom.lastChild);
 }
-export function staticNode(node){
-  if(!isNode(node))return node;
+export function staticNode(node,marker=null){
+  if(!isNode(node)||Object.isFrozen(node))return node;
   node.__noqeriStatic=true;
+  if(marker)node.__noqeriMarker=marker;
   for(const child of node.children)staticNode(child);
   Object.freeze(node.attrs);Object.freeze(node.events);Object.freeze(node.children);
   return Object.freeze(node);
+}
+// Compiler memo cells track precisely the primitive dependencies of pure
+// eventless subtrees. Nonprimitive inputs conservatively disable reuse.
+export function memoNode(){
+  let previous=null,cached=null;
+  return (deps,render)=>{
+    if(!deps.every(v=>v===null||typeof v!=='object'&&typeof v!=='function'))return render();
+    if(previous&&deps.length===previous.length&&deps.every((v,i)=>Object.is(v,previous[i])))return cached;
+    const next=staticNode(render());previous=deps.slice();cached=next;return next;
+  };
 }
 function patch(parent,oldVNode,newVNode,index,hydrating=false){
   if(!hydrating&&typeof newVNode==='string'&&oldVNode===newVNode&&parent.childNodes[index]?.nodeType===3)return;
@@ -163,6 +174,9 @@ function patch(parent,oldVNode,newVNode,index,hydrating=false){
   // Adopt matching server-rendered nodes on the first pass instead of replacing them.
   const compatible=dom&&((now.text!==undefined&&dom.nodeType===3)||(now.tag&&dom.nodeType===1&&dom.tagName?.toLowerCase()===now.tag));
   const same=Boolean(dom) && compatible && (old?((old.text!==undefined&&now.text!==undefined)||(old.tag&&old.tag===now.tag&&vnodeKey(old)===vnodeKey(now))):(hydrating&&compatible));
+  // A matching marker is emitted only for compiler-proven literal subtrees.
+  // These contain no events, resources or state; skip their hydration walk.
+  if(hydrating&&compatible&&now.__noqeriMarker&&dom.getAttribute?.('data-noqeri-static')===now.__noqeriMarker)return;
   if(!same){
     const made=now.text!==undefined?doc.createTextNode(now.text):doc.createElement(now.tag);
     if(dom)parent.replaceChild(made,dom);else parent.appendChild(made);
@@ -172,6 +186,7 @@ function patch(parent,oldVNode,newVNode,index,hydrating=false){
     if(dom.textContent!==now.text)dom.textContent=now.text;
     return;
   }
+  if(!hydrating&&old?.__noqeriMarker!==now.__noqeriMarker)dom.removeAttribute('data-noqeri-static');
   if(hydrating&&!old){
     // Remove stale SSR attributes, but never touch browser-owned input properties.
     for(const item of Array.from(dom.attributes||[]))if(!Object.hasOwn(now.attrs,item.name))dom.removeAttribute(item.name);

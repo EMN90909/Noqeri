@@ -191,7 +191,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  if(safePrerender){
    const entry=await import(pathToFileURL(join(output,'main.mjs')).href);
    if(typeof entry.render!=='function')throw Error('Noqeri prerender entry has no render function');
-   prerender=route=>renderToHtml(entry.render(route));
+   prerender=route=>renderToHtml(entry.render(route),{markers:true});
    if(staticOnly){const tree=entry.render('/');if(!containsEvents(tree))staticMarkup=renderToHtml(tree);}
  }
  if(!htmlFiles.length){
