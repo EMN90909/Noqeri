@@ -290,8 +290,11 @@ export function parseView(source) {
     fail('timeline motion is missing a timeline: '+motion.name);
   return {imports,wasmImports,islands,states,loads,subscriptions,components,functions,view,mounts,routes,theme,motions,timelines};
 }
-export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) {
+export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs',routeChunks=null}={}) {
   const ast=parseView(source);
+  if(routeChunks!==null&&!(routeChunks instanceof Map))throw TypeError('routeChunks must be a Map');
+  const split=Boolean(routeChunks&&ast.routes.length);
+  let inRouteChunk=false;
   if(typeof runtimeImport!=='string'||!/^\.{1,2}\//.test(runtimeImport)||runtimeImport.includes('\\')||runtimeImport.includes('\n'))throw Error('Invalid runtime module import');
   const bindings=new Set([...ast.imports.map(x=>x.alias),...ast.states.map(x=>x.name),...ast.loads.map(x=>x.name),...ast.subscriptions.map(x=>x.name),...ast.components.map(x=>x.name),...ast.functions.map(x=>x.name),...(ast.routes.length?['navigate']:[])]);
   const aliases=new Set(ast.imports.map(x=>x.alias));
@@ -325,6 +328,7 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
       }
       if(a.kind==='assign'){
         if(!mutable.has(a.name))throw Error('Noqeri view: only mutable top-level state may be assigned: '+a.name);
+        if(inRouteChunk)return '__routeSet('+JSON.stringify(a.name)+','+jsExpr(a.value,local)+');';
         return a.name+' = '+jsExpr(a.value,local)+';'+
           (ast.states.some(x=>x.name===a.name&&x.persistent)?' __saveStored('+JSON.stringify(a.name)+','+a.name+');':'')+
           ' __schedule();';
@@ -383,6 +387,11 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
   for(const res of ast.subscriptions)lines.push('let '+res.name+' = {connected:false,data:null,error:null};');
   lines.push('let __schedule = ()=>{};');
   if(ast.routes.length){
+    if(split){
+      const exports=[...ast.imports.map(x=>x.alias),...ast.states.map(x=>x.name),...ast.loads.map(x=>x.name),...ast.subscriptions.map(x=>x.name)];
+      if(exports.length)lines.push('export { '+exports.join(',')+' };');
+      lines.push('export function __routeSet(name,value){switch(name){'+[...mutable].map(name=>'case '+JSON.stringify(name)+':'+name+'=value;'+(ast.states.some(x=>x.name===name&&x.persistent)?'__saveStored('+JSON.stringify(name)+','+name+');':'')+'__schedule();return;').join('')+'default:throw Error("Unknown Noqeri state");}}');
+    }
     lines.push('let __router = null;');
     lines.push('export function navigate(path){return __router ? __router.navigate(path) : false;}');
   }
@@ -396,12 +405,32 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
     lines.push('export function '+comp.name+'('+comp.params.join(',')+') { return __h("div",{},'+nodes(comp.children,local)+',{}); }');
   }
   if(ast.view||ast.routes.length){
-    if(ast.routes.length){
+    if(split){
+      const imports=[...bindings,'__routeSet'];
+      const routeRuntime='import { element as __h, staticNode as __staticNode, memoNode as __memoNode, safeMember as __member, inputEvent as __inputEvent, formFields as __formFields } from '+JSON.stringify(runtimeImport)+';';
+      const loaders=[];
+      for(const [index,route] of ast.routes.entries()){
+        const name='__noqeri_route_'+index+'.mjs';
+        const start=staticDeclarations.length;
+        inRouteChunk=true;
+        let body;try{body=nodes(route.children)}finally{inRouteChunk=false;}
+        const declarations=staticDeclarations.splice(start);
+        routeChunks.set(name,[routeRuntime,'import { '+imports.join(',')+' } from "./main.browser.mjs";',...declarations,'export function routeView(){return '+body+';}'].join('\n')+'\n');
+        loaders.push('['+JSON.stringify(route.path)+',()=>import('+JSON.stringify('./'+name)+')]');
+      }
+      const fallback=ast.view?nodes(ast.view):'[__h("h1",{},["Page not found"],{})]';
+      lines.push('const __routeLoaders=new Map(['+loaders.join(',')+']),__routeViews=new Map(),__routePending=new Map();let __displayPath="/";');
+      lines.push('function __loadRoute(path){if(!__routeLoaders.has(path)||__routeViews.has(path))return Promise.resolve();if(__routePending.has(path))return __routePending.get(path);const pending=__routeLoaders.get(path)().then(module=>{__routeViews.set(path,module.routeView);}).finally(()=>__routePending.delete(path));__routePending.set(path,pending);return pending;}');
+      lines.push('export function render(path=null){const view=__routeViews.get(path??__displayPath);return __h("div",{},view?view():'+fallback+',{});}');
+    }else if(ast.routes.length){
       const page=ast.routes.reduceRight((fallback,r)=>'(__path==='+JSON.stringify(r.path)+' ? '+nodes(r.children)+' : '+fallback+')',ast.view?nodes(ast.view):'[__h("h1",{},["Page not found"],{})]');
       lines.push('export function render(path=null){const __path=path ?? (__router ? __router.path() : (typeof location!=="undefined" ? location.pathname : "/"));return __h("div",{},'+page+',{});}');
     }else lines.push('export function render(){return __h("div",{},'+nodes(ast.view)+',{});}');
-    lines.push('export function mount(root){if(!root)throw Error("Missing Noqeri view root");');
-    if(ast.routes.length)lines.push('  __router=__createRouter(root,()=>__schedule());');
+    lines.push('export '+(split?'async ':'')+'function mount(root){if(!root)throw Error("Missing Noqeri view root");');
+    if(split){
+      lines.push('  const initial=(typeof location!=="undefined"?location.pathname.replace(/\\/+$/,""):"/")||"/";await __loadRoute(initial);__displayPath=initial;');
+      lines.push('  __router=__createRouter(root,()=>{const path=__router.path();return __loadRoute(path).then(()=>{if(__router?.path()===path){__displayPath=path;__schedule();}}).catch(error=>{if(__router?.path()===path){console.error("Noqeri route failed",error);location.assign(path);}});});');
+    }else if(ast.routes.length)lines.push('  __router=__createRouter(root,()=>__schedule());');
     lines.push('  const app=__createApp(root,render,{hydrate:Boolean(root.childNodes?.length)});__schedule=app.schedule;');
     for(const r of ast.subscriptions){
       lines.push('  app.socket('+JSON.stringify(r.url)+',update=>{'+r.name+'={...'+r.name+',...update,error:null};__schedule();},error=>{'+r.name+'={...'+r.name+',error:String(error)};__schedule();});');
@@ -426,7 +455,7 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
         '__schedule=()=>{};__dispose();};');
     lines.push('  return app;');
     lines.push('}');
-    lines.push('if(typeof document!=="undefined"){const root=document.getElementById("app");if(root)mount(root);}');
+    lines.push('if(typeof document!=="undefined"){const root=document.getElementById("app");if(root)'+(split?'mount(root).catch(error=>console.error("Noqeri mount failed",error));':'mount(root);')+'}');
   }
   lines.splice(staticAt,0,...staticDeclarations);
   return lines.join('\n')+'\n';

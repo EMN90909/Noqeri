@@ -2,6 +2,8 @@
 // the bounded view DSL as Stage-2 typed NIR or auto-install npm packages.
 import {lstat, mkdir, readFile, readdir, realpath, copyFile, writeFile, rm} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
+import {execFile} from 'node:child_process'
+import {promisify} from 'node:util'
 import {brotliCompressSync,gzipSync,constants as zlibConstants} from 'node:zlib'
 import {resolve,relative,join,dirname,extname,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
@@ -174,6 +176,33 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  }
  const assetManifest=Object.fromEntries([...fingerprints,['__noqeri/runtime.mjs',runtimeName]]);
  await writeFile(join(output,'__noqeri/assets.json'),JSON.stringify(assetManifest,null,2)+'\n');
+ const browserEntries=[];
+ let browserEntry='main.mjs';
+ // Route modules share live ESM state from the entry. They are imported only
+ // when visited, and the previous route stays rendered until the new chunk loads.
+ if(!htmlFiles.length&&mainAst.routes.length>1&&!mainAst.islands.length){
+  const chunks=new Map();
+  const compiled=compileView(entries.get(main),{runtimeImport:'./'+runtimeName,routeChunks:chunks});
+  const modules=new Map([['main.browser.mjs',compiled],...chunks]);
+  for(const [name,code] of modules){
+   if(outputPaths.has(name))throw Error('reserved browser route output: '+name);
+   await writeFile(join(output,name),code);browserEntries.push(name);
+  }
+  browserEntry='main.browser.mjs';
+ }
+ // Explicit build-time optimizer; native static/SSR builds remain Node-free.
+ const optimizer=process.env.NOQERI_WEB_ESBUILD;
+ if(optimizer&&!htmlFiles.length&&!mainAst.islands.length&&!importmap&&[...viewAst.values()].every(ast=>ast.imports.every(i=>i.kind!=='js'))){
+  if(!resolve(optimizer)||!optimizer.startsWith('/'))throw Error('NOQERI_WEB_ESBUILD must be an absolute executable path');
+  const bundleDir='__noqeri/bundle',meta='__noqeri/bundle-meta.json';
+  if([...outputPaths].some(name=>name.replaceAll('\\','/').startsWith(bundleDir+'/')||name===meta))throw Error('reserved bundle output');
+  await mkdir(join(output,bundleDir),{recursive:true});
+  await promisify(execFile)(optimizer,[browserEntry,'--bundle','--splitting','--format=esm','--platform=browser','--minify','--tree-shaking=true','--outdir='+bundleDir,'--out-extension:.js=.mjs','--entry-names=entry-[hash]','--chunk-names=chunk-[hash]','--metafile='+meta],{cwd:output,timeout:60000,maxBuffer:1024*1024});
+  const info=JSON.parse(await readFile(join(output,meta),'utf8'));
+  const entry=Object.entries(info.outputs).find(([,item])=>item.entryPoint===browserEntry);
+  if(!entry)throw Error('optimizer did not produce browser entry');
+  browserEntry=entry[0];browserEntries.push(...Object.keys(info.outputs),meta);
+ }
  let routePages=0;
  const generatedPages=[];
  // Only prerender the restricted Noqeri view subset. External JS, async data,
@@ -197,7 +226,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  if(!htmlFiles.length){
   const htmlFor=(prefix,route='/')=>{
    const css=all.includes(join(input,'styles.css'))?'<link rel="stylesheet" href="'+prefix+(fingerprints.get('styles.css')||'styles.css')+'">':'';
-   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title><link rel="stylesheet" href="'+prefix+(fingerprints.get('__noqeri/theme.css')||'__noqeri/theme.css')+'">'+css+importScript(prefix)+'</head><body><main id="app">'+(staticMarkup??(prerender?prerender(route):''))+'</main>'+(staticMarkup===null?'<script type="module" src="'+prefix+'main.mjs"></script>':'')+'</body></html>\n';
+   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title><link rel="stylesheet" href="'+prefix+(fingerprints.get('__noqeri/theme.css')||'__noqeri/theme.css')+'">'+css+importScript(prefix)+'</head><body><main id="app">'+(staticMarkup??(prerender?prerender(route):''))+'</main>'+(staticMarkup===null?'<script type="module" src="' +prefix+browserEntry+'"></script>':'')+'</body></html>\n';
   };
   await writeFile(join(output,'index.html'),htmlFor('./'));
   generatedPages.push('index.html');
@@ -224,7 +253,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   if(rewritten!==html)await writeFile(file,rewritten);
  }
  const compressible=/\.(?:html?|css|m?js|json|svg|wasm|txt|webmanifest)$/i;
- const emitted=new Set([...outputPaths,'__noqeri/runtime.mjs','__noqeri/theme.css','__noqeri/manifest.json',...generatedPages,...immutable,'__noqeri/assets.json',...(usesNativeUI?['noqeri/ui.mjs']:[])]);
+ const emitted=new Set([...outputPaths,'__noqeri/runtime.mjs','__noqeri/theme.css','__noqeri/manifest.json',...generatedPages,...browserEntries,...immutable,'__noqeri/assets.json',...(usesNativeUI?['noqeri/ui.mjs']:[])]);
  for(const name of emitted){
   if(!compressible.test(name))continue;
   const path=join(output,name),stat=await lstat(path);

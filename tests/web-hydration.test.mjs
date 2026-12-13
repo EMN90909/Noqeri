@@ -176,3 +176,13 @@ test('matching server static marker skips hydration descendants but binds intera
   assert.equal(section.childNodes[0],text);
   button.listeners.get('click')({});assert.equal(clicks,1);
 });
+
+test('route compiler emits lazy chunks with live state setters',async()=>{
+  const {compileView}=await import('../Runtime/web-view-compiler.mjs');
+  const chunks=new Map();
+  const code=compileView('let count = 0\nroute "/" { button on.click { count = count + 1 } { count } }\nroute "/about" { p { count } }',{routeChunks:chunks});
+  assert.equal(chunks.size,2);
+  assert.match(code,/import\("\.\/__noqeri_route_0\.mjs"\)/);
+  assert.match(chunks.get('__noqeri_route_0.mjs'),/__routeSet\("count",/);
+  assert.match(chunks.get('__noqeri_route_1.mjs'),/import \{.*count.*\} from "\.\/main\.browser\.mjs"/);
+});
