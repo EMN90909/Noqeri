@@ -265,7 +265,7 @@ def main():
                     boot = time.time() - t0
                     break
             except Exception:
-                time.sleep(0.005)
+                time.sleep(0.001)
         time.sleep(0.5)
         idle_rss = round(tree_rss_mb(pr.pid), 1)
 

@@ -16,7 +16,7 @@ struct AppStore {
     Project project;
     fs::path stateFile;
     std::map<std::string,std::string> persisted;
-    std::map<std::string,AppSession> sessions;
+    std::unordered_map<std::string,AppSession> sessions;
     std::string styles;
 };
 inline volatile sig_atomic_t nqWebStop = 0;
@@ -597,6 +597,7 @@ std::string renderApp(const std::vector<Node>& nodes,const Project& p,
     if (depth>32) throw std::runtime_error("component recursion limit");
     const auto& globals=ctx.globals?*ctx.globals:p.globals;
     std::string result;
+    result.reserve(256);
     for(const auto& n:nodes) {
         if(n.kind=="slot") {
             if(componentSlot) {
@@ -1399,6 +1400,9 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     const int server=::socket(AF_INET,SOCK_STREAM,0);
     if(server<0)throw std::runtime_error("cannot create native app socket");
     int reuse=1;::setsockopt(server,SOL_SOCKET,SO_REUSEADDR,&reuse,sizeof(reuse));
+#if defined(__linux__) && defined(SO_REUSEPORT)
+    ::setsockopt(server,SOL_SOCKET,SO_REUSEPORT,&reuse,sizeof(reuse));
+#endif
     sockaddr_in addr{};addr.sin_family=AF_INET;
     addr.sin_port=htons(static_cast<unsigned short>(port));
     const auto host=nativeWebHost();
@@ -1466,12 +1470,10 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     };
     std::atomic<unsigned> activeClients{0};
     constexpr unsigned maxConcurrentClients=1024;
+    const auto hardware=std::thread::hardware_concurrency();
+#if !defined(__linux__)
     std::mutex clientGuard;
     std::set<int> clientSockets;
-    const auto hardware=std::thread::hardware_concurrency();
-#if defined(__linux__)
-    NqWebWorkerPool clientWorkers(std::min<std::size_t>(16,std::max<std::size_t>(4,hardware?hardware*2:4)));
-#else
     NqWebWorkerPool clientWorkers(std::min<std::size_t>(128,std::max<std::size_t>(64,hardware?hardware*8:64)));
 #endif
     const auto allowedHostA="127.0.0.1:"+std::to_string(port);
@@ -1802,106 +1804,93 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
             }
     };
 #if defined(__linux__)
-    const int epollFd=::epoll_create1(EPOLL_CLOEXEC);
-    if(epollFd<0)throw std::runtime_error("cannot create native epoll instance");
-    {
-        epoll_event sev{};
-        sev.events=EPOLLIN;
-        sev.data.fd=server;
-        if(::epoll_ctl(epollFd,EPOLL_CTL_ADD,server,&sev)!=0) {
-            ::close(epollFd);
-            throw std::runtime_error("cannot register native listener in epoll");
-        }
-    }
     struct EpollConn {
         int fd=-1;
         std::string pending;
         unsigned requestCount=0;
         std::chrono::steady_clock::time_point deadline;
-        bool inFlight=false;
         bool hasPartial=false;
     };
-    std::map<int,std::shared_ptr<EpollConn>> epollConns;
-    auto closeConn=[&](const std::shared_ptr<EpollConn>& c) {
-        ::epoll_ctl(epollFd,EPOLL_CTL_DEL,c->fd,nullptr);
-        drainAndClose(c->fd);
-        nqCurrentKeepAlive=false;
+    auto runReactor=[&](int listenFd,bool ownsListenFd) {
+        const int epollFd=::epoll_create1(EPOLL_CLOEXEC);
+        if(epollFd<0) {
+            if(ownsListenFd)::close(listenFd);
+            return;
+        }
         {
-            std::lock_guard<std::mutex> lock(clientGuard);
-            clientSockets.erase(c->fd);
-            epollConns.erase(c->fd);
+            epoll_event sev{};
+            sev.events=EPOLLIN;
+            sev.data.fd=listenFd;
+            if(::epoll_ctl(epollFd,EPOLL_CTL_ADD,listenFd,&sev)!=0) {
+                ::close(epollFd);
+                if(ownsListenFd)::close(listenFd);
+                return;
+            }
         }
-        activeClients.fetch_sub(1);
-    };
-    std::array<epoll_event,128> epollEvents{};
-    auto nextSweep=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
-    for(;!nqWebStop;) {
-        const int nfds=::epoll_wait(epollFd,epollEvents.data(),static_cast<int>(epollEvents.size()),250);
-        if(nfds<0) {
-            if(errno==EINTR)continue;
-            break;
-        }
-        const auto now=std::chrono::steady_clock::now();
-        for(int i=0;i<nfds;++i) {
-            const int fd=epollEvents[i].data.fd;
-            const uint32_t ev=epollEvents[i].events;
-            if(fd==server) {
-                for(;!nqWebStop;) {
-                    const int client=::accept(server,nullptr,nullptr);
-                    if(client<0)break;
-                    if(activeClients.fetch_add(1)>=maxConcurrentClients) {
-                        nqCurrentKeepAlive=false;
-                        appReply(client,503,"Server at capacity");
-                        ::close(client);
-                        activeClients.fetch_sub(1);
-                        continue;
+        std::unordered_map<int,EpollConn> epollConns;
+        epollConns.reserve(256);
+        auto closeConn=[&](int cfd) {
+            ::epoll_ctl(epollFd,EPOLL_CTL_DEL,cfd,nullptr);
+            ::shutdown(cfd,SHUT_WR);
+            char drainBuf[512];
+            ::recv(cfd,drainBuf,sizeof(drainBuf),MSG_DONTWAIT);
+            ::close(cfd);
+            nqCurrentKeepAlive=false;
+            epollConns.erase(cfd);
+            activeClients.fetch_sub(1,std::memory_order_relaxed);
+        };
+        std::array<epoll_event,128> epollEvents{};
+        auto nextSweep=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
+        char buf[4096];
+        for(;!nqWebStop;) {
+            const int nfds=::epoll_wait(epollFd,epollEvents.data(),static_cast<int>(epollEvents.size()),250);
+            if(nfds<0) {
+                if(errno==EINTR)continue;
+                break;
+            }
+            const auto now=std::chrono::steady_clock::now();
+            for(int i=0;i<nfds;++i) {
+                const int fd=epollEvents[i].data.fd;
+                const uint32_t ev=epollEvents[i].events;
+                if(fd==listenFd) {
+                    for(;!nqWebStop;) {
+                        const int client=::accept4(listenFd,nullptr,nullptr,SOCK_NONBLOCK|SOCK_CLOEXEC);
+                        if(client<0)break;
+                        if(activeClients.fetch_add(1,std::memory_order_relaxed)>=maxConcurrentClients) {
+                            nqCurrentKeepAlive=false;
+                            appReply(client,503,"Server at capacity");
+                            ::close(client);
+                            activeClients.fetch_sub(1,std::memory_order_relaxed);
+                            continue;
+                        }
+                        int nodelay=1;
+                        ::setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&nodelay,sizeof(nodelay));
+                        auto& conn=epollConns[client];
+                        conn.fd=client;
+                        conn.deadline=now+std::chrono::seconds(30);
+                        epoll_event cev{};
+                        cev.events=EPOLLIN|EPOLLRDHUP;
+                        cev.data.fd=client;
+                        if(::epoll_ctl(epollFd,EPOLL_CTL_ADD,client,&cev)!=0) {
+                            closeConn(client);
+                        }
                     }
-                    const int cflags=::fcntl(client,F_GETFL,0);
-                    if(cflags<0||::fcntl(client,F_SETFL,cflags|O_NONBLOCK)!=0) {
-                        ::close(client);
-                        activeClients.fetch_sub(1);
-                        continue;
-                    }
-                    int nodelay=1;
-                    ::setsockopt(client,IPPROTO_TCP,TCP_NODELAY,&nodelay,sizeof(nodelay));
-                    auto conn=std::make_shared<EpollConn>();
-                    conn->fd=client;
-                    conn->deadline=now+std::chrono::seconds(30);
-                    {
-                        std::lock_guard<std::mutex> lock(clientGuard);
-                        clientSockets.insert(client);
-                        epollConns[client]=conn;
-                    }
-                    epoll_event cev{};
-                    cev.events=EPOLLIN|EPOLLONESHOT|EPOLLRDHUP;
-                    cev.data.fd=client;
-                    if(::epoll_ctl(epollFd,EPOLL_CTL_ADD,client,&cev)!=0) {
-                        closeConn(conn);
-                    }
+                    continue;
                 }
-                continue;
-            }
-            std::shared_ptr<EpollConn> conn;
-            {
-                std::lock_guard<std::mutex> lock(clientGuard);
                 auto it=epollConns.find(fd);
-                if(it!=epollConns.end()) conn=it->second;
-            }
-            if(!conn)continue;
-            if((ev&(EPOLLERR|EPOLLHUP)) && !(ev&EPOLLIN)) {
-                closeConn(conn);
-                continue;
-            }
-            conn->inFlight=true;
-            if(!clientWorkers.submit([&,conn] {
+                if(it==epollConns.end())continue;
+                auto& conn=it->second;
+                if((ev&(EPOLLERR|EPOLLHUP)) && !(ev&EPOLLIN)) {
+                    closeConn(fd);
+                    continue;
+                }
                 try {
                     bool peerClosed=false;
-                    char buf[4096];
                     for(;;) {
-                        const ssize_t n=::recv(conn->fd,buf,sizeof(buf),0);
+                        const ssize_t n=::recv(fd,buf,sizeof(buf),0);
                         if(n>0) {
-                            conn->pending.append(buf,static_cast<std::size_t>(n));
-                            if(conn->pending.size()>16384)throw std::runtime_error("HTTP request too large");
+                            conn.pending.append(buf,static_cast<std::size_t>(n));
+                            if(conn.pending.size()>16384)throw std::runtime_error("HTTP request too large");
                         } else if(n==0) {
                             peerClosed=true;
                             break;
@@ -1912,82 +1901,90 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                             break;
                         }
                     }
-                    while(!conn->pending.empty()) {
+                    bool closed=false;
+                    while(!conn.pending.empty()) {
                         AppRequest req;
-                        if(!tryParseAppRequest(conn->pending,req))break;
-                        nqCurrentKeepAlive=req.keepAlive && conn->requestCount++<10000;
-                        dispatchRequest(conn->fd,req);
+                        if(!tryParseAppRequest(conn.pending,req))break;
+                        nqCurrentKeepAlive=req.keepAlive && conn.requestCount++<10000;
+                        dispatchRequest(fd,req);
                         if(!nqCurrentKeepAlive||nqWebStop) {
-                            closeConn(conn);
-                            return;
+                            closeConn(fd);
+                            closed=true;
+                            break;
                         }
                     }
+                    if(closed)continue;
                     if(peerClosed) {
-                        if(!conn->pending.empty()) {
+                        if(!conn.pending.empty()) {
                             nqCurrentKeepAlive=false;
-                            appReply(conn->fd,400,"Bad Request");
+                            appReply(fd,400,"Bad Request");
                         }
-                        closeConn(conn);
-                        return;
+                        closeConn(fd);
+                        continue;
                     }
-                    const bool partial=!conn->pending.empty();
-                    if(!partial || !conn->hasPartial) {
-                        conn->deadline=std::chrono::steady_clock::now()+(partial?std::chrono::seconds(4):std::chrono::seconds(30));
+                    const bool partial=!conn.pending.empty();
+                    if(!partial || !conn.hasPartial) {
+                        conn.deadline=now+(partial?std::chrono::seconds(4):std::chrono::seconds(30));
                     }
-                    conn->hasPartial=partial;
-                    conn->inFlight=false;
-                    epoll_event cev{};
-                    cev.events=EPOLLIN|EPOLLONESHOT|EPOLLRDHUP;
-                    cev.data.fd=conn->fd;
-                    if(::epoll_ctl(epollFd,EPOLL_CTL_MOD,conn->fd,&cev)!=0) {
-                        closeConn(conn);
-                    }
+                    conn.hasPartial=partial;
                 } catch(const RequestTooLarge&) {
                     nqCurrentKeepAlive=false;
-                    appReply(conn->fd,413,"Payload Too Large");
-                    closeConn(conn);
+                    appReply(fd,413,"Payload Too Large");
+                    closeConn(fd);
                 } catch(const NativeDatabaseFailure&) {
                     nqCurrentKeepAlive=false;
                     std::cerr<<"{\"service\":\"noqeri-web\",\"event\":\"database_failure\"}\n";
-                    appReply(conn->fd,503,"Database temporarily unavailable");
-                    closeConn(conn);
+                    appReply(fd,503,"Database temporarily unavailable");
+                    closeConn(fd);
                 } catch(const std::exception& e) {
                     nqCurrentKeepAlive=false;
                     std::cerr<<"noqeri-web request error: "<<e.what()<<"\n";
-                    appReply(conn->fd,400,"Bad Request");
-                    closeConn(conn);
+                    appReply(fd,400,"Bad Request");
+                    closeConn(fd);
                 }
-            })) {
-                nqCurrentKeepAlive=false;
-                appReply(conn->fd,503,"Server at capacity");
-                closeConn(conn);
             }
-        }
-        if(now>=nextSweep) {
-            nextSweep=now+std::chrono::milliseconds(250);
-            std::vector<std::shared_ptr<EpollConn>> expired;
-            {
-                std::lock_guard<std::mutex> lock(clientGuard);
+            if(now>=nextSweep) {
+                nextSweep=now+std::chrono::milliseconds(250);
+                std::vector<int> expired;
                 for(const auto& [cfd,conn]:epollConns) {
-                    if(!conn->inFlight && now>conn->deadline) expired.push_back(conn);
+                    if(now>conn.deadline) expired.push_back(cfd);
                 }
-            }
-            for(const auto& conn:expired) {
-                if(conn->hasPartial) {
-                    nqCurrentKeepAlive=false;
-                    appReply(conn->fd,400,"Bad Request");
+                for(const int cfd:expired) {
+                    auto it=epollConns.find(cfd);
+                    if(it!=epollConns.end() && it->second.hasPartial) {
+                        nqCurrentKeepAlive=false;
+                        appReply(cfd,400,"Bad Request");
+                    }
+                    closeConn(cfd);
                 }
-                closeConn(conn);
             }
         }
+        std::vector<int> remaining;
+        remaining.reserve(epollConns.size());
+        for(const auto& [cfd,_]:epollConns) remaining.push_back(cfd);
+        for(const int cfd:remaining) closeConn(cfd);
+        if(ownsListenFd)::close(listenFd);
+        ::close(epollFd);
+    };
+    const std::size_t reactorCount=std::min<std::size_t>(16,std::max<std::size_t>(4,hardware?hardware*2:4));
+    std::vector<std::thread> reactorThreads;
+#if defined(SO_REUSEPORT)
+    for(std::size_t r=1;r<reactorCount;++r) {
+        const int wfd=::socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK|SOCK_CLOEXEC,0);
+        if(wfd<0)break;
+        int wreuse=1;
+        ::setsockopt(wfd,SOL_SOCKET,SO_REUSEADDR,&wreuse,sizeof(wreuse));
+        ::setsockopt(wfd,SOL_SOCKET,SO_REUSEPORT,&wreuse,sizeof(wreuse));
+        if(::bind(wfd,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0 || ::listen(wfd,1024)!=0) {
+            ::close(wfd);
+            break;
+        }
+        reactorThreads.emplace_back([&,wfd]{ runReactor(wfd,true); });
     }
+#endif
+    runReactor(server,false);
     ::close(server);
-    {
-        std::lock_guard<std::mutex> lock(clientGuard);
-        for(const int client:clientSockets) ::shutdown(client,SHUT_RDWR);
-    }
-    clientWorkers.shutdown();
-    ::close(epollFd);
+    for(auto& t:reactorThreads) if(t.joinable()) t.join();
 #else
     for (;!nqWebStop;) {
         pollfd listener{server,POLLIN,0};
