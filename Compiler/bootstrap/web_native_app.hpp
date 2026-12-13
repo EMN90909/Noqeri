@@ -1519,8 +1519,8 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     };
     std::atomic<unsigned> activeClients{0};
     constexpr unsigned maxConcurrentClients=1024;
-    const auto hardware=std::thread::hardware_concurrency();
 #if !defined(__linux__)
+    const auto hardware=std::thread::hardware_concurrency();
     std::mutex clientGuard;
     std::set<int> clientSockets;
     NqWebWorkerPool clientWorkers(std::min<std::size_t>(128,std::max<std::size_t>(64,hardware?hardware*8:64)));
@@ -2018,7 +2018,21 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         if(ownsListenFd)::close(listenFd);
         ::close(epollFd);
     };
-    const std::size_t reactorCount=std::min<std::size_t>(16,std::max<std::size_t>(4,hardware?hardware*2:4));
+    // One epoll reactor is the fastest default for the common case: request
+    // dispatch is deliberately synchronous, so adding SO_REUSEPORT reactors
+    // only adds wakeups, cache contention, and cross-core scheduling cost.
+    // Deployments with CPU-heavy handlers can opt into more reactors without
+    // changing application code.
+    std::size_t reactorCount=1;
+    if(const char* configured=std::getenv("NOQERI_WEB_REACTORS")) {
+        const std::string value=configured;
+        if(value.empty()||value.size()>2||
+           !std::all_of(value.begin(),value.end(),[](char ch){return ch>='0'&&ch<='9';}))
+            throw std::runtime_error("NOQERI_WEB_REACTORS must be an integer 1..16");
+        reactorCount=static_cast<std::size_t>(std::stoul(value));
+        if(reactorCount<1||reactorCount>16)
+            throw std::runtime_error("NOQERI_WEB_REACTORS must be an integer 1..16");
+    }
     std::vector<std::thread> reactorThreads;
 #if defined(SO_REUSEPORT)
     for(std::size_t r=1;r<reactorCount;++r) {
