@@ -236,3 +236,21 @@ test('WASM island syntax fails closed for remote modules, unsafe selectors and u
  assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland missing on "#x"\nview { p { "x" } }'),/must reference/);
  assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland x on ".card"\nview { p { "x" } }'),/safe #id/);
 });
+
+test('noninteractive prerender ships no bootstrap and compresses generated assets',()=>fixture(async dir=>{
+ const src=join(dir,'src'),dist=join(dir,'dist');await mkdir(src);
+ await writeFile(join(src,'main.noqeri'),'view { p { "Static content" } }');
+ const css='body { color: red; }\n'.repeat(200);
+ await writeFile(join(src,'styles.css'),css);
+ await buildWebProject({source:src,out:dist});
+ const html=await readFile(join(dist,'index.html'),'utf8');
+ assert.match(html,/Static content/);
+ assert.doesNotMatch(html,/<script[^>]*src="[^"]*main\.mjs"/);
+ const {brotliDecompressSync,gunzipSync}=await import('node:zlib');
+ assert.equal(brotliDecompressSync(await readFile(join(dist,'styles.css.br'))).toString(),css);
+ assert.equal(gunzipSync(await readFile(join(dist,'styles.css.gz'))).toString(),css);
+ await writeFile(join(src,'styles.css'),'p { color: blue; }');
+ await buildWebProject({source:src,out:dist});
+ await assert.rejects(readFile(join(dist,'styles.css.br')),/ENOENT/);
+ await assert.rejects(readFile(join(dist,'styles.css.gz')),/ENOENT/);
+}));
