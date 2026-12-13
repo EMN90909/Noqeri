@@ -15,7 +15,8 @@ class FakeNode {
   getAttribute(k){return this.attrs.get(k)??null}
   setAttribute(k,v){this.attrs.set(k,String(v));this.attributes=[...this.attrs].map(([name,value])=>({name,value}))}
   removeAttribute(k){this.attrs.delete(k);this.attributes=[...this.attrs].map(([name,value])=>({name,value}))}
-  appendChild(n){this.children.push(n);n.parentNode=this;return n}
+  appendChild(n){return this.insertBefore(n,null)}
+  insertBefore(n,ref){if(n===ref)return n;if(n.parentNode){const i=n.parentNode.children.indexOf(n);if(i>=0)n.parentNode.children.splice(i,1)}const i=ref===null?this.children.length:this.children.indexOf(ref);if(i<0)throw Error('missing reference');this.children.splice(i,0,n);n.parentNode=this;return n}
   replaceChild(n,old){const i=this.children.indexOf(old);this.children[i]=n;n.parentNode=this;return old}
   removeChild(n){this.children.splice(this.children.indexOf(n),1)}
   replaceChildren(){this.children=[]}
@@ -133,4 +134,22 @@ test('async Noqeri views remain client-rendered when pre-rendering would be misl
     await buildWebProject({source:src,out});
     assert.match(await readFile(join(out,'index.html'),'utf8'),/<main id="app"><\/main>/);
   } finally { await rm(dir,{recursive:true,force:true}); }
+});
+
+test('keyed reconciliation moves, inserts and removes without losing DOM identity',async()=>{
+  const {root}=fixture();let ids=['a','b','c'],clicked='';
+  const app=createApp(root,()=>element('div',{},ids.map(id=>element('button',{'data-noqeri-key':id},[id],{click:()=>{clicked=id}}))));
+  const parent=root.childNodes[0],a=parent.childNodes[0],c=parent.childNodes[2];
+  ids=['c','d','a'];app.schedule();await Promise.resolve();
+  assert.equal(parent.childNodes[0],c);
+  assert.equal(parent.childNodes[2],a);
+  assert.equal(parent.textContent,'cda');
+  a.listeners.get('click')({});assert.equal(clicked,'a');
+  app.dispose();
+});
+test('compiler hoists genuinely static subtrees across renders',async()=>{
+  const {compileView}=await import('../Runtime/web-view-compiler.mjs');
+  const code=compileView('let count = 0\\nview { div { h1 { "Title" } button on.click { count = count + 1 } { count } } }'.replace('\\n','\n'),{runtimeImport:'./noqeri-web-runtime.mjs'});
+  assert.match(code,/const __static\d+=__staticNode/);
+  assert.match(code,/__staticNode\(__h\("h1"/);
 });

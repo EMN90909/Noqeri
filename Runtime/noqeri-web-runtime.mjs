@@ -110,14 +110,59 @@ function syncEvents(node,previous,next){
     }
   }
 }
+// Keys are explicit DOM-safe data attributes, shared by SSR and the client.
+// The keyed path reuses nodes by identity, while mixed unkeyed children are
+// matched in their original unkeyed order.
+const vnodeKey=v=>isNode(v)&&v.attrs?.['data-noqeri-key']!=null?String(v.attrs['data-noqeri-key']):null;
+function patchChildren(dom,old,next,hydrating){
+  const previous=old||[];
+  const seen=new Set();for(const child of next){const key=vnodeKey(child);if(key!==null){if(seen.has(key))throw Error('Duplicate Noqeri key: '+key);seen.add(key)}}
+  if(hydrating||!previous.some(v=>vnodeKey(v)!==null)&&!next.some(v=>vnodeKey(v)!==null)){
+    for(let i=0;i<next.length;i++)patch(dom,previous[i],next[i],i,hydrating);
+    while(dom.childNodes.length>next.length)dom.removeChild(dom.lastChild);
+    return;
+  }
+  const check=children=>{const keys=new Set();for(const child of children){const key=vnodeKey(child);if(key!==null){if(keys.has(key))throw Error('Duplicate Noqeri key: '+key);keys.add(key)}}};
+  check(previous);check(next);
+  // External DOM mutation invalidates the old VNode/DOM pairing. Rebuild
+  // rather than attaching the wrong handlers or preserving the wrong inputs.
+  if(dom.childNodes.length!==previous.length){
+    while(dom.childNodes.length)dom.removeChild(dom.lastChild);
+    for(let i=0;i<next.length;i++)patch(dom,null,next[i],i);
+    return;
+  }
+  const keyed=new Map(),unkeyed=[];
+  previous.forEach((v,i)=>{const pair={v,node:dom.childNodes[i]},key=vnodeKey(v);if(key===null)unkeyed.push(pair);else keyed.set(key,pair)});
+  let cursor=0;
+  for(let i=0;i<next.length;i++){
+    const v=next[i],key=vnodeKey(v),pair=key===null?unkeyed[cursor++]:keyed.get(key);
+    if(pair){
+      if(dom.childNodes[i]!==pair.node)dom.insertBefore(pair.node,dom.childNodes[i]||null);
+      patch(dom,pair.v,v,i);
+    }else{
+      // Insert a placeholder so patch cannot replace an unmatched old node.
+      dom.insertBefore(dom.ownerDocument.createTextNode(''),dom.childNodes[i]||null);
+      patch(dom,null,v,i);
+    }
+  }
+  while(dom.childNodes.length>next.length)dom.removeChild(dom.lastChild);
+}
+export function staticNode(node){
+  if(!isNode(node))return node;
+  node.__noqeriStatic=true;
+  for(const child of node.children)staticNode(child);
+  Object.freeze(node.attrs);Object.freeze(node.events);Object.freeze(node.children);
+  return Object.freeze(node);
+}
 function patch(parent,oldVNode,newVNode,index,hydrating=false){
   if(!hydrating&&typeof newVNode==='string'&&oldVNode===newVNode&&parent.childNodes[index]?.nodeType===3)return;
   const doc=parent.ownerDocument;
   const old=oldVNode?normalize(oldVNode):null,now=normalize(newVNode);
+  if(!hydrating&&oldVNode===newVNode&&now.__noqeriStatic&&parent.childNodes[index]?.tagName?.toLowerCase()===now.tag)return;
   let dom=parent.childNodes[index];
   // Adopt matching server-rendered nodes on the first pass instead of replacing them.
   const compatible=dom&&((now.text!==undefined&&dom.nodeType===3)||(now.tag&&dom.nodeType===1&&dom.tagName?.toLowerCase()===now.tag));
-  const same=Boolean(dom) && (old?((old.text!==undefined&&now.text!==undefined)||(old.tag&&old.tag===now.tag)):(hydrating&&compatible));
+  const same=Boolean(dom) && compatible && (old?((old.text!==undefined&&now.text!==undefined)||(old.tag&&old.tag===now.tag&&vnodeKey(old)===vnodeKey(now))):(hydrating&&compatible));
   if(!same){
     const made=now.text!==undefined?doc.createTextNode(now.text):doc.createElement(now.tag);
     if(dom)parent.replaceChild(made,dom);else parent.appendChild(made);
@@ -134,8 +179,7 @@ function patch(parent,oldVNode,newVNode,index,hydrating=false){
   for(const [name,value] of Object.entries(now.attrs))if(!old||old.attrs?.[name]!==value)attribute(dom,name,value);
   if(now.attrs.target==='_blank'&&!now.attrs.rel)dom.setAttribute('rel','noopener noreferrer');
   syncEvents(dom,old?.events||{},now.events);
-  for(let i=0;i<now.children.length;i++)patch(dom,old?.children?.[i],now.children[i],i,hydrating&&!old);
-  while(dom.childNodes.length>now.children.length)dom.removeChild(dom.lastChild);
+  patchChildren(dom,same?old?.children:[],now.children,hydrating&&!old);
 }
 // Explicit browser persistence is for nonsecret primitive UI preferences only.
 export function readStored(name,fallback) {

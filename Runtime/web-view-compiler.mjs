@@ -333,14 +333,18 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
       return jsExpr(a.value,local)+';';
     }).join('\n');
   }
-  function nodes(items,local=new Set()){
+  const staticDeclarations=[];
+  const literal=e=>e.kind==='literal';
+  const staticTree=n=>n.kind==='child'?literal(n.value):!n.events.length&&n.attrs.every(([,v])=>literal(v))&&n.children.every(staticTree);
+  function nodes(items,local=new Set(),hoist=true){
     return '['+items.map(n=>{
       if(n.kind==='child')return jsExpr(n.value,local);
       if(!TAGS.has(n.tag))throw Error('Noqeri view: unsupported HTML tag '+n.tag);
       if(VOID.has(n.tag)&&n.children.length)throw Error('Noqeri view: void tag cannot have children: '+n.tag);
       const attrs='{'+n.attrs.map(([name,val])=>JSON.stringify(name.replace(/^(aria|data)_/,'$1-').replaceAll('_','-'))+':'+jsExpr(val,local)).join(',')+'}';
       const events='{'+n.events.map(([name,body])=>JSON.stringify(name)+':(__event)=>{const input=__inputEvent(__event);const form=__formFields(__event);'+actions(body,new Set([...local,'input','form']))+'}').join(',')+'}';
-      return '__h('+JSON.stringify(n.tag)+','+attrs+','+nodes(n.children,local)+','+events+')';
+      if(hoist&&staticTree(n)){const name='__static'+staticDeclarations.length;staticDeclarations.push('const '+name+'=__staticNode(__h('+JSON.stringify(n.tag)+','+attrs+','+nodes(n.children,local,false)+','+events+'));');return name;}
+      return '__h('+JSON.stringify(n.tag)+','+attrs+','+nodes(n.children,local,hoist)+','+events+')';
     }).join(',')+']';
   }
   const lines=['// Generated from Noqeri view subset (candidate; not typed Stage-2 NIR).'];
@@ -348,7 +352,8 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
     const source=imp.kind==='js'?imp.specifier:'./'+imp.specifier+'.mjs';
     lines.push('import * as '+imp.alias+' from '+JSON.stringify(source)+';');
   }
-  lines.push('import { element as __h, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+(ast.islands.length?', mountWasmIsland as __mountWasmIsland':'')+' } from '+JSON.stringify(runtimeImport)+';');
+  lines.push('import { element as __h, staticNode as __staticNode, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+(ast.islands.length?', mountWasmIsland as __mountWasmIsland':'')+' } from '+JSON.stringify(runtimeImport)+';');
+  const staticAt=lines.length;
   for(const state of ast.states)lines.push((state.mutable?'let ':'const ')+state.name+' = '+(state.persistent?'__readStored('+JSON.stringify(state.name)+','+jsExpr(state.value)+')':jsExpr(state.value))+';');
   for(const res of ast.loads)lines.push('let '+res.name+' = {loading:true,data:null,error:null};');
   for(const res of ast.subscriptions)lines.push('let '+res.name+' = {connected:false,data:null,error:null};');
@@ -399,5 +404,6 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
     lines.push('}');
     lines.push('if(typeof document!=="undefined"){const root=document.getElementById("app");if(root)mount(root);}');
   }
+  lines.splice(staticAt,0,...staticDeclarations);
   return lines.join('\n')+'\n';
 }
