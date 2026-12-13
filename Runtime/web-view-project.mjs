@@ -10,7 +10,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {renderToHtml} from './noqeri-web-runtime.mjs'
 import {compileView,isViewSource,parseView} from './web-view-compiler.mjs'
 import {compileWeb} from './web-compiler.mjs'
-import {compileTheme} from './noqeri-web-theme.mjs'
+import {compileTheme,criticalTheme} from './noqeri-web-theme.mjs'
 const ASSETS=new Set('.css .html .htm .js .mjs .json .svg .png .jpg .jpeg .gif .webp .ico .woff .woff2 .txt .webmanifest .wasm'.split(' '))
 const under=(root,path)=>{const rel=relative(root,path);return rel===''||(rel!=='..'&&!rel.startsWith('..'+sep)&&!rel.startsWith(sep))}
 export async function buildViewProject({source,out,checkSource=null}={}) {
@@ -149,7 +149,8 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   await Promise.all(all.slice(offset,offset+batchSize).map(emitAsset));
  await mkdir(join(output,'__noqeri'),{recursive:true})
  await copyFile(fileURLToPath(new URL('./noqeri-web-runtime.mjs',import.meta.url)),join(output,'__noqeri/runtime.mjs'));
- await writeFile(join(output,'__noqeri/theme.css'),compileTheme(mainAst.theme));
+ const themeCSS=compileTheme(mainAst.theme);
+ await writeFile(join(output,'__noqeri/theme.css'),themeCSS);
  const wasmIslands=mainAst.islands.map(island=>{
   const wasm=mainAst.wasmImports.find(item=>item.alias===island.module);
   return {module:island.module,src:wasm.specifier,selector:island.selector,when:island.when};
@@ -193,7 +194,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  // Explicit build-time optimizer; native static/SSR builds remain Node-free.
  const optimizer=process.env.NOQERI_WEB_ESBUILD;
  if(optimizer&&!htmlFiles.length&&!mainAst.islands.length&&!importmap&&[...viewAst.values()].every(ast=>ast.imports.every(i=>i.kind!=='js'))){
-  if(!resolve(optimizer)||!optimizer.startsWith('/'))throw Error('NOQERI_WEB_ESBUILD must be an absolute executable path');
+  if(!/^(?:\/|[A-Za-z]:[\\/])/.test(optimizer))throw Error('NOQERI_WEB_ESBUILD must be an absolute executable path');
   const bundleDir='__noqeri/bundle',meta='__noqeri/bundle-meta.json';
   if([...outputPaths].some(name=>name.replaceAll('\\','/').startsWith(bundleDir+'/')||name===meta))throw Error('reserved bundle output');
   await mkdir(join(output,bundleDir),{recursive:true});
@@ -224,11 +225,24 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    if(staticOnly){const tree=entry.render('/');if(!containsEvents(tree))staticMarkup=renderToHtml(tree);}
  }
  if(!htmlFiles.length){
-  const htmlFor=(prefix,route='/')=>{
+  // Critical extraction is always safe for a proven static page. Interactive
+  // pages opt in so applications can first qualify their first-paint styling.
+  const critical=Boolean(prerender&&(staticMarkup!==null||process.env.NOQERI_WEB_CRITICAL_CSS==='1'));
+  const loader=critical&&staticMarkup===null?await storeImmutable(Buffer.from("for(const link of document.querySelectorAll('[data-noqeri-deferred-style]')){if(link.sheet)link.media='all';else link.addEventListener('load',()=>{link.media='all'},{once:true});}\n"),'.mjs'):null;
+  const htmlFor=async(prefix,route='/')=>{
    const css=all.includes(join(input,'styles.css'))?'<link rel="stylesheet" href="'+prefix+(fingerprints.get('styles.css')||'styles.css')+'">':'';
-   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title><link rel="stylesheet" href="'+prefix+(fingerprints.get('__noqeri/theme.css')||'__noqeri/theme.css')+'">'+css+importScript(prefix)+'</head><body><main id="app">'+(staticMarkup??(prerender?prerender(route):''))+'</main>'+(staticMarkup===null?'<script type="module" src="' +prefix+browserEntry+'"></script>':'')+'</body></html>\n';
+   const markup=staticMarkup??(prerender?prerender(route):'');
+   const full=prefix+(fingerprints.get('__noqeri/theme.css')||'__noqeri/theme.css');
+   let styles='<link rel="stylesheet" href="'+full+'">';
+   if(critical){
+    const extracted=criticalTheme(themeCSS,markup);
+    const criticalName=await storeImmutable(Buffer.from(extracted),'.css');
+    styles='<link rel="stylesheet" href="'+prefix+criticalName+'">';
+    if(loader)styles+='<link rel="stylesheet" href="'+full+'" media="print" data-noqeri-deferred-style><noscript><link rel="stylesheet" href="'+full+'"></noscript>';
+   }
+   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title>'+styles+css+importScript(prefix)+'</head><body><main id="app">'+markup+'</main>'+(loader?'<script type="module" src="'+prefix+loader+'"></script>':'')+(staticMarkup===null?'<script type="module" src="'+prefix+browserEntry+'"></script>':'')+'</body></html>\n';
   };
-  await writeFile(join(output,'index.html'),htmlFor('./'));
+  await writeFile(join(output,'index.html'),await htmlFor('./'));
   generatedPages.push('index.html');
   for(const route of mainAst.routes){
    if(route.path==='/')continue;
@@ -236,7 +250,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    const location=join(output,...segments,'index.html');
    if(outputPaths.has(join(...segments,'index.html')))throw Error('route output collides with source asset: '+route.path);
    await mkdir(dirname(location),{recursive:true});
-   await writeFile(location,htmlFor('../'.repeat(segments.length),route.path));
+   await writeFile(location,await htmlFor('../'.repeat(segments.length),route.path));
    generatedPages.push(relative(output,location));
    routePages++;
   }

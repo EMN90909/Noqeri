@@ -38,3 +38,11 @@ jobs:
           test -s /tmp/noqeri-production/__noqeri/bundle-meta.json
           grep -q '__noqeri/bundle/entry-' /tmp/noqeri-production/index.html
           test "$(find /tmp/noqeri-production/__noqeri/bundle -name '*.mjs' | wc -l)" -gt 1
+
+      - name: Real browser production route and hydration regression
+        env:
+          NOQERI_WEB_ESBUILD: /tmp/noqeri-web-tools/node_modules/.bin/esbuild
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+          python tests/web_production_browser.py

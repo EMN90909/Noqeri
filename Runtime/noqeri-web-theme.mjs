@@ -56,3 +56,21 @@ a { color:var(--nq-primary); }
 @media (prefers-reduced-motion:no-preference) { .nq-button { transition:filter .15s ease; } }
 `;
 }
+
+// compileTheme emits one complete rule per line (except :root). Restrict
+// critical extraction to this compiler-owned format; never parse arbitrary CSS
+// with regex or drop authored styles, fonts, media rules or dynamic selectors.
+export function criticalTheme(css,html){
+  if(typeof css!=='string'||typeof html!=='string')throw TypeError('criticalTheme requires CSS and SSR HTML');
+  const classes=new Set();
+  for(const match of html.matchAll(/\bclass="([^"]*)"/g))for(const token of match[1].split(/\s+/))classes.add(token);
+  let root=false;
+  return css.split('\n').filter(line=>{
+    if(line.startsWith(':root {'))root=true;
+    if(root){if(line==='}')root=false;return true;}
+    if(!line.trim()||line.trim().startsWith('@'))return true;
+    const selector=line.slice(0,line.indexOf('{'));
+    const tokens=[...selector.matchAll(/\.((?:nq-)[a-z0-9-]+)/g)].map(m=>m[1]);
+    return !tokens.length||tokens.some(token=>classes.has(token));
+  }).join('\n');
+}
