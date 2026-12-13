@@ -245,6 +245,12 @@ test('noninteractive prerender ships no bootstrap and compresses generated asset
  await buildWebProject({source:src,out:dist});
  const html=await readFile(join(dist,'index.html'),'utf8');
  assert.match(html,/Static content/);
+ const assets=JSON.parse(await readFile(join(dist,'__noqeri/assets.json'),'utf8'));
+ const {createHash}=await import('node:crypto');
+ const digest=createHash('sha256').update(css).digest('hex');
+ assert.equal(assets['styles.css'],'__noqeri/immutable/'+digest+'.css');
+ assert.ok(html.includes(assets['styles.css']));
+ assert.equal(await readFile(join(dist,assets['styles.css']),'utf8'),css);
  assert.doesNotMatch(html,/<script[^>]*src="[^"]*main\.mjs"/);
  const {brotliDecompressSync,gunzipSync}=await import('node:zlib');
  assert.equal(brotliDecompressSync(await readFile(join(dist,'styles.css.br'))).toString(),css);

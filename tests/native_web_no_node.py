@@ -2,6 +2,7 @@
 """Prove the native static and SSR toolchain runs with no Node executable on PATH."""
 import http.client
 import gzip
+import hashlib
 import os
 from pathlib import Path
 import socket
@@ -34,6 +35,11 @@ with tempfile.TemporaryDirectory(prefix="noqeri-node-free-") as folder:
     (site/"cache-test.css").write_bytes(raw)
     (site/"cache-test.css.gz").write_bytes(gzip.compress(raw))
     (site/"module.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    immutable=site/"__noqeri"/"immutable"
+    immutable.mkdir(parents=True,exist_ok=True)
+    digest=hashlib.sha256(raw).hexdigest()
+    (immutable/(digest+".css")).write_bytes(raw)
+    (immutable/("0"*64+".css")).write_bytes(raw)
     preview=subprocess.Popen([str(native),"serve",str(site),str(port)],env=environment,
       stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
     def get(path,headers=None,method="GET"):
@@ -64,6 +70,10 @@ with tempfile.TemporaryDirectory(prefix="noqeri-node-free-") as folder:
         status,headers,body=get("/cache-test.css",{"Accept-Encoding":"gzip;q=0"})
         assert status==200 and "content-encoding" not in headers and body==raw
         assert headers["etag"]!=tag
+        status,headers,body=get("/__noqeri/immutable/"+digest+".css")
+        assert status==200 and headers["cache-control"]=="public, max-age=31536000, immutable" and body==raw
+        status,headers,body=get("/__noqeri/immutable/"+"0"*64+".css")
+        assert status==200 and headers["cache-control"]=="public, no-cache"
         status,headers,body=get("/module.wasm")
         assert status==200 and headers["content-type"]=="application/wasm" and body.startswith(b"\x00asm")
         status,headers,body=get("/cache-test.css",method="HEAD")

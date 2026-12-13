@@ -1,6 +1,7 @@
 // First-generation Noqeri-only web app builder. Does not silently treat
 // the bounded view DSL as Stage-2 typed NIR or auto-install npm packages.
 import {lstat, mkdir, readFile, readdir, realpath, copyFile, writeFile, rm} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
 import {brotliCompressSync,gzipSync,constants as zlibConstants} from 'node:zlib'
 import {resolve,relative,join,dirname,extname,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
@@ -38,6 +39,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  const outputPaths=new Set();
  for(const file of all){
   const rel=relative(input,file),target=rel.endsWith('.noqeri')?rel.replace(/\.noqeri$/,'.mjs'):rel;
+  if(target.replaceAll('\\','/').startsWith('__noqeri/immutable/'))throw Error('reserved immutable asset namespace');
   if(outputPaths.has(target))throw Error('duplicate output asset: '+target)
   outputPaths.add(target)
  }
@@ -97,13 +99,27 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   throw Error('NOQERI_WEB_BUILD_CONCURRENCY must be an integer from 1 to 16');
  const batchSize=Number(batchSetting);
  await mkdir(output,{recursive:true})
+ const fingerprints=new Map(),immutable=new Set();
+ const storeImmutable=async(bytes,extension)=>{
+  const digest=createHash('sha256').update(bytes).digest('hex');
+  const name='__noqeri/immutable/'+digest+extension;
+  const path=join(output,name);
+  await mkdir(dirname(path),{recursive:true});
+  try{await writeFile(path,bytes,{flag:'wx'})}catch(error){
+   if(error.code!=='EEXIST')throw error;
+   const stat=await lstat(path);
+   if(!stat.isFile()||stat.isSymbolicLink()||!(await readFile(path)).equals(bytes))throw Error('immutable asset collision: '+name);
+  }
+  immutable.add(name);return name;
+ };
+ const runtimeName=await storeImmutable(await readFile(fileURLToPath(new URL('./noqeri-web-runtime.mjs',import.meta.url))),'.mjs');
  async function emitAsset(file){
   const rel=relative(input,file),destination=join(output,rel)
   await mkdir(dirname(destination),{recursive:true})
   if(file.endsWith('.noqeri')){
    const sourceText=entries.get(file)
    if(checkSource&&!viewAst.has(file))await checkSource(file,new TextEncoder().encode(sourceText))
-   const result=relative(dirname(rel.replace(/\.noqeri$/,'.mjs')),'__noqeri/runtime.mjs').replaceAll('\\','/')
+   const result=relative(dirname(rel.replace(/\.noqeri$/,'.mjs')),runtimeName).replaceAll('\\','/')
    const runtimeImport=result.startsWith('.')?result:'./'+result
    const compiled=viewAst.has(file)?compileView(sourceText,{runtimeImport}):compileWeb(sourceText)
    await writeFile(destination.replace(/\.noqeri$/,'.mjs'),compiled)
@@ -143,8 +159,21 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  if(usesNativeUI){
   const ui=await readFile(fileURLToPath(new URL('../Lib/web/ui.noqeri',import.meta.url)),'utf8');
   await mkdir(join(output,'noqeri'),{recursive:true});
-  await writeFile(join(output,'noqeri/ui.mjs'),compileView(ui,{runtimeImport:'../__noqeri/runtime.mjs'}));
+  await writeFile(join(output,'noqeri/ui.mjs'),compileView(ui,{runtimeImport:'../'+runtimeName}));
  }
+ // Fingerprint leaf assets; CSS with relative dependencies keeps its original
+ // location until a dependency-aware bundler can rewrite those references.
+ for(const name of [...outputPaths,'__noqeri/theme.css']){
+  const extension=extname(name).toLowerCase();
+  if(!/^(?:\.css|\.png|\.jpe?g|\.gif|\.webp|\.ico|\.woff2?|\.svg|\.wasm)$/.test(extension))continue;
+  const path=join(output,name),stat=await lstat(path);
+  if(!stat.isFile()||stat.isSymbolicLink()||stat.size>16*1024*1024)continue;
+  const bytes=await readFile(path);
+  if(extension==='.css'&&/url\s*\(|@import/i.test(bytes.toString('utf8')))continue;
+  fingerprints.set(name.replaceAll('\\','/'),await storeImmutable(bytes,extension));
+ }
+ const assetManifest=Object.fromEntries([...fingerprints,['__noqeri/runtime.mjs',runtimeName]]);
+ await writeFile(join(output,'__noqeri/assets.json'),JSON.stringify(assetManifest,null,2)+'\n');
  let routePages=0;
  const generatedPages=[];
  // Only prerender the restricted Noqeri view subset. External JS, async data,
@@ -167,8 +196,8 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  }
  if(!htmlFiles.length){
   const htmlFor=(prefix,route='/')=>{
-   const css=all.includes(join(input,'styles.css'))?'<link rel="stylesheet" href="'+prefix+'styles.css">':'';
-   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title><link rel="stylesheet" href="'+prefix+'__noqeri/theme.css">'+css+importScript(prefix)+'</head><body><main id="app">'+(staticMarkup??(prerender?prerender(route):''))+'</main>'+(staticMarkup===null?'<script type="module" src="'+prefix+'main.mjs"></script>':'')+'</body></html>\n';
+   const css=all.includes(join(input,'styles.css'))?'<link rel="stylesheet" href="'+prefix+(fingerprints.get('styles.css')||'styles.css')+'">':'';
+   return '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Noqeri web</title><link rel="stylesheet" href="'+prefix+(fingerprints.get('__noqeri/theme.css')||'__noqeri/theme.css')+'">'+css+importScript(prefix)+'</head><body><main id="app">'+(staticMarkup??(prerender?prerender(route):''))+'</main>'+(staticMarkup===null?'<script type="module" src="'+prefix+'main.mjs"></script>':'')+'</body></html>\n';
   };
   await writeFile(join(output,'index.html'),htmlFor('./'));
   generatedPages.push('index.html');
@@ -183,8 +212,19 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    routePages++;
   }
  }
+ // Rewrite only known leaf references in generated HTML; keep authored
+ // HTML's semantics (including base URLs, import maps and inline scripts).
+ for(const name of generatedPages){
+  const file=join(output,name),html=await readFile(file,'utf8');
+  const rewritten=html.replace(/\b(src|href)(\s*=\s*["'])([^"']+)(["'])/gi,(whole,attr,eq,value,quote)=>{
+   if(!value.startsWith('/')||value.startsWith('//')||/[?#]/.test(value))return whole;
+   const mapped=fingerprints.get(value.slice(1));
+   return mapped?attr+eq+'/'+mapped+quote:whole;
+  });
+  if(rewritten!==html)await writeFile(file,rewritten);
+ }
  const compressible=/\.(?:html?|css|m?js|json|svg|wasm|txt|webmanifest)$/i;
- const emitted=new Set([...outputPaths,'__noqeri/runtime.mjs','__noqeri/theme.css','__noqeri/manifest.json',...generatedPages,...(usesNativeUI?['noqeri/ui.mjs']:[])]);
+ const emitted=new Set([...outputPaths,'__noqeri/runtime.mjs','__noqeri/theme.css','__noqeri/manifest.json',...generatedPages,...immutable,'__noqeri/assets.json',...(usesNativeUI?['noqeri/ui.mjs']:[])]);
  for(const name of emitted){
   if(!compressible.test(name))continue;
   const path=join(output,name),stat=await lstat(path);
