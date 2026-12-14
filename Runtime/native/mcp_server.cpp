@@ -105,7 +105,7 @@ std::string tool_list() {
 
 std::string capabilities() { return R"({"working":["Noqeri syntax checking","native compiler build","workspace-confined file operations","standard-library source discovery","native web REST routes","MCP stdio framing"],"partial":["Stage-2 language parity","cross-platform native AOT","PostgREST/Redis/TLS integration tests","full Prowl relay parity"],"proposed":["remote streamable HTTP MCP","automatic package installation","unrestricted shell execution","full self-hosted compiler"]})"; }
 
-std::string syntax_reference() { return R"({"version":"0.1.5.6","style":"readable systems programming","rules":["Prefer explicit types on public functions.","Use checked bounds and ownership-aware APIs.","Use @abi(\"C\") extern function only for reviewed native boundaries.","Use api get/post routes for native web applications.","Do not invent syntax or claim Stage-2 support when the compiler reports it partial."],"examples":{"function":"function add(a: int, b: int): int { return a + b }","web":"api get \"/hello\" { json { message: \"Hello from Noqeri!\" } }","record":"record User { id: i64, name: string }"}})"; }
+std::string syntax_reference() { return R"({"version":"0.1.5.7","style":"readable systems programming","rules":["Prefer explicit types on public functions.","Use checked bounds and ownership-aware APIs.","Use @abi(\"C\") extern function only for reviewed native boundaries.","Use api get/post routes for native web applications.","Do not invent syntax or claim Stage-2 support when the compiler reports it partial."],"examples":{"function":"function add(a: int, b: int): int { return a + b }","web":"api get \"/hello\" { json { message: \"Hello from Noqeri!\" } }","record":"record User { id: i64, name: string }"}})"; }
 
 std::string libraries() {
   std::vector<std::string> names; std::error_code ec;
@@ -217,7 +217,7 @@ int main() {
   while (read_message(request)) {
     const auto method = field(request, "method"); const auto id = id_value(request);
     if (!method) { respond(id, "invalid request", true); continue; }
-    if (*method == "initialize") respond(id, R"({"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"noqeri-mcp","version":"0.1.5.6"}})");
+    if (*method == "initialize") respond(id, R"({"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"noqeri-mcp","version":"0.1.5.7"}})");
     else if (*method == "notifications/initialized") {}
     else if (*method == "ping") respond(id, "{}");
     else if (*method == "tools/list") respond(id, "{\"tools\":" + tool_list() + "}");
