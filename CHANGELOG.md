@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.5.7 — 2026-12-14 (SDK, MCP and cloud-build alignment)
+
+- Align compiler, language, manifest and SDK metadata at `0.1.5.7`.
+- Keep `noqeri mcp` as the canonical MCP tunnel command and expose the current SDK version through the native MCP server.
+- Keep remote cloud compilation available through `noqeri build --remote`, including returned job and endpoint URL metadata.
+
 ## 0.1.5.6 — 2026-12-07 (production-oriented hosted compiler)
 
 - **Hosted compiler qualification**: The C++17 hosted compiler, ABI v2 and NQON manifest tooling are production-oriented on their qualified hosted targets. Native machine-code self-hosting remains a separate, explicitly unqualified milestone.
