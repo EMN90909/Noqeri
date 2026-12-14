@@ -1051,8 +1051,10 @@ int main(int argc, char** argv) {
             std::smatch m;
             return std::regex_search(json, m, re) ? m[1].str() : "";
         };
-        std::string serverUrl = (std::getenv("NOEMCP_URL") && *std::getenv("NOEMCP_URL"))
-            ? std::getenv("NOEMCP_URL") : "https://noemcp-tunnel.onrender.com";
+        const char* prowlEnv = std::getenv("PROWL_URL");
+        const char* noemcpEnv = std::getenv("NOEMCP_URL");
+        std::string serverUrl = (prowlEnv && *prowlEnv) ? prowlEnv
+            : ((noemcpEnv && *noemcpEnv) ? noemcpEnv : "https://mcp.noqeri.noethric.xyz");
         std::string domainOpt, providerOpt = "noqeri", userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
         std::string portOpt = "8765";
         bool insecureTls = false, serveLoop = false;
