@@ -36,7 +36,7 @@ private:
 };
 std::string randomToken() {
     std::array<unsigned char,24> bytes{};
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     std::size_t off=0;
     while (off<bytes.size()) {
         const ssize_t got=::getrandom(bytes.data()+off,bytes.size()-off,0);
