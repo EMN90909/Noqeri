@@ -4,11 +4,23 @@ on:
     branches: [main]
     paths:
       - scripts/distribution.py
+      - CMakeLists.txt
+      - Compiler/bootstrap/cli_host.cpp
+      - Runtime/native/mcp_server.cpp
+      - Runtime/nq*.mjs
+      - tests/mcp_stdio_smoke.py
+      - tests/nq*.test.mjs
       - tests/test_distribution.py
       - .github/workflows/distribution-packager.yml
   pull_request:
     paths:
       - scripts/distribution.py
+      - CMakeLists.txt
+      - Compiler/bootstrap/cli_host.cpp
+      - Runtime/native/mcp_server.cpp
+      - Runtime/nq*.mjs
+      - tests/mcp_stdio_smoke.py
+      - tests/nq*.test.mjs
       - tests/test_distribution.py
       - .github/workflows/distribution-packager.yml
   workflow_dispatch:
