@@ -31,7 +31,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="noqeri-mcp-") as temp:
         env = os.environ.copy()
         env["NOQERI_MCP_WORKSPACE"] = temp
-        proc = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        proc = subprocess.Popen([str(binary), *sys.argv[3:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         try:
             assert send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})["result"]["serverInfo"]["name"] == "noqeri-mcp"
             tools = send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
