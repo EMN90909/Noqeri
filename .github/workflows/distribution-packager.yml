@@ -50,7 +50,7 @@ jobs:
           if command -v ninja >/dev/null 2>&1; then GEN_ARGS="-G Ninja"; fi
           # shellcheck disable=SC2086
           cmake -S . -B build-release $GEN_ARGS -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_THINLTO=ON -DNOQERI_STATIC_RUNTIME=ON
-          cmake --build build-release --config Release --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_graphics_fastpath --parallel "${NOQERI_BUILD_JOBS}"
+          cmake --build build-release --config Release --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel "${NOQERI_BUILD_JOBS}"
           cmake --install build-release --config Release --prefix stage
       - name: Smoke test real CLI and shader compiler
         shell: bash
@@ -69,6 +69,14 @@ jobs:
           test -s stage/bin/noqeri-pkg || test -s stage/bin/noqeri-pkg.exe
           test -s stage/share/noqeri/SDK.md
           test -s stage/share/noqeri/Lib/std/render2d.noqeri
+          test -s stage/bin/noqeri-mcp || test -s stage/bin/noqeri-mcp.exe
+          for format in nqnx nqon nqonl nqsv; do test -s "stage/share/noqeri/runtime/$format.mjs"; done
+          mkdir -p stage-format-tests
+          for format in nqnx nqon nqonl nqsv nqsv-extended; do
+            sed 's|../Runtime/|../stage/share/noqeri/runtime/|g' "tests/$format.test.mjs" > "stage-format-tests/$format.test.mjs"
+          done
+          node --test stage-format-tests/*.test.mjs >> compiler-smoke.log 2>&1
+          python3 tests/mcp_stdio_smoke.py "$bin" "$PWD" mcp start >> compiler-smoke.log 2>&1
       - name: Package complete SDK as tar.gz and zip (SHA-256)
         shell: bash
         run: |
