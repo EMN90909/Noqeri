@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -16,6 +17,9 @@
 #include <csignal>
 #include <sys/wait.h>
 #include <unistd.h>
+#else
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -213,6 +217,10 @@ bool read_message(std::string &payload) {
 }
 
 int main() {
+#if defined(_WIN32)
+  _setmode(_fileno(stdin), _O_BINARY);
+  _setmode(_fileno(stdout), _O_BINARY);
+#endif
   std::string request;
   while (read_message(request)) {
     const auto method = field(request, "method"); const auto id = id_value(request);
