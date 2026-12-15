@@ -1,0 +1,13 @@
+// Stable portable C ABI fixture: pointer-to-record callback plus typed scalars.
+record CallbackFrame {
+    status: i32
+    value: i64
+}
+
+@abi("C") export function noqeri_test_callback(frame: *CallbackFrame, add: i32): i32 {
+    if frame == null { return -1 }
+    frame.value = frame.value + add as i64
+    return frame.status
+}
+
+let _portable_callback_rc: int = 0
