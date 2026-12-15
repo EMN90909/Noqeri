@@ -16,6 +16,7 @@ on:
       - 'Include/noqeri/graphics_fastpath.h'
       - 'CMakeLists.txt'
       - 'tests/portable_native_*.noqeri'
+      - 'tests/portable_native_*.c'
       - 'tests/portable_web_abi.py'
       - 'tests/portable_http_abi.noqeri'
       - 'tests/portable_websocket_abi.noqeri'
@@ -113,6 +114,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 tests/portable_web_abi.py ./build-portable/noqeri
+      - name: Qualify typed C callback and pointer-to-record ABI
+        run: |
+          set -euo pipefail
+          ./build-portable/noqeri emit-c tests/portable_native_c_callback_abi.noqeri build-portable/callback.c
+          cc -std=c11 -O2 -Werror build-portable/callback.c tests/portable_native_c_callback_abi.c -lm -o build-portable/callback
+          test "$(build-portable/callback)" = "PORTABLE_C_CALLBACK_ABI_PASS"
+
       - name: Qualify typed native ABI providers and fail-closed PGAS
         run: |
           set -euo pipefail
