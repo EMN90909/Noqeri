@@ -17,11 +17,17 @@ Ownership rules are intentionally explicit:
 
 These conventions apply to C hosts, dynamic-library hosts and future language bindings around ABI v2.
 
-## Native symbols are not yet the portable C ABI
+## Qualified portable C callback ABI
 
-The current native backend can emit/consume `extern function` and `export function` symbols, but the x86-64 backend still uses Noqeri's own native calling convention in places. Symbol visibility is therefore **not** proof of a stable C ABI for arbitrary exported Noqeri functions.
+The portable C backend (`--backend=c`) now qualifies a narrow, explicit C boundary:
 
-Until a backend-specific C-compatible shim implements parameter/return lowering, aggregate layout, callbacks, error translation and ownership on every supported platform, native symbol bindings remain experimental. Do not publish a generated header as proof that a Noqeri function can be called safely from arbitrary C code.
+- `@abi("C") export function` emits a real C prototype for scalar parameters/returns and pointer parameters.
+- A pointer to a Noqeri `record` is passed as `void *`; the host owns the record definition and must match Noqeri's field order, widths and alignment.
+- Callbacks may return scalar status values. Borrowed pointers and strings remain valid only for the documented callback duration.
+- Aggregate-by-value parameters/returns, implicit ownership transfer, exceptions and the ordinary LLVM/native symbol path are not part of this guarantee.
+- Every host-facing record boundary must ship a C mirror plus offset/size assertions and a cross-platform fixture.
+
+This is the contract used by Aroeno: Noqeri owns policy and dispatch, while C/Rust provide transport, PostgreSQL, crypto, TLS and other capabilities through typed callbacks. It does not make arbitrary native symbols portable; use the portable C backend and the explicit `@abi("C")` marker.
 
 ## Binding generation
 
@@ -48,7 +54,7 @@ Generate bindings with:
 node Tools/ffi/noqeri-bindgen.mjs examples/ffi/interface.json --out=build/ffi
 ```
 
-The initial generator accepts scalar ABI-friendly types only: `void`, `bool`, `int`, `i64`, `u64`, `usize`, `isize`, `float`, `f64`, and `string`. Records/structs are intentionally rejected until stable layout/alignment rules are implemented rather than guessed.
+The initial generator accepts scalar ABI-friendly types only: `void`, `bool`, `int`, `i64`, `u64`, `usize`, `isize`, `float`, `f64`, and `string`. Record pointers for application-specific callbacks are intentionally hand-mirrored and checked with C `_Static_assert`s; the generator does not guess aggregate layout.
 
 ## Remaining stable-FFI gate
 
