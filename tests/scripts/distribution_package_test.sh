@@ -15,10 +15,14 @@ printf '#!/bin/sh\necho noqeri-fixture\n' > "$tmp/stage/bin/noqeri"
 cp "$tmp/stage/bin/noqeri" "$tmp/stage/bin/noqeri-nqri"
 cp "$tmp/stage/bin/noqeri" "$tmp/stage/bin/noqeri-pkg"
 cp "$tmp/stage/bin/noqeri" "$tmp/stage/bin/noqeri-web"
+cp "$tmp/stage/bin/noqeri" "$tmp/stage/bin/noqeri-mcp"
+mkdir -p "$tmp/stage/share/noqeri/Lib/std/nqsv"
+printf 'fixture\n' > "$tmp/stage/share/noqeri/Lib/std/nqsv/native_file.noqeri"
+printf '// fixture\n' > "$tmp/stage/include/noqeri/nqnx.hpp"
 for name in string file http; do
   printf 'fixture\n' > "$tmp/stage/share/noqeri/Lib/std/$name.noqeri"
 done
-for name in sdk-package-cli package-manager package-manager-v1 ecosystem-tools nqon registry-client; do
+for name in sdk-package-cli package-manager package-manager-v1 ecosystem-tools nqon nqonl nqnx nqsv registry-client; do
   printf 'fixture\n' > "$tmp/stage/share/noqeri/runtime/$name.mjs"
 done
 printf 'SDK guide\n' > "$tmp/stage/share/noqeri/SDK.md"
@@ -39,6 +43,7 @@ printf '// fixture\n' > "$tmp/stage/include/noqeri/abi.h"
   cp stage/bin/noqeri-nqri stage/bin/noqeri-nqri.exe
   cp stage/bin/noqeri-pkg stage/bin/noqeri-pkg.exe
   cp stage/bin/noqeri-web stage/bin/noqeri-web.exe
+  cp stage/bin/noqeri-mcp stage/bin/noqeri-mcp.exe
   export NOQERI_RELEASE_TARGET=windows-x86
   bash "$root/scripts/distribution/archive-sdk.sh"
   test -s "artifacts/noqeri-sdk-v$version-windows-x86.zip"

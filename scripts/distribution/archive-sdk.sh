@@ -23,7 +23,13 @@ for component in \
   "share/noqeri/Lib/std/string.noqeri" \
   "share/noqeri/Lib/std/file.noqeri" \
   "share/noqeri/Lib/std/http.noqeri" \
-  "share/noqeri/SDK.md"; do
+  "share/noqeri/SDK.md" \
+  "include/noqeri/nqnx.hpp" \
+  "share/noqeri/runtime/nqnx.mjs" \
+  "share/noqeri/runtime/nqon.mjs" \
+  "share/noqeri/runtime/nqonl.mjs" \
+  "share/noqeri/runtime/nqsv.mjs" \
+  "share/noqeri/Lib/std/nqsv/native_file.noqeri"; do
   test -s "${NOQERI_STAGE_DIR}/${component}" || {
     echo "Missing SDK component: ${component}" >&2; exit 1;
   }
@@ -34,6 +40,7 @@ case "${target}" in
     test -s "${NOQERI_STAGE_DIR}/bin/noqeri.exe"
     test -s "${NOQERI_STAGE_DIR}/bin/noqeri-nqri.exe"
     test -s "${NOQERI_STAGE_DIR}/bin/noqeri-pkg.exe"
+    test -s "${NOQERI_STAGE_DIR}/bin/noqeri-mcp.exe"
     cmake -E tar cf "${NOQERI_ARTIFACT_DIR}/${name}.zip" --format=zip -- "${NOQERI_STAGE_DIR}"
     ;;
   *)
@@ -41,6 +48,7 @@ case "${target}" in
     test -s "${NOQERI_STAGE_DIR}/bin/noqeri"
     test -s "${NOQERI_STAGE_DIR}/bin/noqeri-nqri"
     test -s "${NOQERI_STAGE_DIR}/bin/noqeri-pkg"
+    test -s "${NOQERI_STAGE_DIR}/bin/noqeri-mcp"
     cmake -E tar czf "${NOQERI_ARTIFACT_DIR}/${name}.tar.gz" -- "${NOQERI_STAGE_DIR}"
     ;;
 esac

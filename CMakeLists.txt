@@ -666,7 +666,8 @@ install(FILES LICENSE LICENSE-MIT LICENSES.md LICENSES/Apache-2.0.txt
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
 # Native registry manager is installed alongside the compiler.
 # Legacy Node-based JavaScript managers are NOT SDK runtime requirements.
-install(FILES Doc/SDK.md DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
+install(FILES Doc/SDK.md Doc/NQNX.md Doc/NQON.md Doc/NQONL.md Doc/NQSV.md DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri)
+install(FILES Runtime/nqon.mjs Runtime/nqonl.mjs Runtime/nqnx.mjs Runtime/nqsv.mjs DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/runtime)
 
 # This opt-in mode isolates portable shader generation and native framebuffer
 # runtime even on BSD/Android, where networking services differ. A full native
@@ -1054,7 +1055,7 @@ install(TARGETS noqeri_tls_client noqeri_postgrest
 if(UNIX)
  install(TARGETS noqeri_redis_streams ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
-install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime noqeri_compute_runtime
+install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime noqeri_compute_runtime
  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
@@ -1068,7 +1069,6 @@ endif()
 install(DIRECTORY Include/noqeri/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/noqeri FILES_MATCHING PATTERN "*.h" PATTERN "*.hpp")
 install(DIRECTORY Lib/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Lib FILES_MATCHING PATTERN "*.noqeri")
 install(FILES Runtime/noqeri-web-runtime.mjs DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/runtime)
-install(FILES Runtime/nqon.mjs Runtime/nqonl.mjs Runtime/nqnx.mjs DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/runtime)
 install(DIRECTORY Modules/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Modules FILES_MATCHING PATTERN "*.noqeri")
 install(DIRECTORY Objects/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Objects FILES_MATCHING PATTERN "*.noqeri")
 install(DIRECTORY Database/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Database FILES_MATCHING PATTERN "*.noqeri")

@@ -1051,10 +1051,12 @@ int main(int argc, char** argv) {
             std::smatch m;
             return std::regex_search(json, m, re) ? m[1].str() : "";
         };
+        const char* walsorEnv = std::getenv("WALSOR_URL");
         const char* prowlEnv = std::getenv("PROWL_URL");
         const char* noemcpEnv = std::getenv("NOEMCP_URL");
-        std::string serverUrl = (prowlEnv && *prowlEnv) ? prowlEnv
-            : ((noemcpEnv && *noemcpEnv) ? noemcpEnv : "https://mcp.noqeri.noethric.xyz");
+        std::string serverUrl = (walsorEnv && *walsorEnv) ? walsorEnv
+            : ((prowlEnv && *prowlEnv) ? prowlEnv
+            : ((noemcpEnv && *noemcpEnv) ? noemcpEnv : "https://mcp.noqeri.noethric.xyz"));
         std::string domainOpt, providerOpt = "noqeri", userOpt = (std::getenv("USER") && *std::getenv("USER")) ? std::getenv("USER") : "noqeri-dev";
         std::string portOpt = "8765";
         bool insecureTls = false, serveLoop = false;
@@ -1156,22 +1158,46 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (sub == "start") {
-            const std::filesystem::path home = homeEnv && *homeEnv ? homeEnv : "/tmp";
-            std::vector<std::string> agents;
-            if (std::filesystem::exists(home / ".claude.json") || std::filesystem::exists(home / ".claude")) agents.push_back("claude-code");
-            if (std::filesystem::exists(home / ".cursor")) agents.push_back("cursor");
-            if (std::filesystem::exists(home / ".gemini")) agents.push_back("antigravity");
-            if (std::filesystem::exists(home / ".vscode")) agents.push_back("vscode");
-            if (std::filesystem::exists(home / ".windsurf")) agents.push_back("windsurf");
-            if (std::filesystem::exists(home / ".config" / "zed")) agents.push_back("zed");
-            const std::string localUrl = "http://127.0.0.1:" + portOpt + "/mcp";
-            std::ofstream out(statePath, std::ios::trunc);
-            out << "mode=local\nendpoint=" << localUrl << "\nport=" << portOpt << "\n";
-            std::cout << "mode=local\nendpoint=" << localUrl << "\nagents=";
-            if (agents.empty()) std::cout << "none-detected";
-            else for (size_t i = 0; i < agents.size(); ++i) std::cout << (i ? "," : "") << agents[i];
-            std::cout << "\nmcp_config={\"mcpServers\":{\"noqeri\":{\"url\":\"" << localUrl << "\"}}}\n";
-            return 0;
+            // Local MCP is a real stdio transport; do not advertise an HTTP listener
+            // that has not been started.
+#if defined(_WIN32)
+            const char* mcpName = "noqeri-mcp.exe";
+            constexpr char separator = ';';
+#else
+            const char* mcpName = "noqeri-mcp";
+            constexpr char separator = ':';
+#endif
+            std::filesystem::path executable(argv[0]);
+#if defined(__linux__)
+            std::error_code exeError;
+            auto actual = std::filesystem::read_symlink("/proc/self/exe", exeError);
+            if (!exeError) executable = actual;
+#endif
+            std::vector<std::filesystem::path> candidates{
+                std::filesystem::absolute(executable).parent_path() / mcpName
+            };
+            if (const char* sdk = std::getenv("NOQERI_SDK_ROOT"); sdk && *sdk)
+                candidates.emplace_back(std::filesystem::path(sdk) / "bin" / mcpName);
+            if (const char* paths = std::getenv("PATH"); paths && *paths) {
+                std::stringstream search(paths);
+                std::string directory;
+                while (std::getline(search, directory, separator))
+                    candidates.emplace_back(std::filesystem::path(directory) / mcpName);
+            }
+            for (const auto& candidate : candidates) {
+                if (!std::filesystem::is_regular_file(candidate)) continue;
+                const std::string program = std::filesystem::absolute(candidate).string();
+                char* forwarded[] = {const_cast<char*>(program.c_str()), nullptr};
+#if defined(_WIN32)
+                const intptr_t code = _spawnv(_P_WAIT, program.c_str(), forwarded);
+                if (code != -1) return static_cast<int>(code);
+#else
+                ::execv(program.c_str(), forwarded);
+#endif
+                break;
+            }
+            std::cerr << "NQR-MCP8012: native MCP executable missing or not executable; reinstall SDK\n";
+            return 1;
         }
         if (sub == "live") {
             std::string savedTok = readKv(authPath, "token");
@@ -1299,6 +1325,15 @@ int main(int argc, char** argv) {
     }
     if (cmd == "gantry" || cloudBuild) {
         std::string sub = cloudBuild ? "build" : (argc >= 3 ? argv[2] : "status");
+        if (cloudBuild) {
+            for (int i = 2; i < argc; ++i) {
+                const std::string arg = argv[i];
+                if (arg == "--remote") continue;
+                if (arg == "check" || arg == "build" || arg == "build-exe" || arg == "test") sub = arg;
+                else if (arg == "--status") sub = "status";
+                break;
+            }
+        }
         if (cloudBuild && std::any_of(argv + 2, argv + argc,
             [](const char* arg) { return std::string(arg) == "--login"; })) sub = "login";
         const char* homeEnv = std::getenv("HOME");
@@ -1335,7 +1370,9 @@ int main(int argc, char** argv) {
             else if (a == "--domain" && i + 1 < argc) domainOpt = argv[++i];
             else if (a.rfind("--user=", 0) == 0) userOpt = a.substr(7);
             else if (a == "--user" && i + 1 < argc) userOpt = argv[++i];
-            else if (i >= 3 && a[0] != '-' && fileArg.empty()) fileArg = a;
+            else if (i >= 2 && !a.empty() && a[0] != '-' && fileArg.empty() &&
+                     !(cloudBuild && (a == "check" || a == "build" || a == "build-exe" || a == "test")) &&
+                     !(!cloudBuild && i == 2)) fileArg = a;
         }
         while (!gantryUrl.empty() && gantryUrl.back() == '/') gantryUrl.pop_back();
         if (sub == "--login" || sub == "login") {

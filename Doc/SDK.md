@@ -72,3 +72,11 @@ Each SDK archive must contain the compiler, VM, stdlib sources, package CLI and 
 Read Doc/DISTRIBUTION.md for the platform matrix, installer commands and security limitations.
 
 **Implementation note:** The registry validation and bounds policy is now also expressed as Noqeri source in `Lib/std/registry.noqeri` for self-hosting. The current executable still uses a native C++ bootstrap adapter for the network, filesystem, manifest and SHA-256 operations, without JavaScript or Node.js. A completely self-hosted `.noqeri` implementation is not yet available; native runtime parity and cross-platform verification remain future work. An optional libcurl build dependency is distinct from a Node.js runtime dependency.
+
+## SDK 0.1.5.7 ecosystem commands
+
+- `noqeri stashes search QUERY` and `noqeri pkg install` use the native Stashes client; configure `NOQERI_STASHES_URL` if needed.
+- `noqeri mcp start` starts the installed native MCP server over stdio. Configure a client with command `noqeri` and args `["mcp", "start"]`; this does not create an HTTP listener.
+- Hosted MCP transport uses Walsor (formerly Prowl). `WALSOR_URL` takes precedence over the legacy `PROWL_URL` and `NOEMCP_URL` environment variables. Hosted tunnel qualification is separate from local stdio qualification.
+- `noqeri build --remote check src/main.noqeri` uses the cloud-build API. `NOQERI_CLOUD_URL` overrides the service base URL; `noqeri gantry` is the legacy alias. Do not treat an API-generated domain or a source hash as a deployed endpoint or downloadable binary. Production isolation and authentication must be separately qualified.
+- Portable and native SDK packages include NQNX, NQON, NQONL and NQSV reference adapters under `share/noqeri/runtime`, their format guides and the native NQNX header and NQSV source. JavaScript reference adapters require a compatible JS host; the native compiler/package manager do not require Node.js.

@@ -52,7 +52,7 @@ if [[ "${target}" == linux-* ]]; then
 fi
 "${cmake_cmd[@]}" "${configure[@]}"
 "${cmake_cmd[@]}" --build "${build_dir}" --config Release --parallel "${NOQERI_BUILD_JOBS:-2}" \
-  --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri_abi noqeri_leash_runtime \
+  --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime \
           noqeri_owned_collections noqeri_compute_runtime noqeri-compute-foundation-test noqeri_graphics_fastpath noqeri-graphics-portability-test
 (cd "${build_dir}" && ctest -C Release --output-on-failure -R '^noqeri-compute-foundation$')
 "${cmake_cmd[@]}" --install "${build_dir}" --config Release --prefix "${stage_dir}"
@@ -61,10 +61,11 @@ exe="${stage_dir}/bin/noqeri"
 vm="${stage_dir}/bin/noqeri-nqri"
 web="${stage_dir}/bin/noqeri-web"
 pkg="${stage_dir}/bin/noqeri-pkg"
+mcp="${stage_dir}/bin/noqeri-mcp"
 if [[ "${target}" == windows-* ]]; then
-  exe+=".exe"; vm+=".exe"; web+=".exe"; pkg+=".exe"
+  exe+=".exe"; vm+=".exe"; web+=".exe"; pkg+=".exe"; mcp+=".exe"
 fi
-for required in "${exe}" "${vm}" "${web}" "${pkg}" \
+for required in "${exe}" "${vm}" "${web}" "${pkg}" "${mcp}" \
   "${stage_dir}/share/noqeri/SDK.md" "${stage_dir}/share/noqeri/Lib/std/string.noqeri" \
   "${stage_dir}/share/noqeri/Lib/std/file.noqeri" "${stage_dir}/share/noqeri/Lib/std/http.noqeri"; do
   [[ -s "${required}" ]] || { echo "missing SDK asset: ${required}" >&2; exit 1; }
