@@ -1,5 +1,7 @@
 # Noqeri language reference
 
+> **Current version: Noqeri v0.1.5.7 (main).** Current hosted syntax includes scalar expression interpolation, local non-escaping single-argument expression closures, and explicit owned scalar-list move/clone/drop. Stage-2 and backend parity remain feature-specific. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+
 Noqeri is a compact statically checked language with an application-friendly surface and explicit systems escape hatches. Ordinary code can use inferred variables, decisions, counted/conditional loops, functions, generic records, collections, files/data libraries and concurrency abstractions without first learning pointers or ABI machinery. Systems code can still use fixed-width types, raw pointers, volatile memory, atomics, FFI, intrinsics and constrained inline assembly.
 
 ## Variables and everyday types
@@ -362,7 +364,7 @@ value are rejected. This feature remains Stage-0-only until Stage-2/NQRI
 parity and cross-platform ABI tests pass.
 
 
-## Experimental typed interpolation (Stage-0 candidate)
+## Typed interpolation (hosted compiler)
 
 Only explicitly prefixed strings are interpolated; ordinary strings remain
 literal, including JSON, CSS and any text containing `{braces}`.
@@ -374,9 +376,8 @@ print(f"Hello {name}, items: {count}")
 print(f"{{literal braces}}")
 ```
 
-Placeholders are **simple names** with string, float, bool or integer types.
-Literal braces are doubled. Expressions, member paths, pointers, and implicit
-composite formatting are rejected. The hosted implementation retains native
+Placeholders accept supported scalar expressions, including simple names, with string, float, bool or integer results.
+Literal braces are doubled. Pointer and implicit composite formatting are not established. The hosted implementation retains native
 formatted strings until process exit, limiting individual results to 1 MiB
 and total retained results to 16 MiB. Stage-2 and freestanding support remain
 unfinished.
@@ -422,11 +423,9 @@ arbitrary state machines, generator closures, UTF-8 codepoint iteration by
 native targets still need independent qualification.
 
 
-## Experimental captured expression lambdas (Stage-0 candidate)
+## Captured expression lambdas and local closures (hosted compiler)
 
-Lambda syntax is `|name| expression`, currently accepted only in the
-`map_into` and `filter_into` collection operations, for typed slices with
-scalar numeric or boolean elements. The input and output buffers belong to
+Lambda syntax is `|name| expression`. The hosted checker supports local non-escaping single-argument expression closures with inline calls, as well as `map_into` and `filter_into` for typed slices with scalar numeric or boolean elements. The input and output buffers belong to
 the caller, and the returned `usize` is the number of elements written.
 
 ```noqeri
@@ -440,8 +439,7 @@ let accepted = filter_into(slice(mapped), slice(filtered), |x| x > threshold)
 ```
 
 The callback captures `bias` or `threshold` by their local name when
-executed within the same function. These callbacks cannot escape, be stored,
-passed independently, or use arbitrary callable-object dispatch. Both
+executed within the same function. Collection callbacks cannot escape or use arbitrary callable-object dispatch. Local closure bindings are supported in the hosted checker; escaping closures and general first-class callable dispatch are not established. Both
 operations evaluate each source element once, check each write against the
 output capacity, and fail when a bounded destination is too small.
 Compilation through the Stage-2 selfhosted pipeline is not yet supported.

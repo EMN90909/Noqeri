@@ -1,5 +1,7 @@
 # Production readiness
 
+> **Current version: Noqeri v0.1.5.7 (main).** Current source includes direct WebAssembly emission, owned scalar-list operations, and reproducible NQRI bytecode bootstrap evidence. Native self-hosting and release-wide platform qualification remain separate gates. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+
 Noqeri is being hardened toward production use with evidence-based gates rather than version-number claims.
 
 ## Implemented source surfaces

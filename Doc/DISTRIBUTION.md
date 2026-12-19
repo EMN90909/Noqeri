@@ -1,5 +1,7 @@
 # Noqeri SDK: download and installation
 
+> **Current version: Noqeri v0.1.5.7 (main).** Current development/SDK metadata is v0.1.5.7. Check the release assets for actual published platform packages; version metadata alone does not establish availability. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+
 All **new Noqeri release artifacts** are complete host-specific SDKs rather
 than loose compiler/VM executables. The existing historical v0.1.4 releases
 are not retroactively modified.

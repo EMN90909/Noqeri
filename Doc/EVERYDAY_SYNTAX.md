@@ -1,5 +1,7 @@
 # Everyday syntax and Stage-2 qualification
 
+> **Current version: Noqeri v0.1.5.7 (main).** Hosted interpolation accepts scalar expressions, and local non-escaping expression closures and explicit owned-list operations are implemented. Historical Stage-2 test results below are scoped to their original runs. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+
 Noqeri remains a general-purpose, statically checked language with explicit
 low-level facilities for systems code. Shorter notation must preserve those
 guarantees in the Stage-0 bootstrap and Stage-2 self-hosted compilers.

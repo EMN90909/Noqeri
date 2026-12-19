@@ -1,5 +1,7 @@
 # Noqeri SDK — developer preview
 
+> **Current version: Noqeri v0.1.5.7 (main).** Current development/SDK metadata is v0.1.5.7. Published packages and platform qualification must be checked independently. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+
 The Noqeri SDK is the installable distribution of the Noqeri language. Select an archive or native installer for your host operating system and CPU. Older v0.1.4 release assets are historical and are not retroactively repackaged.
 
 ## Included components
