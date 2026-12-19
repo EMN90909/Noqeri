@@ -201,6 +201,9 @@ remote/Streamable-HTTP MCP transport.
 - `Grammar/noqeri.grammar.md` — formal Grammar 1.5 specification
 - `Doc/reference/lexical.md` — lexical tokens, keywords, operators, attributes
 - `Doc/reference/types.md` — type system, conversions, generics, owned lists
+- `Doc/reference/control-flow.md` — conditionals, loops, `defer`, closures, comprehensions
+- `Doc/reference/errors-and-ownership.md` — error propagation & Leash ownership rules
+- `Doc/reference/concurrency-and-ffi.md` — threads, `bindgen`, FFI, and freestanding builds
 - `Doc/reference/stdlib.md` — complete `Lib/` standard library index
 - `Doc/using/cli.md` — full CLI command & flag reference
 - `Doc/TOOLCHAIN.md` — compiler pipeline & backends

@@ -12,6 +12,9 @@ This repository is the source of truth for the compiler (`noqeri`), standard lib
 - [Formal Grammar (1.5)](https://github.com/EMN90909/Noqeri/blob/main/Grammar/noqeri.grammar.md) — Lexical, program structure, expressions, statements, attributes
 - [Lexical Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/lexical.md) — Tokens, literals, string interpolation `f"..."`, keywords, operators, attributes
 - [Type System Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/types.md) — Primitives, fixed-width integers, pointers, arrays, slices, owned `list<T>`, generics, `TypedResult<T,E>`
+- [Control Flow & Closures](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/control-flow.md) — `if`, `repeat`, `while`, `loop`, `for-in`, `defer`, `|x| expr`, comprehensions
+- [Errors & Leash Ownership](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/errors-and-ownership.md) — `?`/`??`, `Result<T>`/`Outcome<T>`, borrow checking, `.move()`/`.clone()`/`.drop()`, `unsafe`
+- [Concurrency, FFI & Targets](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/concurrency-and-ffi.md) — Threads, `SendSyncChecker`, `bindgen`, `noqeri_abi` v2, freestanding & `musl`
 - [Standard Library Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/stdlib.md) — Categorized guide to `Lib/std/*`, `Lib/security/*`, `Lib/web/*`, `Lib/ai/*`, and `Lib/test/*`
 - [Implementation Status (v0.1.5.7)](https://github.com/EMN90909/Noqeri/blob/main/Doc/SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted features vs. Stage-2/proposed boundaries
 

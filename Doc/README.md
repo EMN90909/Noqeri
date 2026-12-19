@@ -24,6 +24,9 @@ Public documentation is organized below so you can learn the language, look up e
 - [Formal Grammar (1.5)](../Grammar/noqeri.grammar.md) — Complete lexical, declaration, statement, expression, and attribute grammar.
 - [Lexical Reference](reference/lexical.md) — UTF-8 source rules, literals, `f"..."` interpolation, keywords, operators, and attributes.
 - [Type System Reference](reference/types.md) — Primitives, fixed-width integers, pointers, arrays, slices, owned `list<T>`, generics, and conversions.
+- [Control Flow, Closures & Comprehensions](reference/control-flow.md) — `if`/`else`, `repeat`, `while`, `loop`, `for-in`, `defer`, `|x| expr`, and comprehensions.
+- [Error Handling & Leash Ownership](reference/errors-and-ownership.md) — `?` / `??`, `Result<T>` / `Outcome<T>`, non-lexical borrow checking, `.move()`/`.clone()`/`.drop()`, and `unsafe`.
+- [Concurrency, FFI & Systems Targets](reference/concurrency-and-ffi.md) — Threads, `SendSyncChecker`, `extern`/`export`, `noqeri bindgen`, `musl` static linking, and freestanding builds.
 - [Implementation Status (v0.1.5.7)](SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted surface vs. Stage-2 and proposed boundaries.
 
 ## 3. Standard Library Reference
