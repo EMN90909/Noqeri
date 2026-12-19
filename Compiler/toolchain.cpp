@@ -838,8 +838,16 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d, std::siz
                     localDiag.error("NQR-L5402",{},"cannot return a pointer or slice backed by function-local storage","return owned data or borrow storage supplied by the caller");
             }
             if(in.op==NirOp::StoreMemory&&in.args.size()==2&&directRoot(in.args[1])!=invalid&&root(in.args[0])==invalid) {
-                localDiag.error("NQR-L5404",{},"cannot store pointer derived from function-local storage into external/caller memory",
-                        "copy owned data or allocate in a caller-provided arena instead");
+                TypeKind destPointeeKind=in.type.kind;
+                if(destPointeeKind==TypeKind::Unknown&&in.args[0]<fn.registerTypes.size()){
+                    const Type& destType=fn.registerTypes[in.args[0]];
+                    if(destType.kind==TypeKind::Pointer&&destType.pointee)
+                        destPointeeKind=destType.pointee->kind;
+                }
+                if(destPointeeKind==TypeKind::Pointer||destPointeeKind==TypeKind::Slice||destPointeeKind==TypeKind::Unknown) {
+                    localDiag.error("NQR-L5404",{},"cannot store pointer derived from function-local storage into external/caller memory in '"+fn.name+"'",
+                            "copy owned data or allocate in a caller-provided arena instead");
+                }
             }
             if(in.op==NirOp::Store && !in.args.empty()) localRoot[in.text]=root(in.args.front());
             if(in.op==NirOp::Call) {

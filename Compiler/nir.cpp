@@ -75,7 +75,11 @@ NirProgram Lowerer::lower(const Program&program){
                 for(const auto&x:f->body->statements)lowerStmt(nf,x);
                 runDeferredStatements(nf,0);
                 closeOwnedLists(nf,0);
-                if(nf.code.empty()||nf.code.back().op!=NirOp::Return){NirInstruction r;r.op=NirOp::Return;nf.code.push_back(r);}
+                bool hasJumpToEnd=false;
+                for(const auto&inst:nf.code){
+                    if((inst.op==NirOp::Jump||inst.op==NirOp::JumpIfFalse)&&inst.target>=nf.code.size()){hasJumpToEnd=true;break;}
+                }
+                if(nf.code.empty()||nf.code.back().op!=NirOp::Return||hasJumpToEnd){NirInstruction r;r.op=NirOp::Return;nf.code.push_back(r);}
             }
             out.functions.push_back(std::move(nf));
             ownedListVariables_=entryOwnedLists;
@@ -541,7 +545,10 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
                 NirInstruction st;st.op=NirOp::StoreMemory;st.args={addr,*upd.dest};st.width=uw;st.isVolatile=m->volatileAccess;emit(fn,st);
                 return r;
             }
-            Reg addr=lowerAddress(fn,e->left);auto info=memoryInfo(e->left);NirInstruction st;st.op=NirOp::StoreMemory;st.args={addr,r};st.width=info.first;st.isVolatile=info.second;emit(fn,st);return r;}
+            Reg addr=lowerAddress(fn,e->left);auto info=memoryInfo(e->left);NirInstruction st;st.op=NirOp::StoreMemory;st.args={addr,r};st.width=info.first;st.isVolatile=info.second;
+            if(auto x=std::dynamic_pointer_cast<IndexExpr>(e->left))st.type=x->elementType;
+            else if(auto m=std::dynamic_pointer_cast<MemberExpr>(e->left))st.type=m->fieldType;
+            emit(fn,st);return r;}
         if(e->op==TokenKind::AndAnd||e->op==TokenKind::OrOr||e->op==TokenKind::QuestionQuestion){
             Reg left=lowerExpr(fn,e->left);
             const std::string temp="$noqeri.logic."+std::to_string(fn.code.size())+"."+std::to_string(fn.nextReg);
