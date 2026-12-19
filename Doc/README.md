@@ -1,18 +1,57 @@
-# noqeri documentation
+# Noqeri Documentation (v0.1.5.7)
 
 <p align="center"><img src="_static/noqeri-logo.webp" alt="noqeri logo" width="420"></p>
 
-The public documentation is separated from implementation notes so users can learn the language without reading bootstrap internals.
+> **Current Version:** `0.1.5.7` (`main`) · **Edition:** `2026` · **ABI:** `v2` · **License:** `MIT OR Apache-2.0`
 
-- `GETTING_STARTED.md` — build and first program.
-- `LANGUAGE_REFERENCE.md` — noqeri 1.0 core syntax and semantics.
-- `TOOLCHAIN.md` — compiler pipeline and CLI.
-- `PLATFORM_SUPPORT.md` — exact Linux/Windows/macOS status.
-- `PRODUCTION_READINESS.md` — release gates and limitations.
-- `PROJECTS.md` — `project.noqeri` and `noqeri.lock`.
-- `ROADMAP.md` — work beyond the bootstrap.
-- `reference/` — focused reference pages.
-- `using/` — command-line and project usage.
-- `howto/` — editor/setup guides.
+Noqeri is a statically typed, general-purpose systems and application programming language designed for readable code, compile-time memory safety (**Leash**), explicit systems control, and JavaScript-free native web applications.
 
-Compiler-internal documents live in `InternalDocs/`.
+Public documentation is organized below so you can learn the language, look up exact syntax and standard-library APIs, and configure the toolchain without reading compiler internals. (Compiler-internal design notes live in [`InternalDocs/`](../InternalDocs/).)
+
+---
+
+## 1. Learn Noqeri
+
+- [Getting Started](GETTING_STARTED.md) — Install or bootstrap `noqeri`, write your first program, use `repeat` / `while`, and run sanitizer diagnostics.
+- [Beginner Course](BEGINNER_COURSE.md) — Structured step-by-step introduction to Noqeri programming.
+- [Beginner Language APIs](BEGINNER_LANGUAGE_APIS.md) — Everyday conventions and current boundaries.
+- [Projects & Manifests](PROJECTS.md) — `project.nqon`, `noqeri.lock`, and `.ndl` package distribution.
+- [Workspaces & Builds](WORKSPACES_AND_BUILDS.md) — Multi-file workspaces and build profiles.
+
+## 2. Language & Grammar Reference
+
+- [Language Reference](LANGUAGE_REFERENCE.md) — Variables, types, control flow, generics, records, slices, `defer`, `?` / `??`, and `unsafe`.
+- [Formal Grammar (1.5)](../Grammar/noqeri.grammar.md) — Complete lexical, declaration, statement, expression, and attribute grammar.
+- [Lexical Reference](reference/lexical.md) — UTF-8 source rules, literals, `f"..."` interpolation, keywords, operators, and attributes.
+- [Type System Reference](reference/types.md) — Primitives, fixed-width integers, pointers, arrays, slices, owned `list<T>`, generics, and conversions.
+- [Implementation Status (v0.1.5.7)](SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted surface vs. Stage-2 and proposed boundaries.
+
+## 3. Standard Library Reference
+
+- [Standard Library Index](reference/stdlib.md) — Categorized reference for all `Lib/std/*`, `Lib/security/*`, `Lib/web/*`, `Lib/ai/*`, and `Lib/test/*` modules.
+- [Typed Scalar Lists](TYPED_SCALAR_LISTS.md) — Owned `list<T>` semantics and `std/list` descriptors.
+- [Stage-2 Owned Results](STAGE2_OWNED_RESULTS.md) — `TypedResult<T, E>`, `Outcome<T>`, and error propagation.
+
+## 4. Toolchain, CLI & Editors
+
+- [Toolchain & Compiler Pipeline](TOOLCHAIN.md) — Lexer, parser, type checker, Leash verifier, NIR, optimizer, and backends.
+- [CLI Reference](using/cli.md) — Every `noqeri` subcommand, optimization level, backend flag, and safety mode.
+- [Editor & LSP Setup](howto/editor-setup.md) — `noqeri lsp`, `noqeri format`, VS Code, JetBrains, Vim/Neovim, and Sublime.
+- [Platform Support](PLATFORM_SUPPORT.md) — Linux, macOS, Windows, and freestanding `x86_64-unknown-none`.
+- [Self-Hosting](SELF_HOSTING.md) — Reproducible NQRI Stage-1/Stage-2/Stage-3 bootstrap verification.
+- [Production Readiness](PRODUCTION_READINESS.md) — Release gates, `noqeri doctor`, and qualification criteria.
+
+## 5. Systems, Memory Safety & Backends
+
+- [Leash Security & Ownership](LEASH_SECURITY.md) — Non-lexical borrow checking, XOR aliasing, `SendSyncChecker`, and arena lifecycles.
+- [Low-Level Control](LOW_LEVEL_CONTROL.md) — Pointers, volatile memory, SIMD ISA flags, `InlineAsm`, intrinsics, and `musl` static linking.
+- [ABI & FFI](ABI.md) — `noqeri_abi` v2 contract and [FFI](FFI.md) C interoperability.
+- [Native Targets](NATIVE_TARGETS.md) & [Optimization Qualification](OPTIMIZATION_QUALIFICATION.md).
+
+## 6. Web, Data, Distributed & AI Subsystems
+
+- [Native Web Guide](WEB_NATIVE.md) & [Web Framework](WEB_FRAMEWORK.md) — JS-free HTML/CSS rendering, one-file apps, and optional reactive client.
+- [NQON Format](NQON.md) & [NoeSQL](NOESQL.md) — Portable manifest format and native relational SQL engine.
+- [PGAS Distributed](PGAS.md) & [GPU / Shaders](GPU_SHADER_V3.md) — Partitioned global address space and WebGPU WGSL / compute backends.
+- [AI Framework](AI_FRAMEWORK.md) — Experimental tensor differentiation and transformer research add-on.
+- [Compiler-Aware MCP](../MCP/README.md) & [Agent Skills](../Agent/skills.md) — `noqeri-mcp` stdio daemon and Edition 1.5 AI authoring rules.

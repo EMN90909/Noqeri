@@ -2,81 +2,105 @@
 
 ## Truth boundary
 
-This file describes the verified repository surface for v0.1.5.6. It is a
-guide to writing code, not a promise that every roadmap item exists. When
-this file and the compiler disagree, the compiler wins. A feature labelled
-proposed must not be emitted as if it were available.
+This file describes the verified repository surface for **v0.1.5.7** (`main`,
+edition `2026`). It is a guide to writing code, not a promise that every
+roadmap item exists. When this file and the compiler disagree, the compiler
+wins. A feature labelled proposed must not be emitted as if it were available.
 
 ## Core language
 
 Noqeri is statically typed. A simple source file may omit a module declaration
-and `main`. Public functions should use explicit parameter and return types.
-The normal declaration forms are:
+and `main`. Public, `export`, `extern`, and generic functions should use
+explicit parameter and return types. Both `fn`/`function` and `struct`/`record`
+are valid; Edition 1.5 prefers `fn`, `struct`, and `:=` for fresh local
+bindings (`=` for reassignment):
 
 ```noqeri
 const answer: int = 42
 let name: string = "Noqeri"
+count := 3
 
-function square(value: int): int {
+fn square(value: int): int {
     return value * value
 }
 
-export function public_square(value: int): int {
+export fn public_square(value: int): int {
     return square(value)
 }
+
+// Expression-bodied function
+fn double(x: int): int = x * 2
 ```
 
-Supported source constructs include records, fixed arrays, slices, pointers,
-functions, quoted imports, conditionals, loops, `defer`, explicit casts and
-`unsafe` operations where the selected backend supports them. A record is
-declared as:
+Supported source constructs include `struct`/`record`, generic records and
+functions (`Cell<T>`), fixed arrays (`[T; N]` or prefix `[N]T`), repeat
+literals (`[0; 8]`), slices (`[]T` and `[]mut T`), pointers (`*T`,
+`*volatile T`), quoted imports, `if`/`else`, `while`, `repeat`, `loop`,
+`for-in`, `defer`, `f"..."` scalar expression interpolation, local non-escaping
+single-argument expression closures (`|x| expr`), explicit casts (`x as u64`),
+and `unsafe { ... }` blocks.
 
 ```noqeri
-record Point {
+struct Point {
     x: int
     y: int
 }
+
+fn demo(): int {
+    bias := 3
+    add := |x| x + bias
+    return add(4)
+}
 ```
 
-Fixed storage is written `[Point; 2]`; a borrowed view is `[]Point`. Ordinary
-arrays are not automatically growable. Caller-owned collection APIs and the
-lowercase scalar collection surface have separate contracts; consult the
-language reference before assuming allocation or append semantics.
+Fixed storage is written `[Point; 2]` (or `[2]Point`); a borrowed view is
+`[]Point`. Scalar `list<int>`, `list<float>`, and `list<bool>` support growable
+local literals, `.append()`/`.push()`, `.size()`/`.length()`, `.move()`,
+`.clone()`, and `.drop()` with moved-value diagnostics. Caller-owned collection
+APIs in `std/list` / `std/owned_collections` have explicit backing contracts.
 
 ## Imports and errors
 
-Use quoted paths:
+Use quoted paths or package coordinates:
 
 ```noqeri
 import "std/json"
 import "./helpers.noqeri"
+import package "noqeri/forge"
 ```
 
 The compiler resolves standard modules through the installed `Lib` directory
 or `NOQERI_STDLIB_ROOT`; it does not silently download packages. Status values,
-booleans, and the existing `std/result` conventions are working. The postfix
-`?` and typed error propagation are not a universal promise across every
-library or backend. Do not wrap an operation in a fake `Result` to hide an
-empty-string or partial-error API.
+booleans, `std/result` (`Result<T>`, `Outcome<T>`), `TypedResult<T, E>`,
+pointer coalesce `??`, and postfix `?` integer-status/matching-pointer
+propagation are supported. Do not wrap an operation in a fake `Result` to hide
+an empty-string or partial-error API.
 
 ## Memory and low-level control
 
-Noqeri has no tracing garbage collector. Leash checks ownership and borrowing
-where the current compiler path supports it; explicit pointers, slices, record
-layout, arenas, C ABI declarations, CPU intrinsics, inline assembly, target
-selection, and static linking are part of the low-level design. `unsafe` is an
-explicit boundary. It does not prove that every architecture, aggregate ABI,
-floating-point path, provenance rule, debug-metadata path, or Stage-2 compiler
-is complete. Verify the selected target with `noqeri targets`, `noqeri doctor`,
-and the repository qualification tests.
+Noqeri has no tracing garbage collector. **Leash** checks ownership, aliasing,
+and non-lexical borrowing at compile time (`LeashVerifier`, `LexicalLoanChecker`,
+`SendSyncChecker`):
+
+- Overlapping views retain one loan root; last-use loan expiry permits mutation
+  after the final read.
+- Arena `reset`/`rewind` is rejected while a view can survive.
+- `unsafe { ... }` is an explicit boundary for raw pointers (`*T`,
+  `*volatile T`), C ABI `extern` calls, CPU intrinsics (`x86.pause`,
+  `x86.rdtsc`, `compiler.fence`), and constrained `asm(...)`.
+- `@noalloc` and `@noblock` attributes mark allocation-free / non-blocking
+  routines.
+
+Verify targets and toolchain capabilities with `noqeri targets`, `noqeri toolchain`,
+`noqeri doctor .`, and `node Runtime/noqeri-quality.mjs run --check-memory <file>`.
 
 ## Web frontends
 
 The native renderer has two explicit frontend targets:
 
 - `frontend web`: browser HTML/CSS output.
-- `frontend application`: the same view model plus
-  `noqeri-application.json` for an application/WebView host.
+- `frontend application`: the same view model plus `noqeri-application.json`
+  for an application/WebView host.
 
 The no-JavaScript path uses document navigation, forms, CSS animations,
 scroll-driven CSS where authored, View Transition declarations, and prefetch
@@ -84,9 +108,6 @@ hints. It does not provide arbitrary DOM mutation, WebSockets, or persistent
 client state without the separately generated optional reactive client layer.
 Do not emit `onClick`, browser JavaScript, npm imports, or a made-up DOM API in
 a native static view.
-
-The native view subset accepts routes, views, themes, components, safe HTML
-attributes, constant expressions, and custom CSS. A simple page is:
 
 ```noqeri
 frontend web
@@ -100,14 +121,7 @@ route "/" {
 }
 ```
 
-The one-file form may place `style """ ... """`, routes, supported native
-forms/actions, theme and data declarations together. Server actions are a
-bounded native subset, not arbitrary server functions.
-
 ## Web backend and hosting
-
-The short commands are intentionally the same on a laptop, VPS, container, or
-cloud web service:
 
 ```sh
 noqeri web frontend app.noqeri dist
@@ -115,6 +129,7 @@ noqeri web serve dist
 noqeri web app app.noqeri
 noqeri web backend app.noqeri
 noqeri web build-app app.noqeri dist-app
+noqeri web compile app-dir binary
 ```
 
 The native server defaults to `127.0.0.1:8080`. Hosting systems usually pass a
@@ -127,67 +142,73 @@ responsibilities unless a documented Noqeri adapter is enabled.
 
 ## Compiler and package commands
 
-Useful commands are:
-
 ```sh
-noqeri check app.noqeri
-noqeri format app.noqeri --check
+noqeri new my-app
+noqeri check app.noqeri --format=json
+noqeri explain NQR-L5402 --format=json
+noqeri format app.noqeri --style=compact --check
+noqeri run app.noqeri
+noqeri test tests --checked
 noqeri targets
 noqeri toolchain
-noqeri build app.noqeri output
-noqeri build-exe app.noqeri app
+noqeri build app.noqeri output.s --release
+noqeri build-exe app.noqeri app --release
+noqeri build-lib lib.noqeri libdemo.so
+noqeri emit-c app.noqeri out.c
+noqeri wasm app.noqeri out.wasm
+noqeri nqri app.noqeri out.nqri
 noqeri pkg add <package>
 noqeri pkg install
 noqeri pkg audit
+noqeri doctor .
 ```
-
-The web command delegates to the native web tool. `web frontend` is the short
-static build alias; `web app` and `web backend` are short native server aliases;
-`web build-app` selects the application frontend. `web build-client` is an
-optional browser ESM/reactive layer and is not required by the no-JS renderer.
 
 ## Packages
 
-Package resolution is local and manifest-driven. Use the repository package
-documentation and lockfile tooling. Do not invent npm package names or assume
-that a JavaScript package can be imported into native Noqeri. A package must
-declare the files and capabilities it needs; network fetching, native linking,
-and target support must be explicit.
+Package resolution is local and manifest-driven via `project.nqon` and
+`noqeri.lock` (legacy `project.noqeri` is migration-only; always generate
+`project.nqon`). Do not invent npm package names or assume a JavaScript package
+can be imported into native Noqeri. Packages are distributed as deterministic
+`.ndl` (Noqeri Nodule Distribution Layer) archives with no install-time scripts.
 
 ## MCP inside this repository
 
-`MCP/` is the compiler-aware integration point. Its contract describes docs,
-compiler checks/formatting, package inspection, diagnostics and capability
-queries. The current files are a safe scaffold and contract tests; the MCP
-server is not claimed to be a production-connected remote service yet.
-
-Local stdio is the default proposed transport. Streamable HTTP is disabled by
-default and must have authentication, bounded request sizes, workspace path
-confinement and an explicit bind policy before production use. MCP tools must
-not execute arbitrary shell commands, fetch arbitrary URLs, or expose secrets.
+`MCP/` contains the dependency-free native `noqeri-mcp` stdio daemon. It exposes
+`noqeri.project_scaffold`, `noqeri.file_write`, `noqeri.compiler_check`,
+`noqeri.compiler_build`, `noqeri.syntax_reference`, `noqeri.libraries_list`,
+`noqeri.docs_search`, and `noqeri.capabilities`, plus resources
+`noqeri://syntax/reference`, `noqeri://libraries/standard`, and
+`noqeri://capabilities`. Local stdio is workspace-confined and never executes
+arbitrary shell commands or fetches arbitrary URLs.
 
 ## Proposed versus working checklist
 
-Working and testable: the core compiler bootstrap, documented syntax subset,
-native static web rendering, one-file native web serving, the two frontend
-manifests, CSS/no-JS motion primitives, optional reactive client emission,
-native host `PORT`/`NOQERI_WEB_HOST` configuration, and the MCP contract
-source files.
+Working and testable in v0.1.5.7: the C++17 hosted compiler, Grammar 1.5 syntax
+subset, Leash borrow/alias checking, owned scalar `list<T>` with
+`.move()`/`.clone()`/`.drop()`, LLVM AOT / portable C11 / WASM / NQRI / WGSL
+backends, native static web rendering, one-file native web serving, `noqeri-mcp`
+stdio daemon, and reproducible NQRI Stage-2/Stage-3 bytecode self-hosting.
 
-Proposed or still requiring qualification: a complete MCP implementation and
-remote transport, universal typed error propagation, full Stage-2/native
-self-host parity, direct LLVM aggregate/FP/provenance/ABI/debug coverage,
-interprocedural Leash summaries, Send/Sync proof across all targets, complete
-Next.js-level server rendering, and all cross-platform release binaries.
+Proposed or still requiring qualification: escaping first-class closures,
+arbitrary nested owned collections, universal typed error propagation across all
+backends, full Stage-2 native machine-code self-host parity, direct LLVM
+aggregate/FP/provenance/ABI/debug coverage across all architectures, and
+remote/Streamable-HTTP MCP transport.
 
 ## Documentation index
 
 - `Doc/LANGUAGE_REFERENCE.md` — syntax and types
-- `Doc/BEGINNER_LANGUAGE_APIS.md` — beginner conventions and current limits
-- `Doc/LOW_LEVEL_CONTROL.md` — pointers, ABI and unsafe boundaries
+- `Grammar/noqeri.grammar.md` — formal Grammar 1.5 specification
+- `Doc/reference/lexical.md` — lexical tokens, keywords, operators, attributes
+- `Doc/reference/types.md` — type system, conversions, generics, owned lists
+- `Doc/reference/stdlib.md` — complete `Lib/` standard library index
+- `Doc/using/cli.md` — full CLI command & flag reference
+- `Doc/TOOLCHAIN.md` — compiler pipeline & backends
+- `Doc/LEASH_SECURITY.md` — Leash ownership & security guarantees
+- `Doc/LOW_LEVEL_CONTROL.md` — pointers, ABI, intrinsics, `unsafe` boundaries
 - `Doc/WEB_NATIVE.md` — native renderer and one-file apps
 - `Doc/WEB_FRAMEWORK.md` — web framework and optional reactive layer
-- `Doc/WEB_PRODUCTION_READINESS.md` — qualification boundary
 - `Doc/PLATFORM_SUPPORT.md` — target claims
-- `Agent/skills.md` — instructions for coding agents
-- `MCP/README.md` — compiler-aware agent protocol scaffold
+- `Doc/SYNTAX_IMPLEMENTATION_STATUS.md` — v0.1.5.7 feature boundary matrix
+- `Agent/skills.md` — Edition 1.5 authoring style for coding agents
+- `MCP/README.md` — `noqeri-mcp` stdio daemon and cloud build

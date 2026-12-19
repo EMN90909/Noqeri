@@ -1,17 +1,49 @@
 # Noqeri quickstart for AI agents
 
-Status: v0.1.5.6 developer preview. Treat the compiler and the linked
+Status: **v0.1.5.7** (`main`, edition `2026`). Treat the compiler and the linked
 documentation as authoritative. Do not invent APIs marked proposed.
 
-## Small program
+## Core program (Edition 1.5 style)
 
 ```noqeri
-export function add(left: int, right: int): int {
+import "std/math"
+
+struct Point {
+    x: int
+    y: int
+}
+
+export fn add(left: int, right: int): int {
     return left + right
+}
+
+fn main(): void {
+    total := add(20, 22)
+    p := Point { x: 3, y: 4 }
+    print(f"total={total}, abs={nqAbsInt(-p.x)}")
 }
 ```
 
-## Native web page
+> `function` / `record` remain legal aliases for `fn` / `struct`. Use `:=` for
+> fresh local bindings and `=` for reassignment.
+
+## Ownership, defer, and error propagation
+
+```noqeri
+fn sum_numbers(): int {
+    numbers := [5, 10]
+    numbers.append(15)
+    defer numbers.drop()
+
+    total := 0
+    for n in numbers {
+        total = total + n
+    }
+    return total
+}
+```
+
+## Native web page (JS-free)
 
 ```noqeri
 frontend web
@@ -51,42 +83,49 @@ route "/" {
 }
 ```
 
-## Short commands
+## Essential CLI commands
 
 ```sh
-# Static web frontend: writes HTML and CSS, no Node or browser JavaScript.
+# Project lifecycle
+noqeri new my-app
+noqeri check src/main.noqeri --format=json
+noqeri format src/main.noqeri --check
+noqeri explain NQR-L5402 --format=json
+
+# Run, test, and build native binaries
+noqeri run src/main.noqeri
+noqeri test tests
+noqeri build-exe src/main.noqeri app --release
+noqeri build-lib src/lib.noqeri libdemo.so
+
+# Static web frontend & native full-stack server
 noqeri web frontend app.noqeri dist
-
-# Full-stack server: serves the frontend and supported native actions.
 noqeri web app app.noqeri
-
-# Backend-oriented alias for the same native server.
 noqeri web backend app.noqeri
-
-# Application frontend bundle with a native host manifest.
 noqeri web build-app app.noqeri dist-app
 
-# Cloud/VPS convention. PORT is supplied by most hosting platforms.
+# Cloud/VPS bind convention
 NOQERI_WEB_HOST=0.0.0.0 PORT=8080 noqeri web app app.noqeri
 ```
 
-`noqeri web serve` serves an already-built static directory. Static hosting
-needs no running Noqeri process. `NOQERI_WEB_HOST` defaults to `127.0.0.1` and
-accepts `localhost` or an IPv4 address. Put a public deployment behind the
-host's TLS/reverse proxy; the native preview server is not a full edge proxy.
+`noqeri web serve` serves an already-built static directory. `NOQERI_WEB_HOST`
+defaults to `127.0.0.1` and accepts `localhost` or an IPv4 address. Put a public
+deployment behind the host's TLS/reverse proxy.
 
 ## Working versus proposed
 
-Working in the native web path: routes, views, themes, components, HTML/CSS
-escaping, CSS motion, View Transition declarations, prefetch hints, native
-forms, bounded server actions, one-file sources, static serving, and the
-`web`/`application` frontend distinction. Optional `build-client` and
-`NOQERI_WEB_REACTIVE=1` provide a separately qualified browser reactive layer.
+Working in v0.1.5.7: core compiler (`check`, `run`, `build`, `build-exe`,
+`build-lib`, `emit-c`, `wasm`, `nqri`), Grammar 1.5 (`fn`, `struct`, `:=`,
+`defer`, `repeat`, `for-in`, `f"..."` interpolation, local non-escaping `|x| expr`
+closures, owned scalar `list<T>` with `.move()`/`.clone()`/`.drop()`), Leash
+borrow checking, native static web rendering, one-file native web serving,
+`noqeri-mcp` stdio daemon, and reproducible NQRI Stage-2/Stage-3 bytecode
+self-hosting.
 
-Proposed or incomplete: arbitrary browser DOM APIs without JavaScript,
-general WebSocket/client state in the no-JS path, full Next.js-compatible
-server components, full production TLS/auth/session middleware, complete
-Stage-2 self-host parity, and every architecture target.
+Proposed or incomplete: arbitrary browser DOM APIs without JavaScript, general
+WebSocket/client state in the no-JS path, escaping first-class closures,
+complete Stage-2 native machine-code self-host parity, and every architecture
+target.
 
-See `Doc/WEB_NATIVE.md`, `Doc/WEB_FRAMEWORK.md`, and `Doc/LANGUAGE_REFERENCE.md`
-before generating a larger application.
+See `Doc/LANGUAGE_REFERENCE.md`, `Doc/reference/stdlib.md`, `Doc/WEB_NATIVE.md`,
+and `Doc/SYNTAX_IMPLEMENTATION_STATUS.md` before generating a larger application.

@@ -1,3 +1,20 @@
-# Editor setup
+# Editor & Language Server Setup
 
-VS Code-compatible editors can use the package in `editors/vscode/`. JetBrains IDEs can import the TextMate grammar documented in `editors/jetbrains/`. Vim/Neovim and Sublime definitions are also checked in. Associate the language with `*.noqeri` and configure the language server command as `noqeri lsp` when the editor supports a generic LSP client.
+Noqeri includes a built-in JSON-RPC Language Server (`noqeri lsp`) and canonical formatter (`noqeri format`).
+
+## Language Server & Formatting
+
+- **LSP command:** `noqeri lsp` (communicates via JSON-RPC over `stdio`).
+- **Format command:** `noqeri format <file.noqeri> --style=compact` (or `--style=readable` / `--style=preserve`, and `--check` in CI).
+- **File association:** Associate `*.noqeri` with the `noqeri` language ID and `project.nqon` / `*.nqon` with NQON syntax if supported.
+
+## Editor Integrations in This Repository
+
+| Editor | Location | Notes |
+| --- | --- | --- |
+| **VS Code / Cursor / Windsurf** | `editors/vscode/` | Extension package with syntax highlighting, snippets, and `noqeri lsp` wiring. |
+| **JetBrains IDEs** | `editors/jetbrains/` | TextMate grammar bundle for `.noqeri` files. |
+| **Vim / Neovim** | `editors/vim/` (or `editors/`) | Syntax, ftdetect, and LSP client configuration for `noqeri lsp`. |
+| **Sublime Text** | `editors/sublime/` | `.sublime-syntax` definition for Noqeri. |
+
+If your editor uses a generic LSP client (such as `nvim-lspconfig` or Helix), point its command to `["noqeri", "lsp"]` for filetype `noqeri` with root markers `["project.nqon", "noqeri.lock", ".git"]`.

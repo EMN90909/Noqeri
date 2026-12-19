@@ -1,24 +1,47 @@
 # Noqeri
 
-Noqeri is a small, explicit systems language and native web toolchain. It is
-designed for readable code, static checking, ownership-aware memory, portable
-native builds, and JavaScript-free server-rendered websites.
+> Current version: **v0.1.5.7** (`main`) | Edition: `2026` | ABI: `v2` | License: `MIT OR Apache-2.0`
 
-This repository is the source of truth for the compiler. The current web
-surface is a developer preview: static HTML/CSS routes, one-file full-stack
-apps, native forms/server actions, and an application frontend manifest work;
-the broader roadmap is not automatically implemented.
+Noqeri is a statically typed, general-purpose systems and application programming language developed by Noethric. It combines inferred local variables and readable application syntax with explicit systems control: fixed-width integers, pointers, slices, Leash compile-time ownership/borrowing, C ABI/FFI, LLVM AOT, portable C11, WebAssembly, NQRI bytecode VM, and a JavaScript-free native web toolchain.
 
-## Documentation
+This repository is the source of truth for the compiler (`noqeri`), standard library (`Lib/`), grammar (`Grammar/noqeri.grammar.md`), and documentation (`Doc/`).
 
-- [Language reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/LANGUAGE_REFERENCE.md)
-- [Getting started](https://github.com/EMN90909/Noqeri/blob/main/Doc/GETTING_STARTED.md)
-- [Web framework](https://github.com/EMN90909/Noqeri/blob/main/Doc/WEB_FRAMEWORK.md)
-- [Native web guide](https://github.com/EMN90909/Noqeri/blob/main/Doc/WEB_NATIVE.md)
-- [ABI and low-level control](https://github.com/EMN90909/Noqeri/blob/main/Doc/ABI.md)
-- [Platform support](https://github.com/EMN90909/Noqeri/blob/main/Doc/PLATFORM_SUPPORT.md)
-- [AI agent skills](https://github.com/EMN90909/Noqeri/blob/main/Agent/skills.md)
-- [Compiler-aware MCP](https://github.com/EMN90909/Noqeri/blob/main/MCP/README.md)
+## Core Language & Grammar
 
-For an AI-oriented summary, read [llms-full.txt](llms-full.txt) and then use
-[llms-quickstart.txt](llms-quickstart.txt) for verified examples.
+- [Language Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/LANGUAGE_REFERENCE.md) — Variables, types, control flow, generics, records, slices, `defer`, `?` / `??`, `unsafe`
+- [Formal Grammar (1.5)](https://github.com/EMN90909/Noqeri/blob/main/Grammar/noqeri.grammar.md) — Lexical, program structure, expressions, statements, attributes
+- [Lexical Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/lexical.md) — Tokens, literals, string interpolation `f"..."`, keywords, operators, attributes
+- [Type System Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/types.md) — Primitives, fixed-width integers, pointers, arrays, slices, owned `list<T>`, generics, `TypedResult<T,E>`
+- [Standard Library Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/stdlib.md) — Categorized guide to `Lib/std/*`, `Lib/security/*`, `Lib/web/*`, `Lib/ai/*`, and `Lib/test/*`
+- [Implementation Status (v0.1.5.7)](https://github.com/EMN90909/Noqeri/blob/main/Doc/SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted features vs. Stage-2/proposed boundaries
+
+## Getting Started, CLI & Projects
+
+- [Getting Started](https://github.com/EMN90909/Noqeri/blob/main/Doc/GETTING_STARTED.md) — Installation, first program, `repeat` / `while`, safety modes, building from source
+- [Beginner Course](https://github.com/EMN90909/Noqeri/blob/main/Doc/BEGINNER_COURSE.md) — Step-by-step introduction to Noqeri
+- [Toolchain & Pipeline](https://github.com/EMN90909/Noqeri/blob/main/Doc/TOOLCHAIN.md) — Compiler architecture (`lexer -> parser -> type checker -> Leash -> NIR -> optimizer -> backends`)
+- [CLI Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/using/cli.md) — All `noqeri` commands, optimization levels, backend flags, and safety flags
+- [Projects & Packages](https://github.com/EMN90909/Noqeri/blob/main/Doc/PROJECTS.md) — `project.nqon`, `noqeri.lock`, and `.ndl` package distribution
+- [Editor Setup](https://github.com/EMN90909/Noqeri/blob/main/Doc/howto/editor-setup.md) — `noqeri lsp`, `noqeri format`, VS Code, JetBrains, Vim/Neovim, Sublime
+
+## Systems, Memory Safety & Backends
+
+- [Leash Security & Ownership](https://github.com/EMN90909/Noqeri/blob/main/Doc/LEASH_SECURITY.md) — Non-lexical borrow checking, XOR aliasing, `SendSyncChecker`, arenas, and trust boundaries
+- [Low-Level Control](https://github.com/EMN90909/Noqeri/blob/main/Doc/LOW_LEVEL_CONTROL.md) — Pointers, volatile memory, SIMD ISA flags, `InlineAsm`, intrinsics, static `musl` linking
+- [ABI & FFI](https://github.com/EMN90909/Noqeri/blob/main/Doc/ABI.md) — `noqeri_abi` v2 contract and C interoperability
+- [Platform Support](https://github.com/EMN90909/Noqeri/blob/main/Doc/PLATFORM_SUPPORT.md) — Linux, macOS, Windows, and freestanding `x86_64-unknown-none`
+- [Self-Hosting](https://github.com/EMN90909/Noqeri/blob/main/Doc/SELF_HOSTING.md) — Reproducible NQRI Stage-1/Stage-2/Stage-3 bootstrap
+
+## Web, Data, AI & Tooling
+
+- [Web Framework](https://github.com/EMN90909/Noqeri/blob/main/Doc/WEB_FRAMEWORK.md) — Routes, views, components, and optional reactive client
+- [Native Web Guide](https://github.com/EMN90909/Noqeri/blob/main/Doc/WEB_NATIVE.md) — JS-free HTML/CSS rendering and one-file full-stack apps
+- [NQON Format](https://github.com/EMN90909/Noqeri/blob/main/Doc/NQON.md) — Portable manifest/config data format
+- [NoeSQL](https://github.com/EMN90909/Noqeri/blob/main/Doc/NOESQL.md) — Native relational SQL integration
+- [AI Agent Skills](https://github.com/EMN90909/Noqeri/blob/main/Agent/skills.md) — Edition 1.5 authoring style & JSON/NQON diagnostic workflow
+- [Compiler-Aware MCP](https://github.com/EMN90909/Noqeri/blob/main/MCP/README.md) — `noqeri-mcp` stdio daemon and cloud build integration
+
+## AI-Optimized Summaries
+
+- [llms-full.txt](https://github.com/EMN90909/Noqeri/blob/main/llms-full.txt) — Complete single-file AI language & toolchain reference (v0.1.5.7)
+- [llms-quickstart.txt](https://github.com/EMN90909/Noqeri/blob/main/llms-quickstart.txt) — Verified quickstart examples and CLI commands

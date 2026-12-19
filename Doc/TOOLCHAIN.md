@@ -1,9 +1,49 @@
-# noqeri toolchain
+# Noqeri Toolchain & Compiler Pipeline (v0.1.5.7)
 
-The bootstrap pipeline is:
+The Noqeri toolchain is unified under a single `noqeri` executable, paired with specialized runtime/daemon binaries (`noqeri-nqri`, `noqeri-web`, `noqeri-pkg`, `noqeri-mcp`, `noqeri-ai`).
 
-`source -> lexer -> parser/AST -> type checker -> NIR -> optimizer -> interpreter or native backend`
+## Compilation Pipeline
 
-The executable is `noqeri`. `lex`, `check`, `nir`, `run`, `build`, `format`, `manifest`, `lock`, `test`, `doctor`, `release-check`, and `lsp` are the current commands.
+```text
+  .noqeri source
+       │
+       ▼
+  Lexer & Parser (AST)        ──► `noqeri lex`, `noqeri format`
+       │
+       ▼
+  Module & Package Resolver   ──► `Lib/` stdlib + `project.nqon` / `noqeri.lock`
+       │
+       ▼
+  Type Checker & Generics     ──► `noqeri check` (text / JSON / NQON)
+       │
+       ▼
+  Leash Ownership & Safety    ──► `LexicalLoanChecker`, `SendSyncChecker`, `LeashVerifier`
+       │
+       ▼
+  Typed NIR + Optimizer       ──► `noqeri nir` (-O0 .. -O3, -Os, -Oz)
+       │
+       ├──► Reference Interpreter (`noqeri run`, `noqeri test [--checked]`)
+       ├──► LLVM AOT / Loom (`noqeri build`, `noqeri build-exe`, `noqeri link`)
+       ├──► Portable C11 Compat (`noqeri emit-c`, `noqeri build-exe --backend=c`, `noqeri build-lib`)
+       ├──► NQRI Bytecode VM (`noqeri nqri`, Stage-2/Stage-3 self-hosting)
+       ├──► WebAssembly (`noqeri wasm`)
+       ├──► WebGPU WGSL / Compute (`noqeri shader`, `noqeri compute-wgsl`)
+       └──► Native Web (`noqeri web frontend|app|backend|compile|build-app`)
+```
 
-CMake is the canonical bootstrap build. The language project format itself remains noqeri-native (`project.noqeri`), not CMake.
+## Core Subsystems
+
+| Subsystem | Role |
+| --- | --- |
+| **Etch** | Monomorphization and ISA-specialized generic symbol generation (`--isa=generic\|sse4.2\|avx2\|avx512\|neon`). |
+| **Leash** | Compile-time non-lexical borrow checking, XOR aliasing, move/drop validation, and arena reset safety. |
+| **Loom** | Static linking and single-binary executable packaging (`--static`, `--thinlto`, `--libc=musl`). |
+| **NQRI** | Portable bytecode format and VM (`noqeri-nqri`) used for cross-platform execution and reproducible self-hosting. |
+| **Nodule (`.ndl`)** | Content-addressed, script-free package distribution format managed via `noqeri pkg`. |
+
+## Project & Build Formats
+
+- **Language Project Manifest:** `project.nqon` with deterministic lockfile `noqeri.lock` (see [Projects](PROJECTS.md) and [NQON](NQON.md)). Legacy `project.noqeri` is supported for migration only; new projects must use `project.nqon`.
+- **Compiler Bootstrap Build:** CMake (`CMakeLists.txt`, `CMakePresets.json`) builds the C++17 hosted compiler (`noqeri`) and native runtime libraries, then executes Stage-1 -> Stage-2 -> Stage-3 NQRI self-hosting verification via `scripts/build.sh` (or `scripts/build.ps1` on Windows).
+
+See [CLI Reference](using/cli.md) for all commands and flags, and [Platform Support](PLATFORM_SUPPORT.md) for target contracts.

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Noqeri",
+  "description": "Noqeri (v0.1.5.7) is a statically typed systems and general-purpose programming language with inferred locals, generics, Leash compile-time ownership/borrowing, LLVM AOT, portable C11, WASM, and NQRI backends, plus a JS-free native web toolchain.",
+  "branch": "main",
+  "folders": [
+    "Doc",
+    "Grammar",
+    "docs",
+    "MCP",
+    "Agent"
+  ],
+  "excludeFolders": [
+    "InternalDocs",
+    "Changes.MD",
+    "build",
+    "benchmarks",
+    "tests",
+    "Doc/_static",
+    "site"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "LICENSE",
+    "LICENSE-MIT",
+    "LEGAL.md",
+    "LICENSES.md",
+    "TODO.md",
+    "changes.txt",
+    "RELEASE_VERIFICATION_2026-10-17.md",
+    "RELEASE_VERIFICATION_2026-10-18.md",
+    "WEB_DEV_TEST_REPORT_2026-10-17.md"
+  ],
+  "rules": [
+    "Use the canonical file extension .noqeri and manifest file project.nqon (not legacy project.noqeri).",
+    "Use fn or function for functions and struct or record for records; use := for fresh mutable local variable bindings and = for reassignment.",
+    "Always provide explicit parameter and return types on export, extern, generic, and public API functions.",
+    "Use quoted local imports (import \"./helpers.noqeri\") or standard-library imports (import \"std/json\") or registry package imports (import package \"namespace/name\").",
+    "Restrict raw pointers (*T, *volatile T), inline assembly (asm(...)), and C FFI pointer operations to explicit unsafe { ... } blocks.",
+    "Do not invent APIs marked as proposed in Doc/SYNTAX_IMPLEMENTATION_STATUS.md or llms-full.txt; verify against the v0.1.5.7 compiler and standard library."
+  ]
+}
