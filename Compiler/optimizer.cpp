@@ -98,6 +98,15 @@ std::optional<NirValue> foldCast(const NirValue& v, TypeKind targetKind, TypeKin
     return std::nullopt;
 }
 
+inline unsigned typeBitWidth(TypeKind k) {
+    switch (k) {
+        case TypeKind::U8: case TypeKind::I8: return 8;
+        case TypeKind::U16: case TypeKind::I16: return 16;
+        case TypeKind::U32: case TypeKind::I32: return 32;
+        default: return 64;
+    }
+}
+
 std::optional<NirValue>fold(const std::string&op,const NirValue&a,const NirValue&b,TypeKind operand=TypeKind::Int){
     if(auto x=std::get_if<std::int64_t>(&a))if(auto y=std::get_if<std::int64_t>(&b)){
         if(unsignedType(operand)){
@@ -125,10 +134,27 @@ std::optional<NirValue>fold(const std::string&op,const NirValue&a,const NirValue
         if(op=="&")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)&static_cast<std::uint64_t>(*y),operand));
         if(op=="|")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)|static_cast<std::uint64_t>(*y),operand));
         if(op=="^")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)^static_cast<std::uint64_t>(*y),operand));
-        if(op=="<<")return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)<<(static_cast<std::uint64_t>(*y)&63ULL),operand));
+        if(op=="<<"){
+            const unsigned width = typeBitWidth(operand);
+            const auto shiftAmt = static_cast<std::int64_t>(*y);
+            if(shiftAmt < 0 || static_cast<std::uint64_t>(shiftAmt) >= width) {
+                return NirValue(typedArithmetic(0, operand));
+            }
+            return NirValue(typedArithmetic(static_cast<std::uint64_t>(*x)<<static_cast<unsigned>(shiftAmt),operand));
+        }
         if(op==">>"){
-            const auto sh=static_cast<unsigned>(static_cast<std::uint64_t>(*y)&63ULL);
-            const std::uint64_t bits=unsignedType(operand)?(static_cast<std::uint64_t>(*x)>>sh):static_cast<std::uint64_t>(*x>>sh);
+            const unsigned width = typeBitWidth(operand);
+            const auto shiftAmt = static_cast<std::int64_t>(*y);
+            if(shiftAmt < 0 || static_cast<std::uint64_t>(shiftAmt) >= width) {
+                if(unsignedType(operand)) {
+                    return NirValue(typedArithmetic(0, operand));
+                } else {
+                    std::uint64_t signFill = (*x < 0) ? ~std::uint64_t{0} : 0;
+                    return NirValue(typedArithmetic(signFill, operand));
+                }
+            }
+            const auto sh = static_cast<unsigned>(shiftAmt);
+            const std::uint64_t bits = unsignedType(operand) ? (static_cast<std::uint64_t>(*x) >> sh) : static_cast<std::uint64_t>(*x >> sh);
             return NirValue(typedArithmetic(bits,operand));
         }
     }
