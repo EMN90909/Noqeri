@@ -292,7 +292,23 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
         switch(i.op){
             case NirOp::Const:regs[*i.dest]=i.literal;break;
             case NirOp::Load:{
-                if(addressTaken.count(i.text)){regs[*i.dest]=static_cast<std::int64_t>(cells[i.text]);}
+                if(addressTaken.count(i.text)){
+                    const TypeKind loadKind=(i.type.kind!=TypeKind::Unknown)?i.type.kind:
+                        ((*i.dest<fn.registerTypes.size())?fn.registerTypes[*i.dest].kind:TypeKind::Unknown);
+                    if(loadKind==TypeKind::String){
+                        const auto bits=cells[i.text];
+                        if(bits==0)regs[*i.dest]=std::string{};
+                        else{
+                            const auto owned=aggregateStrings.find(static_cast<std::uintptr_t>(bits));
+                            if(owned==aggregateStrings.end())throw std::runtime_error("string variable contains an unmanaged pointer");
+                            regs[*i.dest]=owned->second;
+                        }
+                    }else if(loadKind==TypeKind::Bool){
+                        regs[*i.dest]=(cells[i.text]!=0);
+                    }else{
+                        regs[*i.dest]=static_cast<std::int64_t>(cells[i.text]);
+                    }
+                }
                 else {auto it=vars.find(i.text);if(it==vars.end())throw std::runtime_error("undefined variable "+i.text);regs[*i.dest]=it->second;}
                 if(checkedMemory&&i.type.kind==TypeKind::Pointer){
                     const auto value=static_cast<std::uintptr_t>(asInt(regs[*i.dest]));
@@ -311,9 +327,17 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                     if(checkedMemory&&i.args[0]<fn.registerTypes.size()&&fn.registerTypes[i.args[0]].kind==TypeKind::Pointer&&*n)
                         pointerVariables[i.text]=checkedRegions.allocationId(static_cast<std::uintptr_t>(*n),1);
                 }else if(auto b=std::get_if<bool>(&vars[i.text]))cells[i.text]=*b?1:0;
+                else if(auto s=std::get_if<std::string>(&vars[i.text])){
+                    if(addressTaken.count(i.text)){
+                        const auto owned=allocateBytes(s->size()+1);
+                        if(!s->empty())std::memcpy(reinterpret_cast<void*>(owned),s->data(),s->size());
+                        aggregateStrings.emplace(owned,*s);
+                        cells[i.text]=static_cast<std::uint64_t>(owned);
+                    }
+                }
                 break;
             }
-            case NirOp::AddressOf:{const bool first=addressTaken.insert(i.text).second;cells.try_emplace(i.text,0);const auto address=reinterpret_cast<std::uintptr_t>(&cells[i.text]);if(checkedMemory&&first)checkedFrame.add(address,sizeof(std::uint64_t));regs[*i.dest]=static_cast<std::int64_t>(address);if(checkedMemory)pointerAllocations[*i.dest]=checkedRegions.allocationId(address,sizeof(std::uint64_t));break;}
+            case NirOp::AddressOf:{const bool first=addressTaken.insert(i.text).second;if(first){std::uint64_t initBits=0;auto vit=vars.find(i.text);if(vit!=vars.end()){if(auto n=std::get_if<std::int64_t>(&vit->second))initBits=static_cast<std::uint64_t>(*n);else if(auto b=std::get_if<bool>(&vit->second))initBits=*b?1:0;else if(auto s=std::get_if<std::string>(&vit->second)){if(!s->empty()){const auto owned=allocateBytes(s->size()+1);std::memcpy(reinterpret_cast<void*>(owned),s->data(),s->size());aggregateStrings.emplace(owned,*s);initBits=static_cast<std::uint64_t>(owned);}}}cells.try_emplace(i.text,initBits);}const auto address=reinterpret_cast<std::uintptr_t>(&cells[i.text]);if(checkedMemory&&first)checkedFrame.add(address,sizeof(std::uint64_t));regs[*i.dest]=static_cast<std::int64_t>(address);if(checkedMemory)pointerAllocations[*i.dest]=checkedRegions.allocationId(address,sizeof(std::uint64_t));break;}
             case NirOp::LoadMemory:{
                 const auto address=static_cast<std::uintptr_t>(asInt(get(i.args[0])));
                 checkPointerProvenance(i.args[0],address,i.width);
@@ -492,8 +516,12 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
             case NirOp::Binary:{
                 const auto kind=i.args[0]<fn.registerTypes.size()?
                     fn.registerTypes[i.args[0]].kind:TypeKind::Unknown;
-                regs[*i.dest]=typedBinary(i.text,get(i.args[0]),get(i.args[1]),
-                                         kind,i.type.kind);
+                try{
+                    regs[*i.dest]=typedBinary(i.text,get(i.args[0]),get(i.args[1]),
+                                             kind,i.type.kind);
+                }catch(const std::runtime_error& e){
+                    throw std::runtime_error(std::string(e.what())+" in '"+fn.name+"' pc="+std::to_string(pc));
+                }
                 break;
             }
             case NirOp::Call:{std::vector<NirValue>a;for(auto r:i.args)a.push_back(get(r));auto user=std::find_if(p.functions.begin(),p.functions.end(),[&](const auto&x){return x.name==i.text&&!x.isExtern;});if(user!=p.functions.end()){regs[*i.dest]=runFunction(p,*user,a);if(checkedMemory&&user->resultType.kind==TypeKind::Pointer){const auto value=static_cast<std::uintptr_t>(asInt(regs[*i.dest]));if(value)pointerAllocations[*i.dest]=checkedRegions.allocationId(value,1);}break;}
