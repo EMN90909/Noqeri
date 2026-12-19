@@ -36,10 +36,15 @@ The Noqeri toolchain is unified under a single `noqeri` executable, paired with 
 | Subsystem | Role |
 | --- | --- |
 | **Etch** | Monomorphization and ISA-specialized generic symbol generation (`--isa=generic\|sse4.2\|avx2\|avx512\|neon`). |
-| **Leash** | Compile-time non-lexical borrow checking, XOR aliasing, move/drop validation, and arena reset safety. |
+| **Leash** | Compile-time non-lexical borrow checking, XOR aliasing, move/drop validation, and arena reset safety (`nq_leash_arena`). |
+| **NIR** | Typed intermediate representation (`NirProgram`, `CheckNonNull`, `CheckBounds`, atomics, `CheckedIrEvaluator`). |
 | **Loom** | Static linking and single-binary executable packaging (`--static`, `--thinlto`, `--libc=musl`). |
+| **Swarm** | Multi-core parallel worker pool (`nq_compute_parallel_for`, `nq_swarm_dispatch`) and tiled GEMM compute runtime. |
+| **Spark** | Pure float compute kernel lowering to WebGPU WGSL (`noqeri compute-wgsl`, `noqeri shader`). |
 | **NQRI** | Portable bytecode format and VM (`noqeri-nqri`) used for cross-platform execution and reproducible self-hosting. |
 | **Nodule (`.ndl`)** | Content-addressed, script-free package distribution format managed via `noqeri pkg`. |
+
+See [Core Compiler & Runtime Subsystems](reference/subsystems.md) for full details on Leash, Loom, NIR, Etch, Swarm, and Spark.
 
 ## Project & Build Formats
 

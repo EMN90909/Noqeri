@@ -46,6 +46,7 @@ Public documentation is organized below so you can learn the language, look up e
 
 ## 5. Systems, Memory Safety & Backends
 
+- [Core Subsystems: Leash, Loom, NIR, Etch, Swarm & Spark](reference/subsystems.md) — Complete architecture, C/C++ APIs, and safety boundaries for all six compiler/runtime subsystems.
 - [Leash Security & Ownership](LEASH_SECURITY.md) — Non-lexical borrow checking, XOR aliasing, `SendSyncChecker`, and arena lifecycles.
 - [Low-Level Control](LOW_LEVEL_CONTROL.md) — Pointers, volatile memory, SIMD ISA flags, `InlineAsm`, intrinsics, and `musl` static linking.
 - [ABI & FFI](ABI.md) — `noqeri_abi` v2 contract and [FFI](FFI.md) C interoperability.

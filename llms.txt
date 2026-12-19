@@ -29,6 +29,7 @@ This repository is the source of truth for the compiler (`noqeri`), standard lib
 
 ## Systems, Memory Safety & Backends
 
+- [Core Subsystems: Leash, Loom, NIR, Etch, Swarm & Spark](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/subsystems.md) — Architecture, APIs, CLI flags, and boundaries
 - [Leash Security & Ownership](https://github.com/EMN90909/Noqeri/blob/main/Doc/LEASH_SECURITY.md) — Non-lexical borrow checking, XOR aliasing, `SendSyncChecker`, arenas, and trust boundaries
 - [Low-Level Control](https://github.com/EMN90909/Noqeri/blob/main/Doc/LOW_LEVEL_CONTROL.md) — Pointers, volatile memory, SIMD ISA flags, `InlineAsm`, intrinsics, static `musl` linking
 - [ABI & FFI](https://github.com/EMN90909/Noqeri/blob/main/Doc/ABI.md) — `noqeri_abi` v2 contract and C interoperability

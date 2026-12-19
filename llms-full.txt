@@ -207,6 +207,7 @@ remote/Streamable-HTTP MCP transport.
 - `Doc/reference/stdlib.md` — complete `Lib/` standard library index
 - `Doc/using/cli.md` — full CLI command & flag reference
 - `Doc/TOOLCHAIN.md` — compiler pipeline & backends
+- `Doc/reference/subsystems.md` — Leash, Loom, NIR, Etch, Swarm, and Spark architecture & APIs
 - `Doc/LEASH_SECURITY.md` — Leash ownership & security guarantees
 - `Doc/LOW_LEVEL_CONTROL.md` — pointers, ABI, intrinsics, `unsafe` boundaries
 - `Doc/WEB_NATIVE.md` — native renderer and one-file apps
