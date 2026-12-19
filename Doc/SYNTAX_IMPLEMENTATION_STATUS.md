@@ -1,6 +1,62 @@
-# Noqeri syntax and runtime implementation status
+# Noqeri syntax and runtime implementation status — v0.1.5.7
 
-**Evidence date:** 2026-11-01 (prior cross-backend evidence retained). This is an implementation and execution
+**Last source review: 2026-12-19 | Branch: main | Version: 0.1.5.7 (development/SDK metadata).**
+
+Noqeri is a statically typed, general-purpose systems and application programming language with inferred locals, generic functions and records, checked collections, explicit ownership and borrowing, native compilation, C interoperability and WebAssembly support. The hosted compiler is C++17-bootstrapped, with Noqeri-authored compiler components and reproducible NQRI bytecode bootstrap stages.
+
+## Current implementation at a glance
+
+The following reflects current source and documented qualification, not a fresh execution of every test. Source implementation, historical passing tests, and release-wide qualification are distinct.
+
+| Feature | Current status and boundary |
+| --- | --- |
+| Variables, functions, records, generics, modules | Implemented in hosted compiler; inferred locals, typed expression bodies, private literal-callsite inference, generic specialization and quoted imports. |
+| Control flow | `if`, `while`, `repeat`, `loop`, array/slice and selected list iteration, range loops, break/continue, defer and conditional expressions; Stage-2 parity is feature-specific. |
+| Grammar 1.5 | Hosted support includes `fn`, `struct`, `:=`, array repeat literals, mutable references, comprehensions, bitwise operators and layout/effect attributes. |
+| Owned collections | Scalar numeric/bool growable lists, contextual literals, indexing, mutation and iteration. Current type checker additionally implements explicit local `.move()`, `.clone()` and `.drop()` with moved-value diagnostics. Arbitrary nested elements, escaping owners and universal backend parity are not established. |
+| String interpolation | Implemented hosted `f"Hello {name}"` syntax; current parser accepts complete scalar expressions inside placeholders, including arithmetic and indexed expressions, not only simple names. Ordinary strings remain literal. |
+| Lambdas and closures | Bounded `map_into` / `filter_into` callbacks and locally bound single-argument expression closures inside functions, with inferred concrete signatures and inline calls. Escaping first-class closures and general indirect calling remain unsupported. |
+| Anonymous records | Hosted inferred local scalar-field records; nested/escaping aggregate forms and Stage-2 parity remain limited. |
+| Error handling | Integer `throw`, `try`, postfix `?`, borrowed typed Result/Outcome carriers, and pointer `??`; general by-value unwinding and optional chaining are not established. |
+| Leash ownership | Compile-time borrow/alias checking, inferred shared slices, last-use loan expiry, explicit unsafe boundaries and moved-value diagnostics. Full ownership and concurrency proof coverage is not claimed. |
+| Etch generics | Monomorphization and ISA-specialized symbols; no generic runtime dispatch for qualified instances. |
+| Systems and FFI | Fixed-width integers, pointers, volatile memory, atomics, intrinsics, constrained assembly, C ABI and external library linking. |
+| Native compilation | LLVM AOT/Loom executable pipeline, portable C11 compatibility backend, direct scalar LLVM lowering and direct native optimization work. Target support and execution qualification differ. |
+| WebAssembly | Typed-NIR WASM backend present and registered WASM smoke test; not universal language parity. |
+| Self-hosting | Reproducible Stage-2/Stage-3 NQRI bytecode bootstrap has historical passing evidence. Native self-host reproducibility test exists; current release-wide native machine-code self-host qualification is not established by this review. |
+| SDK and tooling | v0.1.5.7 metadata, compiler/CLI, NQRI runtime, standard library, package tools, diagnostics, formatter, LSP, native MCP and remote build command. Live remote service availability and distributed SDK artifacts are separate gates. |
+
+### Examples of current hosted syntax
+
+```noqeri
+function double(x: int): int = x * 2
+let numbers = [5, 10]
+numbers.append(15)
+for number in numbers {
+    print(f"value={double(number)}")
+}
+```
+
+```noqeri
+function example(): int {
+    let bias = 3
+    let add = |x| x + bias
+    return add(4)
+}
+```
+
+## Current source and verification references
+
+- [Changelog](../CHANGELOG.md) — v0.1.5.7 SDK/MCP/cloud-build alignment and v0.1.5.6 hosted compiler and FFI changes.
+- [Parser](../Compiler/bootstrap/parser_host.cpp) and [type checker](../Compiler/type_checker.cpp) — current interpolation, local closures and owned-list semantics.
+- [Build and test registration](../CMakeLists.txt) — hosted compiler, native owned collections, Leash, Send/Sync, grammar 1.5, native selfhost reproducibility and WASM smoke tests.
+- [Language reference](LANGUAGE_REFERENCE.md), [toolchain contract](TOOLCHAIN_PRODUCTION.md), [production readiness](PRODUCTION_READINESS.md) and [SDK](SDK.md).
+
+The README and older reference sections may retain earlier preview wording. Where historical statements below differ from the current source summary above, the current summary takes precedence for implementation status; historical CI links remain evidence only for their original tested revisions.
+
+## Historical qualification record (through November 2026)
+
+**Historical evidence date:** 2026-11-01 (prior cross-backend evidence retained). This is an implementation and execution
 qualification record, not a product roadmap or a claim of full release
 fitness. Every advertised language feature must pass all active compiler
 stages and supported backends before being considered generally available.
@@ -17,7 +73,7 @@ stages and supported backends before being considered generally available.
 | Anonymous record literals with inferred named fields | **Stage-0 verified; Stage-2 missing** | Inferred local `{id: 3, active: true}` scalar fields now have checked layout and stack-backed NIR storage, with native/reference O0/O3 fixtures ([CI](https://github.com/EMN90909/Noqeri/actions/runs/41284315127)). Duplicate, nested aggregate and escaping-by-value forms are rejected. The self-hosted Stage-2 parser/NQRI and cross-backend ABI are **not implemented** for this syntax. |
 | Typed `f"Hello {name}"` interpolation | **Stage-0 verified; Stage-2 missing** | Opt-in scalar placeholders and escaped doubled braces compile to bounded native/interpreter formatting helpers; ordinary JSON/CSS strings remain unchanged. UTF-8 bytes are preserved; native/reference O0/O3 fixtures passed ([CI](https://github.com/EMN90909/Noqeri/actions/runs/41284315127)). Stage-2/NQRI and freestanding parity remain outstanding. |
 | Lambda-based `map` and `filter` | **Bounded Stage-0 verified; full closures missing** | Bounded non-escaping expression lambdas `|x| expr` with lexical scalar captures now lower inside `map_into(slice, outputSlice, lambda)` and `filter_into(...)` for numeric/bool scalar collections. These built-ins return written counts and preserve checked destination bounds; native/reference O0/O3 fixtures passed ([CI](https://github.com/EMN90909/Noqeri/actions/runs/41284315127)). First-class closures, function-pointer calling, generators, Stage-2 semantics, and arbitrary `map`/`filter` dispatch remain unimplemented. |
-| `?.`, `??`, typed `Result<T,E>` `?` propagation | **Partial: pointer `??`, verified integer-status postfix `?`, typed native Outcomes** | Pointer `??` passes Stage-0/Stage-2/native differential tests. `std/native_outcome` wraps file/fs, HTTP, JSON, NoeSQL transaction and native AI services in `Outcome<T>` with error code/domain/message and explicit cross-type propagation; aggregate string-field runtime tested. Postfix `?` now executes as typed integer-status `try` in Stage-0, rebuilt Stage-2 NQRI and native AOT; negative bool/global tests reject invalid propagation. [Postfix CI](https://github.com/EMN90909/Noqeri/actions/runs/40401036299). 2026-11-01: `TypedResult<T,E>` adds matching-pointer postfix `?` and explicit cross-value-type error propagation preserving `E`; negative mismatched-error-type checking and Linux x86-64 native/reference runs at `-O0` and `-O3` passed [CI](https://github.com/EMN90909/Noqeri/actions/runs/41280571634). Stage-2 NQRI feature parity remains unqualified. Generic cross-error-type `?`, `?.` and universal provider ABI/error parity remain incomplete. [Qualification](Doc/STAGE2_OWNED_RESULTS.md). |
+| `?.`, `??`, typed `Result<T,E>` `?` propagation | **Partial: pointer `??`, verified integer-status postfix `?`, typed native Outcomes** | Pointer `??` passes Stage-0/Stage-2/native differential tests. `std/native_outcome` wraps file/fs, HTTP, JSON, NoeSQL transaction and native AI services in `Outcome<T>` with error code/domain/message and explicit cross-type propagation; aggregate string-field runtime tested. Postfix `?` now executes as typed integer-status `try` in Stage-0, rebuilt Stage-2 NQRI and native AOT; negative bool/global tests reject invalid propagation. [Postfix CI](https://github.com/EMN90909/Noqeri/actions/runs/40401036299). 2026-11-01: `TypedResult<T,E>` adds matching-pointer postfix `?` and explicit cross-value-type error propagation preserving `E`; negative mismatched-error-type checking and Linux x86-64 native/reference runs at `-O0` and `-O3` passed [CI](https://github.com/EMN90909/Noqeri/actions/runs/41280571634). Stage-2 NQRI feature parity remains unqualified. Generic cross-error-type `?`, `?.` and universal provider ABI/error parity remain incomplete. [Qualification](STAGE2_OWNED_RESULTS.md). |
 | One `for-in` protocol for strings, lists, and custom iterators | **Partial** | Array/slice `for-in` passes. `Utf8Iterator` returns Unicode scalars with invalid-input detection, while `Iterator<T>` has list/slice cursor adapters. The compiler now lowers `for-in` over **`List<int>`** as well as arrays/slices in the tested backends. A Stage-0 candidate additionally accepts borrowed pointer-backed cursors whose record fields satisfy the checked `data: *T, length: usize, front: usize, back: usize` contract; it includes generic `Iterator<T>` and structurally compatible custom records (native/reference O0/O3 [CI verified](https://github.com/EMN90909/Noqeri/actions/runs/41284315127)). Unicode strings, non-contiguous generators and general user-defined `next()` dispatch remain unsupported. [Portable regression](https://github.com/EMN90909/Noqeri/actions/runs/40381689774). |
 | AI tensor operations callable by ordinary Noqeri source | **Partial, tested** | Native Linux x86-64 AOT now qualifies GEMM, softmax, SGD, bounded Tape graphs, ASCII BPE, one-shot training/generation, and explicitly managed **reusable** CPU models (opaque tokens and stale-handle rejection). [Native model integration CI](https://github.com/EMN90909/Noqeri/actions/runs/40399043109). Requires explicit native linking and is not NQRI portable. |
 | Full autodiff/transformer/tokenizer APIs in ordinary Noqeri | **Partial: reusable native models qualified** | Opaque reusable `u64` model handles now support train, repeated generate and explicit release, plus bounded Tape, ASCII BPE and SGD/softmax/GEMM through the native AOT ABI. [Native AI CI](https://github.com/EMN90909/Noqeri/actions/runs/40399043109). Persistent model serialization, all Tape operations, Unicode tokenization, cross-platform NQRI host services and production training remain outstanding. |
