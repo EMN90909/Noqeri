@@ -144,7 +144,7 @@ int main() {
             f.seekg(0, std::ios::end);
             const auto sz = f.tellg();
             assert(sz > 32);
-            const auto pos = sz - 10;
+            const auto pos = static_cast<std::streamoff>(sz) - 10;
             f.seekg(pos);
             char b = 0;
             f.read(&b, 1);
