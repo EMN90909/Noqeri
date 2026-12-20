@@ -1,0 +1,4 @@
+module noqeri.mcp.tools.rev_record
+
+export function rev_record_tool_name(): string { return "noqeri.rev_record" }
+export function rev_record_emits_nqrev(): bool { return true }

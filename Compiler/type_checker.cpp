@@ -265,6 +265,9 @@ bool TypeChecker::check(const Program&program){
     functions_["revEventCount"]={{},simple(TypeKind::I64),{}};
     functions_["revTraceId"]={{},simple(TypeKind::String),{}};
     functions_["revObserve"]={std::vector<Type>{simple(TypeKind::String),simple(TypeKind::String),simple(TypeKind::String)},simple(TypeKind::I64),{}};
+    functions_["revStep"]={std::vector<Type>{simple(TypeKind::String),simple(TypeKind::String),simple(TypeKind::String)},simple(TypeKind::String),{}};
+    functions_["aiComplete"]={std::vector<Type>{simple(TypeKind::String),simple(TypeKind::String)},simple(TypeKind::String),{}};
+    functions_["mcpCall"]={std::vector<Type>{simple(TypeKind::String),simple(TypeKind::String),simple(TypeKind::String)},simple(TypeKind::String),{}};
     functions_["randInt"]={std::vector<Type>{simple(TypeKind::I64),simple(TypeKind::I64)},simple(TypeKind::I64),{}};
 
     for(const auto&stmt:program.statements)if(auto eff=std::dynamic_pointer_cast<EffectStmt>(stmt)){

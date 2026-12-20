@@ -1,0 +1,4 @@
+module noqeri.mcp.tools.rev_replay
+
+export function rev_replay_tool_name(): string { return "noqeri.rev_replay" }
+export function rev_replay_forbids_live_fallback(): bool { return true }

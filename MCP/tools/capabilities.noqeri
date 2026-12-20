@@ -11,3 +11,7 @@ export function capabilities_are_versioned(): bool {
 export function capabilities_must_distinguish_proposed(): bool {
     return true
 }
+
+export function capabilities_supports_rev(): bool {
+    return true
+}

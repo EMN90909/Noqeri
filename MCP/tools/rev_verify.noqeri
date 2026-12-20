@@ -1,0 +1,4 @@
+module noqeri.mcp.tools.rev_verify
+
+export function rev_verify_tool_name(): string { return "noqeri.rev_verify" }
+export function rev_verify_emits_proof(): bool { return true }

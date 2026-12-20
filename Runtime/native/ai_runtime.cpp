@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 #include "noqeri/ai.hpp"
+#include "noqeri/rev.hpp"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -118,6 +119,9 @@ Model train(const std::vector<Sample>& samples,const Options& options,TrainingRe
     std::vector<std::size_t> order(samples.size());
     std::iota(order.begin(),order.end(),0);
     std::uint64_t rng_state=static_cast<std::uint64_t>(options.seed)^0x9e3779b97f4a7c15ULL;
+    if(auto* rev=noe::activeRevSession();rev&&rev->mode()!=noe::RevMode::Live){
+        rev->recordCustomObservation("AI.train.seed","seed="+std::to_string(options.seed)+",samples="+std::to_string(samples.size()),"rng="+std::to_string(rng_state));
+    }
     auto next_u32=[&]() -> std::uint32_t {
         rng_state+=0x9e3779b97f4a7c15ULL;
         std::uint64_t z=rng_state;
@@ -212,12 +216,30 @@ double predict_probability(const Model& model,const std::vector<double>& feature
     validate_model(model);
     require(features.size()==model.weights.size(),"prediction feature count does not match model");
     for(auto v:features)require(finite(v),"nonfinite prediction feature");
+    auto* rev=noe::activeRevSession();
+    if(rev&&rev->mode()!=noe::RevMode::Live){
+        std::ostringstream in;
+        in<<std::setprecision(12)<<"bias="<<model.bias<<";f=";
+        for(std::size_t i=0;i<features.size();++i){if(i)in<<",";in<<features[i];}
+        std::string err;
+        auto res=rev->interceptEffect("AI.infer","ai_runtime:predict",{noe::NirValue(in.str())},[&](std::string&)->std::optional<noe::NirValue>{
+            Sample row; row.features=features;
+            return noe::NirValue(sigmoid(normalized_dot(model,row)));
+        },err);
+        require(res.has_value(),err.empty()?"REV AI.infer failed":err);
+        if(auto* p=std::get_if<double>(&*res))return *p;
+        throw std::runtime_error("Noqeri AI: REV AI.infer returned non-float value");
+    }
     Sample row; row.features=features;
     return sigmoid(normalized_dot(model,row));
 }
 void save_model(const Model& model,const std::string& filename) {
     validate_model(model);
     require(!filename.empty(),"missing model output filename");
+    auto* rev=noe::activeRevSession();
+    if(rev&&rev->mode()!=noe::RevMode::Live){
+        rev->recordCustomObservation("AI.checkpoint.save",filename,"dims="+std::to_string(model.weights.size()));
+    }
     const auto destination=fs::path(filename);
     auto temporary=fs::path(filename+".pending");
     // Simple, portable human-readable model. Avoid a dependency on JSON/Protobuf.

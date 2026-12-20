@@ -11,3 +11,11 @@ These skills are executable guidance for AI agents working in this repository. R
 
 All skills require `AGENTS.md` first. Do not weaken a test, contract, bootstrap gate or diagnostic merely to obtain a pass.
 
+## REV Evidence
+
+Every skill verification should produce or cite REV evidence where applicable:
+- `noqeri-compiler`: `noqeri rev effect-schema` + `build.nqproof` + compiler/artifact hashes
+- `noqeri-tests`: `noqeri rev record` / `noqeri rev verify` -> `tests.nqrev` + `tests.nqproof`
+- `noqeri-release`: `noqeri rev verify` + `.nqrev.lock` + `noqeri rev gantry-run` reproducibility proof
+- `noqeri-language`: parser/type-check trace + `.nqeffect` schema evidence
+

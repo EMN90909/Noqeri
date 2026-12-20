@@ -1,0 +1,4 @@
+module noqeri.mcp.tools.rev_inspect
+
+export function rev_inspect_tool_name(): string { return "noqeri.rev_inspect" }
+export function rev_inspect_supports_json(): bool { return true }

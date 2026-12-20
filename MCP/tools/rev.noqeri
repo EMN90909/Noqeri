@@ -1,0 +1,5 @@
+module noqeri.mcp.tools.rev
+
+export function rev_tools_count(): int { return 8 }
+export function rev_supports_explain_divergence(): bool { return true }
+export function rev_requires_workspace_confinement(): bool { return true }

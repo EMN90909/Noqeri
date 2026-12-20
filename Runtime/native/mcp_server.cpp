@@ -104,12 +104,20 @@ std::string tool_list() {
 {"name":"noqeri.syntax_reference","description":"Return the current supported syntax and safety guidance for generating Noqeri source.","inputSchema":{"type":"object"}},
 {"name":"noqeri.libraries_list","description":"List bundled Noqeri standard-library and framework modules available to an agent.","inputSchema":{"type":"object"}},
 {"name":"noqeri.docs_search","description":"Search bounded Noqeri documentation and library sources by keyword.","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},
-{"name":"noqeri.capabilities","description":"Report working, partial, and proposed Noqeri capabilities without overstating support.","inputSchema":{"type":"object"}}])";
+{"name":"noqeri.capabilities","description":"Report working, partial, and proposed Noqeri capabilities without overstating support.","inputSchema":{"type":"object"}},
+{"name":"noqeri.rev_record","description":"Run a Noqeri program under REV record mode and emit a .nqrev trace (plus optional .nqrev.json and .nqrev.lock).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"out":{"type":"string"},"json":{"type":"string"},"lock":{"type":"string"}},"required":["path"]}},
+{"name":"noqeri.rev_replay","description":"Replay a recorded .nqrev trace offline with zero live side effects.","inputSchema":{"type":"object","properties":{"trace":{"type":"string"},"program":{"type":"string"}},"required":["trace"]}},
+{"name":"noqeri.rev_verify","description":"Verify a .nqrev trace integrity, optional lock file, and emit a .nqproof verification artifact.","inputSchema":{"type":"object","properties":{"trace":{"type":"string"},"program":{"type":"string"},"proof":{"type":"string"},"lock":{"type":"string"}},"required":["trace"]}},
+{"name":"noqeri.rev_inspect","description":"Inspect a .nqrev trace timeline, causal parents, and event hashes.","inputSchema":{"type":"object","properties":{"trace":{"type":"string"},"json":{"type":"boolean"}},"required":["trace"]}},
+{"name":"noqeri.rev_diff","description":"Diff two .nqrev traces and report the exact first divergence point and causal parent.","inputSchema":{"type":"object","properties":{"trace_a":{"type":"string"},"trace_b":{"type":"string"}},"required":["trace_a","trace_b"]}},
+{"name":"noqeri.rev_fork","description":"Fork a .nqrev trace at a specific event sequence into a new .nqrev file.","inputSchema":{"type":"object","properties":{"trace":{"type":"string"},"event":{"type":"string"},"out":{"type":"string"}},"required":["trace","event","out"]}},
+{"name":"noqeri.rev_effect_schema","description":"Extract declared effect schemas from a Noqeri source file into a .nqeffect artifact.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"out":{"type":"string"}},"required":["path"]}},
+{"name":"noqeri.rev_explain_divergence","description":"Replay a trace against a program and return structured divergence explanation and remediation guidance.","inputSchema":{"type":"object","properties":{"trace":{"type":"string"},"program":{"type":"string"}},"required":["trace","program"]}}])";
 }
 
-std::string capabilities() { return R"({"working":["Noqeri syntax checking","native compiler build","workspace-confined file operations","standard-library source discovery","native web REST routes","MCP stdio framing"],"partial":["Stage-2 language parity","cross-platform native AOT","PostgREST/Redis/TLS integration tests","full Prowl relay parity"],"proposed":["remote streamable HTTP MCP","automatic package installation","unrestricted shell execution","full self-hosted compiler"]})"; }
+std::string capabilities() { return R"({"working":["Noqeri syntax checking","native compiler build","workspace-confined file operations","standard-library source discovery","native web REST routes","MCP stdio framing","REV record/replay/verify/inspect/diff/fork/effect-schema MCP tools"],"partial":["Stage-2 language parity","cross-platform native AOT","PostgREST/Redis/TLS integration tests","full Prowl relay parity"],"proposed":["remote streamable HTTP MCP","automatic package installation","unrestricted shell execution","full self-hosted compiler"]})"; }
 
-std::string syntax_reference() { return R"({"version":"0.1.5.7","style":"readable systems programming","rules":["Prefer explicit types on public functions.","Use checked bounds and ownership-aware APIs.","Use @abi(\"C\") extern function only for reviewed native boundaries.","Use api get/post routes for native web applications.","Do not invent syntax or claim Stage-2 support when the compiler reports it partial."],"examples":{"function":"function add(a: int, b: int): int { return a + b }","web":"api get \"/hello\" { json { message: \"Hello from Noqeri!\" } }","record":"record User { id: i64, name: string }"}})"; }
+std::string syntax_reference() { return R"({"version":"0.1.6","style":"readable systems programming","rules":["Prefer explicit types on public functions.","Use checked bounds and ownership-aware APIs.","Declare external effects with effect Name { op(...) -> T } and uses clauses.","Use revObserve(effectId, input, result) or std/rev for custom replayable steps.","Use @abi(\"C\") extern function only for reviewed native boundaries."],"examples":{"function":"function add(a: int, b: int): int { return a + b }","effect":"effect AI { complete(model: string, prompt: string) -> string }\nfunction ask(p: string) -> string uses AI { return aiComplete(\"local\", p) }","web":"api get \"/hello\" { json { message: \"Hello from Noqeri!\" } }","record":"record User { id: i64, name: string }"}})"; }
 
 std::string libraries() {
   std::vector<std::string> names; std::error_code ec;
@@ -174,17 +182,62 @@ std::string write_file(const std::string &relative, const std::string &content, 
 }
 
 #if !defined(_WIN32)
-std::string run_compiler(const std::string &relative, const char *command) {
-  auto source = safe_path(relative, false); if (!source || source->extension() != ".noqeri") return R"({"error":"source must be a safe existing .noqeri file"})";
-  fs::path compiler = env("NOQERI_COMPILER"); if (compiler.empty()) { const auto root = env("NOQERI_ROOT"); compiler = root.empty() ? fs::current_path() / "build" / "noqeri" : fs::path(root) / "build" / "noqeri"; }
-  if (!fs::exists(compiler)) return R"({"error":"Noqeri compiler not found; set NOQERI_COMPILER"})";
-  int pipefd[2]; if (pipe(pipefd) != 0) return R"({"error":"cannot create compiler pipe"})"; const pid_t pid = fork();
-  if (pid == 0) { dup2(pipefd[1], STDOUT_FILENO); dup2(pipefd[1], STDERR_FILENO); close(pipefd[0]); close(pipefd[1]); execl(compiler.c_str(), compiler.c_str(), command, source->c_str(), static_cast<char *>(nullptr)); _exit(127); }
-  close(pipefd[1]); int status = 0; bool finished = false; for (int i = 0; i < 300; ++i) { const pid_t result = waitpid(pid, &status, WNOHANG); if (result == pid) { finished = true; break; } if (result < 0) break; std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
+std::string run_compiler_args(const std::vector<std::string> &args, int *out_code = nullptr) {
+  fs::path compiler = env("NOQERI_COMPILER");
+  if (compiler.empty()) {
+    const auto root = env("NOQERI_ROOT");
+    compiler = root.empty() ? fs::current_path() / "build" / "noqeri" : fs::path(root) / "build" / "noqeri";
+  }
+  if (!fs::exists(compiler)) {
+    if (out_code) *out_code = 127;
+    return R"({"error":"Noqeri compiler not found; set NOQERI_COMPILER"})";
+  }
+  int pipefd[2];
+  if (pipe(pipefd) != 0) return R"({"error":"cannot create compiler pipe"})";
+  const pid_t pid = fork();
+  if (pid == 0) {
+    dup2(pipefd[1], STDOUT_FILENO);
+    dup2(pipefd[1], STDERR_FILENO);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    std::vector<char *> argv;
+    argv.push_back(const_cast<char *>(compiler.c_str()));
+    for (const auto &a : args) argv.push_back(const_cast<char *>(a.c_str()));
+    argv.push_back(nullptr);
+    execv(compiler.c_str(), argv.data());
+    _exit(127);
+  }
+  close(pipefd[1]);
+  int status = 0;
+  bool finished = false;
+  for (int i = 0; i < 600; ++i) {
+    const pid_t result = waitpid(pid, &status, WNOHANG);
+    if (result == pid) { finished = true; break; }
+    if (result < 0) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
   if (!finished) { kill(pid, SIGKILL); waitpid(pid, &status, 0); }
-  std::string output; char buffer[4096]; ssize_t n; while ((n = read(pipefd[0], buffer, sizeof(buffer))) > 0 && output.size() < max_file) output.append(buffer, static_cast<size_t>(n)); close(pipefd[0]); const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 124; return "{\"exit_code\":" + std::to_string(code) + ",\"output\":" + json_string(output) + "}";
+  std::string output;
+  char buffer[4096];
+  ssize_t n;
+  while ((n = read(pipefd[0], buffer, sizeof(buffer))) > 0 && output.size() < max_file) {
+    output.append(buffer, static_cast<size_t>(n));
+  }
+  close(pipefd[0]);
+  const int code = WIFEXITED(status) ? WEXITSTATUS(status) : 124;
+  if (out_code) *out_code = code;
+  return "{\"exit_code\":" + std::to_string(code) + ",\"output\":" + json_string(output) + "}";
+}
+std::string run_compiler(const std::string &relative, const char *command) {
+  auto source = safe_path(relative, false);
+  if (!source || source->extension() != ".noqeri") return R"({"error":"source must be a safe existing .noqeri file"})";
+  return run_compiler_args({command, source->string()});
 }
 #else
+std::string run_compiler_args(const std::vector<std::string> &, int *out_code = nullptr) {
+  if (out_code) *out_code = 1;
+  return R"({"error":"compiler execution adapter is not yet available on Windows"})";
+}
 std::string run_compiler(const std::string &, const char *) { return R"({"error":"compiler execution adapter is not yet available on Windows"})"; }
 #endif
 
@@ -198,6 +251,91 @@ std::string call_tool(std::string_view request) {
   if (*name == "noqeri.file_write") return write_file(field(request, "path").value_or(""), field(request, "content").value_or(""), request.find("\"overwrite\":true") != std::string_view::npos);
   if (*name == "noqeri.compiler_check") return run_compiler(field(request, "path").value_or(""), "check");
   if (*name == "noqeri.compiler_build") return run_compiler(field(request, "path").value_or(""), "build");
+
+  if (*name == "noqeri.rev_record") {
+    auto src = safe_path(field(request, "path").value_or(""), false);
+    if (!src || src->extension() != ".noqeri") return R"({"error":"path must be a safe existing .noqeri file"})";
+    auto out = safe_path(field(request, "out").value_or("run.nqrev"), true);
+    if (!out) return R"({"error":"unsafe out path"})";
+    std::error_code ec; fs::create_directories(out->parent_path(), ec);
+    std::vector<std::string> args = {"rev", "record", src->string(), "--out", out->string()};
+    if (auto j = field(request, "json"); j && !j->empty()) {
+      auto jp = safe_path(*j, true); if (!jp) return R"({"error":"unsafe json path"})";
+      args.push_back("--json"); args.push_back(jp->string());
+    }
+    if (auto l = field(request, "lock"); l && !l->empty()) {
+      auto lp = safe_path(*l, true); if (!lp) return R"({"error":"unsafe lock path"})";
+      args.push_back("--lock"); args.push_back(lp->string());
+    }
+    return run_compiler_args(args);
+  }
+  if (*name == "noqeri.rev_replay") {
+    auto trace = safe_path(field(request, "trace").value_or(""), false);
+    if (!trace) return R"({"error":"trace must be a safe existing .nqrev file"})";
+    std::vector<std::string> args = {"rev", "replay", trace->string()};
+    if (auto p = field(request, "program"); p && !p->empty()) {
+      auto pp = safe_path(*p, false); if (!pp) return R"({"error":"unsafe or missing program path"})";
+      args.push_back("--program"); args.push_back(pp->string());
+    }
+    return run_compiler_args(args);
+  }
+  if (*name == "noqeri.rev_verify") {
+    auto trace = safe_path(field(request, "trace").value_or(""), false);
+    if (!trace) return R"({"error":"trace must be a safe existing .nqrev file"})";
+    std::vector<std::string> args = {"rev", "verify", trace->string()};
+    if (auto p = field(request, "program"); p && !p->empty()) {
+      auto pp = safe_path(*p, false); if (!pp) return R"({"error":"unsafe or missing program path"})";
+      args.push_back("--program"); args.push_back(pp->string());
+    }
+    if (auto pr = field(request, "proof"); pr && !pr->empty()) {
+      auto prp = safe_path(*pr, true); if (!prp) return R"({"error":"unsafe proof path"})";
+      args.push_back("--proof"); args.push_back(prp->string());
+    }
+    if (auto lk = field(request, "lock"); lk && !lk->empty()) {
+      auto lkp = safe_path(*lk, false); if (!lkp) return R"({"error":"unsafe or missing lock path"})";
+      args.push_back("--lock"); args.push_back(lkp->string());
+    }
+    return run_compiler_args(args);
+  }
+  if (*name == "noqeri.rev_inspect") {
+    auto trace = safe_path(field(request, "trace").value_or(""), false);
+    if (!trace) return R"({"error":"trace must be a safe existing .nqrev file"})";
+    std::vector<std::string> args = {"rev", "inspect", trace->string()};
+    if (request.find("\"json\":true") != std::string_view::npos) args.push_back("--json");
+    return run_compiler_args(args);
+  }
+  if (*name == "noqeri.rev_diff") {
+    auto ta = safe_path(field(request, "trace_a").value_or(""), false);
+    auto tb = safe_path(field(request, "trace_b").value_or(""), false);
+    if (!ta || !tb) return R"({"error":"trace_a and trace_b must be safe existing .nqrev files"})";
+    return run_compiler_args({"rev", "diff", ta->string(), tb->string()});
+  }
+  if (*name == "noqeri.rev_fork") {
+    auto trace = safe_path(field(request, "trace").value_or(""), false);
+    auto out = safe_path(field(request, "out").value_or("forked.nqrev"), true);
+    const auto ev = field(request, "event").value_or("1");
+    if (!trace || !out) return R"({"error":"unsafe trace or out path"})";
+    return run_compiler_args({"rev", "fork", trace->string(), "--event", ev, "--out", out->string()});
+  }
+  if (*name == "noqeri.rev_effect_schema") {
+    auto src = safe_path(field(request, "path").value_or(""), false);
+    auto out = safe_path(field(request, "out").value_or("effects.nqeffect"), true);
+    if (!src || !out) return R"({"error":"unsafe path or out"})";
+    return run_compiler_args({"rev", "effect-schema", src->string(), "--out", out->string()});
+  }
+  if (*name == "noqeri.rev_explain_divergence") {
+    auto trace = safe_path(field(request, "trace").value_or(""), false);
+    auto prog = safe_path(field(request, "program").value_or(""), false);
+    if (!trace || !prog) return R"({"error":"trace and program must be safe existing files"})";
+    int code = 0;
+    const std::string res = run_compiler_args({"rev", "replay", trace->string(), "--program", prog->string()}, &code);
+    const bool diverged = (code != 0);
+    return "{\"diverged\":" + std::string(diverged ? "true" : "false") +
+           ",\"replay\":" + res +
+           ",\"remediation\":" + json_string(diverged
+               ? "Replay diverged from recorded trace. Inspect the mismatched sequence and parent event, then either fix the program logic or fork the trace from the parent event via noqeri.rev_fork."
+               : "No divergence detected; replay matched the recorded trace.") + "}";
+  }
   return R"({"error":"unknown tool"})";
 }
 

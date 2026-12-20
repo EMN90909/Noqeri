@@ -25,6 +25,15 @@ Available tools:
 - `noqeri.docs_search` â search `Doc/`, `Lib/`, and `MCP/`
 - `noqeri.capabilities` â report working, partial, and proposed capabilities
 
+- `noqeri.rev_record` - run a Noqeri program under REV record mode and emit `.nqrev`
+- `noqeri.rev_replay` - replay a recorded `.nqrev` trace offline with zero live side effects
+- `noqeri.rev_verify` - verify `.nqrev` integrity and emit `.nqproof`
+- `noqeri.rev_inspect` - inspect trace timeline, causal parents, and event hashes
+- `noqeri.rev_diff` - diff two `.nqrev` traces and report the first divergence
+- `noqeri.rev_fork` - fork a `.nqrev` trace at a specific event sequence
+- `noqeri.rev_effect_schema` - extract `.nqeffect` schemas from a Noqeri file
+- `noqeri.rev_explain_divergence` - replay and return structured divergence explanation & remediation
+
 Resources:
 
 - `noqeri://syntax/reference`

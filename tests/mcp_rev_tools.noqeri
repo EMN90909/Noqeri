@@ -1,0 +1,26 @@
+import "../MCP/tools/rev.noqeri"
+import "../MCP/tools/rev_record.noqeri"
+import "../MCP/tools/rev_replay.noqeri"
+import "../MCP/tools/rev_inspect.noqeri"
+import "../MCP/tools/rev_verify.noqeri"
+import "../MCP/tools/rev_diff.noqeri"
+import "../MCP/tools/rev_fork.noqeri"
+import "../MCP/tools/capabilities.noqeri"
+
+function main(): int {
+    if rev_tools_count() != 8 { return 1 }
+    if !rev_supports_explain_divergence() { return 2 }
+    if !rev_requires_workspace_confinement() { return 3 }
+    if !capabilities_supports_rev() { return 4 }
+    if rev_record_tool_name() != "noqeri.rev_record" { return 5 }
+    if rev_replay_tool_name() != "noqeri.rev_replay" { return 6 }
+    if rev_inspect_tool_name() != "noqeri.rev_inspect" { return 7 }
+    if rev_verify_tool_name() != "noqeri.rev_verify" { return 8 }
+    if rev_diff_tool_name() != "noqeri.rev_diff" { return 9 }
+    if rev_fork_tool_name() != "noqeri.rev_fork" { return 10 }
+    print("PASS: mcp_rev_tools")
+    return 0
+}
+
+let rc: int = main()
+if rc != 0 { print(f"FAIL: mcp_rev_tools rc={rc}") }

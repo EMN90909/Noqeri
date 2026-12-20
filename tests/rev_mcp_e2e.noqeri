@@ -1,0 +1,18 @@
+effect AI {
+    complete(model: string, prompt: string) -> string
+}
+
+effect MCP {
+    callTool(server: string, tool: string, arguments: string) -> string
+}
+
+function agentWorkflow(task: string) -> string uses AI, MCP {
+    let checkRes = mcpCall("noqeri-mcp", "noqeri.compiler_check", "main.noqeri")
+    let plan = aiComplete("noqeri-local", f"{task}:{checkRes}")
+    let stepOut = revStep("verify", plan, "verified")
+    return stepOut
+}
+
+let out = agentWorkflow("fix_route")
+print(f"agent_out={out}")
+print(f"rev_mode={revMode()}")

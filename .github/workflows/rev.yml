@@ -27,11 +27,16 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -DBUILD_TESTING=ON
 
-      - name: Build noqeri and REV test suites
-        run: cmake --build build --target noqeri noqeri-rev-runtime-test noqeri-rev-security-test noqeri-rev-stress-test -j4
+      - name: Build noqeri, noqeri-mcp, and REV/AI test suites
+        run: cmake --build build --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
 
-      - name: Run REV C++ Runtime, Security, Migration & Stress Tests
-        run: cd build && ctest -R "noqeri-rev-" --output-on-failure -V
+      - name: Run REV C++, AI, MCP, Security, Migration & Stress Tests
+        run: |
+          cd build && ctest -R "noqeri-rev-|noqeri-ai-rev|noqeri-mcp-stdio" --output-on-failure -V
+          cd ..
+          ./build/noqeri run tests/mcp_rev_tools.noqeri
+          ./build/noqeri rev record tests/rev_mcp_e2e.noqeri --out /tmp/rev_mcp_ci.nqrev
+          ./build/noqeri rev replay /tmp/rev_mcp_ci.nqrev --program tests/rev_mcp_e2e.noqeri
 
       - name: Run REV CLI End-to-End Qualification
         run: |

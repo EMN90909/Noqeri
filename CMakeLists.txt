@@ -82,7 +82,7 @@ endif()
 set(NOQERI_FRONTEND_SOURCES
  Compiler/core.cpp Compiler/modules.cpp Compiler/workspace.cpp Compiler/type_checker.cpp
 	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/compute_ir.cpp Compiler/gpu_backend.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp Compiler/linker.cpp
- Runtime/native/nodule_pack.cpp Runtime/native/rev_runtime.cpp
+ Runtime/native/nodule_pack.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
 set(NOQERI_BACKEND_SOURCES
@@ -103,8 +103,14 @@ if(NOQERI_PRECOMPILED_HEADERS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16")
   <map> <memory> <mutex> <optional> <set> <sstream> <string> <string_view>
   <thread> <unordered_map> <unordered_set> <utility> <variant> <vector>)
 endif()
+add_library(noqeri_rev STATIC Runtime/native/rev_runtime.cpp)
+target_include_directories(noqeri_rev PUBLIC
+ $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>
+ $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri>)
+target_compile_features(noqeri_rev PUBLIC cxx_std_17)
+
 add_executable(noqeri $<TARGET_OBJECTS:noqeri_frontend_objs> ${NOQERI_BACKEND_SOURCES})
-target_link_libraries(noqeri PRIVATE Threads::Threads)
+target_link_libraries(noqeri PRIVATE noqeri_rev Threads::Threads)
 # MSVC's default 1 MiB stack is much smaller than hosted POSIX stacks.
 # Reserve an equivalent compiler-only stack for recursive frontend analysis.
 if(MSVC)
@@ -196,6 +202,7 @@ target_include_directories(noqeri_ai PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>
  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(noqeri_ai PUBLIC cxx_std_17)
+target_link_libraries(noqeri_ai PUBLIC noqeri_rev)
 # Optional accelerator for the AI *library*, not Noqeri's general-purpose
 # compiler. GPU selection fails closed when no physical GPU is present.
 option(NOQERI_AI_OPENCL "Enable OpenCL GPU-backed framework GEMM" ON)
@@ -972,20 +979,26 @@ if(BUILD_TESTING)
  add_executable(noqeri-rev-runtime-test tests/cpp/rev_runtime_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
  target_include_directories(noqeri-rev-runtime-test PRIVATE Include Include/noqeri Compiler/bootstrap)
  target_compile_features(noqeri-rev-runtime-test PRIVATE cxx_std_17)
- target_link_libraries(noqeri-rev-runtime-test PRIVATE Threads::Threads)
+ target_link_libraries(noqeri-rev-runtime-test PRIVATE noqeri_rev Threads::Threads)
  add_test(NAME noqeri-rev-runtime COMMAND noqeri-rev-runtime-test)
 
  add_executable(noqeri-rev-security-test tests/cpp/rev_security_migration_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
  target_include_directories(noqeri-rev-security-test PRIVATE Include Include/noqeri Compiler/bootstrap)
  target_compile_features(noqeri-rev-security-test PRIVATE cxx_std_17)
- target_link_libraries(noqeri-rev-security-test PRIVATE Threads::Threads)
+ target_link_libraries(noqeri-rev-security-test PRIVATE noqeri_rev Threads::Threads)
  add_test(NAME noqeri-rev-security COMMAND noqeri-rev-security-test)
 
  add_executable(noqeri-rev-stress-test tests/cpp/rev_stress_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
  target_include_directories(noqeri-rev-stress-test PRIVATE Include Include/noqeri Compiler/bootstrap)
  target_compile_features(noqeri-rev-stress-test PRIVATE cxx_std_17)
- target_link_libraries(noqeri-rev-stress-test PRIVATE Threads::Threads)
+ target_link_libraries(noqeri-rev-stress-test PRIVATE noqeri_rev Threads::Threads)
  add_test(NAME noqeri-rev-stress COMMAND noqeri-rev-stress-test)
+
+ add_executable(noqeri-ai-rev-test tests/cpp/ai_rev_test.cpp)
+ target_include_directories(noqeri-ai-rev-test PRIVATE Include Include/noqeri)
+ target_compile_features(noqeri-ai-rev-test PRIVATE cxx_std_17)
+ target_link_libraries(noqeri-ai-rev-test PRIVATE noqeri_ai noqeri_rev Threads::Threads)
+ add_test(NAME noqeri-ai-rev COMMAND noqeri-ai-rev-test)
 endif()
 
 add_library(noqeri_websocket_server STATIC Runtime/native/websocket_server.cpp)

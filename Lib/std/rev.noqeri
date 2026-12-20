@@ -25,7 +25,11 @@ effect Database {
 }
 
 effect MCP {
-  callTool(name: string, payload: string) -> string
+  callTool(server: string, tool: string, arguments: string) -> string
+}
+
+effect AI {
+  complete(model: string, prompt: string) -> string
 }
 
 function mode(): string {
@@ -46,4 +50,16 @@ function observe(effectId: string, inputPayload: string, resultPayload: string):
 
 function observeRedacted(effectId: string, inputPayload: string, resultPayload: string): i64 {
   return revObserve(effectId, inputPayload, resultPayload, "redact")
+}
+
+function step(label: string, input: string, output: string): string {
+  return revStep(label, input, output)
+}
+
+function completeAI(model: string, prompt: string): string {
+  return aiComplete(model, prompt)
+}
+
+function callMCP(server: string, tool: string, arguments: string): string {
+  return mcpCall(server, tool, arguments)
 }

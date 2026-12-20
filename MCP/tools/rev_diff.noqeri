@@ -1,0 +1,4 @@
+module noqeri.mcp.tools.rev_diff
+
+export function rev_diff_tool_name(): string { return "noqeri.rev_diff" }
+export function rev_diff_reports_first_mismatch(): bool { return true }

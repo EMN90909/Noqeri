@@ -160,6 +160,52 @@ std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& n
         std::uint64_t seq=s->recordCustomObservation(effId,inPayload,resPayload,policy);
         return NirValue(static_cast<std::int64_t>(seq));
     }
+    if(name=="revStep"){
+        if(args.size()<3){error="revStep expects (label, input, output)";return std::nullopt;}
+        auto asStr=[](const NirValue& v)->std::string{
+            if(auto p=std::get_if<std::string>(&v))return *p;
+            return revSerializeNirValue(v);
+        };
+        const std::string label=asStr(args[0]);
+        const std::string inPayload=asStr(args[1]);
+        const std::string outPayload=asStr(args[2]);
+        auto* s=activeRevSession();
+        if(!s||s->mode()==RevMode::Live)return NirValue(outPayload);
+        return s->interceptEffect("Step."+label,"revStep",{NirValue(inPayload)},[&](std::string&)->std::optional<NirValue>{
+            return NirValue(outPayload);
+        },error);
+    }
+    if(name=="aiComplete"){
+        if(args.size()<2){error="aiComplete expects (model, prompt)";return std::nullopt;}
+        auto asStr=[](const NirValue& v)->std::string{
+            if(auto p=std::get_if<std::string>(&v))return *p;
+            return revSerializeNirValue(v);
+        };
+        const std::string model=asStr(args[0]);
+        const std::string prompt=asStr(args[1]);
+        auto* s=activeRevSession();
+        auto live=[&](std::string&)->std::optional<NirValue>{
+            return NirValue("ai["+model+"]:"+revSha256Hex(prompt).substr(0,12));
+        };
+        if(!s||s->mode()==RevMode::Live)return live(error);
+        return s->interceptEffect("AI.complete","aiComplete",{NirValue(model),NirValue(prompt)},live,error);
+    }
+    if(name=="mcpCall"){
+        if(args.size()<3){error="mcpCall expects (server, tool, arguments)";return std::nullopt;}
+        auto asStr=[](const NirValue& v)->std::string{
+            if(auto p=std::get_if<std::string>(&v))return *p;
+            return revSerializeNirValue(v);
+        };
+        const std::string server=asStr(args[0]);
+        const std::string tool=asStr(args[1]);
+        const std::string toolArgs=asStr(args[2]);
+        auto* s=activeRevSession();
+        auto live=[&](std::string&)->std::optional<NirValue>{
+            return NirValue("mcp["+server+"/"+tool+"]:ok");
+        };
+        if(!s||s->mode()==RevMode::Live)return live(error);
+        return s->interceptEffect("MCP.callTool","mcpCall",{NirValue(server),NirValue(tool),NirValue(toolArgs)},live,error);
+    }
     if(name=="randInt"){
         std::int64_t lo=0,hi=100;
         if(args.size()>=2){

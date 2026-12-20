@@ -31,12 +31,22 @@ def main():
     with tempfile.TemporaryDirectory(prefix="noqeri-mcp-") as temp:
         env = os.environ.copy()
         env["NOQERI_MCP_WORKSPACE"] = temp
+        if "NOQERI_COMPILER" not in env:
+            candidate = binary.parent / ("noqeri.exe" if os.name == "nt" else "noqeri")
+            if candidate.exists():
+                env["NOQERI_COMPILER"] = str(candidate)
         proc = subprocess.Popen([str(binary), *sys.argv[3:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         try:
             assert send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})["result"]["serverInfo"]["name"] == "noqeri-mcp"
             tools = send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
             tool_names = {tool["name"] for tool in tools}
-            assert {"noqeri.project_scaffold", "noqeri.file_write", "noqeri.compiler_check", "noqeri.libraries_list", "noqeri.syntax_reference"} <= tool_names
+            assert {
+                "noqeri.project_scaffold", "noqeri.file_write", "noqeri.compiler_check",
+                "noqeri.libraries_list", "noqeri.syntax_reference",
+                "noqeri.rev_record", "noqeri.rev_replay", "noqeri.rev_verify",
+                "noqeri.rev_inspect", "noqeri.rev_diff", "noqeri.rev_fork",
+                "noqeri.rev_effect_schema", "noqeri.rev_explain_divergence"
+            } <= tool_names
             resources = send(proc, {"jsonrpc": "2.0", "id": 3, "method": "resources/list"})["result"]["resources"]
             assert any(item["uri"] == "noqeri://libraries/standard" for item in resources)
             capabilities = send(proc, {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "noqeri.capabilities", "arguments": {}}})
@@ -51,6 +61,52 @@ def main():
             assert "unsafe workspace path" in outside["result"]["content"][0]["text"]
             docs = send(proc, {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "noqeri.docs_search", "arguments": {"query": "Noqeri"}}})
             assert isinstance(json.loads(docs["result"]["content"][0]["text"]), list)
+
+            # Full REV + MCP agent workflow
+            agent_src = (
+                "effect AI { complete(model: string, prompt: string) -> string }\n"
+                "effect MCP { callTool(server: string, tool: string, arguments: string) -> string }\n"
+                "function run_agent() -> string uses AI, MCP {\n"
+                "  let c = mcpCall(\"noqeri-mcp\", \"noqeri.compiler_check\", \"agent.noqeri\")\n"
+                "  return aiComplete(\"local\", c)\n"
+                "}\n"
+                "print(run_agent())\n"
+            )
+            w2 = send(proc, {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "noqeri.file_write", "arguments": {"path": "demo/agent.noqeri", "content": agent_src, "overwrite": True}}})
+            assert json.loads(w2["result"]["content"][0]["text"])["written"] == "demo/agent.noqeri"
+
+            chk = json.loads(send(proc, {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "noqeri.compiler_check", "arguments": {"path": "demo/agent.noqeri"}}})["result"]["content"][0]["text"])
+            assert chk["exit_code"] == 0
+
+            rec = json.loads(send(proc, {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "noqeri.rev_record", "arguments": {"path": "demo/agent.noqeri", "out": "demo/agent.nqrev", "json": "demo/agent.nqrev.json", "lock": "demo/agent.nqrev.lock"}}})["result"]["content"][0]["text"])
+            assert rec["exit_code"] == 0
+
+            rep = json.loads(send(proc, {"jsonrpc": "2.0", "id": 12, "method": "tools/call", "params": {"name": "noqeri.rev_replay", "arguments": {"trace": "demo/agent.nqrev", "program": "demo/agent.noqeri"}}})["result"]["content"][0]["text"])
+            assert rep["exit_code"] == 0
+
+            ver = json.loads(send(proc, {"jsonrpc": "2.0", "id": 13, "method": "tools/call", "params": {"name": "noqeri.rev_verify", "arguments": {"trace": "demo/agent.nqrev", "program": "demo/agent.noqeri", "proof": "demo/agent.nqproof", "lock": "demo/agent.nqrev.lock"}}})["result"]["content"][0]["text"])
+            assert ver["exit_code"] == 0
+            assert (pathlib.Path(temp) / "demo" / "agent.nqproof").exists()
+
+            insp = json.loads(send(proc, {"jsonrpc": "2.0", "id": 14, "method": "tools/call", "params": {"name": "noqeri.rev_inspect", "arguments": {"trace": "demo/agent.nqrev", "json": True}}})["result"]["content"][0]["text"])
+            assert insp["exit_code"] == 0
+            assert json.loads(insp["output"])["event_count"] == 2
+
+            frk = json.loads(send(proc, {"jsonrpc": "2.0", "id": 15, "method": "tools/call", "params": {"name": "noqeri.rev_fork", "arguments": {"trace": "demo/agent.nqrev", "event": "1", "out": "demo/fork.nqrev"}}})["result"]["content"][0]["text"])
+            assert frk["exit_code"] == 0
+
+            dff = json.loads(send(proc, {"jsonrpc": "2.0", "id": 16, "method": "tools/call", "params": {"name": "noqeri.rev_diff", "arguments": {"trace_a": "demo/agent.nqrev", "trace_b": "demo/fork.nqrev"}}})["result"]["content"][0]["text"])
+            assert dff["exit_code"] == 1
+
+            sch = json.loads(send(proc, {"jsonrpc": "2.0", "id": 17, "method": "tools/call", "params": {"name": "noqeri.rev_effect_schema", "arguments": {"path": "demo/agent.noqeri", "out": "demo/agent.nqeffect"}}})["result"]["content"][0]["text"])
+            assert sch["exit_code"] == 0
+            assert (pathlib.Path(temp) / "demo" / "agent.nqeffect").exists()
+
+            mut_src = agent_src.replace("return aiComplete(\"local\", c)", "return aiComplete(\"local\", \"mutated\")")
+            send(proc, {"jsonrpc": "2.0", "id": 18, "method": "tools/call", "params": {"name": "noqeri.file_write", "arguments": {"path": "demo/agent_bad.noqeri", "content": mut_src, "overwrite": True}}})
+            exp = json.loads(send(proc, {"jsonrpc": "2.0", "id": 19, "method": "tools/call", "params": {"name": "noqeri.rev_explain_divergence", "arguments": {"trace": "demo/agent.nqrev", "program": "demo/agent_bad.noqeri"}}})["result"]["content"][0]["text"])
+            assert exp["diverged"] is True
+            assert "remediation" in exp
             assert source_root.exists()
         finally:
             proc.stdin.close()

@@ -1,0 +1,4 @@
+module noqeri.mcp.tools.rev_fork
+
+export function rev_fork_tool_name(): string { return "noqeri.rev_fork" }
+export function rev_fork_preserves_parent_trace(): bool { return true }
