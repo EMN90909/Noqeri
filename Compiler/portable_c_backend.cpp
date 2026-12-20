@@ -59,8 +59,16 @@ std::string quote(const std::string& s) {
 // before concatenation.  The emitter writes the fragments in source order.
 const char* runtimePrelude=R"C(
 /* Portable C11 machine-code bridge. Generated from typed Noqeri NIR. */
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#if !defined(_WIN32)
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE
+#endif
 #endif
 #include <stdint.h>
 #include <inttypes.h>
@@ -420,20 +428,6 @@ static int nq_http_read_request(nq_http_client* client){
 )C";
 
 const char* runtimeHttp=R"C(
-
-static uint64_t textEquals(uint64_t left_bits,uint64_t right_bits){
-    const char* left=(const char*)(uintptr_t)left_bits;
-    const char* right=(const char*)(uintptr_t)right_bits;
-    if(!left||!right)return (uint64_t)(left==right);
-    return (uint64_t)(strcmp(left,right)==0);
-}
-
-
-static uint64_t intToString(uint64_t value){
-    static char buffer[64];
-    int n=snprintf(buffer,sizeof(buffer),"%" PRId64,(int64_t)value);
-    return (n>0&&(size_t)n<sizeof(buffer))?(uint64_t)(uintptr_t)buffer:0;
-}
 
 static uint64_t httpServerListen(uint64_t address_bits,uint64_t port_bits){
 #if defined(_WIN32)
@@ -915,6 +909,325 @@ static void nq_print(uint64_t bits,int kind){
         fwrite(buf,1,(size_t)len,stdout);
     }
 }
+static inline uint64_t textEquals(uint64_t left_bits,uint64_t right_bits){
+    return nq_str_eq(left_bits,right_bits);
+}
+static inline uint64_t intToString(uint64_t value){
+    char buffer[64];
+    int n=snprintf(buffer,sizeof(buffer),"%" PRId64,(int64_t)value);
+    if(n<=0||(size_t)n>=sizeof(buffer))return (uint64_t)(uintptr_t)"";
+    char* out=nq_string_alloc((size_t)n+1u);
+    memcpy(out,buffer,(size_t)n+1u);
+    return (uint64_t)(uintptr_t)out;
+}
+)C";
+
+const char* runtimeHostIo=R"C(
+#if !defined(_WIN32)
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+static uint64_t stringToBytes(uint64_t s_bits,uint64_t dst_bits,uint64_t max_len){
+    const char* s=(const char*)(uintptr_t)s_bits;
+    uint8_t* dst=(uint8_t*)(uintptr_t)dst_bits;
+    if(!dst)return (uint64_t)(int64_t)-1;
+    if(!s)return 0u;
+    size_t slen=strlen(s);
+    size_t copyLen=slen<(size_t)max_len?slen:(size_t)max_len;
+    if(copyLen>0)memcpy(dst,s,copyLen);
+    return (uint64_t)copyLen;
+}
+static uint64_t bytesToString(uint64_t src_bits,uint64_t len){
+    const uint8_t* src=(const uint8_t*)(uintptr_t)src_bits;
+    if(!src&&len>0)return (uint64_t)(uintptr_t)"";
+    char* out=nq_string_alloc((size_t)len+1u);
+    if(len>0)memcpy(out,src,(size_t)len);
+    out[(size_t)len]='\0';
+    return (uint64_t)(uintptr_t)out;
+}
+static uint64_t noeHostSha256(uint64_t src_bits,uint64_t len_bits,uint64_t dst_bits,uint64_t cap_bits){
+    const uint8_t* src=(const uint8_t*)(uintptr_t)src_bits;
+    size_t len=(size_t)len_bits;
+    uint8_t* dst=(uint8_t*)(uintptr_t)dst_bits;
+    size_t cap=(size_t)cap_bits;
+    if(cap<32u||(!src&&len>0)||!dst)return (uint64_t)(int64_t)-1;
+    static const uint32_t K[64]={
+        0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+        0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+        0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+        0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+        0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+        0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+        0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+        0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u
+    };
+    uint32_t H[8]={0x6a09e667u,0xbb67ae85u,0x3c6ef372u,0xa54ff53au,0x510e527fu,0x9b05688cu,0x1f83d9abu,0x5be0cd19u};
+    uint8_t blk[64];
+    size_t pos=0;
+    #define NQ_ROTR32(x,n) (((x)>>(n))|((x)<<(32-(n))))
+    #define NQ_SHA_BLK(p) do { \
+        uint32_t W[64]; \
+        for(int i=0;i<16;++i) W[i]=((uint32_t)(p)[i*4]<<24)|((uint32_t)(p)[i*4+1]<<16)|((uint32_t)(p)[i*4+2]<<8)|((uint32_t)(p)[i*4+3]); \
+        for(int i=16;i<64;++i){uint32_t s0=NQ_ROTR32(W[i-15],7)^NQ_ROTR32(W[i-15],18)^(W[i-15]>>3);uint32_t s1=NQ_ROTR32(W[i-2],17)^NQ_ROTR32(W[i-2],19)^(W[i-2]>>10);W[i]=W[i-16]+s0+W[i-7]+s1;} \
+        uint32_t a=H[0],b=H[1],c=H[2],d=H[3],e=H[4],f=H[5],g=H[6],h=H[7]; \
+        for(int i=0;i<64;++i){uint32_t S1=NQ_ROTR32(e,6)^NQ_ROTR32(e,11)^NQ_ROTR32(e,25);uint32_t ch=(e&f)^((~e)&g);uint32_t t1=h+S1+ch+K[i]+W[i];uint32_t S0=NQ_ROTR32(a,2)^NQ_ROTR32(a,13)^NQ_ROTR32(a,22);uint32_t maj=(a&b)^(a&c)^(b&c);uint32_t t2=S0+maj;h=g;g=f;f=e;e=d+t1;d=c;c=b;b=a;a=t1+t2;} \
+        H[0]+=a;H[1]+=b;H[2]+=c;H[3]+=d;H[4]+=e;H[5]+=f;H[6]+=g;H[7]+=h; \
+    } while(0)
+    while(pos+64u<=len){NQ_SHA_BLK(src+pos);pos+=64u;}
+    size_t rem=len-pos;
+    if(rem>0)memcpy(blk,src+pos,rem);
+    blk[rem++]=0x80u;
+    if(rem>56u){memset(blk+rem,0,64u-rem);NQ_SHA_BLK(blk);rem=0;}
+    memset(blk+rem,0,56u-rem);
+    uint64_t bitlen=(uint64_t)len*8u;
+    for(int i=0;i<8;++i)blk[56+i]=(uint8_t)(bitlen>>(56-i*8));
+    NQ_SHA_BLK(blk);
+    #undef NQ_SHA_BLK
+    #undef NQ_ROTR32
+    for(int i=0;i<8;++i){dst[i*4]=(uint8_t)(H[i]>>24);dst[i*4+1]=(uint8_t)(H[i]>>16);dst[i*4+2]=(uint8_t)(H[i]>>8);dst[i*4+3]=(uint8_t)H[i];}
+    return 0u;
+}
+#if !defined(_WIN32)
+static uint64_t fileOpen(uint64_t path_bits,uint64_t flags_bits){
+    const char* path=(const char*)(uintptr_t)path_bits;
+    if(!path)return (uint64_t)(int64_t)-1;
+    uint32_t flags=(uint32_t)flags_bits;
+    int oflags=0;
+    int canR=(flags&1u)!=0, canW=(flags&2u)!=0;
+    if(canR&&canW)oflags|=O_RDWR; else if(canW)oflags|=O_WRONLY; else oflags|=O_RDONLY;
+    if(flags&4u)oflags|=O_CREAT;
+    if(flags&8u)oflags|=O_TRUNC;
+    if(flags&16u)oflags|=O_APPEND;
+    int fd=open(path,oflags,0600);
+    return (uint64_t)(int64_t)(fd<0?-errno:fd);
+}
+static uint64_t fileClose(uint64_t fd_bits){
+    int r=close((int)(int64_t)fd_bits);
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fileRead(uint64_t fd_bits,uint64_t ptr_bits,uint64_t count_bits){
+    void* ptr=(void*)(uintptr_t)ptr_bits;
+    size_t count=(size_t)count_bits;
+    if(!ptr&&count>0)return (uint64_t)(int64_t)-1;
+    ssize_t n=read((int)(int64_t)fd_bits,ptr,count);
+    return (uint64_t)(int64_t)(n<0?-errno:n);
+}
+static uint64_t fileWrite(uint64_t fd_bits,uint64_t ptr_bits,uint64_t count_bits){
+    const void* ptr=(const void*)(uintptr_t)ptr_bits;
+    size_t count=(size_t)count_bits;
+    if(!ptr&&count>0)return (uint64_t)(int64_t)-1;
+    ssize_t n=write((int)(int64_t)fd_bits,ptr,count);
+    return (uint64_t)(int64_t)(n<0?-errno:n);
+}
+static uint64_t fileSeek(uint64_t fd_bits,uint64_t off_bits,uint64_t orig_bits){
+    int orig=(int)(int64_t)orig_bits;
+    int whence=(orig==0)?SEEK_SET:((orig==1)?SEEK_CUR:SEEK_END);
+    off_t r=lseek((int)(int64_t)fd_bits,(off_t)(int64_t)off_bits,whence);
+    return (uint64_t)(int64_t)(r<(off_t)0?-errno:(int64_t)r);
+}
+static uint64_t fileFlush(uint64_t fd_bits){(void)fd_bits;return 0u;}
+static uint64_t fileSync(uint64_t fd_bits){
+    int r=fsync((int)(int64_t)fd_bits);
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fileTruncate(uint64_t fd_bits,uint64_t len_bits){
+    int r=ftruncate((int)(int64_t)fd_bits,(off_t)len_bits);
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fileLock(uint64_t fd_bits,uint64_t excl_bits){
+    int r=flock((int)(int64_t)fd_bits,excl_bits?LOCK_EX:LOCK_SH);
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fileUnlock(uint64_t fd_bits){
+    int r=flock((int)(int64_t)fd_bits,LOCK_UN);
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fileInode(uint64_t fd_bits){
+    struct stat st;
+    if(fstat((int)(int64_t)fd_bits,&st)==0)return (uint64_t)(int64_t)st.st_ino;
+    return (uint64_t)(int64_t)-errno;
+}
+static uint64_t fileDev(uint64_t fd_bits){
+    struct stat st;
+    if(fstat((int)(int64_t)fd_bits,&st)==0)return (uint64_t)(int64_t)st.st_dev;
+    return (uint64_t)(int64_t)-errno;
+}
+static uint64_t fsExists(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    struct stat st;
+    return (p&&stat(p,&st)==0)?1u:0u;
+}
+static uint64_t fsIsDirectory(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    struct stat st;
+    return (p&&stat(p,&st)==0&&S_ISDIR(st.st_mode))?1u:0u;
+}
+static uint64_t fsIsFile(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    struct stat st;
+    return (p&&stat(p,&st)==0&&S_ISREG(st.st_mode))?1u:0u;
+}
+static uint64_t fsCreateDirectory(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    if(!p)return (uint64_t)(int64_t)-1;
+    int r=mkdir(p,0755);
+    if(r<0&&errno==EEXIST){struct stat st;if(stat(p,&st)==0&&S_ISDIR(st.st_mode))return 0u;}
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fsCreateDirectories(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    if(!p||!*p)return 0u;
+    size_t len=strlen(p);
+    char* tmp=(char*)malloc(len+1u);
+    if(!tmp)return (uint64_t)(int64_t)-ENOMEM;
+    memcpy(tmp,p,len+1u);
+    for(size_t i=1;i<len;++i){
+        if(tmp[i]=='/'){tmp[i]='\0';if(mkdir(tmp,0755)<0&&errno!=EEXIST){int e=errno;free(tmp);return (uint64_t)(int64_t)-e;}tmp[i]='/';}
+    }
+    int r=mkdir(tmp,0755);
+    int e=(r<0&&errno!=EEXIST)?-errno:0;
+    free(tmp);
+    return (uint64_t)(int64_t)e;
+}
+static uint64_t fsRemove(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    if(!p)return (uint64_t)(int64_t)-1;
+    int r=remove(p);
+    if(r<0&&errno==ENOENT)return 0u;
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static int nq_remove_tree_rec(const char* p){
+    struct stat st;
+    if(lstat(p,&st)<0)return (errno==ENOENT)?0:-errno;
+    if(S_ISDIR(st.st_mode)){
+        DIR* d=opendir(p);
+        if(!d)return -errno;
+        struct dirent* ent;
+        size_t plen=strlen(p);
+        while((ent=readdir(d))!=NULL){
+            if(strcmp(ent->d_name,".")==0||strcmp(ent->d_name,"..")==0)continue;
+            size_t nlen=strlen(ent->d_name);
+            char* sub=(char*)malloc(plen+nlen+2u);
+            if(!sub){closedir(d);return -ENOMEM;}
+            memcpy(sub,p,plen);sub[plen]='/';memcpy(sub+plen+1u,ent->d_name,nlen+1u);
+            int r=nq_remove_tree_rec(sub);
+            free(sub);
+            if(r<0){closedir(d);return r;}
+        }
+        closedir(d);
+        return rmdir(p)<0?-errno:0;
+    }
+    return unlink(p)<0?-errno:0;
+}
+static uint64_t fsRemoveTree(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    if(!p)return (uint64_t)(int64_t)-1;
+    return (uint64_t)(int64_t)nq_remove_tree_rec(p);
+}
+static uint64_t fsRename(uint64_t from_bits,uint64_t to_bits){
+    const char* f=(const char*)(uintptr_t)from_bits;
+    const char* t=(const char*)(uintptr_t)to_bits;
+    if(!f||!t)return (uint64_t)(int64_t)-1;
+    int r=rename(f,t);
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fsCopyFile(uint64_t from_bits,uint64_t to_bits,uint64_t ow_bits){
+    const char* f=(const char*)(uintptr_t)from_bits;
+    const char* t=(const char*)(uintptr_t)to_bits;
+    if(!f||!t)return (uint64_t)(int64_t)-1;
+    int in=open(f,O_RDONLY);
+    if(in<0)return (uint64_t)(int64_t)-errno;
+    int out=open(t,O_WRONLY|O_CREAT|(ow_bits?O_TRUNC:O_EXCL),0600);
+    if(out<0){int e=errno;close(in);return (uint64_t)(int64_t)-e;}
+    char buf[8192];ssize_t n;int err=0;
+    while((n=read(in,buf,sizeof(buf)))>0){
+        ssize_t w=0;
+        while(w<n){ssize_t c=write(out,buf+w,(size_t)(n-w));if(c<=0){err=errno;break;}w+=c;}
+        if(err)break;
+    }
+    if(n<0&&!err)err=errno;
+    close(in);close(out);
+    return (uint64_t)(int64_t)(err?-err:0);
+}
+static uint64_t fsFileSize(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    struct stat st;
+    if(!p||stat(p,&st)<0)return (uint64_t)(int64_t)-errno;
+    return (uint64_t)(int64_t)st.st_size;
+}
+static uint64_t fsModifiedMillis(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    struct stat st;
+    if(!p||stat(p,&st)<0)return (uint64_t)(int64_t)-errno;
+    return (uint64_t)((int64_t)st.st_mtime*1000LL);
+}
+static uint64_t fsCanonical(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    if(!p)return (uint64_t)(uintptr_t)"";
+    char* rp=realpath(p,NULL);
+    if(!rp)return p_bits;
+    size_t len=strlen(rp);
+    char* out=nq_string_alloc(len+1u);
+    memcpy(out,rp,len+1u);
+    free(rp);
+    return (uint64_t)(uintptr_t)out;
+}
+static uint64_t fsCurrentDirectory(void){
+    char* cwd=getcwd(NULL,0);
+    if(!cwd)return (uint64_t)(uintptr_t)"";
+    size_t len=strlen(cwd);
+    char* out=nq_string_alloc(len+1u);
+    memcpy(out,cwd,len+1u);
+    free(cwd);
+    return (uint64_t)(uintptr_t)out;
+}
+static uint64_t fsSetCurrentDirectory(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    if(!p)return (uint64_t)(int64_t)-1;
+    int r=chdir(p);
+    return (uint64_t)(int64_t)(r<0?-errno:0);
+}
+static uint64_t fsDirectorySync(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    if(!p)return (uint64_t)(int64_t)-1;
+    int fd=open(p,O_RDONLY|O_DIRECTORY);
+    if(fd<0)return (uint64_t)(int64_t)-errno;
+    int r=fsync(fd);
+    int e=r<0?-errno:0;
+    close(fd);
+    return (uint64_t)(int64_t)e;
+}
+static uint64_t fsInode(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    struct stat st;
+    if(p&&stat(p,&st)==0)return (uint64_t)(int64_t)st.st_ino;
+    return (uint64_t)(int64_t)-errno;
+}
+static uint64_t fsDev(uint64_t p_bits){
+    const char* p=(const char*)(uintptr_t)p_bits;
+    struct stat st;
+    if(p&&stat(p,&st)==0)return (uint64_t)(int64_t)st.st_dev;
+    return (uint64_t)(int64_t)-errno;
+}
+static uint64_t threadSpawn(uint64_t entry_bits,uint64_t ctx_bits){
+    (void)entry_bits;(void)ctx_bits;
+    return (uint64_t)(int64_t)-1;
+}
+static uint64_t threadJoin(uint64_t handle_bits){(void)handle_bits;return (uint64_t)(int64_t)-1;}
+static uint64_t threadDetach(uint64_t handle_bits){(void)handle_bits;return (uint64_t)(int64_t)-1;}
+static void threadYield(void){usleep(0);}
+static uint64_t threadSleepMillis(uint64_t ms_bits){
+    int64_t ms=(int64_t)ms_bits;
+    if(ms>0)usleep((useconds_t)(ms*1000LL));
+    return 0u;
+}
+static uint64_t threadCurrentId(void){return (uint64_t)(uintptr_t)getpid();}
+#endif
 )C";
 
 struct NativeAbiProvider {
@@ -935,6 +1248,44 @@ const NativeAbiProvider* nativeAbiProvider(const std::string& name){
     static const std::vector<NativeAbiProvider> providers={
         {"intToString",nullptr,nullptr,true,nullptr,{}},
         {"textEquals",nullptr,nullptr,true,nullptr,{}},
+        {"stringToBytes",nullptr,nullptr,true,nullptr,{}},
+        {"bytesToString",nullptr,nullptr,true,nullptr,{}},
+        {"noeHostSha256",nullptr,nullptr,true,nullptr,{}},
+        {"fileOpen",nullptr,nullptr,true,nullptr,{}},
+        {"fileClose",nullptr,nullptr,true,nullptr,{}},
+        {"fileRead",nullptr,nullptr,true,nullptr,{}},
+        {"fileWrite",nullptr,nullptr,true,nullptr,{}},
+        {"fileSeek",nullptr,nullptr,true,nullptr,{}},
+        {"fileFlush",nullptr,nullptr,true,nullptr,{}},
+        {"fileSync",nullptr,nullptr,true,nullptr,{}},
+        {"fileTruncate",nullptr,nullptr,true,nullptr,{}},
+        {"fileLock",nullptr,nullptr,true,nullptr,{}},
+        {"fileUnlock",nullptr,nullptr,true,nullptr,{}},
+        {"fileInode",nullptr,nullptr,true,nullptr,{}},
+        {"fileDev",nullptr,nullptr,true,nullptr,{}},
+        {"fsExists",nullptr,nullptr,true,nullptr,{}},
+        {"fsIsDirectory",nullptr,nullptr,true,nullptr,{}},
+        {"fsIsFile",nullptr,nullptr,true,nullptr,{}},
+        {"fsCreateDirectory",nullptr,nullptr,true,nullptr,{}},
+        {"fsCreateDirectories",nullptr,nullptr,true,nullptr,{}},
+        {"fsRemove",nullptr,nullptr,true,nullptr,{}},
+        {"fsRemoveTree",nullptr,nullptr,true,nullptr,{}},
+        {"fsRename",nullptr,nullptr,true,nullptr,{}},
+        {"fsCopyFile",nullptr,nullptr,true,nullptr,{}},
+        {"fsFileSize",nullptr,nullptr,true,nullptr,{}},
+        {"fsModifiedMillis",nullptr,nullptr,true,nullptr,{}},
+        {"fsCanonical",nullptr,nullptr,true,nullptr,{}},
+        {"fsCurrentDirectory",nullptr,nullptr,true,nullptr,{}},
+        {"fsSetCurrentDirectory",nullptr,nullptr,true,nullptr,{}},
+        {"fsDirectorySync",nullptr,nullptr,true,nullptr,{}},
+        {"fsInode",nullptr,nullptr,true,nullptr,{}},
+        {"fsDev",nullptr,nullptr,true,nullptr,{}},
+        {"threadSpawn",nullptr,nullptr,true,nullptr,{}},
+        {"threadJoin",nullptr,nullptr,true,nullptr,{}},
+        {"threadDetach",nullptr,nullptr,true,nullptr,{}},
+        {"threadYield","void threadYield(void);",nullptr,true,nullptr,{}},
+        {"threadSleepMillis",nullptr,nullptr,true,nullptr,{}},
+        {"threadCurrentId",nullptr,nullptr,true,nullptr,{}},
         {"httpServerListen",nullptr,nullptr,true,nullptr,{}},
         {"httpServerAccept",nullptr,nullptr,true,nullptr,{}},
         {"httpServerRespondTyped",nullptr,nullptr,true,nullptr,{}},
@@ -1969,7 +2320,8 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             if(in.width==1)out<<" "<<dst<<"=*(const uint8_t*)(uintptr_t)"<<lhs<<";\n";
             else if(in.width==2)out<<" "<<dst<<"=*(const uint16_t*)(uintptr_t)"<<lhs<<";\n";
             else if(in.width==4)out<<" "<<dst<<"=*(const uint32_t*)(uintptr_t)"<<lhs<<";\n";
-            else out<<" "<<dst<<"=*(const uint64_t*)(uintptr_t)"<<lhs<<";\n";
+            else if(in.width==8)out<<" "<<dst<<"=*(const uint64_t*)(uintptr_t)"<<lhs<<";\n";
+            else out<<" if(NQ_UNLIKELY(!"<<lhs<<"))nq_trap();\n "<<dst<<"="<<lhs<<";\n";
             // Narrow memory loads are bit patterns. Sign-extend signed values
             // according to the checked NIR result type before any 64-bit use.
             if(in.width<8&&in.type.isInteger()&&!unsignedInteger(in.type.kind))
@@ -1986,7 +2338,8 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             if(in.width==1)out<<" *(uint8_t*)(uintptr_t)"<<lhs<<"=(uint8_t)"<<rhs<<";\n";
             else if(in.width==2)out<<" *(uint16_t*)(uintptr_t)"<<lhs<<"=(uint16_t)"<<rhs<<";\n";
             else if(in.width==4)out<<" *(uint32_t*)(uintptr_t)"<<lhs<<"=(uint32_t)"<<rhs<<";\n";
-            else out<<" *(uint64_t*)(uintptr_t)"<<lhs<<"="<<rhs<<";\n";
+            else if(in.width==8)out<<" *(uint64_t*)(uintptr_t)"<<lhs<<"="<<rhs<<";\n";
+            else out<<" if(NQ_UNLIKELY(!"<<lhs<<"||!"<<rhs<<"))nq_trap();\n memcpy((void*)(uintptr_t)"<<lhs<<",(const void*)(uintptr_t)"<<rhs<<","<<in.width<<");\n";
             break;
         case NirOp::CheckBounds:
             out<<" if(NQ_UNLIKELY((uint64_t)"<<lhs<<">=(uint64_t)"<<rhs<<"))nq_bounds_trap((uint64_t)"<<lhs<<",(uint64_t)"<<rhs<<");\n";
@@ -2197,12 +2550,16 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     bool needsListRuntime=false;
     bool needsClock=false;
     bool needsMath=false;
+    bool needsHostIo=false;
     auto scanRuntimeNeeds=[&](const NirFunction& f){
         for(const auto& ins:f.code){
             if(ins.op==NirOp::Call){
                 if(ins.text.rfind("http",0)==0||ins.text.rfind("websocket",0)==0)needsNetRuntime=true;
                 if(isListRuntimeCall(ins.text))needsListRuntime=true;
                 if(ins.text=="clockMillis")needsClock=true;
+                if(ins.text.rfind("file",0)==0||ins.text.rfind("fs",0)==0||ins.text.rfind("thread",0)==0||
+                   ins.text=="stringToBytes"||ins.text=="bytesToString"||ins.text=="noeHostSha256")
+                    needsHostIo=true;
             }
             if(ins.type.kind==TypeKind::Float||(ins.op==NirOp::Binary&&ins.text=="%"&&!ins.args.empty()&&ins.args[0]<f.registerTypes.size()&&f.registerTypes[ins.args[0]].kind==TypeKind::Float))
                 needsMath=true;
@@ -2221,6 +2578,7 @@ bool PortableCBackend::emitSource(const NirProgram& program,
            <<runtimePrelude<<"\n";
         if(needsNetRuntime)out<<runtimeNetPrelude<<"\n"<<runtimeHttp<<"\n"<<runtimeWebsocket<<"\n";
         out<<runtimeCore<<"\n";
+        if(needsHostIo)out<<runtimeHostIo<<"\n";
     }
     std::unordered_set<std::string> emittedIncludes;
     for(const auto& fn:program.functions){
