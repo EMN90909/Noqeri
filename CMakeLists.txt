@@ -974,6 +974,18 @@ if(BUILD_TESTING)
  target_compile_features(noqeri-rev-runtime-test PRIVATE cxx_std_17)
  target_link_libraries(noqeri-rev-runtime-test PRIVATE Threads::Threads)
  add_test(NAME noqeri-rev-runtime COMMAND noqeri-rev-runtime-test)
+
+ add_executable(noqeri-rev-security-test tests/cpp/rev_security_migration_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
+ target_include_directories(noqeri-rev-security-test PRIVATE Include Include/noqeri Compiler/bootstrap)
+ target_compile_features(noqeri-rev-security-test PRIVATE cxx_std_17)
+ target_link_libraries(noqeri-rev-security-test PRIVATE Threads::Threads)
+ add_test(NAME noqeri-rev-security COMMAND noqeri-rev-security-test)
+
+ add_executable(noqeri-rev-stress-test tests/cpp/rev_stress_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
+ target_include_directories(noqeri-rev-stress-test PRIVATE Include Include/noqeri Compiler/bootstrap)
+ target_compile_features(noqeri-rev-stress-test PRIVATE cxx_std_17)
+ target_link_libraries(noqeri-rev-stress-test PRIVATE Threads::Threads)
+ add_test(NAME noqeri-rev-stress COMMAND noqeri-rev-stress-test)
 endif()
 
 add_library(noqeri_websocket_server STATIC Runtime/native/websocket_server.cpp)

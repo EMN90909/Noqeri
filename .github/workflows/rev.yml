@@ -26,11 +26,11 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -DBUILD_TESTING=ON
 
-      - name: Build noqeri and noqeri-rev-runtime-test
-        run: cmake --build build --target noqeri noqeri-rev-runtime-test -j4
+      - name: Build noqeri and REV test suites
+        run: cmake --build build --target noqeri noqeri-rev-runtime-test noqeri-rev-security-test noqeri-rev-stress-test -j4
 
-      - name: Run REV C++ Runtime & Integrity Tests
-        run: cd build && ctest -R noqeri-rev-runtime --output-on-failure
+      - name: Run REV C++ Runtime, Security, Migration & Stress Tests
+        run: cd build && ctest -R "noqeri-rev-" --output-on-failure -V
 
       - name: Run REV CLI End-to-End Qualification
         run: |
@@ -96,3 +96,44 @@ jobs:
             ./build/noqeri rev replay /tmp/gh_rev_test/run.nqrev --program tests/rev_record_replay.noqeri
           fi
           echo "PASS: zero-network offline replay verified"
+
+  cross-repo-e2e:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Noqeri
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Spool
+          path: Spool
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/NoeQLx
+          path: NoeQLx
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Waslor
+          path: Waslor
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Stashes
+          path: Stashes
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Tern
+          path: Tern
+      - uses: actions/checkout@v4
+        with:
+          repository: EMN90909/Lath
+          path: Lath
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build Noqeri compiler
+        run: cmake -S Noqeri -B Noqeri/build -DBUILD_TESTING=OFF && cmake --build Noqeri/build --target noqeri -j4
+      - name: Run Cross-Repository REV End-to-End Chain
+        run: bash Noqeri/tests/rev_e2e_chain.sh

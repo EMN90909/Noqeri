@@ -5,8 +5,10 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <random>
 #include <sstream>
 
 namespace noe {
@@ -29,7 +31,7 @@ public:
     void update(const std::string& s) {
         update(reinterpret_cast<const unsigned char*>(s.data()), s.size());
     }
-    std::string finish() {
+    std::array<unsigned char, 32> finishBytes() {
         std::size_t i = bufferLength_;
         buffer_[i++] = 0x80;
         if (i > 56) {
@@ -43,9 +45,20 @@ public:
             buffer_[i++] = static_cast<unsigned char>((bitLength_ >> (j * 8)) & 0xff);
         }
         transform();
+        std::array<unsigned char, 32> out{};
+        for (std::size_t w = 0; w < 8; ++w) {
+            out[w * 4] = static_cast<unsigned char>((state_[w] >> 24) & 0xff);
+            out[w * 4 + 1] = static_cast<unsigned char>((state_[w] >> 16) & 0xff);
+            out[w * 4 + 2] = static_cast<unsigned char>((state_[w] >> 8) & 0xff);
+            out[w * 4 + 3] = static_cast<unsigned char>(state_[w] & 0xff);
+        }
+        return out;
+    }
+    std::string finish() {
+        auto bytes = finishBytes();
         std::ostringstream out;
         out << std::hex << std::setfill('0');
-        for (auto word : state_) out << std::setw(8) << word;
+        for (unsigned char b : bytes) out << std::setw(2) << static_cast<unsigned>(b);
         return out.str();
     }
 
@@ -99,6 +112,64 @@ private:
     std::size_t bufferLength_ = 0;
     std::uint64_t bitLength_ = 0;
 };
+
+std::string toHex(const unsigned char* data, std::size_t len) {
+    std::ostringstream out;
+    out << std::hex << std::setfill('0');
+    for (std::size_t i = 0; i < len; ++i) out << std::setw(2) << static_cast<unsigned>(data[i]);
+    return out.str();
+}
+
+bool fromHex(const std::string& hex, std::vector<unsigned char>& out) {
+    if (hex.size() % 2 != 0) return false;
+    out.clear();
+    out.reserve(hex.size() / 2);
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+        if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+        return -1;
+    };
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+        int hi = nibble(hex[i]), lo = nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out.push_back(static_cast<unsigned char>((hi << 4) | lo));
+    }
+    return true;
+}
+
+std::array<unsigned char, 32> hmacSha256Bytes(const std::string& key, const std::string& data) {
+    std::array<unsigned char, 64> kPad{};
+    if (key.size() > 64) {
+        RevSha256 s;
+        s.update(key);
+        auto hashed = s.finishBytes();
+        std::memcpy(kPad.data(), hashed.data(), 32);
+    } else {
+        std::memcpy(kPad.data(), key.data(), key.size());
+    }
+    std::array<unsigned char, 64> ipad{}, opad{};
+    for (std::size_t i = 0; i < 64; ++i) {
+        ipad[i] = kPad[i] ^ 0x36;
+        opad[i] = kPad[i] ^ 0x5c;
+    }
+    RevSha256 inner;
+    inner.update(ipad.data(), 64);
+    inner.update(data);
+    auto innerHash = inner.finishBytes();
+
+    RevSha256 outer;
+    outer.update(opad.data(), 64);
+    outer.update(innerHash.data(), 32);
+    return outer.finishBytes();
+}
+
+bool constantTimeEquals(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) diff |= static_cast<unsigned char>(a[i] ^ b[i]);
+    return diff == 0;
+}
 
 constexpr char kNqrevMagic[8] = {'N', 'Q', 'R', 'E', 'V', 0x01, 0x00, 0x00};
 
@@ -222,6 +293,10 @@ std::string computeEventChainHash(const std::string& prevHash, const RevEvent& e
     return sha.finish();
 }
 
+std::string journalBaseSeed(const RevJournal& j) {
+    return revSha256Hex(j.traceId + "|" + j.tenantId + "|" + j.compilerHash + "|" + j.runtimeHash + "|" + j.packageHash);
+}
+
 thread_local RevSession* g_activeRevSession = nullptr;
 
 } // namespace
@@ -253,6 +328,67 @@ std::string revSha256Hex(const std::string& data) {
     RevSha256 sha;
     sha.update(data);
     return sha.finish();
+}
+
+std::string revHmacSha256Hex(const std::string& key, const std::string& data) {
+    auto bytes = hmacSha256Bytes(key, data);
+    return toHex(bytes.data(), bytes.size());
+}
+
+std::string revEncryptPayload(const std::string& plaintext, const std::string& key) {
+    if (key.empty()) return plaintext;
+    std::array<unsigned char, 16> nonce{};
+    std::random_device rd;
+    for (auto& b : nonce) b = static_cast<unsigned char>(rd() & 0xff);
+    const std::string nonceHex = toHex(nonce.data(), nonce.size());
+
+    std::vector<unsigned char> cipher(plaintext.size());
+    std::size_t offset = 0;
+    std::uint32_t counter = 0;
+    while (offset < plaintext.size()) {
+        auto block = hmacSha256Bytes(key, nonceHex + ":" + std::to_string(counter++));
+        std::size_t chunk = std::min<std::size_t>(32, plaintext.size() - offset);
+        for (std::size_t i = 0; i < chunk; ++i) {
+            cipher[offset + i] = static_cast<unsigned char>(plaintext[offset + i]) ^ block[i];
+        }
+        offset += chunk;
+    }
+    const std::string cipherHex = toHex(cipher.data(), cipher.size());
+    const std::string macHex = revHmacSha256Hex(key, "rev-enc-v1|" + nonceHex + "|" + cipherHex);
+    return "enc:" + nonceHex + ":" + cipherHex + ":" + macHex;
+}
+
+bool revDecryptPayload(const std::string& encoded, const std::string& key, std::string& outPlaintext) {
+    if (encoded.rfind("enc:", 0) != 0) {
+        outPlaintext = encoded;
+        return true;
+    }
+    if (key.empty()) return false;
+    auto p1 = encoded.find(':', 4);
+    if (p1 == std::string::npos) return false;
+    auto p2 = encoded.find(':', p1 + 1);
+    if (p2 == std::string::npos) return false;
+    const std::string nonceHex = encoded.substr(4, p1 - 4);
+    const std::string cipherHex = encoded.substr(p1 + 1, p2 - p1 - 1);
+    const std::string macHex = encoded.substr(p2 + 1);
+
+    const std::string expectedMac = revHmacSha256Hex(key, "rev-enc-v1|" + nonceHex + "|" + cipherHex);
+    if (!constantTimeEquals(macHex, expectedMac)) return false;
+
+    std::vector<unsigned char> cipher;
+    if (!fromHex(cipherHex, cipher)) return false;
+    outPlaintext.resize(cipher.size());
+    std::size_t offset = 0;
+    std::uint32_t counter = 0;
+    while (offset < cipher.size()) {
+        auto block = hmacSha256Bytes(key, nonceHex + ":" + std::to_string(counter++));
+        std::size_t chunk = std::min<std::size_t>(32, cipher.size() - offset);
+        for (std::size_t i = 0; i < chunk; ++i) {
+            outPlaintext[offset + i] = static_cast<char>(cipher[offset + i] ^ block[i]);
+        }
+        offset += chunk;
+    }
+    return true;
 }
 
 std::string revSerializeNirValue(const NirValue& value) {
@@ -322,14 +458,119 @@ bool revIsSensitiveKey(const std::string& key) {
     return false;
 }
 
+std::string revRedactStructured(const std::string& input) {
+    // Handles nested JSON objects/arrays (`"key":"val"` or `"key":{...}`) and `key=val` pairs.
+    std::string out;
+    out.reserve(input.size());
+    std::size_t i = 0;
+    const std::size_t n = input.size();
+    while (i < n) {
+        if (input[i] == '"') {
+            std::size_t endKey = i + 1;
+            while (endKey < n && input[endKey] != '"') {
+                if (input[endKey] == '\\' && endKey + 1 < n) endKey += 2;
+                else ++endKey;
+            }
+            if (endKey < n) {
+                std::string key = input.substr(i + 1, endKey - i - 1);
+                std::size_t j = endKey + 1;
+                while (j < n && (input[j] == ' ' || input[j] == '\t')) ++j;
+                if (j < n && input[j] == ':' && revIsSensitiveKey(key)) {
+                    out.append(input, i, (j + 1) - i);
+                    ++j;
+                    while (j < n && (input[j] == ' ' || input[j] == '\t')) {
+                        out.push_back(input[j]);
+                        ++j;
+                    }
+                    if (j < n && input[j] == '"') {
+                        std::size_t endVal = j + 1;
+                        while (endVal < n && input[endVal] != '"') {
+                            if (input[endVal] == '\\' && endVal + 1 < n) endVal += 2;
+                            else ++endVal;
+                        }
+                        if (endVal < n) {
+                            std::string secretVal = input.substr(j + 1, endVal - j - 1);
+                            out.append("\"[REDACTED:sha256:");
+                            out.append(revSha256Hex(secretVal).substr(0, 12));
+                            out.append("]\"");
+                            i = endVal + 1;
+                            continue;
+                        }
+                    } else if (j < n && (input[j] == '{' || input[j] == '[')) {
+                        char openC = input[j], closeC = (openC == '{' ? '}' : ']');
+                        int depth = 0;
+                        std::size_t endVal = j;
+                        bool inStr = false;
+                        while (endVal < n) {
+                            char c = input[endVal];
+                            if (c == '"' && (endVal == j || input[endVal - 1] != '\\')) inStr = !inStr;
+                            else if (!inStr) {
+                                if (c == openC) ++depth;
+                                else if (c == closeC) { --depth; if (depth == 0) { ++endVal; break; } }
+                            }
+                            ++endVal;
+                        }
+                        std::string secretVal = input.substr(j, endVal - j);
+                        out.append("\"[REDACTED:sha256:");
+                        out.append(revSha256Hex(secretVal).substr(0, 12));
+                        out.append("]\"");
+                        i = endVal;
+                        continue;
+                    } else {
+                        std::size_t endVal = j;
+                        while (endVal < n && input[endVal] != ',' && input[endVal] != '}' && input[endVal] != ']') ++endVal;
+                        std::string secretVal = input.substr(j, endVal - j);
+                        out.append("\"[REDACTED:sha256:");
+                        out.append(revSha256Hex(secretVal).substr(0, 12));
+                        out.append("]\"");
+                        i = endVal;
+                        continue;
+                    }
+                }
+            }
+        }
+        // Check `key=value` tokens
+        if (std::isalpha(static_cast<unsigned char>(input[i])) || input[i] == '_') {
+            std::size_t startK = i;
+            std::size_t k = i;
+            while (k < n && (std::isalnum(static_cast<unsigned char>(input[k])) || input[k] == '_')) ++k;
+            if (k < n && input[k] == '=') {
+                std::string key = input.substr(startK, k - startK);
+                if (revIsSensitiveKey(key)) {
+                    std::size_t vEnd = k + 1;
+                    while (vEnd < n && !std::isspace(static_cast<unsigned char>(input[vEnd])) &&
+                           input[vEnd] != ',' && input[vEnd] != '&' && input[vEnd] != ';' &&
+                           input[vEnd] != '}' && input[vEnd] != ')') {
+                        ++vEnd;
+                    }
+                    std::string val = input.substr(k + 1, vEnd - (k + 1));
+                    out.append(key);
+                    out.push_back('=');
+                    out.append("[REDACTED:sha256:");
+                    out.append(revSha256Hex(val).substr(0, 12));
+                    out.push_back(']');
+                    i = vEnd;
+                    continue;
+                }
+            }
+        }
+        out.push_back(input[i]);
+        ++i;
+    }
+    return out;
+}
+
 std::string revRedactText(const std::string& input) {
-    std::string lower;
-    lower.reserve(input.size());
-    for (unsigned char c : input) lower.push_back(static_cast<char>(std::tolower(c)));
-    if (revIsSensitiveKey(lower)) {
+    std::string structured = revRedactStructured(input);
+    if (structured != input) return structured;
+    if (revIsSensitiveKey(input)) {
         return "[REDACTED:sha256:" + revSha256Hex(input).substr(0, 12) + "]";
     }
     return input;
+}
+
+std::string revSanitizeDiagnostic(const std::string& msg) {
+    return revRedactStructured(msg);
 }
 
 std::string revMapAbiEffectId(const std::string& abiName) {
@@ -364,7 +605,7 @@ std::string revMapAbiEffectId(const std::string& abiName) {
 }
 
 std::string RevJournal::computeRootHash() const {
-    std::string acc = revSha256Hex(traceId + "|" + compilerHash + "|" + runtimeHash + "|" + packageHash);
+    std::string acc = journalBaseSeed(*this);
     for (const auto& ev : events) {
         acc = computeEventChainHash(acc, ev);
     }
@@ -372,7 +613,11 @@ std::string RevJournal::computeRootHash() const {
 }
 
 bool RevJournal::verifyIntegrity(std::string& error) const {
-    std::string acc = revSha256Hex(traceId + "|" + compilerHash + "|" + runtimeHash + "|" + packageHash);
+    if (deleted) {
+        error = "REV integrity error: trace has been deleted";
+        return false;
+    }
+    std::string acc = journalBaseSeed(*this);
     for (std::size_t i = 0; i < events.size(); ++i) {
         const auto& ev = events[i];
         if (ev.sequence != i + 1) {
@@ -388,9 +633,83 @@ bool RevJournal::verifyIntegrity(std::string& error) const {
         acc = expectedHash;
     }
     if (!rootHash.empty() && acc != rootHash) {
-        error = "REV integrity error: root hash mismatch (expected " + rootHash + ", computed " + acc + ")";
+        error = "REV integrity error: root hash mismatch";
         return false;
     }
+    return true;
+}
+
+bool RevJournal::authorizeAccess(const RevAccessContext& ctx, const std::string& action, std::int64_t nowMs, std::string& error) const {
+    if (deleted) {
+        error = "REV access denied: trace '" + traceId + "' has been deleted";
+        return false;
+    }
+    if (retentionUntilMs > 0 && nowMs > retentionUntilMs) {
+        error = "REV access denied: trace '" + traceId + "' exceeded retention TTL";
+        return false;
+    }
+    if (tenantId != ctx.tenantId) {
+        error = "REV tenant isolation violation: principal tenant '" + ctx.tenantId +
+                "' cannot access trace owned by tenant '" + tenantId + "'";
+        return false;
+    }
+    if (action == "replay" && !ctx.authorizedForReplay) {
+        error = "REV authorization denied: principal '" + ctx.principalId + "' lacks replay permission";
+        return false;
+    }
+    if (action == "decrypt" && !ctx.authorizedForDecrypt) {
+        error = "REV authorization denied: principal '" + ctx.principalId + "' lacks decrypt permission";
+        return false;
+    }
+    if (action == "delete" && !ctx.authorizedForDelete) {
+        error = "REV authorization denied: principal '" + ctx.principalId + "' lacks delete permission";
+        return false;
+    }
+    return true;
+}
+
+bool RevJournal::applyRetention(std::int64_t nowMs) {
+    if (retentionUntilMs > 0 && nowMs > retentionUntilMs) {
+        for (auto& ev : events) {
+            ev.inputPayload = "[EXPIRED]";
+            ev.resultPayload = "[EXPIRED]";
+        }
+        deleted = true;
+        return true;
+    }
+    return false;
+}
+
+bool RevJournal::tombstoneDelete(const RevAccessContext& ctx, std::string& error) {
+    if (!authorizeAccess(ctx, "delete", 0, error)) return false;
+    for (auto& ev : events) {
+        ev.inputPayload = "[DELETED]";
+        ev.resultPayload = "[DELETED]";
+    }
+    deleted = true;
+    return true;
+}
+
+bool RevJournal::migrateFromLegacy(const std::string& targetCompilerHash, const std::string& targetRuntimeHash, std::string& error) {
+    if (deleted) {
+        error = "cannot migrate deleted trace";
+        return false;
+    }
+    if (formatVersion == "0.1.5") {
+        formatVersion = "1";
+    }
+    compilerHash = targetCompilerHash;
+    runtimeHash = targetRuntimeHash;
+    std::string acc = journalBaseSeed(*this);
+    for (auto& ev : events) {
+        if (ev.effectId == "Std.Clock.now") ev.effectId = "Clock.clockMillis";
+        else if (ev.effectId == "Std.Random.next") ev.effectId = "Random.randInt";
+        ev.compilerHash = targetCompilerHash;
+        ev.runtimeHash = targetRuntimeHash;
+        ev.eventHash = computeEventChainHash(acc, ev);
+        acc = ev.eventHash;
+    }
+    rootHash = acc;
     return true;
 }
 
@@ -406,6 +725,9 @@ bool RevJournal::writeBinary(const std::filesystem::path& path, std::string& err
     writeStr(out, executionId);
     writeStr(out, parentTraceId);
     writeU64(out, forkedAtSequence);
+    writeStr(out, tenantId);
+    writeU64(out, static_cast<std::uint64_t>(retentionUntilMs));
+    writeU32(out, (deleted ? 1u : 0u) | (encrypted ? 2u : 0u));
     writeStr(out, compilerHash);
     writeStr(out, runtimeHash);
     writeStr(out, packageHash);
@@ -465,11 +787,16 @@ bool RevJournal::readBinary(const std::filesystem::path& path, std::string& erro
         }
     }
     std::uint64_t count = 0;
+    std::uint64_t retU64 = 0;
+    std::uint32_t flags = 0;
     if (!readStr(in, formatVersion) ||
         !readStr(in, traceId) ||
         !readStr(in, executionId) ||
         !readStr(in, parentTraceId) ||
         !readU64(in, forkedAtSequence) ||
+        !readStr(in, tenantId) ||
+        !readU64(in, retU64) ||
+        !readU32(in, flags) ||
         !readStr(in, compilerHash) ||
         !readStr(in, runtimeHash) ||
         !readStr(in, packageHash) ||
@@ -478,6 +805,9 @@ bool RevJournal::readBinary(const std::filesystem::path& path, std::string& erro
         error = "corrupted .nqrev metadata";
         return false;
     }
+    retentionUntilMs = static_cast<std::int64_t>(retU64);
+    deleted = (flags & 1u) != 0;
+    encrypted = (flags & 2u) != 0;
     if (count > 10000000ULL) {
         error = "unbounded .nqrev event count";
         return false;
@@ -532,6 +862,9 @@ std::string RevJournal::toJson() const {
         << "  \"execution_id\": \"" << jsonEscape(executionId) << "\",\n"
         << "  \"parent_trace_id\": \"" << jsonEscape(parentTraceId) << "\",\n"
         << "  \"forked_at_sequence\": " << forkedAtSequence << ",\n"
+        << "  \"tenant_id\": \"" << jsonEscape(tenantId) << "\",\n"
+        << "  \"encrypted\": " << (encrypted ? "true" : "false") << ",\n"
+        << "  \"deleted\": " << (deleted ? "true" : "false") << ",\n"
         << "  \"compiler_hash\": \"" << jsonEscape(compilerHash) << "\",\n"
         << "  \"runtime_hash\": \"" << jsonEscape(runtimeHash) << "\",\n"
         << "  \"package_hash\": \"" << jsonEscape(packageHash) << "\",\n"
@@ -586,6 +919,8 @@ RevJournal RevJournal::forkAt(std::uint64_t sequence, const std::string& newTrac
     forked.formatVersion = formatVersion;
     forked.parentTraceId = traceId;
     forked.forkedAtSequence = sequence;
+    forked.tenantId = tenantId;
+    forked.encrypted = encrypted;
     forked.traceId = newTraceId.empty()
         ? ("fork-" + revSha256Hex(traceId + ":" + std::to_string(sequence)).substr(0, 16))
         : newTraceId;
@@ -594,7 +929,7 @@ RevJournal RevJournal::forkAt(std::uint64_t sequence, const std::string& newTrac
     forked.runtimeHash = runtimeHash;
     forked.packageHash = packageHash;
 
-    std::string acc = revSha256Hex(forked.traceId + "|" + forked.compilerHash + "|" + forked.runtimeHash + "|" + forked.packageHash);
+    std::string acc = journalBaseSeed(forked);
     for (const auto& ev : events) {
         if (ev.sequence > sequence) break;
         RevEvent copy = ev;
@@ -645,10 +980,13 @@ RevDivergence RevJournal::diff(const RevJournal& expected, const RevJournal& act
 }
 
 RevSession::RevSession(RevMode mode) : mode_(mode) {
+    const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
     const auto nowNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     journal_.traceId = "trace-" + revSha256Hex("noqeri-rev-" + std::to_string(nowNs)).substr(0, 16);
     journal_.executionId = "exec-" + journal_.traceId;
+    journal_.createdAtMs = nowMs;
     journal_.compilerHash = revSha256Hex(std::string("noqeri-") + NOQERI_COMPILER_VERSION);
     journal_.runtimeHash = revSha256Hex("noqeri-rev-rt-v1");
     journal_.packageHash = "local";
@@ -690,10 +1028,17 @@ std::optional<NirValue> RevSession::interceptEffect(
         if (revIsSensitiveKey(s)) sensitive = true;
         rawInput += s;
     }
-    const std::string inputHash = revSha256Hex(rawInput);
+    const std::string inputHash = privacySalt_.empty()
+        ? revSha256Hex(rawInput)
+        : revHmacSha256Hex(privacySalt_, rawInput);
     const std::string inputSchema = revInferSchema(args);
 
     if (mode_ == RevMode::Replay || mode_ == RevMode::Verify) {
+        const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        if (!journal_.authorizeAccess(accessCtx_, "replay", nowMs, error)) {
+            return std::nullopt;
+        }
         // Silent fallback from replay to live is strictly forbidden.
         if (replayCursor_ >= journal_.events.size()) {
             lastDivergence_ = RevDivergence{
@@ -704,13 +1049,18 @@ std::optional<NirValue> RevSession::interceptEffect(
                 effectId,
                 "",
                 inputHash,
-                "REV replay divergence: trace exhausted at sequence " + std::to_string(replayCursor_ + 1) +
-                " while executing '" + effectId + "' (silent live fallback forbidden)"
+                revSanitizeDiagnostic("REV replay divergence: trace exhausted at sequence " +
+                    std::to_string(replayCursor_ + 1) + " while executing '" + effectId +
+                    "' (silent live fallback forbidden)")
             };
             error = lastDivergence_.reason;
             return std::nullopt;
         }
         const RevEvent& expected = journal_.events[replayCursor_];
+        if (expected.policyDecision == RevPolicyDecision::Deny) {
+            error = "REV policy denied effect '" + expected.effectId + "' at sequence " + std::to_string(expected.sequence);
+            return std::nullopt;
+        }
         if (expected.effectId != effectId || expected.inputHash != inputHash) {
             lastDivergence_ = RevDivergence{
                 true,
@@ -720,20 +1070,33 @@ std::optional<NirValue> RevSession::interceptEffect(
                 effectId,
                 expected.inputHash,
                 inputHash,
-                "REV replay divergence at sequence " + std::to_string(expected.sequence) +
-                " (parent=" + std::to_string(expected.parentEventId) + "): expected effect '" +
-                expected.effectId + "' (" + expected.inputHash.substr(0, 8) + "), got '" +
-                effectId + "' (" + inputHash.substr(0, 8) + ")"
+                revSanitizeDiagnostic("REV replay divergence at sequence " + std::to_string(expected.sequence) +
+                    " (parent=" + std::to_string(expected.parentEventId) + "): expected effect '" +
+                    expected.effectId + "' (" + expected.inputHash.substr(0, 8) + "), got '" +
+                    effectId + "' (" + inputHash.substr(0, 8) + ")")
             };
             error = lastDivergence_.reason;
             return std::nullopt;
         }
         ++replayCursor_;
         if (!expected.failureState.empty()) {
-            error = expected.failureState;
+            error = revSanitizeDiagnostic(expected.failureState);
             return std::nullopt;
         }
-        auto val = revDeserializeNirValue(expected.resultPayload);
+        std::string payload = expected.resultPayload;
+        if (payload.rfind("enc:", 0) == 0) {
+            if (!accessCtx_.authorizedForDecrypt) {
+                error = "REV decryption denied: principal lacks decrypt authorization";
+                return std::nullopt;
+            }
+            std::string decrypted;
+            if (!revDecryptPayload(payload, encryptionKey_, decrypted)) {
+                error = "REV decryption failed: invalid key or MAC";
+                return std::nullopt;
+            }
+            payload = std::move(decrypted);
+        }
+        auto val = revDeserializeNirValue(payload);
         if (!val.has_value()) {
             error = "REV replay error: invalid recorded result payload at sequence " + std::to_string(expected.sequence);
             return std::nullopt;
@@ -772,7 +1135,11 @@ std::optional<NirValue> RevSession::interceptEffect(
     ev.runtimeHash = journal_.runtimeHash;
     ev.inputSchema = inputSchema;
     ev.inputHash = inputHash;
-    ev.inputPayload = sensitive ? revRedactText(rawInput) : rawInput;
+    if (!encryptionKey_.empty() && sensitive) {
+        ev.inputPayload = revEncryptPayload(rawInput, encryptionKey_);
+    } else {
+        ev.inputPayload = sensitive ? revRedactText(rawInput) : rawInput;
+    }
     ev.policyDecision = sensitive ? RevPolicyDecision::Redact : RevPolicyDecision::Allow;
     ev.status = RevEventStatus::Committed;
     ev.schedulerDecision = "seq";
@@ -782,25 +1149,37 @@ std::optional<NirValue> RevSession::interceptEffect(
     if (res.has_value()) {
         const std::string ser = revSerializeNirValue(*res);
         ev.resultSchema = revInferSchema({*res});
-        ev.resultPayload = sensitive ? revRedactText(ser) : ser;
-        ev.resultHash = revSha256Hex(ser);
+        if (!encryptionKey_.empty() && sensitive) {
+            ev.resultPayload = revEncryptPayload(ser, encryptionKey_);
+        } else {
+            ev.resultPayload = sensitive ? revRedactText(ser) : ser;
+        }
+        ev.resultHash = privacySalt_.empty() ? revSha256Hex(ser) : revHmacSha256Hex(privacySalt_, ser);
     } else {
-        ev.failureState = liveErr;
+        ev.failureState = revSanitizeDiagnostic(liveErr);
         ev.resultSchema = "error";
-        ev.resultHash = revSha256Hex(liveErr);
+        ev.resultHash = revSha256Hex(ev.failureState);
     }
 
     const std::string prevHash = journal_.events.empty()
-        ? revSha256Hex(journal_.traceId + "|" + journal_.compilerHash + "|" + journal_.runtimeHash + "|" + journal_.packageHash)
+        ? journalBaseSeed(journal_)
         : journal_.events.back().eventHash;
     ev.eventHash = computeEventChainHash(prevHash, ev);
     journal_.events.push_back(std::move(ev));
     journal_.rootHash = journal_.events.back().eventHash;
 
     if (!res.has_value()) {
-        error = liveErr;
+        error = revSanitizeDiagnostic(liveErr);
     }
     return res;
+}
+
+std::optional<NirValue> RevSession::interceptOpaqueNative(
+    const std::string& symbolName,
+    const std::vector<NirValue>& args,
+    const std::function<std::optional<NirValue>(std::string&)>& nativeFn,
+    std::string& error) {
+    return interceptEffect("OpaqueNative." + symbolName, "c_abi:" + symbolName, args, nativeFn, error);
 }
 
 std::uint64_t RevSession::recordCustomObservation(
@@ -823,12 +1202,17 @@ std::uint64_t RevSession::recordCustomObservation(
     ev.inputSchema = "(string)";
     const std::string serIn = "str:" + inputPayload;
     const std::string serRes = "str:" + resultPayload;
-    ev.inputHash = revSha256Hex(serIn);
+    ev.inputHash = privacySalt_.empty() ? revSha256Hex(serIn) : revHmacSha256Hex(privacySalt_, serIn);
     bool redact = (policy == "redact") || revIsSensitiveKey(inputPayload) || revIsSensitiveKey(effectId);
-    ev.inputPayload = redact ? revRedactText(serIn) : serIn;
+    if (!encryptionKey_.empty() && redact) {
+        ev.inputPayload = revEncryptPayload(serIn, encryptionKey_);
+        ev.resultPayload = revEncryptPayload(serRes, encryptionKey_);
+    } else {
+        ev.inputPayload = redact ? revRedactText(serIn) : serIn;
+        ev.resultPayload = redact ? revRedactText(serRes) : serRes;
+    }
     ev.resultSchema = "(string)";
-    ev.resultPayload = redact ? revRedactText(serRes) : serRes;
-    ev.resultHash = revSha256Hex(serRes);
+    ev.resultHash = privacySalt_.empty() ? revSha256Hex(serRes) : revHmacSha256Hex(privacySalt_, serRes);
     ev.policyDecision = redact ? RevPolicyDecision::Redact : RevPolicyDecision::Allow;
     ev.status = (mode_ == RevMode::Replay || mode_ == RevMode::Verify)
         ? RevEventStatus::Replayed
@@ -838,7 +1222,7 @@ std::uint64_t RevSession::recordCustomObservation(
         std::chrono::system_clock::now().time_since_epoch()).count());
 
     const std::string prevHash = journal_.events.empty()
-        ? revSha256Hex(journal_.traceId + "|" + journal_.compilerHash + "|" + journal_.runtimeHash + "|" + journal_.packageHash)
+        ? journalBaseSeed(journal_)
         : journal_.events.back().eventHash;
     ev.eventHash = computeEventChainHash(prevHash, ev);
     const std::uint64_t seq = ev.sequence;
@@ -856,11 +1240,12 @@ bool RevSession::writeProof(const std::filesystem::path& path, bool matched, con
     out << "{\n"
         << "  \"format\": \"nqproof-v1\",\n"
         << "  \"trace_id\": \"" << jsonEscape(journal_.traceId) << "\",\n"
+        << "  \"tenant_id\": \"" << jsonEscape(journal_.tenantId) << "\",\n"
         << "  \"root_hash\": \"" << jsonEscape(journal_.rootHash) << "\",\n"
         << "  \"events_total\": " << journal_.events.size() << ",\n"
         << "  \"events_replayed\": " << replayCursor_ << ",\n"
         << "  \"matched\": " << (matched ? "true" : "false") << ",\n"
-        << "  \"details\": \"" << jsonEscape(details) << "\"\n"
+        << "  \"details\": \"" << jsonEscape(revSanitizeDiagnostic(details)) << "\"\n"
         << "}\n";
     return out.good();
 }
@@ -971,3 +1356,40 @@ bool readRevReplayFile(const std::filesystem::path& path, RevReplaySpec& spec, s
 }
 
 } // namespace noe
+
+extern "C" int32_t noqeri_rev_opaque_boundary(
+    const char* symbol_name,
+    const char* input_payload,
+    char* out_buf,
+    size_t out_cap,
+    int32_t (*native_fn)(const char* input, char* out_buf, size_t out_cap, void* ctx),
+    void* ctx) {
+    if (!symbol_name || !out_buf || out_cap == 0) return -1;
+    auto* session = noe::activeRevSession();
+    const std::string sym(symbol_name);
+    const std::string inStr(input_payload ? input_payload : "");
+    if (!session || session->mode() == noe::RevMode::Live) {
+        if (!native_fn) return -2;
+        return native_fn(inStr.c_str(), out_buf, out_cap, ctx);
+    }
+    std::string err;
+    auto res = session->interceptOpaqueNative(sym, {noe::NirValue(inStr)}, [&](std::string& liveErr) -> std::optional<noe::NirValue> {
+        if (!native_fn) {
+            liveErr = "missing native callback for opaque effect " + sym;
+            return std::nullopt;
+        }
+        int32_t rc = native_fn(inStr.c_str(), out_buf, out_cap, ctx);
+        if (rc != 0) {
+            liveErr = "opaque native effect '" + sym + "' failed with status " + std::to_string(rc);
+            return std::nullopt;
+        }
+        return noe::NirValue(std::string(out_buf));
+    }, err);
+    if (!res.has_value()) return -3;
+    if (auto* s = std::get_if<std::string>(&*res)) {
+        const std::size_t n = std::min<std::size_t>(s->size(), out_cap - 1);
+        std::memcpy(out_buf, s->data(), n);
+        out_buf[n] = '\0';
+    }
+    return 0;
+}
