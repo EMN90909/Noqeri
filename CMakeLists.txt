@@ -82,7 +82,7 @@ endif()
 set(NOQERI_FRONTEND_SOURCES
  Compiler/core.cpp Compiler/modules.cpp Compiler/workspace.cpp Compiler/type_checker.cpp
 	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/compute_ir.cpp Compiler/gpu_backend.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp Compiler/linker.cpp
- Runtime/native/nodule_pack.cpp
+ Runtime/native/nodule_pack.cpp Runtime/native/rev_runtime.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
 set(NOQERI_BACKEND_SOURCES
@@ -968,6 +968,12 @@ if(BUILD_TESTING)
  add_executable(noqeri-ops-test tests/cpp/observability_test.cpp)
  target_link_libraries(noqeri-ops-test PRIVATE noqeri_ops)
  add_test(NAME noqeri-ops COMMAND noqeri-ops-test)
+
+ add_executable(noqeri-rev-runtime-test tests/cpp/rev_runtime_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
+ target_include_directories(noqeri-rev-runtime-test PRIVATE Include Include/noqeri Compiler/bootstrap)
+ target_compile_features(noqeri-rev-runtime-test PRIVATE cxx_std_17)
+ target_link_libraries(noqeri-rev-runtime-test PRIVATE Threads::Threads)
+ add_test(NAME noqeri-rev-runtime COMMAND noqeri-rev-runtime-test)
 endif()
 
 add_library(noqeri_websocket_server STATIC Runtime/native/websocket_server.cpp)

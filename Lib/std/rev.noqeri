@@ -1,0 +1,49 @@
+module std.rev
+
+effect Clock {
+  clockMillis() -> i64
+}
+
+effect Random {
+  randInt(min: i64, max: i64) -> i64
+}
+
+effect FileSystem {
+  fileOpen(path: string, flags: i64) -> i64
+  fileRead(fd: i64, buf: i64, len: i64) -> i64
+  fileWrite(fd: i64, buf: i64, len: i64) -> i64
+  fileClose(fd: i64) -> i64
+}
+
+effect Network {
+  httpGet(url: string) -> string
+  httpPost(url: string, body: string) -> string
+}
+
+effect Database {
+  query(sql: string) -> string
+}
+
+effect MCP {
+  callTool(name: string, payload: string) -> string
+}
+
+function mode(): string {
+  return revMode()
+}
+
+function eventCount(): i64 {
+  return revEventCount()
+}
+
+function traceId(): string {
+  return revTraceId()
+}
+
+function observe(effectId: string, inputPayload: string, resultPayload: string): i64 {
+  return revObserve(effectId, inputPayload, resultPayload)
+}
+
+function observeRedacted(effectId: string, inputPayload: string, resultPayload: string): i64 {
+  return revObserve(effectId, inputPayload, resultPayload, "redact")
+}

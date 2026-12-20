@@ -127,7 +127,10 @@ struct FunctionStmt final : Stmt {
     std::optional<std::string> abiName;
     std::optional<std::string> sectionName;
     std::size_t explicitAlignment=0;
+    std::vector<std::string> usesEffects;
 };
+struct EffectOpDecl { std::string name; std::vector<Parameter> params; std::optional<std::string> returnType; Span span; };
+struct EffectStmt final : Stmt { std::string name; std::vector<EffectOpDecl> operations; };
 struct RecordField { std::string name,typeName; Span span; std::size_t offset=0,size=0; std::size_t bitWidth=0; std::size_t bitOffset=0; std::size_t bitUnitBytes=0; };
 struct RecordStmt final : Stmt {
     std::string name;

@@ -172,6 +172,7 @@ StmtPtr cloneStmt(const StmtPtr& s){
     if(auto x=std::dynamic_pointer_cast<ReturnStmt>(s)){auto n=std::make_shared<ReturnStmt>(*x);n->value=cloneExpr(x->value);return n;}
     if(auto x=std::dynamic_pointer_cast<ThrowStmt>(s)){auto n=std::make_shared<ThrowStmt>(*x);n->value=cloneExpr(x->value);return n;}
     if(auto x=std::dynamic_pointer_cast<RecordStmt>(s))return std::make_shared<RecordStmt>(*x);
+    if(auto x=std::dynamic_pointer_cast<EffectStmt>(s))return std::make_shared<EffectStmt>(*x);
     if(auto x=std::dynamic_pointer_cast<ImportStmt>(s))return std::make_shared<ImportStmt>(*x);
     if(auto x=std::dynamic_pointer_cast<ModuleStmt>(s))return std::make_shared<ModuleStmt>(*x);
     return s;

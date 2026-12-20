@@ -218,6 +218,10 @@ StmtPtr Parser::declaration(){
         diagnostics_.error("NQR-P2041",peek().span,"function/struct attribute must precede a function, fn, record, or struct declaration");
         throw ParseError("parse");
     }
+    if(check(TokenKind::Identifier)&&peek().lexeme=="effect"&&isNameKind(nextKind(1))&&nextKind(2)==TokenKind::LBrace){
+        advance();
+        return effectDeclaration();
+    }
     if(check(TokenKind::Module)&&isNameKind(nextKind(1))){advance();return moduleDeclaration();}
     if(check(TokenKind::Import)){
         advance();
@@ -340,8 +344,16 @@ StmtPtr Parser::functionDeclaration(bool isExtern,bool isExport){
     consume(TokenKind::RParen,"expected ')' after parameters");
     std::optional<std::string> ret;
     if(match({TokenKind::Colon}))ret=parseTypeName();
+    else if(match({TokenKind::Minus})){consume(TokenKind::Greater,"expected '>' after '-' in return type");ret=parseTypeName();}
+    std::vector<std::string> usesEffects;
+    if(check(TokenKind::Identifier)&&peek().lexeme=="uses"){
+        advance();
+        do{
+            usesEffects.push_back(consumeName("expected effect name after 'uses'").lexeme);
+        }while(match({TokenKind::Comma}));
+    }
     auto fn=std::make_shared<FunctionStmt>();
-    fn->span=name.span;fn->name=name.lexeme;fn->genericParams=std::move(genericParams);fn->params=std::move(params);fn->returnType=ret;fn->isExtern=isExtern;fn->isExport=isExport;
+    fn->span=name.span;fn->name=name.lexeme;fn->genericParams=std::move(genericParams);fn->params=std::move(params);fn->returnType=ret;fn->isExtern=isExtern;fn->isExport=isExport;fn->usesEffects=std::move(usesEffects);
     if(isExtern){match({TokenKind::Semicolon});fn->body=std::make_shared<BlockStmt>();return fn;}
     if(match({TokenKind::Equal})){
         // An expression body can infer a return type when its parameters are
@@ -367,6 +379,36 @@ StmtPtr Parser::functionDeclaration(bool isExtern,bool isExport){
     advance();
     fn->body=block();
     return fn;
+}
+
+StmtPtr Parser::effectDeclaration(){
+    const Token& name=consumeName("expected effect name");
+    consume(TokenKind::LBrace,"expected '{' after effect name");
+    auto eff=std::make_shared<EffectStmt>();
+    eff->span=name.span;
+    eff->name=name.lexeme;
+    while(!check(TokenKind::RBrace)&&!check(TokenKind::Eof)){
+        const Token& opName=consumeName("expected effect operation name");
+        consume(TokenKind::LParen,"expected '(' after effect operation name");
+        std::vector<Parameter> params;
+        if(!check(TokenKind::RParen)){
+            do{
+                const Token& p=consumeName("expected parameter name");
+                std::optional<std::string> type;
+                if(match({TokenKind::Colon}))type=parseTypeName();
+                params.push_back({p.lexeme,type,p.span});
+            }while(match({TokenKind::Comma}));
+        }
+        consume(TokenKind::RParen,"expected ')' after effect operation parameters");
+        std::optional<std::string> ret;
+        if(match({TokenKind::Colon}))ret=parseTypeName();
+        else if(match({TokenKind::Minus})){consume(TokenKind::Greater,"expected '>' after '-' in effect return type");ret=parseTypeName();}
+        match({TokenKind::Comma,TokenKind::Semicolon});
+        eff->operations.push_back(EffectOpDecl{opName.lexeme,std::move(params),ret,opName.span});
+    }
+    consume(TokenKind::RBrace,"expected '}' after effect declaration");
+    match({TokenKind::Semicolon});
+    return eff;
 }
 
 StmtPtr Parser::letDeclaration(bool isConst,bool isWalrus){

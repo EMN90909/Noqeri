@@ -1,0 +1,139 @@
+#include "noqeri/noqeri.hpp"
+#include <cassert>
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <sstream>
+
+using namespace noe;
+
+int main() {
+    const std::filesystem::path tmpDir = std::filesystem::temp_directory_path() / "noqeri_rev_test";
+    std::filesystem::create_directories(tmpDir);
+
+    // 1. Test parsing & type-checking of `effect` declaration and `uses` clause
+    const std::string source = R"(
+        effect PaymentGateway {
+            charge(card: string, amount: i64) -> i64
+        }
+
+        function pay(orderId: i64) -> i64 uses PaymentGateway, Clock, Random {
+            let t = clockMillis()
+            let r = randInt(100, 999)
+            let seq = revObserve("PaymentGateway.charge", f"order:{orderId}", "ok")
+            return t + r + seq
+        }
+
+        let total = pay(42)
+        print(total)
+    )";
+
+    auto compiled = compileSource(source);
+    assert(!compiled.diagnostics.hasErrors());
+
+    // 2. Record execution
+    RevSession rec(RevMode::Record);
+    std::ostringstream recOut;
+    {
+        RevScopedSession scope(&rec);
+        // Run via Interpreter with defaultHostApi
+        int rc = Interpreter(defaultHostApi(), false).run(compiled.nir);
+        assert(rc == 0);
+    }
+    assert(rec.journal().events.size() == 3);
+    assert(rec.journal().events[0].effectId == "Clock.clockMillis");
+    assert(rec.journal().events[1].effectId == "Random.randInt");
+    assert(rec.journal().events[2].effectId == "PaymentGateway.charge");
+
+    // 3. Binary .nqrev write & read + integrity verification
+    const auto tracePath = tmpDir / "test.nqrev";
+    const auto jsonPath = tmpDir / "test.nqrev.json";
+    std::string err;
+    assert(rec.journal().writeBinary(tracePath, err));
+    assert(rec.journal().writeJson(jsonPath, err));
+
+    RevJournal loaded;
+    assert(loaded.readBinary(tracePath, err));
+    assert(loaded.events.size() == 3);
+    assert(loaded.rootHash == rec.journal().rootHash);
+
+    // 4. Replay execution must NOT call live functions and must produce identical observations
+    RevSession rep(RevMode::Replay);
+    rep.journal() = loaded;
+    {
+        RevScopedSession scope(&rep);
+        // Notice: clockMillis and randInt will return the exact recorded values from loaded!
+        // Note: revObserve records a custom observation in Record mode; in Replay it returns sequence.
+        // Let's test interceptEffect directly for strict replay + divergence too.
+        int liveCalls = 0;
+        auto v0 = rep.interceptEffect("Clock.clockMillis", "abi:clockMillis", {}, [&](std::string&) -> std::optional<NirValue> {
+            ++liveCalls;
+            return NirValue(std::int64_t(999999));
+        }, err);
+        assert(v0.has_value() && liveCalls == 0);
+        assert(std::get<std::int64_t>(*v0) == std::get<std::int64_t>(*revDeserializeNirValue(loaded.events[0].resultPayload)));
+
+        auto v1 = rep.interceptEffect("Random.randInt", "abi:randInt", {NirValue(std::int64_t(100)), NirValue(std::int64_t(999))}, [&](std::string&) -> std::optional<NirValue> {
+            ++liveCalls;
+            return NirValue(std::int64_t(-1));
+        }, err);
+        assert(v1.has_value() && liveCalls == 0);
+        assert(std::get<std::int64_t>(*v1) == std::get<std::int64_t>(*revDeserializeNirValue(loaded.events[1].resultPayload)));
+    }
+
+    // 5. Divergence detection: mismatched effect or exhausted trace must fail closed (never call live)
+    {
+        int liveCalls = 0;
+        auto div = rep.interceptEffect("Network.httpGet", "call:bad", {NirValue(std::string("https://example.com"))}, [&](std::string&) -> std::optional<NirValue> {
+            ++liveCalls;
+            return NirValue(std::string("live"));
+        }, err);
+        assert(!div.has_value());
+        assert(liveCalls == 0);
+        assert(rep.lastDivergence().diverged);
+        assert(rep.lastDivergence().sequence == 3);
+    }
+
+    // 6. Privacy-aware redaction
+    {
+        RevSession sec(RevMode::Record);
+        sec.recordCustomObservation("Auth.login", "password=super_secret_123", "token=abc_xyz", "redact");
+        assert(sec.journal().events.size() == 1);
+        assert(sec.journal().events[0].policyDecision == RevPolicyDecision::Redact);
+        assert(sec.journal().events[0].inputPayload.find("super_secret_123") == std::string::npos);
+        assert(sec.journal().events[0].inputPayload.find("[REDACTED:sha256:") != std::string::npos);
+    }
+
+    // 7. Fork & Diff
+    {
+        auto forked = loaded.forkAt(2, "fork-test");
+        assert(forked.events.size() == 2);
+        assert(forked.parentTraceId == loaded.traceId);
+        auto d = RevJournal::diff(loaded, forked);
+        assert(d.diverged);
+        assert(d.sequence == 3);
+    }
+
+    // 8. Lock, Effect Schema, Proof, Replay Spec
+    {
+        RevLock lk;
+        lk.compilerHash = loaded.compilerHash;
+        lk.runtimeHash = loaded.runtimeHash;
+        lk.packageHash = "local";
+        lk.effectSchemaHash = revSha256Hex("PaymentGateway");
+        lk.rootTraceHash = loaded.rootHash;
+        const auto lockPath = tmpDir / "test.nqrev.lock";
+        assert(writeRevLockFile(lockPath, lk, err));
+        RevLock lk2;
+        assert(readRevLockFile(lockPath, lk2, err));
+        assert(lk2.rootTraceHash == lk.rootTraceHash);
+
+        const auto proofPath = tmpDir / "test.nqproof";
+        assert(rep.writeProof(proofPath, true, "verified", err));
+        assert(std::filesystem::exists(proofPath));
+    }
+
+    std::filesystem::remove_all(tmpDir);
+    std::cout << "PASS: rev_runtime_test (record, binary .nqrev, replay, no-fallback, redaction, fork, diff, lock/proof)\n";
+    return 0;
+}

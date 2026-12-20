@@ -193,6 +193,12 @@ StmtPtr cloneAstStmt(const StmtPtr& stmt, SourceId sourceId) {
         for (auto& field : out->fields) field.span = remapSpan(field.span, sourceId);
         return out;
     }
+    if (auto eff = std::dynamic_pointer_cast<EffectStmt>(stmt)) {
+        auto out = std::make_shared<EffectStmt>(*eff);
+        out->span = remapSpan(out->span, sourceId);
+        for (auto& op : out->operations) op.span = remapSpan(op.span, sourceId);
+        return out;
+    }
     if (auto imp = std::dynamic_pointer_cast<ImportStmt>(stmt)) {
         auto out = std::make_shared<ImportStmt>(*imp);
         out->span = remapSpan(out->span, sourceId);

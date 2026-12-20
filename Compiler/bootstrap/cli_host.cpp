@@ -2,6 +2,7 @@
 #include "shader_backend.hpp"
 #include "noqeri/compute_lowering.hpp"
 #include "noqeri/gpu_backend.hpp"
+#include "noqeri/rev.hpp"
 #include "noqeri/wasm_backend.hpp"
 #include <iomanip>
 #include <locale>
@@ -117,6 +118,7 @@ void usage() {
               << "  gen <resource|model|route|migration> <Name> [field:type ...]  scaffold web artifacts\n"
               << "  lex <file>                        print lexer tokens\n"
               << "  check [file] [-O...] [--json|--format=json|nqon] show errors in text, JSON, or NQON\n"
+              << "  rev <record|replay|inspect|verify|diff|fork|effect-schema|gantry-run> ... Replayable Effect Virtualization\n"
               << "  explain <CODE> [--format=json|nqon] explain a diagnostic rule, cause, and fix\n"
               << "  nir [file] [-O...]                lower module graph to typed NIR\n"
               << "  compute-wgsl <file> <function> <elements> <out.wgsl>  lift pure float code to Spark f32\n"
@@ -1577,6 +1579,240 @@ int main(int argc, char** argv) {
                 else { std::cerr<<"usage: noqeri test [directory] [--checked]\n"; return 2; }
             }
             return TestRunner{}.runDirectory(directory,checked);
+        }
+        if (cmd == "rev") {
+            if (argc < 3) {
+                std::cerr << "usage: noqeri rev <record|replay|inspect|verify|diff|fork|effect-schema|gantry-run> [options]\n";
+                return 2;
+            }
+            const std::string sub = argv[2];
+            auto runProgramWithSession = [&](const std::filesystem::path& progPath, RevSession& session, std::string& err) -> int {
+                auto compilation = compileFile(progPath);
+                if (compilation.diagnostics.hasErrors()) {
+                    compilation.diagnostics.print(progPath.string());
+                    err = "compilation failed";
+                    return 1;
+                }
+                RevScopedSession scope(&session);
+                return Interpreter(defaultHostApi(), false).run(compilation.nir);
+            };
+            if (sub == "record") {
+                if (argc < 4) { std::cerr << "usage: noqeri rev record <file.noqeri> [--out run.nqrev] [--json run.nqrev.json] [--lock run.nqrev.lock]\n"; return 2; }
+                std::filesystem::path progPath = argv[3];
+                std::filesystem::path outPath = "run.nqrev";
+                std::filesystem::path jsonPath;
+                std::filesystem::path lockPath;
+                for (int i = 4; i < argc; ++i) {
+                    std::string a = argv[i];
+                    if (a == "--out" && i + 1 < argc) outPath = argv[++i];
+                    else if (a == "--json" && i + 1 < argc) jsonPath = argv[++i];
+                    else if (a == "--lock" && i + 1 < argc) lockPath = argv[++i];
+                }
+                RevSession session(RevMode::Record);
+                std::string err;
+                int rc = runProgramWithSession(progPath, session, err);
+                if (rc != 0) {
+                    std::cerr << "rev record failed (exit=" << rc << "): " << err << "\n";
+                    return rc;
+                }
+                if (!session.journal().writeBinary(outPath, err)) {
+                    std::cerr << err << "\n";
+                    return 1;
+                }
+                if (!jsonPath.empty() && !session.journal().writeJson(jsonPath, err)) {
+                    std::cerr << err << "\n";
+                    return 1;
+                }
+                if (!lockPath.empty()) {
+                    RevLock lk;
+                    lk.compilerHash = session.journal().compilerHash;
+                    lk.runtimeHash = session.journal().runtimeHash;
+                    lk.packageHash = session.journal().packageHash;
+                    lk.effectSchemaHash = revSha256Hex("std-effects-v1");
+                    lk.rootTraceHash = session.journal().rootHash;
+                    if (!writeRevLockFile(lockPath, lk, err)) { std::cerr << err << "\n"; return 1; }
+                }
+                std::cout << "REV recorded " << session.journal().events.size() << " events -> " << outPath
+                          << " (root=" << session.journal().rootHash.substr(0, 16) << ")\n";
+                return 0;
+            }
+            if (sub == "replay" || sub == "verify") {
+                if (argc < 4) { std::cerr << "usage: noqeri rev " << sub << " <run.nqrev> [--program file.noqeri] [--proof out.nqproof] [--lock run.nqrev.lock]\n"; return 2; }
+                std::filesystem::path tracePath = argv[3];
+                std::filesystem::path progPath;
+                std::filesystem::path proofPath;
+                std::filesystem::path lockPath;
+                for (int i = 4; i < argc; ++i) {
+                    std::string a = argv[i];
+                    if (a == "--program" && i + 1 < argc) progPath = argv[++i];
+                    else if (a == "--proof" && i + 1 < argc) proofPath = argv[++i];
+                    else if (a == "--lock" && i + 1 < argc) lockPath = argv[++i];
+                }
+                RevSession session(sub == "verify" ? RevMode::Verify : RevMode::Replay);
+                std::string err;
+                if (!session.journal().readBinary(tracePath, err)) {
+                    std::cerr << err << "\n";
+                    return 1;
+                }
+                if (!lockPath.empty()) {
+                    RevLock lk;
+                    if (!readRevLockFile(lockPath, lk, err)) { std::cerr << err << "\n"; return 1; }
+                    if (!lk.rootTraceHash.empty() && lk.rootTraceHash != session.journal().rootHash) {
+                        std::cerr << "REV lock mismatch: expected root " << lk.rootTraceHash
+                                  << ", trace has " << session.journal().rootHash << "\n";
+                        return 1;
+                    }
+                }
+                if (!progPath.empty()) {
+                    int rc = runProgramWithSession(progPath, session, err);
+                    if (rc != 0 || session.lastDivergence().diverged) {
+                        if (!proofPath.empty()) {
+                            session.writeProof(proofPath, false, session.lastDivergence().reason, err);
+                        }
+                        std::cerr << "REV " << sub << " divergence: " << (session.lastDivergence().diverged ? session.lastDivergence().reason : err) << "\n";
+                        return 1;
+                    }
+                    if (!session.replayExhausted()) {
+                        std::string msg = "replay did not consume all recorded events (" +
+                            std::to_string(session.replayCursor()) + "/" +
+                            std::to_string(session.journal().events.size()) + ")";
+                        if (!proofPath.empty()) session.writeProof(proofPath, false, msg, err);
+                        std::cerr << "REV " << sub << " divergence: " << msg << "\n";
+                        return 1;
+                    }
+                }
+                if (!proofPath.empty()) {
+                    if (!session.writeProof(proofPath, true, "verified", err)) { std::cerr << err << "\n"; return 1; }
+                }
+                std::cout << "REV " << sub << " OK: trace=" << session.journal().traceId
+                          << " events=" << session.journal().events.size()
+                          << " root=" << session.journal().rootHash.substr(0, 16) << "\n";
+                return 0;
+            }
+            if (sub == "inspect") {
+                if (argc < 4) { std::cerr << "usage: noqeri rev inspect <run.nqrev> [--json]\n"; return 2; }
+                std::filesystem::path tracePath = argv[3];
+                bool asJson = (argc >= 5 && std::string(argv[4]) == "--json");
+                RevJournal j;
+                std::string err;
+                if (!j.readBinary(tracePath, err)) { std::cerr << err << "\n"; return 1; }
+                if (asJson) {
+                    std::cout << j.toJson();
+                } else {
+                    std::cout << "trace_id=" << j.traceId << "\nexecution_id=" << j.executionId
+                              << "\nparent_trace_id=" << (j.parentTraceId.empty() ? "none" : j.parentTraceId)
+                              << "\nforked_at=" << j.forkedAtSequence
+                              << "\ncompiler_hash=" << j.compilerHash << "\nruntime_hash=" << j.runtimeHash
+                              << "\nroot_hash=" << j.rootHash << "\nevents=" << j.events.size() << "\n";
+                    for (const auto& ev : j.events) {
+                        std::cout << "  #" << ev.sequence << " parent=" << ev.parentEventId
+                                  << " effect=" << ev.effectId << " input_hash=" << ev.inputHash.substr(0, 12)
+                                  << " result=" << ev.resultPayload << " hash=" << ev.eventHash.substr(0, 12) << "\n";
+                    }
+                }
+                return 0;
+            }
+            if (sub == "diff") {
+                if (argc < 5) { std::cerr << "usage: noqeri rev diff <a.nqrev> <b.nqrev>\n"; return 2; }
+                RevJournal a, b;
+                std::string err;
+                if (!a.readBinary(argv[3], err) || !b.readBinary(argv[4], err)) { std::cerr << err << "\n"; return 1; }
+                auto d = RevJournal::diff(a, b);
+                if (!d.diverged) {
+                    std::cout << "REV diff: identical (" << a.events.size() << " events)\n";
+                    return 0;
+                }
+                std::cout << "REV diff: DIVERGED at sequence " << d.sequence << " (parent=" << d.parentEventId
+                          << "): " << d.reason << "\n";
+                return 1;
+            }
+            if (sub == "fork") {
+                if (argc < 4) { std::cerr << "usage: noqeri rev fork <run.nqrev> --event <seq> --out <forked.nqrev>\n"; return 2; }
+                std::filesystem::path inPath = argv[3];
+                std::uint64_t seq = 0;
+                std::filesystem::path outPath = "forked.nqrev";
+                for (int i = 4; i < argc; ++i) {
+                    std::string a = argv[i];
+                    if (a == "--event" && i + 1 < argc) seq = static_cast<std::uint64_t>(std::stoull(argv[++i]));
+                    else if (a == "--out" && i + 1 < argc) outPath = argv[++i];
+                }
+                RevJournal j;
+                std::string err;
+                if (!j.readBinary(inPath, err)) { std::cerr << err << "\n"; return 1; }
+                auto forked = j.forkAt(seq);
+                if (!forked.writeBinary(outPath, err)) { std::cerr << err << "\n"; return 1; }
+                std::cout << "REV forked " << inPath << " at event #" << seq << " -> " << outPath
+                          << " (events=" << forked.events.size() << ", trace=" << forked.traceId << ")\n";
+                return 0;
+            }
+            if (sub == "effect-schema") {
+                if (argc < 4) { std::cerr << "usage: noqeri rev effect-schema <file.noqeri> [--out out.nqeffect]\n"; return 2; }
+                std::filesystem::path srcPath = argv[3];
+                std::filesystem::path outPath = "effects.nqeffect";
+                for (int i = 4; i < argc; ++i) {
+                    if (std::string(argv[i]) == "--out" && i + 1 < argc) outPath = argv[++i];
+                }
+                Diagnostics d;
+                std::string source = readTextFile(srcPath);
+                Lexer lexer(source, d);
+                Parser parser(lexer.lex(), d);
+                Program prog = parser.parse();
+                if (d.hasErrors()) { d.print(srcPath.string()); return 1; }
+                std::vector<RevEffectSchema> schemas;
+                for (const auto& st : prog.statements) {
+                    if (auto eff = std::dynamic_pointer_cast<EffectStmt>(st)) {
+                        RevEffectSchema s;
+                        s.name = eff->name;
+                        std::string sigAcc = eff->name;
+                        for (const auto& op : eff->operations) {
+                            RevEffectOperation rop;
+                            rop.name = op.name;
+                            rop.returnType = op.returnType.value_or("void");
+                            sigAcc += "|" + op.name + ":" + rop.returnType;
+                            for (const auto& p : op.params) {
+                                rop.paramTypes.push_back(p.annotation.value_or("unknown"));
+                                sigAcc += "," + rop.paramTypes.back();
+                            }
+                            s.operations.push_back(std::move(rop));
+                        }
+                        s.schemaHash = revSha256Hex(sigAcc);
+                        schemas.push_back(std::move(s));
+                    }
+                }
+                std::string err;
+                if (!writeRevEffectFile(outPath, schemas, err)) { std::cerr << err << "\n"; return 1; }
+                std::cout << "REV wrote " << schemas.size() << " effect schemas -> " << outPath << "\n";
+                return 0;
+            }
+            if (sub == "gantry-run") {
+                if (argc < 4) { std::cerr << "usage: noqeri rev gantry-run <job.nqreplay>\n"; return 2; }
+                RevReplaySpec spec;
+                std::string err;
+                if (!readRevReplayFile(argv[3], spec, err)) { std::cerr << err << "\n"; return 1; }
+                RevSession session(spec.mode == "replay" ? RevMode::Replay : RevMode::Verify);
+                if (!session.journal().readBinary(spec.tracePath, err)) { std::cerr << err << "\n"; return 1; }
+                if (!spec.lockPath.empty() && spec.strictLock) {
+                    RevLock lk;
+                    if (!readRevLockFile(spec.lockPath, lk, err)) { std::cerr << err << "\n"; return 1; }
+                    if (!lk.rootTraceHash.empty() && lk.rootTraceHash != session.journal().rootHash) {
+                        std::cerr << "REV gantry-run lock mismatch\n";
+                        return 1;
+                    }
+                }
+                if (!spec.programPath.empty()) {
+                    int rc = runProgramWithSession(spec.programPath, session, err);
+                    if (rc != 0 || session.lastDivergence().diverged) {
+                        if (!spec.proofOutPath.empty()) session.writeProof(spec.proofOutPath, false, session.lastDivergence().reason, err);
+                        std::cerr << "REV gantry-run DIVERGED: " << session.lastDivergence().reason << "\n";
+                        return 1;
+                    }
+                }
+                if (!spec.proofOutPath.empty()) session.writeProof(spec.proofOutPath, true, "gantry-verified", err);
+                std::cout << "REV gantry-run PASS: job=" << spec.jobName << " root=" << session.journal().rootHash.substr(0, 16) << "\n";
+                return 0;
+            }
+            std::cerr << "unknown rev subcommand: " << sub << "\n";
+            return 2;
         }
         if (cmd == "manifest" || cmd == "lock") {
             std::filesystem::path path = argc >= 3 ? argv[2] : defaultProjectManifest();

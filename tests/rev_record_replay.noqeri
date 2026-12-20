@@ -1,0 +1,14 @@
+effect PaymentGateway {
+    charge(card: string, amount: i64) -> i64
+}
+
+function pay(orderId: i64) -> i64 uses PaymentGateway, Clock, Random {
+    let t = clockMillis()
+    let r = randInt(1, 1000)
+    let seq = revObserve("PaymentGateway.charge", f"order:{orderId}", "committed")
+    return (t % 100000) + r + seq
+}
+
+let result = pay(7)
+print(f"rev_result={result}")
+print(f"rev_mode={revMode()}")

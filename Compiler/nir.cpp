@@ -87,7 +87,7 @@ NirProgram Lowerer::lower(const Program&program){
             deferredStatements_=entryDeferred;
             loopDeferredBoundaries_=entryLoopDefers;
             bindingScopes_=entryBindings;
-        }else if(!std::dynamic_pointer_cast<RecordStmt>(s)&&!std::dynamic_pointer_cast<ImportStmt>(s)&&!std::dynamic_pointer_cast<ModuleStmt>(s))lowerStmt(out.entry,s);
+        }else if(!std::dynamic_pointer_cast<RecordStmt>(s)&&!std::dynamic_pointer_cast<EffectStmt>(s)&&!std::dynamic_pointer_cast<ImportStmt>(s)&&!std::dynamic_pointer_cast<ModuleStmt>(s))lowerStmt(out.entry,s);
     }
     runDeferredStatements(out.entry,0);
     closeOwnedLists(out.entry,0);

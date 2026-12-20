@@ -1,7 +1,9 @@
 #include "noe.hpp"
 #include "abi.h"
 #include "compute_features.hpp"
+#include "noqeri/rev.hpp"
 #include <chrono>
+#include <random>
 #include <thread>
 #include <iostream>
 #include <stdexcept>
@@ -112,7 +114,83 @@ noqeri_abi_value toAbi(const NirValue& value){noqeri_abi_value out{};if(std::hol
 NirValue fromAbi(const noqeri_abi_value& value){switch(value.tag){case NOQERI_ABI_NULL:return std::monostate{};case NOQERI_ABI_BOOL:return value.as.boolean!=0;case NOQERI_ABI_INT:return static_cast<std::int64_t>(value.as.integer);case NOQERI_ABI_FLOAT:return value.as.floating;case NOQERI_ABI_STRING:return value.as.string.data?std::string(value.as.string.data,value.as.string.size):std::string{};default:throw std::runtime_error("ABI returned invalid value tag");}}
 }
 const noqeri_abi* defaultNoqeriAbi(){return &desktopAbi;}
+namespace {
+bool isRevDeterministicPureBuiltin(const std::string& name) {
+    return name == "print" || name == "textLength" || name == "stringToBytes" ||
+           name == "bytesToString" || name == "intToString" || name == "textEquals" ||
+           name == "nq_compute_cpu_features" ||
+           name.rfind("nq_leash_arena_", 0) == 0 ||
+           name.rfind("rev", 0) == 0;
+}
+std::optional<NirValue> callNoqeriAbiLive(const noqeri_abi* abi,const std::string& name,const std::vector<NirValue>& args,std::string& error);
+}
+
 std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& name,const std::vector<NirValue>& args,std::string& error){
+    if(name=="revMode"){
+        auto* s=activeRevSession();
+        return NirValue(std::string(s?revModeName(s->mode()):"live"));
+    }
+    if(name=="revEventCount"){
+        auto* s=activeRevSession();
+        return NirValue(static_cast<std::int64_t>(s?s->journal().events.size():0));
+    }
+    if(name=="revTraceId"){
+        auto* s=activeRevSession();
+        return NirValue(s?s->journal().traceId:std::string("live"));
+    }
+    if(name=="revObserve"){
+        if(args.size()<3){error="revObserve expects (effectId, input, result[, policy])";return std::nullopt;}
+        auto* s=activeRevSession();
+        if(!s)return NirValue(static_cast<std::int64_t>(0));
+        auto asStr=[](const NirValue& v)->std::string{
+            if(auto p=std::get_if<std::string>(&v))return *p;
+            return revSerializeNirValue(v);
+        };
+        const std::string effId=asStr(args[0]);
+        const std::string inPayload=asStr(args[1]);
+        const std::string resPayload=asStr(args[2]);
+        const std::string policy=args.size()>=4?asStr(args[3]):"allow";
+        if(s->mode()==RevMode::Replay||s->mode()==RevMode::Verify){
+            auto v=s->interceptEffect(effId,"revObserve",{NirValue(inPayload)},[&](std::string&)->std::optional<NirValue>{
+                return NirValue(resPayload);
+            },error);
+            if(!v.has_value())return std::nullopt;
+            return NirValue(static_cast<std::int64_t>(s->replayCursor()));
+        }
+        std::uint64_t seq=s->recordCustomObservation(effId,inPayload,resPayload,policy);
+        return NirValue(static_cast<std::int64_t>(seq));
+    }
+    if(name=="randInt"){
+        std::int64_t lo=0,hi=100;
+        if(args.size()>=2){
+            if(auto p=std::get_if<std::int64_t>(&args[0]))lo=*p;
+            if(auto p=std::get_if<std::int64_t>(&args[1]))hi=*p;
+        }
+        auto* s=activeRevSession();
+        if(s&&s->mode()!=RevMode::Live){
+            return s->interceptEffect("Random.randInt","abi:randInt",args,[&](std::string&)->std::optional<NirValue>{
+                static thread_local std::mt19937_64 rng(std::random_device{}());
+                if(hi<=lo)return NirValue(lo);
+                std::uniform_int_distribution<std::int64_t> dist(lo,hi);
+                return NirValue(dist(rng));
+            },error);
+        }
+        static thread_local std::mt19937_64 rng(std::random_device{}());
+        if(hi<=lo)return NirValue(lo);
+        std::uniform_int_distribution<std::int64_t> dist(lo,hi);
+        return NirValue(dist(rng));
+    }
+    auto* rev=activeRevSession();
+    if(rev&&rev->mode()!=RevMode::Live&&!isRevDeterministicPureBuiltin(name)){
+        return rev->interceptEffect(revMapAbiEffectId(name),"abi:"+name,args,[&](std::string& liveErr){
+            return callNoqeriAbiLive(abi,name,args,liveErr);
+        },error);
+    }
+    return callNoqeriAbiLive(abi,name,args,error);
+}
+
+namespace {
+std::optional<NirValue> callNoqeriAbiLive(const noqeri_abi* abi,const std::string& name,const std::vector<NirValue>& args,std::string& error){
     if(!abi)return std::nullopt;
     if(abi->abi_version!=NOQERI_ABI_VERSION||abi->struct_size<sizeof(noqeri_abi)){error="Noqeri ABI version/size mismatch";return std::nullopt;}
     if(name=="print"){
@@ -524,6 +602,7 @@ std::optional<NirValue> callNoqeriAbi(const noqeri_abi* abi,const std::string& n
     for(size_t i=0;i<abi->service_count;++i){const auto& service=abi->services[i];if(service.name&&service.invoke&&name==service.name){std::vector<noqeri_abi_value> converted;converted.reserve(args.size());for(const auto& value:args)converted.push_back(toAbi(value));noqeri_abi_value result{};noqeri_abi_error abiError{};int32_t status=service.invoke(service.context?service.context:abi->context,converted.data(),converted.size(),&result,&abiError);if(status!=0){error=abiError.message?abiError.message:"Noqeri ABI service failed";return std::nullopt;}return fromAbi(result);}}
     return std::nullopt;
 }
+} // namespace
 const noqeri_abi* defaultHostApi(){return defaultNoqeriAbi();}
 std::optional<NirValue> callAbiFunction(const noqeri_abi* abi,const std::string& name,const std::vector<NirValue>& args,std::string& error){return callNoqeriAbi(abi,name,args,error);}
 }

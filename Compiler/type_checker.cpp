@@ -256,12 +256,20 @@ Type TypeChecker::substituteGeneric(const Type& type,const std::unordered_map<st
 
 bool TypeChecker::check(const Program&program){
     markGrowableIntLists(program.statements);
-    functions_.clear();records_.clear();
+    functions_.clear();records_.clear();effects_.clear();
     functions_["print"]={std::vector<Type>{simple(TypeKind::Unknown)},simple(TypeKind::Void),{}};
     functions_["clockMillis"]={{},simple(TypeKind::I64),{}};
     functions_["platform"]={{},simple(TypeKind::String),{}};
     functions_["textLength"]={std::vector<Type>{simple(TypeKind::String)},simple(TypeKind::Usize),{}};
+    functions_["revMode"]={{},simple(TypeKind::String),{}};
+    functions_["revEventCount"]={{},simple(TypeKind::I64),{}};
+    functions_["revTraceId"]={{},simple(TypeKind::String),{}};
+    functions_["revObserve"]={std::vector<Type>{simple(TypeKind::String),simple(TypeKind::String),simple(TypeKind::String)},simple(TypeKind::I64),{}};
+    functions_["randInt"]={std::vector<Type>{simple(TypeKind::I64),simple(TypeKind::I64)},simple(TypeKind::I64),{}};
 
+    for(const auto&stmt:program.statements)if(auto eff=std::dynamic_pointer_cast<EffectStmt>(stmt)){
+        effects_[eff->name]=eff->operations;
+    }
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt))records_[r->name]=RecordType{};
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt)){
         std::size_t offset=0,maxAlign=1;auto&rt=records_[r->name];
@@ -509,7 +517,7 @@ bool TypeChecker::check(const Program&program){
 }
 
 void TypeChecker::checkStmt(const StmtPtr&stmt){
-    if(std::dynamic_pointer_cast<RecordStmt>(stmt)||std::dynamic_pointer_cast<ImportStmt>(stmt)||std::dynamic_pointer_cast<ModuleStmt>(stmt))return;
+    if(std::dynamic_pointer_cast<RecordStmt>(stmt)||std::dynamic_pointer_cast<EffectStmt>(stmt)||std::dynamic_pointer_cast<ImportStmt>(stmt)||std::dynamic_pointer_cast<ModuleStmt>(stmt))return;
     if(auto s=std::dynamic_pointer_cast<LetStmt>(stmt)){
         if(auto lambda=std::dynamic_pointer_cast<LambdaExpr>(s->initializer)){
             if(!insideFunction_){
@@ -1435,7 +1443,8 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
                     diagnostics_.error("NOE-T3013",e->args[i]->span,"argument type mismatch: expected "+sig.params[i].name()+", found "+a.name());
             }
         }
-        return substituteGeneric(sig.result,bindings);
+        e->builtinResultType=substituteGeneric(sig.result,bindings);
+        return e->builtinResultType;
     }
     return simple(TypeKind::Unknown);
 }
