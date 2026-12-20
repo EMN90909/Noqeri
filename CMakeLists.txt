@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(noqeri VERSION 0.1.6 LANGUAGES C CXX)
+project(noqeri VERSION 0.1.6.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 include(CTest)
 option(NOQERI_ENABLE_SANITIZERS "Enable AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
