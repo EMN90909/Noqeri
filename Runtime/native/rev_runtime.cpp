@@ -208,7 +208,13 @@ std::string computeEventChainHash(const std::string& prevHash, const RevEvent& e
     sha.update("|");
     sha.update(ev.inputHash);
     sha.update("|");
+    sha.update(ev.inputPayload);
+    sha.update("|");
     sha.update(ev.resultHash);
+    sha.update("|");
+    sha.update(ev.resultPayload);
+    sha.update("|");
+    sha.update(std::to_string(ev.clockMs));
     sha.update("|");
     sha.update(ev.failureState);
     sha.update("|");

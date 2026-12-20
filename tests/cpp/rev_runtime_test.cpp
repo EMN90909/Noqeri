@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 
@@ -133,7 +134,63 @@ int main() {
         assert(std::filesystem::exists(proofPath));
     }
 
+    // 9. Tamper test: flip a single byte in .nqrev and assert integrity check catches it
+    {
+        const auto tamperedPath = tmpDir / "tampered.nqrev";
+        std::filesystem::copy_file(tracePath, tamperedPath, std::filesystem::copy_options::overwrite_existing);
+        {
+            std::fstream f(tamperedPath, std::ios::in | std::ios::out | std::ios::binary);
+            assert(f.good());
+            f.seekg(0, std::ios::end);
+            const auto sz = f.tellg();
+            assert(sz > 32);
+            const auto pos = sz - 10;
+            f.seekg(pos);
+            char b = 0;
+            f.read(&b, 1);
+            b ^= 0x01;
+            f.seekp(pos);
+            f.write(&b, 1);
+        }
+        RevJournal tampered;
+        std::string tamperErr;
+        assert(!tampered.readBinary(tamperedPath, tamperErr));
+        assert(!tamperErr.empty());
+    }
+
+    // 10. Extra / out-of-order effect divergence test
+    {
+        const std::string mutatedSource = R"(
+            effect PaymentGateway {
+                charge(card: string, amount: i64) -> i64
+            }
+
+            function pay(orderId: i64) -> i64 uses PaymentGateway, Clock, Random {
+                let t = clockMillis()
+                let r = randInt(100, 999)
+                let seq = revObserve("PaymentGateway.charge", f"order:{orderId}", "ok")
+                let extra = revObserve("PaymentGateway.audit", f"order:{orderId}", "extra")
+                return t + r + seq + extra
+            }
+
+            let total = pay(42)
+            print(total)
+        )";
+        auto mutatedCompiled = compileSource(mutatedSource);
+        assert(!mutatedCompiled.diagnostics.hasErrors());
+
+        RevSession mutRep(RevMode::Replay);
+        mutRep.journal() = loaded;
+        {
+            RevScopedSession scope(&mutRep);
+            int rc = Interpreter(defaultHostApi(), false).run(mutatedCompiled.nir);
+            assert(rc != 0);
+        }
+        assert(mutRep.lastDivergence().diverged);
+        assert(mutRep.lastDivergence().sequence == 4);
+    }
+
     std::filesystem::remove_all(tmpDir);
-    std::cout << "PASS: rev_runtime_test (record, binary .nqrev, replay, no-fallback, redaction, fork, diff, lock/proof)\n";
+    std::cout << "PASS: rev_runtime_test (record, binary .nqrev, replay, no-fallback, redaction, fork, diff, lock/proof, tamper, divergence)\n";
     return 0;
 }

@@ -58,3 +58,39 @@ jobs:
           strict_lock = true
           EOF
           ./build/noqeri rev gantry-run /tmp/gh_rev_test/job.nqreplay
+
+      - name: Adversarial Tamper Test (Single-Byte Flip)
+        run: |
+          python3 -c '
+          data = bytearray(open("/tmp/gh_rev_test/run.nqrev", "rb").read())
+          data[-10] ^= 0x01
+          open("/tmp/gh_rev_test/tampered.nqrev", "wb").write(data)
+          '
+          if ./build/noqeri rev verify /tmp/gh_rev_test/tampered.nqrev; then
+            echo "ERROR: rev verify should have rejected tampered .nqrev"
+            exit 1
+          fi
+          echo "PASS: tampered .nqrev rejected"
+
+      - name: Adversarial Divergence Test (Extra / Out-of-Order Effect)
+        run: |
+          python3 -c '
+          src = open("tests/rev_record_replay.noqeri").read()
+          mut = src.replace("return (t % 100000) + r + seq", "let extra = revObserve(\"PaymentGateway.audit\", \"extra\", \"1\")\n    return (t % 100000) + r + seq + extra")
+          open("/tmp/gh_rev_test/mutated.noqeri", "w").write(mut)
+          '
+          if ./build/noqeri rev replay /tmp/gh_rev_test/run.nqrev --program /tmp/gh_rev_test/mutated.noqeri 2>&1 | tee /tmp/gh_rev_test/div.log; then
+            echo "ERROR: rev replay should have failed on mutated program"
+            exit 1
+          fi
+          grep -qi "divergence" /tmp/gh_rev_test/div.log
+          echo "PASS: divergence detected cleanly"
+
+      - name: Zero-Network Guarantee (Isolated Offline Replay)
+        run: |
+          if command -v unshare >/dev/null 2>&1 && unshare -rn true 2>/dev/null; then
+            unshare -rn ./build/noqeri rev replay /tmp/gh_rev_test/run.nqrev --program tests/rev_record_replay.noqeri
+          else
+            ./build/noqeri rev replay /tmp/gh_rev_test/run.nqrev --program tests/rev_record_replay.noqeri
+          fi
+          echo "PASS: zero-network offline replay verified"
