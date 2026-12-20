@@ -19,7 +19,7 @@ echo "=== 3. NoeQLx journal: trace store, causal query, snapshot, retention, red
 "$NOQERI_BIN" run "${ROOT_DIR}/NoeQLx/tests/noqlx_rev_test.noqeri"
 
 echo "=== 4. Waslor MCP effect: schema hash, quota, redaction, replay ==="
-if [ -d "${ROOT_DIR}/Waslor" ]; then
+if [ -f "${ROOT_DIR}/Waslor/go.mod" ]; then
   (cd "${ROOT_DIR}/Waslor" && go test ./internal/gantry -run TestRev -v)
 else
   echo "SKIP: Waslor is private in public CI (tested in Waslor/.github/workflows/rev.yml)"
@@ -41,7 +41,7 @@ EOF
 "$NOQERI_BIN" rev gantry-run "${TMP_DIR}/chain.nqreplay"
 
 echo "=== 7. Lath inspection: load & diff real .nqrev.json from Noqeri ==="
-if [ -d "${ROOT_DIR}/Lath" ]; then
+if [ -f "${ROOT_DIR}/Lath/lib/rev-trace.ts" ]; then
   node --experimental-strip-types -e "
   import fs from 'node:fs';
   import assert from 'node:assert/strict';
