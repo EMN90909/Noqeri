@@ -1,0 +1,60 @@
+name: Noqeri REV (Replayable Effect Virtualization)
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Include/noqeri/rev.hpp'
+      - 'Runtime/native/rev_runtime.cpp'
+      - 'Compiler/bootstrap/abi_runtime_host.cpp'
+      - 'Compiler/bootstrap/cli_host.cpp'
+      - 'Compiler/bootstrap/parser_host.cpp'
+      - 'Compiler/type_checker.cpp'
+      - 'Lib/std/rev.noqeri'
+      - 'tests/cpp/rev_runtime_test.cpp'
+      - 'tests/rev_record_replay.noqeri'
+      - '.github/workflows/rev.yml'
+  workflow_dispatch:
+
+jobs:
+  rev-qualification:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Noqeri
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -B build -DBUILD_TESTING=ON
+
+      - name: Build noqeri and noqeri-rev-runtime-test
+        run: cmake --build build --target noqeri noqeri-rev-runtime-test -j4
+
+      - name: Run REV C++ Runtime & Integrity Tests
+        run: cd build && ctest -R noqeri-rev-runtime --output-on-failure
+
+      - name: Run REV CLI End-to-End Qualification
+        run: |
+          mkdir -p /tmp/gh_rev_test
+          ./build/noqeri rev record tests/rev_record_replay.noqeri \
+            --out /tmp/gh_rev_test/run.nqrev \
+            --json /tmp/gh_rev_test/run.nqrev.json \
+            --lock /tmp/gh_rev_test/run.nqrev.lock
+          ./build/noqeri rev replay /tmp/gh_rev_test/run.nqrev \
+            --program tests/rev_record_replay.noqeri
+          ./build/noqeri rev verify /tmp/gh_rev_test/run.nqrev \
+            --program tests/rev_record_replay.noqeri \
+            --proof /tmp/gh_rev_test/run.nqproof \
+            --lock /tmp/gh_rev_test/run.nqrev.lock
+          ./build/noqeri rev inspect /tmp/gh_rev_test/run.nqrev
+          ./build/noqeri rev fork /tmp/gh_rev_test/run.nqrev --event 2 --out /tmp/gh_rev_test/fork.nqrev
+          ./build/noqeri rev effect-schema tests/rev_record_replay.noqeri --out /tmp/gh_rev_test/effects.nqeffect
+          cat << 'EOF' > /tmp/gh_rev_test/job.nqreplay
+          job_name = "gh-actions-rev-verify"
+          trace = "/tmp/gh_rev_test/run.nqrev"
+          program = "tests/rev_record_replay.noqeri"
+          lock = "/tmp/gh_rev_test/run.nqrev.lock"
+          proof_out = "/tmp/gh_rev_test/gantry.nqproof"
+          mode = "verify"
+          strict_lock = true
+          EOF
+          ./build/noqeri rev gantry-run /tmp/gh_rev_test/job.nqreplay
