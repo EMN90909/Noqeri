@@ -19,7 +19,11 @@ echo "=== 3. NoeQLx journal: trace store, causal query, snapshot, retention, red
 "$NOQERI_BIN" run "${ROOT_DIR}/NoeQLx/tests/noqlx_rev_test.noqeri"
 
 echo "=== 4. Waslor MCP effect: schema hash, quota, redaction, replay ==="
-(cd "${ROOT_DIR}/Waslor" && go test ./internal/gantry -run TestRev -v)
+if [ -d "${ROOT_DIR}/Waslor" ]; then
+  (cd "${ROOT_DIR}/Waslor" && go test ./internal/gantry -run TestRev -v)
+else
+  echo "SKIP: Waslor is private in public CI (tested in Waslor/.github/workflows/rev.yml)"
+fi
 
 echo "=== 5. Stashes artifact: signed .nqrev publish & lock verification ==="
 (cd "${ROOT_DIR}/Stashes" && go test ./internal/rev -v)
@@ -37,17 +41,21 @@ EOF
 "$NOQERI_BIN" rev gantry-run "${TMP_DIR}/chain.nqreplay"
 
 echo "=== 7. Lath inspection: load & diff real .nqrev.json from Noqeri ==="
-node --experimental-strip-types -e "
-import fs from 'node:fs';
-import assert from 'node:assert/strict';
-import { diffRevTraces, forkRevTrace } from '${ROOT_DIR}/Lath/lib/rev-trace.ts';
-const doc = JSON.parse(fs.readFileSync('${TMP_DIR}/chain.nqrev.json', 'utf8'));
-assert.ok(doc.event_count >= 3);
-assert.equal(diffRevTraces(doc, doc).diverged, false);
-const forked = forkRevTrace(doc, 2);
-assert.equal(forked.events.length, 2);
-assert.equal(diffRevTraces(doc, forked).diverged, true);
-console.log('PASS: Lath inspected real .nqrev.json trace=' + doc.trace_id + ' events=' + doc.event_count);
-"
+if [ -d "${ROOT_DIR}/Lath" ]; then
+  node --experimental-strip-types -e "
+  import fs from 'node:fs';
+  import assert from 'node:assert/strict';
+  import { diffRevTraces, forkRevTrace } from '${ROOT_DIR}/Lath/lib/rev-trace.ts';
+  const doc = JSON.parse(fs.readFileSync('${TMP_DIR}/chain.nqrev.json', 'utf8'));
+  assert.ok(doc.event_count >= 3);
+  assert.equal(diffRevTraces(doc, doc).diverged, false);
+  const forked = forkRevTrace(doc, 2);
+  assert.equal(forked.events.length, 2);
+  assert.equal(diffRevTraces(doc, forked).diverged, true);
+  console.log('PASS: Lath inspected real .nqrev.json trace=' + doc.trace_id + ' events=' + doc.event_count);
+  "
+else
+  echo "SKIP: Lath is private in public CI (tested in Lath/.github/workflows/rev.yml)"
+fi
 
 echo "=== PASS: Complete cross-repository REV chain verified ==="

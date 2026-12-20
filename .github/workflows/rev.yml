@@ -112,6 +112,7 @@ jobs:
           repository: EMN90909/NoeQLx
           path: NoeQLx
       - uses: actions/checkout@v4
+        continue-on-error: true
         with:
           repository: EMN90909/Waslor
           path: Waslor
@@ -124,6 +125,7 @@ jobs:
           repository: EMN90909/Tern
           path: Tern
       - uses: actions/checkout@v4
+        continue-on-error: true
         with:
           repository: EMN90909/Lath
           path: Lath
