@@ -335,27 +335,189 @@ std::string revHmacSha256Hex(const std::string& key, const std::string& data) {
     return toHex(bytes.data(), bytes.size());
 }
 
-std::string revEncryptPayload(const std::string& plaintext, const std::string& key) {
-    if (key.empty()) return plaintext;
-    std::array<unsigned char, 16> nonce{};
-    std::random_device rd;
-    for (auto& b : nonce) b = static_cast<unsigned char>(rd() & 0xff);
-    const std::string nonceHex = toHex(nonce.data(), nonce.size());
+namespace {
 
-    std::vector<unsigned char> cipher(plaintext.size());
+inline std::uint32_t load32LE(const unsigned char* p) {
+    return static_cast<std::uint32_t>(p[0]) |
+           (static_cast<std::uint32_t>(p[1]) << 8) |
+           (static_cast<std::uint32_t>(p[2]) << 16) |
+           (static_cast<std::uint32_t>(p[3]) << 24);
+}
+
+inline void store32LE(unsigned char* p, std::uint32_t v) {
+    p[0] = static_cast<unsigned char>(v & 0xff);
+    p[1] = static_cast<unsigned char>((v >> 8) & 0xff);
+    p[2] = static_cast<unsigned char>((v >> 16) & 0xff);
+    p[3] = static_cast<unsigned char>((v >> 24) & 0xff);
+}
+
+inline void store64LE(unsigned char* p, std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) p[i] = static_cast<unsigned char>((v >> (i * 8)) & 0xff);
+}
+
+inline std::uint32_t rotl32(std::uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
+
+inline void quarterRound(std::uint32_t& a, std::uint32_t& b, std::uint32_t& c, std::uint32_t& d) {
+    a += b; d = rotl32(d ^ a, 16);
+    c += d; b = rotl32(b ^ c, 12);
+    a += b; d = rotl32(d ^ a, 8);
+    c += d; b = rotl32(b ^ c, 7);
+}
+
+void chacha20Block(const std::array<unsigned char, 32>& key, std::uint32_t counter,
+                   const std::array<unsigned char, 12>& nonce, std::array<unsigned char, 64>& out) {
+    std::uint32_t state[16] = {
+        0x61707865u, 0x3320646eu, 0x79622d32u, 0x6b206574u,
+        load32LE(&key[0]), load32LE(&key[4]), load32LE(&key[8]), load32LE(&key[12]),
+        load32LE(&key[16]), load32LE(&key[20]), load32LE(&key[24]), load32LE(&key[28]),
+        counter, load32LE(&nonce[0]), load32LE(&nonce[4]), load32LE(&nonce[8])
+    };
+    std::uint32_t x[16];
+    std::memcpy(x, state, sizeof(x));
+    for (int i = 0; i < 10; ++i) {
+        quarterRound(x[0], x[4], x[8], x[12]);
+        quarterRound(x[1], x[5], x[9], x[13]);
+        quarterRound(x[2], x[6], x[10], x[14]);
+        quarterRound(x[3], x[7], x[11], x[15]);
+        quarterRound(x[0], x[5], x[10], x[15]);
+        quarterRound(x[1], x[6], x[11], x[12]);
+        quarterRound(x[2], x[7], x[8], x[13]);
+        quarterRound(x[3], x[4], x[9], x[14]);
+    }
+    for (int i = 0; i < 16; ++i) store32LE(&out[i * 4], x[i] + state[i]);
+}
+
+void chacha20Xor(const std::array<unsigned char, 32>& key, std::uint32_t counter,
+                 const std::array<unsigned char, 12>& nonce,
+                 const unsigned char* in, unsigned char* out, std::size_t len) {
+    std::array<unsigned char, 64> block{};
     std::size_t offset = 0;
-    std::uint32_t counter = 0;
-    while (offset < plaintext.size()) {
-        auto block = hmacSha256Bytes(key, nonceHex + ":" + std::to_string(counter++));
-        std::size_t chunk = std::min<std::size_t>(32, plaintext.size() - offset);
-        for (std::size_t i = 0; i < chunk; ++i) {
-            cipher[offset + i] = static_cast<unsigned char>(plaintext[offset + i]) ^ block[i];
-        }
+    while (offset < len) {
+        chacha20Block(key, counter++, nonce, block);
+        std::size_t chunk = std::min<std::size_t>(64, len - offset);
+        for (std::size_t i = 0; i < chunk; ++i) out[offset + i] = in[offset + i] ^ block[i];
         offset += chunk;
     }
-    const std::string cipherHex = toHex(cipher.data(), cipher.size());
-    const std::string macHex = revHmacSha256Hex(key, "rev-enc-v1|" + nonceHex + "|" + cipherHex);
-    return "enc:" + nonceHex + ":" + cipherHex + ":" + macHex;
+}
+
+// Poly1305 (RFC 8439) using 32-bit limbs (5 x 26-bit)
+void poly1305Mac(const unsigned char key32[32], const unsigned char* msg, std::size_t len, unsigned char tag[16]) {
+    std::uint32_t r0 = load32LE(key32 + 0) & 0x3ffffffu;
+    std::uint32_t r1 = (load32LE(key32 + 3) >> 2) & 0x3ffff03u;
+    std::uint32_t r2 = (load32LE(key32 + 6) >> 4) & 0x3ffc0ffu;
+    std::uint32_t r3 = (load32LE(key32 + 9) >> 6) & 0x3f03fffu;
+    std::uint32_t r4 = (load32LE(key32 + 12) >> 8) & 0x00fffffu;
+
+    std::uint32_t s1 = r1 * 5, s2 = r2 * 5, s3 = r3 * 5, s4 = r4 * 5;
+    std::uint32_t h0 = 0, h1 = 0, h2 = 0, h3 = 0, h4 = 0;
+
+    std::size_t offset = 0;
+    while (offset < len) {
+        unsigned char block[17]{};
+        std::size_t chunk = std::min<std::size_t>(16, len - offset);
+        std::memcpy(block, msg + offset, chunk);
+        block[chunk] = 1;
+        offset += chunk;
+
+        h0 += load32LE(block + 0) & 0x3ffffffu;
+        h1 += (load32LE(block + 3) >> 2) & 0x3ffffffu;
+        h2 += (load32LE(block + 6) >> 4) & 0x3ffffffu;
+        h3 += (load32LE(block + 9) >> 6) & 0x3ffffffu;
+        h4 += (load32LE(block + 12) >> 8) | ((static_cast<std::uint32_t>(block[16])) << 24);
+
+        std::uint64_t d0 = std::uint64_t(h0) * r0 + std::uint64_t(h1) * s4 + std::uint64_t(h2) * s3 + std::uint64_t(h3) * s2 + std::uint64_t(h4) * s1;
+        std::uint64_t d1 = std::uint64_t(h0) * r1 + std::uint64_t(h1) * r0 + std::uint64_t(h2) * s4 + std::uint64_t(h3) * s3 + std::uint64_t(h4) * s2;
+        std::uint64_t d2 = std::uint64_t(h0) * r2 + std::uint64_t(h1) * r1 + std::uint64_t(h2) * r0 + std::uint64_t(h3) * s4 + std::uint64_t(h4) * s3;
+        std::uint64_t d3 = std::uint64_t(h0) * r3 + std::uint64_t(h1) * r2 + std::uint64_t(h2) * r1 + std::uint64_t(h3) * r0 + std::uint64_t(h4) * s4;
+        std::uint64_t d4 = std::uint64_t(h0) * r4 + std::uint64_t(h1) * r3 + std::uint64_t(h2) * r2 + std::uint64_t(h3) * r1 + std::uint64_t(h4) * r0;
+
+        std::uint32_t c;
+        c = static_cast<std::uint32_t>(d0 >> 26); h0 = static_cast<std::uint32_t>(d0) & 0x3ffffffu; d1 += c;
+        c = static_cast<std::uint32_t>(d1 >> 26); h1 = static_cast<std::uint32_t>(d1) & 0x3ffffffu; d2 += c;
+        c = static_cast<std::uint32_t>(d2 >> 26); h2 = static_cast<std::uint32_t>(d2) & 0x3ffffffu; d3 += c;
+        c = static_cast<std::uint32_t>(d3 >> 26); h3 = static_cast<std::uint32_t>(d3) & 0x3ffffffu; d4 += c;
+        c = static_cast<std::uint32_t>(d4 >> 26); h4 = static_cast<std::uint32_t>(d4) & 0x3ffffffu; h0 += c * 5;
+        c = h0 >> 26; h0 &= 0x3ffffffu; h1 += c;
+    }
+
+    std::uint32_t c = h1 >> 26; h1 &= 0x3ffffffu; h2 += c;
+    c = h2 >> 26; h2 &= 0x3ffffffu; h3 += c;
+    c = h3 >> 26; h3 &= 0x3ffffffu; h4 += c;
+    c = h4 >> 26; h4 &= 0x3ffffffu; h0 += c * 5;
+    c = h0 >> 26; h0 &= 0x3ffffffu; h1 += c;
+
+    std::uint32_t g0 = h0 + 5; c = g0 >> 26; g0 &= 0x3ffffffu;
+    std::uint32_t g1 = h1 + c; c = g1 >> 26; g1 &= 0x3ffffffu;
+    std::uint32_t g2 = h2 + c; c = g2 >> 26; g2 &= 0x3ffffffu;
+    std::uint32_t g3 = h3 + c; c = g3 >> 26; g3 &= 0x3ffffffu;
+    std::uint32_t g4 = h4 + c - (1u << 26);
+
+    std::uint32_t mask = (g4 >> 31) - 1;
+    g0 &= mask; g1 &= mask; g2 &= mask; g3 &= mask; g4 &= mask;
+    mask = ~mask;
+    h0 = (h0 & mask) | g0; h1 = (h1 & mask) | g1; h2 = (h2 & mask) | g2; h3 = (h3 & mask) | g3; h4 = (h4 & mask) | g4;
+
+    h0 = (h0) | (h1 << 26);
+    h1 = (h1 >> 6) | (h2 << 20);
+    h2 = (h2 >> 12) | (h3 << 14);
+    h3 = (h3 >> 18) | (h4 << 8);
+
+    std::uint64_t f = std::uint64_t(h0) + load32LE(key32 + 16); h0 = static_cast<std::uint32_t>(f);
+    f = std::uint64_t(h1) + load32LE(key32 + 20) + (f >> 32); h1 = static_cast<std::uint32_t>(f);
+    f = std::uint64_t(h2) + load32LE(key32 + 24) + (f >> 32); h2 = static_cast<std::uint32_t>(f);
+    f = std::uint64_t(h3) + load32LE(key32 + 28) + (f >> 32); h3 = static_cast<std::uint32_t>(f);
+
+    store32LE(tag + 0, h0);
+    store32LE(tag + 4, h1);
+    store32LE(tag + 8, h2);
+    store32LE(tag + 12, h3);
+}
+
+std::array<unsigned char, 32> deriveAeadKey(const std::string& key) {
+    RevSha256 sha;
+    sha.update("rev-aead-key-v1|");
+    sha.update(key);
+    return sha.finishBytes();
+}
+
+void computeAeadTag(const std::array<unsigned char, 32>& key, const std::array<unsigned char, 12>& nonce,
+                    const unsigned char* aad, std::size_t aadLen,
+                    const unsigned char* cipher, std::size_t cipherLen,
+                    unsigned char tag[16]) {
+    std::array<unsigned char, 64> polyKeyBlock{};
+    chacha20Block(key, 0, nonce, polyKeyBlock);
+
+    std::vector<unsigned char> macData;
+    macData.reserve(aadLen + 16 + cipherLen + 16 + 16);
+    if (aadLen > 0) macData.insert(macData.end(), aad, aad + aadLen);
+    while (macData.size() % 16 != 0) macData.push_back(0);
+    if (cipherLen > 0) macData.insert(macData.end(), cipher, cipher + cipherLen);
+    while (macData.size() % 16 != 0) macData.push_back(0);
+    unsigned char lens[16]{};
+    store64LE(lens, static_cast<std::uint64_t>(aadLen));
+    store64LE(lens + 8, static_cast<std::uint64_t>(cipherLen));
+    macData.insert(macData.end(), lens, lens + 16);
+
+    poly1305Mac(polyKeyBlock.data(), macData.data(), macData.size(), tag);
+}
+
+} // namespace
+
+std::string revEncryptPayload(const std::string& plaintext, const std::string& key) {
+    if (key.empty()) return plaintext;
+    const auto aeadKey = deriveAeadKey(key);
+    std::array<unsigned char, 12> nonce{};
+    std::random_device rd;
+    for (auto& b : nonce) b = static_cast<unsigned char>(rd() & 0xff);
+
+    std::vector<unsigned char> cipher(plaintext.size());
+    chacha20Xor(aeadKey, 1, nonce, reinterpret_cast<const unsigned char*>(plaintext.data()), cipher.data(), plaintext.size());
+
+    static constexpr unsigned char kAad[] = {'r', 'e', 'v', '-', 'a', 'e', 'a', 'd', '-', 'v', '1'};
+    unsigned char tag[16]{};
+    computeAeadTag(aeadKey, nonce, kAad, sizeof(kAad), cipher.data(), cipher.size(), tag);
+
+    return "enc:" + toHex(nonce.data(), nonce.size()) + ":" + toHex(cipher.data(), cipher.size()) + ":" + toHex(tag, 16);
 }
 
 bool revDecryptPayload(const std::string& encoded, const std::string& key, std::string& outPlaintext) {
@@ -370,24 +532,23 @@ bool revDecryptPayload(const std::string& encoded, const std::string& key, std::
     if (p2 == std::string::npos) return false;
     const std::string nonceHex = encoded.substr(4, p1 - 4);
     const std::string cipherHex = encoded.substr(p1 + 1, p2 - p1 - 1);
-    const std::string macHex = encoded.substr(p2 + 1);
+    const std::string tagHex = encoded.substr(p2 + 1);
 
-    const std::string expectedMac = revHmacSha256Hex(key, "rev-enc-v1|" + nonceHex + "|" + cipherHex);
-    if (!constantTimeEquals(macHex, expectedMac)) return false;
-
-    std::vector<unsigned char> cipher;
+    std::vector<unsigned char> nonceVec, cipher;
+    if (!fromHex(nonceHex, nonceVec) || nonceVec.size() != 12) return false;
     if (!fromHex(cipherHex, cipher)) return false;
+
+    std::array<unsigned char, 12> nonce{};
+    std::memcpy(nonce.data(), nonceVec.data(), 12);
+    const auto aeadKey = deriveAeadKey(key);
+
+    static constexpr unsigned char kAad[] = {'r', 'e', 'v', '-', 'a', 'e', 'a', 'd', '-', 'v', '1'};
+    unsigned char expectedTag[16]{};
+    computeAeadTag(aeadKey, nonce, kAad, sizeof(kAad), cipher.data(), cipher.size(), expectedTag);
+    if (!constantTimeEquals(tagHex, toHex(expectedTag, 16))) return false;
+
     outPlaintext.resize(cipher.size());
-    std::size_t offset = 0;
-    std::uint32_t counter = 0;
-    while (offset < cipher.size()) {
-        auto block = hmacSha256Bytes(key, nonceHex + ":" + std::to_string(counter++));
-        std::size_t chunk = std::min<std::size_t>(32, cipher.size() - offset);
-        for (std::size_t i = 0; i < chunk; ++i) {
-            outPlaintext[offset + i] = static_cast<char>(cipher[offset + i] ^ block[i]);
-        }
-        offset += chunk;
-    }
+    chacha20Xor(aeadKey, 1, nonce, cipher.data(), reinterpret_cast<unsigned char*>(&outPlaintext[0]), cipher.size());
     return true;
 }
 
@@ -695,7 +856,7 @@ bool RevJournal::migrateFromLegacy(const std::string& targetCompilerHash, const 
         error = "cannot migrate deleted trace";
         return false;
     }
-    if (formatVersion == "0.1.5") {
+    if (formatVersion == "0.1.4" || formatVersion == "0.1.5") {
         formatVersion = "1";
     }
     compilerHash = targetCompilerHash;

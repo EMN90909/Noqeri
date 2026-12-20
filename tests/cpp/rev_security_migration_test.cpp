@@ -159,19 +159,37 @@ int main() {
         assert(!rec.journal().verifyIntegrity(err));
     }
 
-    // 6. Compiler / runtime version migration (0.1.5 -> 1)
+    // 6. Compiler / runtime version migration (0.1.4 & 0.1.5 -> 0.1.6) + AEAD tamper check
     {
-        RevSession legacy(RevMode::Record);
-        legacy.journal().formatVersion = "0.1.5";
-        legacy.journal().compilerHash = "noqeri-0.1.5";
-        legacy.journal().runtimeHash = "rt-0.1.5";
-        legacy.recordCustomObservation("Std.Clock.now", "0", "1700000000");
-        assert(legacy.journal().migrateFromLegacy("noqeri-0.1.6", "rt-0.1.6", err));
-        assert(legacy.journal().formatVersion == "1");
-        assert(legacy.journal().events[0].effectId == "Clock.clockMillis");
-        assert(legacy.journal().verifyIntegrity(err));
+        RevSession legacy4(RevMode::Record);
+        legacy4.journal().formatVersion = "0.1.4";
+        legacy4.journal().compilerHash = "noqeri-0.1.4";
+        legacy4.journal().runtimeHash = "rt-0.1.4";
+        legacy4.recordCustomObservation("Std.Random.next", "1,10", "7");
+        assert(legacy4.journal().migrateFromLegacy("noqeri-0.1.6", "rt-0.1.6", err));
+        assert(legacy4.journal().formatVersion == "1");
+        assert(legacy4.journal().events[0].effectId == "Random.randInt");
+        assert(legacy4.journal().verifyIntegrity(err));
+
+        RevSession legacy5(RevMode::Record);
+        legacy5.journal().formatVersion = "0.1.5";
+        legacy5.journal().compilerHash = "noqeri-0.1.5";
+        legacy5.journal().runtimeHash = "rt-0.1.5";
+        legacy5.recordCustomObservation("Std.Clock.now", "0", "1700000000");
+        assert(legacy5.journal().migrateFromLegacy("noqeri-0.1.6", "rt-0.1.6", err));
+        assert(legacy5.journal().formatVersion == "1");
+        assert(legacy5.journal().events[0].effectId == "Clock.clockMillis");
+        assert(legacy5.journal().verifyIntegrity(err));
+
+        // ChaCha20-Poly1305 AEAD tamper & wrong-key rejection
+        std::string enc = revEncryptPayload("secret-aead-payload", "k1");
+        std::string dec;
+        assert(revDecryptPayload(enc, "k1", dec) && dec == "secret-aead-payload");
+        assert(!revDecryptPayload(enc, "k2", dec));
+        enc.back() = (enc.back() == 'a' ? 'b' : 'a');
+        assert(!revDecryptPayload(enc, "k1", dec));
     }
 
-    std::cout << "PASS: rev_security_migration_test (opaque C/C++ boundary, encryption, nested redaction, keyed hash, multi-tenancy, retention/delete, 0.1.5->0.1.6 migration)\n";
+    std::cout << "PASS: rev_security_migration_test (opaque C/C++ boundary, ChaCha20-Poly1305 AEAD, nested redaction, keyed hash, multi-tenancy, retention/delete, 0.1.4/0.1.5->0.1.6 migration)\n";
     return 0;
 }

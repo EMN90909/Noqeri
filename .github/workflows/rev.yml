@@ -145,3 +145,18 @@ jobs:
         run: cmake -S Noqeri -B Noqeri/build -DBUILD_TESTING=OFF && cmake --build Noqeri/build --target noqeri -j4
       - name: Run Cross-Repository REV End-to-End Chain
         run: bash Noqeri/tests/rev_e2e_chain.sh
+
+  cross-platform:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure CMake
+        run: cmake -B build -DBUILD_TESTING=ON
+      - name: Build REV & AI test suites
+        run: cmake --build build --config Release --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
+      - name: Run REV CTest suite
+        run: ctest --test-dir build -C Release -R "noqeri-rev-|noqeri-ai-rev|noqeri-mcp-stdio" --output-on-failure
