@@ -79,10 +79,12 @@ jobs:
           mut = src.replace("return (t % 100000) + r + seq", "let extra = revObserve(\"PaymentGateway.audit\", \"extra\", \"1\")\n    return (t % 100000) + r + seq + extra")
           open("/tmp/gh_rev_test/mutated.noqeri", "w").write(mut)
           '
-          if ./build/noqeri rev replay /tmp/gh_rev_test/run.nqrev --program /tmp/gh_rev_test/mutated.noqeri 2>&1 | tee /tmp/gh_rev_test/div.log; then
+          if ./build/noqeri rev replay /tmp/gh_rev_test/run.nqrev --program /tmp/gh_rev_test/mutated.noqeri > /tmp/gh_rev_test/div.log 2>&1; then
+            cat /tmp/gh_rev_test/div.log
             echo "ERROR: rev replay should have failed on mutated program"
             exit 1
           fi
+          cat /tmp/gh_rev_test/div.log
           grep -qi "divergence" /tmp/gh_rev_test/div.log
           echo "PASS: divergence detected cleanly"
 
