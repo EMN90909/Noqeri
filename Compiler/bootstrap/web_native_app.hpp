@@ -2023,7 +2023,12 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     // only adds wakeups, cache contention, and cross-core scheduling cost.
     // Deployments with CPU-heavy handlers can opt into more reactors without
     // changing application code.
+#if defined(SO_REUSEPORT)
+    const unsigned int hw=std::thread::hardware_concurrency();
+    std::size_t reactorCount=hw>0?std::min<std::size_t>(4,hw):1;
+#else
     std::size_t reactorCount=1;
+#endif
     if(const char* configured=std::getenv("NOQERI_WEB_REACTORS")) {
         const std::string value=configured;
         if(value.empty()||value.size()>2||
