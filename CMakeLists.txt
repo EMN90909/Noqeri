@@ -108,6 +108,11 @@ target_include_directories(noqeri_rev PUBLIC
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include>
  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri>)
 target_compile_features(noqeri_rev PUBLIC cxx_std_17)
+# BCryptGenRandom is REV's CSPRNG backend on Windows. Propagate bcrypt to
+# every executable/test that consumes the static REV runtime.
+if(WIN32)
+ target_link_libraries(noqeri_rev PUBLIC bcrypt)
+endif()
 
 add_executable(noqeri $<TARGET_OBJECTS:noqeri_frontend_objs> ${NOQERI_BACKEND_SOURCES})
 target_link_libraries(noqeri PRIVATE noqeri_rev Threads::Threads)
