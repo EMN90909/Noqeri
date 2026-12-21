@@ -8,8 +8,14 @@
 #include <cstring>
 #include <fstream>
 #include <iomanip>
-#include <random>
 #include <sstream>
+#ifdef _WIN32
+#include <windows.h>
+#include <bcrypt.h>
+#elif defined(__linux__)
+#include <cerrno>
+#include <sys/random.h>
+#endif
 
 namespace noe {
 
@@ -501,14 +507,46 @@ void computeAeadTag(const std::array<unsigned char, 32>& key, const std::array<u
     poly1305Mac(polyKeyBlock.data(), macData.data(), macData.size(), tag);
 }
 
+bool fillCsprng(unsigned char* out, std::size_t len) {
+    if (len == 0) return true;
+#ifdef _WIN32
+    return BCryptGenRandom(nullptr, out, static_cast<ULONG>(len), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
+#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(out, len);
+    return true;
+#elif defined(__linux__)
+    std::size_t offset = 0;
+    while (offset < len) {
+        ssize_t n = ::getrandom(out + offset, len - offset, 0);
+        if (n > 0) {
+            offset += static_cast<std::size_t>(n);
+            continue;
+        }
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
+    if (offset == len) return true;
+    std::ifstream urandom("/dev/urandom", std::ios::binary);
+    if (!urandom) return false;
+    urandom.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(len));
+    return urandom.good() && static_cast<std::size_t>(urandom.gcount()) == len;
+#else
+    std::ifstream urandom("/dev/urandom", std::ios::binary);
+    if (!urandom) return false;
+    urandom.read(reinterpret_cast<char*>(out), static_cast<std::streamsize>(len));
+    return urandom.good() && static_cast<std::size_t>(urandom.gcount()) == len;
+#endif
+}
+
 } // namespace
 
 std::string revEncryptPayload(const std::string& plaintext, const std::string& key) {
     if (key.empty()) return plaintext;
     const auto aeadKey = deriveAeadKey(key);
     std::array<unsigned char, 12> nonce{};
-    std::random_device rd;
-    for (auto& b : nonce) b = static_cast<unsigned char>(rd() & 0xff);
+    if (!fillCsprng(nonce.data(), nonce.size())) {
+        return "enc:error:csprng_unavailable";
+    }
 
     std::vector<unsigned char> cipher(plaintext.size());
     chacha20Xor(aeadKey, 1, nonce, reinterpret_cast<const unsigned char*>(plaintext.data()), cipher.data(), plaintext.size());
@@ -1012,6 +1050,10 @@ bool RevJournal::readBinary(const std::filesystem::path& path, std::string& erro
         ev.status = static_cast<RevEventStatus>(statusU32);
         events.push_back(std::move(ev));
     }
+    if (in.peek() != std::char_traits<char>::eof()) {
+        error = "trailing bytes after .nqrev events";
+        return false;
+    }
     return verifyIntegrity(error);
 }
 
@@ -1239,8 +1281,8 @@ std::optional<NirValue> RevSession::interceptEffect(
             error = lastDivergence_.reason;
             return std::nullopt;
         }
-        ++replayCursor_;
         if (!expected.failureState.empty()) {
+            ++replayCursor_;
             error = revSanitizeDiagnostic(expected.failureState);
             return std::nullopt;
         }
@@ -1257,11 +1299,21 @@ std::optional<NirValue> RevSession::interceptEffect(
             }
             payload = std::move(decrypted);
         }
+        if (!expected.resultHash.empty() && expected.resultPayload != "<redacted>") {
+            const std::string computedResultHash = privacySalt_.empty()
+                ? revSha256Hex(payload)
+                : revHmacSha256Hex(privacySalt_, payload);
+            if (computedResultHash != expected.resultHash) {
+                error = "REV replay integrity error: result hash mismatch at sequence " + std::to_string(expected.sequence);
+                return std::nullopt;
+            }
+        }
         auto val = revDeserializeNirValue(payload);
         if (!val.has_value()) {
             error = "REV replay error: invalid recorded result payload at sequence " + std::to_string(expected.sequence);
             return std::nullopt;
         }
+        ++replayCursor_;
         return val;
     }
 

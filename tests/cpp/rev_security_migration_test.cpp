@@ -2,6 +2,7 @@
 #include <cassert>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 
 using namespace noe;
@@ -188,8 +189,72 @@ int main() {
         assert(!revDecryptPayload(enc, "k2", dec));
         enc.back() = (enc.back() == 'a' ? 'b' : 'a');
         assert(!revDecryptPayload(enc, "k1", dec));
+
+        // CSPRNG nonce uniqueness across batch
+        {
+            std::vector<std::string> nonces;
+            for (int i = 0; i < 64; ++i) {
+                std::string c = revEncryptPayload("payload", "batch-key");
+                auto p1 = c.find(':', 4);
+                assert(p1 != std::string::npos);
+                std::string nonceHex = c.substr(4, p1 - 4);
+                for (const auto& prev : nonces) assert(prev != nonceHex);
+                nonces.push_back(nonceHex);
+            }
+        }
+
+        // Trailing bytes in .nqrev binary journal must be rejected
+        {
+            const auto tmpPath = std::filesystem::temp_directory_path() / "rev_trailing_test.nqrev";
+            RevSession rec(RevMode::Record);
+            rec.journal().formatVersion = "1";
+            rec.journal().traceId = "t-trail";
+            rec.journal().executionId = "e-trail";
+            rec.journal().compilerHash = "noqeri-0.1.6";
+            rec.journal().runtimeHash = "rt-0.1.6";
+            rec.recordCustomObservation("Clock.clockMillis", "0", "42");
+            assert(rec.journal().writeBinary(tmpPath, err));
+            {
+                std::ofstream append(tmpPath, std::ios::binary | std::ios::app);
+                append.write("EXTRA", 5);
+            }
+            RevJournal loaded;
+            assert(!loaded.readBinary(tmpPath, err));
+            assert(err.find("trailing bytes") != std::string::npos);
+            std::filesystem::remove(tmpPath);
+        }
+
+        // Replay cursor must not advance when decryption fails
+        {
+            RevSession rec(RevMode::Record);
+            rec.setEncryptionKey("correct-key");
+            rec.journal().formatVersion = "1";
+            rec.journal().traceId = "t-cursor";
+            rec.journal().executionId = "e-cursor";
+            rec.journal().compilerHash = "noqeri-0.1.6";
+            rec.journal().runtimeHash = "rt-0.1.6";
+            std::string recErr;
+            auto r = rec.interceptEffect("Secret.fetch", "cs1", {NirValue(std::int64_t(1))},
+                [](std::string&) -> std::optional<NirValue> { return NirValue(std::int64_t(99)); }, recErr);
+            assert(r.has_value() && std::get<std::int64_t>(*r) == 99);
+
+            RevSession rep(RevMode::Replay);
+            rep.journal() = rec.journal();
+            rep.setEncryptionKey("wrong-key");
+            RevAccessContext ctx;
+            ctx.authorizedForDecrypt = true;
+            rep.setAccessContext(ctx);
+            std::string repErr;
+            auto bad = rep.interceptEffect("Secret.fetch", "cs1", {NirValue(std::int64_t(1))},
+                [](std::string&) -> std::optional<NirValue> { return std::nullopt; }, repErr);
+            assert(!bad.has_value());
+            rep.setEncryptionKey("correct-key");
+            auto ok = rep.interceptEffect("Secret.fetch", "cs1", {NirValue(std::int64_t(1))},
+                [](std::string&) -> std::optional<NirValue> { return std::nullopt; }, repErr);
+            assert(ok.has_value() && std::get<std::int64_t>(*ok) == 99);
+        }
     }
 
-    std::cout << "PASS: rev_security_migration_test (opaque C/C++ boundary, ChaCha20-Poly1305 AEAD, nested redaction, keyed hash, multi-tenancy, retention/delete, 0.1.4/0.1.5->0.1.6 migration)\n";
+    std::cout << "PASS: rev_security_migration_test (opaque C/C++ boundary, ChaCha20-Poly1305 AEAD, nested redaction, keyed hash, multi-tenancy, retention/delete, 0.1.4/0.1.5->0.1.6 migration, CSPRNG nonces, trailing-byte rejection, cursor-on-error)\n";
     return 0;
 }
