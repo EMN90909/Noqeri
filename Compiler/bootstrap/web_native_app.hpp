@@ -899,9 +899,13 @@ std::string getSid(const std::string& cookie) {
     }
     return "";
 }
+#if defined(__linux__)
+inline thread_local bool (*nqReactorSendParts)(int fd, const std::string& head, const std::string& body, void* ctx) = nullptr;
+inline thread_local void* nqReactorSendCtx = nullptr;
+#endif
 void appReply(int fd,int status,const std::string& data,const std::string& cookie="",
               const std::string& redirect="",bool head=false,const std::string& mime="text/html; charset=utf-8",
-              const std::string& extraHeader="") {
+              const std::string& extraHeader="",const char* cacheControl=nullptr) {
     struct ReplyConfig {
         bool reactive=false;
         bool hasBearer=false;
@@ -941,8 +945,9 @@ void appReply(int fd,int status,const std::string& data,const std::string& cooki
     header+="\r\nContent-Length: ";
     header+=std::to_string(data.size());
     header+="\r\nCache-Control: ";
-    header+=(mime.rfind("text/css",0)==0 || mime.rfind("text/javascript",0)==0 ?
-             "private, max-age=300, must-revalidate" : "no-store");
+    header+=(cacheControl ? cacheControl :
+             (mime.rfind("text/css",0)==0 || mime.rfind("text/javascript",0)==0 ?
+              "private, max-age=300, must-revalidate" : "no-store"));
     header+="\r\nConnection: ";
     header+=(nqCurrentKeepAlive?"keep-alive":"close");
     header+=cfg.secHeaders;
@@ -968,6 +973,11 @@ void appReply(int fd,int status,const std::string& data,const std::string& cooki
         header+="\r\n";
     }
     header+="\r\n";
+#if defined(__linux__)
+    if(nqReactorSendParts && nqReactorSendParts(fd, header, head ? std::string{} : data, nqReactorSendCtx)) {
+        // Queued or sent non-blockingly via epoll reactor
+    } else
+#endif
     if(head || data.empty()) sendAll(fd,header);
     else sendParts(fd,header,data);
     if(cfg.accessLog) {
@@ -1480,6 +1490,9 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     std::cout<<"noqeri-web: server-rendered app at http://"<<host<<":"<<port
              <<" (no Node or JavaScript; set NOQERI_WEB_HOST=0.0.0.0 for VPS/cloud ingress)\n"<<std::flush;
     std::mutex stateGuard;
+    std::mutex persistGuard;
+    std::uint64_t persistVersion=0;
+    std::uint64_t flushedPersistVersion=0;
     // Optional per-principal fixed-window limit for a *single* process.
     // The reverse proxy must enforce shared/IP limits before authentication.
     unsigned requestsPerMinute=0;
@@ -1654,7 +1667,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         const std::string jsonContent = renderJsonRouteNode(page.nodes->front(), page.params, app.project.globals);
                         appReply(client,200,jsonContent,"","",head,"application/json; charset=utf-8");
                     } else if(req.method=="POST") {
-                    std::lock_guard<std::mutex> locked(stateGuard);
+                    std::unique_lock<std::mutex> locked(stateGuard);
                     const auto sid=getSid(req.cookie);
 #if defined(NOQERI_WEB_SQLITE)
                     std::unique_ptr<NativeSqliteSessions::Lease> sessionLease;
@@ -1764,11 +1777,20 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                                     updated[mutation.target]=std::move(value);
                                 }
                             }
-                            auto nextPersist=app.persisted;
-                            for(const auto& name:app.project.persistentState)
-                                nextPersist[name]=updated.at(name);
-                            if(nextPersist!=app.persisted)savePersisted(app,nextPersist);
-                            app.persisted=std::move(nextPersist);
+                            std::map<std::string,std::string> persistSnap;
+                            std::uint64_t persistVer=0;
+                            bool persistNeeded=false;
+                            if(!app.project.persistentState.empty()) {
+                                auto nextPersist=app.persisted;
+                                for(const auto& name:app.project.persistentState)
+                                    nextPersist[name]=updated.at(name);
+                                if(nextPersist!=app.persisted) {
+                                    app.persisted=nextPersist;
+                                    persistSnap=std::move(nextPersist);
+                                    persistVer=++persistVersion;
+                                    persistNeeded=true;
+                                }
+                            }
                             for(const auto& name:app.project.mutableState)
                                 session->second.values[name]=updated.at(name);
                             session->second.csrf=randomToken(); // invalidate replayed form posts
@@ -1780,6 +1802,14 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                                 sessionLease->commit();
                             }
 #endif
+                            locked.unlock();
+                            if(persistNeeded) {
+                                std::lock_guard<std::mutex> persistLock(persistGuard);
+                                if(persistVer>flushedPersistVersion) {
+                                    savePersisted(app,persistSnap);
+                                    flushedPersistVersion=persistVer;
+                                }
+                            }
                             appReply(client,303,"","",path);
                             }
                         }
@@ -1787,7 +1817,12 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                 } else {
                     std::map<std::string,std::string> reqGlobals;
                     std::string newCookie, sessionCsrf;
-                    {
+                    std::map<std::string,const Node*> pageActions;
+                    validateActions(*page.nodes,app.project,pageActions);
+                    if(app.project.hasLayout)validateActions(app.project.layout,app.project,pageActions);
+                    const bool needsSession=!pageActions.empty()||!app.project.mutableState.empty()||!authorization.principal.empty();
+                    const bool staticPublicHtml=!needsSession&&req.cookie.empty()&&app.project.queries.empty()&&app.project.persistentState.empty();
+                    if(needsSession||!req.cookie.empty()) {
                     std::lock_guard<std::mutex> locked(stateGuard);
                     auto sid=getSid(req.cookie);
 #if defined(NOQERI_WEB_SQLITE)
@@ -1810,7 +1845,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                     if(session!=app.sessions.end() &&
                        session->second.principal!=authorization.principal)
                         session=app.sessions.end();
-                    if(session==app.sessions.end()) {
+                    if(session==app.sessions.end()&&needsSession) {
                         sessionPrune(app,sessionTtl,localSessions);
 #if defined(NOQERI_WEB_SQLITE)
                         if(sqliteSessions)sqliteSessions->prune(sessionTtl);
@@ -1825,19 +1860,36 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         session=app.sessions.emplace(sid,std::move(created)).first;
                         newCookie=sid;
                     }
-                    session->second.seen=std::chrono::steady_clock::now();
-                    if(localSessions)touchLocalSession(app,sid);
+                    if(session!=app.sessions.end()) {
+                        session->second.seen=std::chrono::steady_clock::now();
+                        if(localSessions)touchLocalSession(app,sid);
 #if defined(NOQERI_WEB_SQLITE)
-                    if(sqliteSessions) {
-                        sqliteSessions->save(sid,session->second);
-                        sessionLease->commit();
-                    }
+                        if(sqliteSessions) {
+                            sqliteSessions->save(sid,session->second);
+                            sessionLease->commit();
+                        }
 #endif
-                    if(!app.project.queries.empty()||!page.params.empty()||!app.project.mutableState.empty()||!app.project.persistentState.empty()) {
-                        reqGlobals=currentValues(app,session->second);
-                        for(const auto& [name,value]:page.params)reqGlobals[name]=value;
+                        if(!app.project.queries.empty()||!page.params.empty()||!app.project.mutableState.empty()||!app.project.persistentState.empty()) {
+                            reqGlobals=currentValues(app,session->second);
+                            for(const auto& [name,value]:page.params)reqGlobals[name]=value;
+                        }
+                        sessionCsrf=session->second.csrf;
+                    } else {
+                        if(!app.project.queries.empty()||!page.params.empty()||!app.project.persistentState.empty()) {
+                            reqGlobals=app.project.globals;
+                            for(const auto& [name,value]:app.persisted)reqGlobals[name]=value;
+                            for(const auto& [name,value]:page.params)reqGlobals[name]=value;
+                        }
                     }
-                    sessionCsrf=session->second.csrf;
+                    } else if(!page.params.empty()||!app.project.queries.empty()||!app.project.persistentState.empty()) {
+                        if(!app.project.persistentState.empty()) {
+                            std::lock_guard<std::mutex> locked(stateGuard);
+                            reqGlobals=app.project.globals;
+                            for(const auto& [name,value]:app.persisted)reqGlobals[name]=value;
+                        } else {
+                            reqGlobals=app.project.globals;
+                        }
+                        for(const auto& [name,value]:page.params)reqGlobals[name]=value;
                     } // release state lock before slow, read-only database queries and rendering
                     for(const auto& [name,statement]:app.project.queries)
                         try {reqGlobals[name]=executeDatabase(app.project.database,statement,{});}
@@ -1849,7 +1901,8 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         renderApp(app.project.layout,app.project,context,{},0,false,page.nodes):
                         renderApp(*page.nodes,app.project,context);
                     if(body.size()>1024*1024)throw std::runtime_error("generated HTML too large");
-                    appReply(client,200,htmlPage(body,"/theme.css",reactive,&app.project),newCookie,"",head);
+                    appReply(client,200,htmlPage(body,"/theme.css",reactive,&app.project),newCookie,"",head,
+                             "text/html; charset=utf-8","",staticPublicHtml?"public, max-age=60":nullptr);
                 }
             }
             }
@@ -1859,9 +1912,69 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     struct EpollConn {
         int fd=-1;
         std::string pending;
+        std::string writePending;
+        std::size_t writeOffset=0;
         unsigned requestCount=0;
         std::chrono::steady_clock::time_point deadline;
         bool hasPartial=false;
+        bool closeAfterWrite=false;
+    };
+    struct ReactorWriteCtx {
+        int epollFd=-1;
+        std::unordered_map<int,EpollConn>* conns=nullptr;
+    };
+    auto reactorSendFn=[](int fd,const std::string& head,const std::string& body,void* rawCtx)->bool {
+        auto* rctx=static_cast<ReactorWriteCtx*>(rawCtx);
+        if(!rctx||!rctx->conns)return false;
+        auto it=rctx->conns->find(fd);
+        if(it==rctx->conns->end())return false;
+        auto& conn=it->second;
+        std::size_t off0=0, off1=0;
+        if(conn.writePending.empty()) {
+            while(off0<head.size()||off1<body.size()) {
+                struct iovec iov[2];
+                int iovcnt=0;
+                if(off0<head.size()) {
+                    iov[iovcnt].iov_base=const_cast<char*>(head.data()+off0);
+                    iov[iovcnt].iov_len=head.size()-off0;
+                    ++iovcnt;
+                }
+                if(off1<body.size()) {
+                    iov[iovcnt].iov_base=const_cast<char*>(body.data()+off1);
+                    iov[iovcnt].iov_len=body.size()-off1;
+                    ++iovcnt;
+                }
+                const auto sent=::writev(fd,iov,iovcnt);
+                if(sent>0) {
+                    std::size_t rem=static_cast<std::size_t>(sent);
+                    if(off0<head.size()) {
+                        const std::size_t take=std::min(rem,head.size()-off0);
+                        off0+=take; rem-=take;
+                    }
+                    if(rem>0&&off1<body.size()) {
+                        off1+=std::min(rem,body.size()-off1);
+                    }
+                } else if(sent<0&&errno==EINTR) {
+                    continue;
+                } else if(sent<0&&(errno==EAGAIN||errno==EWOULDBLOCK)) {
+                    break;
+                } else {
+                    conn.closeAfterWrite=true;
+                    return true;
+                }
+            }
+            if(off0==head.size()&&off1==body.size())return true;
+        }
+        const std::size_t rem0=head.size()-off0;
+        const std::size_t rem1=body.size()-off1;
+        conn.writePending.reserve(conn.writePending.size()+rem0+rem1);
+        if(rem0>0)conn.writePending.append(head.data()+off0,rem0);
+        if(rem1>0)conn.writePending.append(body.data()+off1,rem1);
+        epoll_event ev{};
+        ev.events=EPOLLIN|EPOLLOUT|EPOLLRDHUP;
+        ev.data.fd=fd;
+        ::epoll_ctl(rctx->epollFd,EPOLL_CTL_MOD,fd,&ev);
+        return true;
     };
     auto runReactor=[&](int listenFd,bool ownsListenFd) {
         const int epollFd=::epoll_create1(EPOLL_CLOEXEC);
@@ -1881,6 +1994,9 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         }
         std::unordered_map<int,EpollConn> epollConns;
         epollConns.reserve(256);
+        ReactorWriteCtx rctx{epollFd,&epollConns};
+        nqReactorSendParts=+reactorSendFn;
+        nqReactorSendCtx=&rctx;
         auto closeConn=[&](int cfd) {
             ::epoll_ctl(epollFd,EPOLL_CTL_DEL,cfd,nullptr);
             ::shutdown(cfd,SHUT_WR);
@@ -1932,9 +2048,43 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                 auto it=epollConns.find(fd);
                 if(it==epollConns.end())continue;
                 auto& conn=it->second;
-                if((ev&(EPOLLERR|EPOLLHUP)) && !(ev&EPOLLIN)) {
+                if((ev&(EPOLLERR|EPOLLHUP)) && !(ev&(EPOLLIN|EPOLLOUT))) {
                     closeConn(fd);
                     continue;
+                }
+                if(ev&EPOLLOUT) {
+                    bool writeErr=false;
+                    while(conn.writeOffset<conn.writePending.size()) {
+                        const ssize_t sent=::send(fd,conn.writePending.data()+conn.writeOffset,
+                                                  conn.writePending.size()-conn.writeOffset,MSG_NOSIGNAL);
+                        if(sent>0) {
+                            conn.writeOffset+=static_cast<std::size_t>(sent);
+                        } else if(sent<0&&errno==EINTR) {
+                            continue;
+                        } else if(sent<0&&(errno==EAGAIN||errno==EWOULDBLOCK)) {
+                            break;
+                        } else {
+                            writeErr=true;
+                            break;
+                        }
+                    }
+                    if(writeErr) {
+                        closeConn(fd);
+                        continue;
+                    }
+                    if(conn.writeOffset>=conn.writePending.size()) {
+                        conn.writePending.clear();
+                        conn.writeOffset=0;
+                        if(conn.closeAfterWrite||nqWebStop) {
+                            closeConn(fd);
+                            continue;
+                        }
+                        epoll_event cev{};
+                        cev.events=EPOLLIN|EPOLLRDHUP;
+                        cev.data.fd=fd;
+                        ::epoll_ctl(epollFd,EPOLL_CTL_MOD,fd,&cev);
+                    }
+                    if(!(ev&EPOLLIN))continue;
                 }
                 try {
                     bool peerClosed=false;
@@ -1959,9 +2109,13 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         if(!tryParseAppRequest(conn.pending,req))break;
                         nqCurrentKeepAlive=req.keepAlive && conn.requestCount++<10000;
                         dispatchRequest(fd,req);
-                        if(!nqCurrentKeepAlive||nqWebStop) {
-                            closeConn(fd);
-                            closed=true;
+                        if(!nqCurrentKeepAlive||nqWebStop||conn.closeAfterWrite) {
+                            if(conn.writePending.empty()) {
+                                closeConn(fd);
+                                closed=true;
+                            } else {
+                                conn.closeAfterWrite=true;
+                            }
                             break;
                         }
                     }
@@ -1971,7 +2125,11 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                             nqCurrentKeepAlive=false;
                             appReply(fd,400,"Bad Request");
                         }
-                        closeConn(fd);
+                        if(conn.writePending.empty()) {
+                            closeConn(fd);
+                        } else {
+                            conn.closeAfterWrite=true;
+                        }
                         continue;
                     }
                     const bool partial=!conn.pending.empty();

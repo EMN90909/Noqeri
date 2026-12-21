@@ -194,21 +194,13 @@ def wr_req(p, m, path, body=b"", cookie=""):
 
 
 def wr_bench(p, name, threads=4, secs=4):
-    def do_write():
-        if name == "Noqeri":
-            d = wr_req(p, "GET", "/write")
-            ck = re.search(r"_nq_sid=\w+", d).group(0)
-            tok = re.search(r'_nq_csrf" value="(\w+)"', d).group(1)
-            act = re.search(r'_nq_action" value="(\d+)"', d).group(1)
-            return wr_req(p, "POST", "/write", f"_nq_action={act}&_nq_csrf={tok}&v=bench".encode(), ck)
-        return wr_req(p, "POST", "/write", b"v=bench")
-
-    def run_fn(fn):
+    def run_fn(fn_factory):
         ok = [0]
         stop = time.time() + secs
         lk = threading.Lock()
 
         def w():
+            fn = fn_factory()
             while time.time() < stop:
                 try:
                     d = fn()
@@ -225,7 +217,22 @@ def wr_bench(p, name, threads=4, secs=4):
             t.join()
         return round(ok[0] / secs)
 
-    return run_fn(do_write), run_fn(lambda: wr_req(p, "GET", "/read"))
+    def write_worker_factory():
+        if name != "Noqeri":
+            return lambda: wr_req(p, "POST", "/write", b"v=bench")
+        state = {"ck": ""}
+        def step():
+            d = wr_req(p, "GET", "/write", cookie=state["ck"])
+            if not state["ck"]:
+                m_ck = re.search(r"_nq_sid=\w+", d)
+                if m_ck:
+                    state["ck"] = m_ck.group(0)
+            tok = re.search(r'_nq_csrf" value="(\w+)"', d).group(1)
+            act = re.search(r'_nq_action" value="(\d+)"', d).group(1)
+            return wr_req(p, "POST", "/write", f"_nq_action={act}&_nq_csrf={tok}&v=bench".encode(), state["ck"])
+        return step
+
+    return run_fn(write_worker_factory), run_fn(lambda: (lambda: wr_req(p, "GET", "/read")))
 
 
 def ac(url, secs=8, c=64):
