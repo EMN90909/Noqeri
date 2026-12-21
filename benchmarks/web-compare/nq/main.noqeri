@@ -6,7 +6,7 @@ route "/echo/:x" { p { x } }
 route "/read" { p { last + ":" + count } }
 route "/write" {
   form on.submit {
-    validate(form.v, 1, 64)
+    validate(v, 1, 64)
     last = form.v
     count = count + 1
   } {
