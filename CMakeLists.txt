@@ -82,7 +82,6 @@ endif()
 set(NOQERI_FRONTEND_SOURCES
  Compiler/core.cpp Compiler/modules.cpp Compiler/workspace.cpp Compiler/type_checker.cpp
 	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/compute_ir.cpp Compiler/gpu_backend.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp Compiler/linker.cpp
- Runtime/native/nodule_pack.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
 set(NOQERI_BACKEND_SOURCES
@@ -773,15 +772,6 @@ if(BUILD_TESTING)
  target_compile_features(noqeri-optimizer-test PRIVATE cxx_std_17)
  noqeri_apply_warnings(noqeri-optimizer-test)
  add_test(NAME noqeri-optimizer-liveness COMMAND noqeri-optimizer-test)
- add_executable(noqeri-nodule-archive-test
-  tests/cpp/nodule_archive_test.cpp
-  $<TARGET_OBJECTS:noqeri_frontend_objs>
-  Compiler/native_backend.cpp)
- target_include_directories(noqeri-nodule-archive-test PRIVATE Include Include/noqeri Compiler/bootstrap)
- target_link_libraries(noqeri-nodule-archive-test PRIVATE Threads::Threads)
- target_compile_features(noqeri-nodule-archive-test PRIVATE cxx_std_17)
- noqeri_apply_warnings(noqeri-nodule-archive-test)
- add_test(NAME noqeri-nodule-archive COMMAND noqeri-nodule-archive-test)
  add_executable(noqeri-grammar-1-5-test
   tests/cpp/grammar_1_5_test.cpp
   $<TARGET_OBJECTS:noqeri_frontend_objs>

@@ -24,6 +24,11 @@ These directories now contain executable Noqeri source rather than README placeh
 - `Platforms/`, `PC/`, `Mac/`, `Android/`, `PCbuild/` — executable target/capability/build-profile policy.
 - `Tools/security/`, `Tools/fuzz/`, `Tools/build/` — security policy, deterministic fuzz generation and build policy.
 
+## REV (Replayable Effect Virtualization) & Stashes
+
+- `Runtime/native/rev_runtime.cpp` and `Include/noqeri/rev.hpp` (`noqeri_rev`) — deterministic effect recording, ChaCha20-Poly1305 AEAD payload encryption, hash-chained `.nqrev` journals, and replay/verification sessions.
+- `stashes/` & `Runtime/package-manager-v1.mjs` — canonical package/library distribution and caching (replacing legacy `.ndl` nodules).
+
 `tests/noqeri_owned_components.noqeri` tests the foundational Noqeri-owned layers. `tests/noqeri_library_suite.noqeri` imports and exercises the expanded standard-library, parser/runtime/platform/tooling surface through the real compiler and interpreter. CTest runs both explicitly.
 
 ## Compiler/bootstrap boundary

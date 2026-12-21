@@ -290,7 +290,6 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
     for(auto dir=canon;!dir.empty();){
         ndlSearchRoots_.push_back(dir);
         ndlSearchRoots_.push_back(dir/"stashes");
-        ndlSearchRoots_.push_back(dir/"nodules");
         ndlSearchRoots_.push_back(dir/".noqeri"/"cache");
         ndlSearchRoots_.push_back(dir/".noqeri"/"cache"/"registry-v1");
         ndlSearchRoots_.push_back(dir/"distribution");
@@ -504,116 +503,8 @@ if(canonical.extension()==".ndl"||ndlBuffers_.count(key)){
     if(loadedIt!=ndlLoadedArchives_.end()){
         entryVirtualPath=loadedIt->second;
     }else{
-        loadingNdlArchives_.insert(key);
-        noqeri_nodule::NdlArchive archive;
-        std::string err;
-        bool ok=false;
-        if(auto bufIt=ndlBuffers_.find(key);bufIt!=ndlBuffers_.end()){
-            ok=noqeri_nodule::loadNdlArchiveFromBytes(bufIt->second,archive,err);
-        }else{
-            ok=noqeri_nodule::loadNdlArchiveFromFile(canonical,archive,err);
-        }
-        if(!ok){
-            loadingNdlArchives_.erase(key);
-            diagnostics.error("NQR-M6010",{},"invalid .ndl archive '"+input.string()+"': "+err,"ensure the archive is a verified NDL\\x01 or gzip+ustar container matching ABI v2 and Noqeri 0.1.5");
-            return false;
-        }
-        if(archive.manifest.abiVersion!=2||(archive.manifest.languageVersion!="0.1.5"&&archive.manifest.languageVersion!="0.1.5.1"&&archive.manifest.languageVersion!="0.1.5.2"&&archive.manifest.languageVersion!="0.1.5.3"&&archive.manifest.languageVersion!="0.1.5.4"&&archive.manifest.languageVersion!="0.1.5.5"&&archive.manifest.languageVersion!="0.1.5.6"&&archive.manifest.languageVersion!="0.1.5.7")){
-            loadingNdlArchives_.erase(key);
-            diagnostics.error("NQR-M6011",{},"incompatible .ndl archive ABI/language version in '"+input.string()+"'");
-            return false;
-        }
-        if(auto lockIt=lockPins_.find(archive.manifest.name);lockIt!=lockPins_.end()){
-            if((!lockIt->second.version.empty()&&lockIt->second.version!=archive.manifest.version)||
-               (!lockIt->second.sha256Hex.empty()&&lockIt->second.sha256Hex!=archive.archiveSha256Hex)){
-                loadingNdlArchives_.erase(key);
-                diagnostics.error("NQR-M6014",{},"lockfile pin mismatch for .ndl package '"+archive.manifest.name+"' (expected "+
-                    lockIt->second.version+"#"+lockIt->second.sha256Hex+", got "+archive.manifest.version+"#"+archive.archiveSha256Hex+")");
-                return false;
-            }
-        }
-        if(auto verIt=loadedNdlVersions_.find(archive.manifest.name);verIt!=loadedNdlVersions_.end()){
-            if(verIt->second!=archive.manifest.version){
-                loadingNdlArchives_.erase(key);
-                diagnostics.error("NQR-M6013",{},"version conflict for .ndl package '"+archive.manifest.name+"': loaded "+verIt->second+" vs "+archive.manifest.version);
-                return false;
-            }
-            if(auto digIt=loadedNdlDigests_.find(archive.manifest.name);digIt!=loadedNdlDigests_.end()&&digIt->second!=archive.archiveSha256Hex){
-                loadingNdlArchives_.erase(key);
-                diagnostics.error("NQR-M6014",{},"SHA-256 digest mismatch for duplicate .ndl package '"+archive.manifest.name+"'");
-                return false;
-            }
-        }else{
-            loadedNdlVersions_[archive.manifest.name]=archive.manifest.version;
-            loadedNdlDigests_[archive.manifest.name]=archive.archiveSha256Hex;
-        }
-        for(const auto& entry:archive.entries){
-            const auto vpath=(canonical/entry.path).lexically_normal();
-            overlays_[vpath.generic_string()]=entry.data;
-        }
-        entryVirtualPath=(canonical/archive.manifest.entry).lexically_normal();
-        ndlLoadedArchives_[key]=entryVirtualPath;
-        ndlPackageEntries_[archive.manifest.name]=entryVirtualPath;
-        if(const auto slash=archive.manifest.name.find('/');slash!=std::string::npos){
-            const std::string shortName=archive.manifest.name.substr(slash+1);
-            if(!ndlPackageEntries_.count(shortName))ndlPackageEntries_[shortName]=entryVirtualPath;
-        }
-        for(const auto& exp:archive.manifest.exports){
-            ndlPackageEntries_[archive.manifest.name+"/"+exp]=(canonical/exp).lexically_normal();
-        }
-
-        // Resolve transitive .ndl dependencies deterministically (sorted by name)
-        std::vector<ModuleId> ndlTransitiveDeps;
-        auto deps=archive.manifest.dependencies;
-        std::sort(deps.begin(),deps.end(),[](const auto& a,const auto& b){return a.name<b.name;});
-        for(const auto& dep:deps){
-            if(auto loadedVer=loadedNdlVersions_.find(dep.name);loadedVer!=loadedNdlVersions_.end()){
-                if(loadedVer->second!=dep.version){
-                    loadingNdlArchives_.erase(key);
-                    diagnostics.error("NQR-M6013",{},"transitive version conflict for .ndl package '"+dep.name+"': "+loadedVer->second+" vs "+dep.version);
-                    return false;
-                }
-                if(!dep.sha256Hex.empty()){
-                    if(auto digIt=loadedNdlDigests_.find(dep.name);digIt!=loadedNdlDigests_.end()&&digIt->second!=dep.sha256Hex){
-                        loadingNdlArchives_.erase(key);
-                        diagnostics.error("NQR-M6014",{},"transitive SHA-256 mismatch for .ndl package '"+dep.name+"'");
-                        return false;
-                    }
-                }
-            }
-            const auto depPath=resolveNdlArchiveCandidate(dep.name,dep.version,canonical.parent_path());
-            if(depPath.empty()){
-                loadingNdlArchives_.erase(key);
-                diagnostics.error("NQR-M6002",{},"cannot find transitive .ndl dependency '"+dep.name+"@"+dep.version+"' required by '"+archive.manifest.name+"'");
-                return false;
-            }
-            ModuleId depEntryId=0;
-            if(!loadOne(depPath,diagnostics,&depEntryId)){
-                loadingNdlArchives_.erase(key);
-                return false;
-            }
-            ndlTransitiveDeps.push_back(depEntryId);
-            if(!dep.sha256Hex.empty()){
-                if(auto digIt=loadedNdlDigests_.find(dep.name);digIt!=loadedNdlDigests_.end()&&digIt->second!=dep.sha256Hex){
-                    loadingNdlArchives_.erase(key);
-                    diagnostics.error("NQR-M6014",{},"transitive SHA-256 digest pin mismatch for .ndl dependency '"+dep.name+"'");
-                    return false;
-                }
-            }
-        }
-        loadingNdlArchives_.erase(key);
-        ModuleId entryId=0;
-        if(!loadOne(entryVirtualPath,diagnostics,&entryId))return false;
-        if(entryId<modules_.size()){
-            for(const ModuleId depId:ndlTransitiveDeps){
-                if(std::find(modules_[entryId].imports.begin(),modules_[entryId].imports.end(),depId)==modules_[entryId].imports.end()){
-                    modules_[entryId].imports.push_back(depId);
-                }
-            }
-        }
-        byCanonicalPath_[key]=entryId;
-        if(out)*out=entryId;
-        return true;
+        diagnostics.error("NQR-M6010",{},"legacy .ndl nodule archives are removed: '"+input.string()+"'","use stashes packages instead");
+        return false;
     }
     ModuleId entryId=0;
     if(!loadOne(entryVirtualPath,diagnostics,&entryId))return false;
