@@ -1148,7 +1148,7 @@ RevJournal RevJournal::forkAt(std::uint64_t sequence, const std::string& newTrac
 
 RevDivergence RevJournal::diff(const RevJournal& expected, const RevJournal& actual) {
     RevDivergence d;
-    const std::size_t n = std::min(expected.events.size(), actual.events.size());
+    const std::size_t n = (std::min)(expected.events.size(), actual.events.size());
     for (std::size_t i = 0; i < n; ++i) {
         const auto& e = expected.events[i];
         const auto& a = actual.events[i];
