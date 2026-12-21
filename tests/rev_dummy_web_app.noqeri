@@ -1,0 +1,25 @@
+effect WebRequest {
+    route(path: string) -> i64
+}
+
+effect Database {
+    query(sql: string) -> i64
+}
+
+effect ErrorReporter {
+    report(message: string) -> i64
+}
+
+// Deliberately simple web-style request flow. REV records the external
+// observations that determine the response.
+function handleProfile(userId: i64) -> i64 uses WebRequest, Database, ErrorReporter, Clock {
+    let request = revObserve("WebRequest.GET", "/users/42", "accepted")
+    let row = revObserve("Database.query", f"user:{userId}", "found")
+    let stamp = clockMillis()
+    let rendered = revObserve("WebResponse.render", "/users/42", "200")
+    return request + row + rendered + (stamp % 10)
+}
+
+let status = handleProfile(42)
+print(f"dummy_web_status={status}")
+print(f"rev_mode={revMode()}")
