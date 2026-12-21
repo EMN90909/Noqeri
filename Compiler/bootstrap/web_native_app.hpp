@@ -1861,11 +1861,13 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                         newCookie=sid;
                     }
                     if(session!=app.sessions.end()) {
-                        session->second.seen=std::chrono::steady_clock::now();
+                        const auto nowSeen=std::chrono::steady_clock::now();
+                        const bool needsTouch=!newCookie.empty()||(nowSeen-session->second.seen>std::chrono::seconds(30));
+                        session->second.seen=nowSeen;
                         if(localSessions)touchLocalSession(app,sid);
 #if defined(NOQERI_WEB_SQLITE)
                         if(sqliteSessions) {
-                            sqliteSessions->save(sid,session->second);
+                            if(needsTouch) sqliteSessions->save(sid,session->second);
                             sessionLease->commit();
                         }
 #endif
@@ -2176,11 +2178,9 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
         if(ownsListenFd)::close(listenFd);
         ::close(epollFd);
     };
-    // One epoll reactor is the fastest default for the common case: request
-    // dispatch is deliberately synchronous, so adding SO_REUSEPORT reactors
-    // only adds wakeups, cache contention, and cross-core scheduling cost.
-    // Deployments with CPU-heavy handlers can opt into more reactors without
-    // changing application code.
+    // On Linux with SO_REUSEPORT, default to up to 4 reactors (bounded by
+    // hardware_concurrency) for concurrent epoll request handling; deployments
+    // can override via NOQERI_WEB_REACTORS (1..16).
 #if defined(SO_REUSEPORT)
     const unsigned int hw=std::thread::hardware_concurrency();
     std::size_t reactorCount=hw>0?std::min<std::size_t>(4,hw):1;
