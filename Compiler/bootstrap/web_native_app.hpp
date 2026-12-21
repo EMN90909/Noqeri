@@ -1828,7 +1828,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
 #if defined(NOQERI_WEB_SQLITE)
                     std::unique_ptr<NativeSqliteSessions::Lease> sessionLease;
                     if(sqliteSessions) {
-                        sessionLease=std::make_unique<NativeSqliteSessions::Lease>(*sqliteSessions);
+                        sessionLease=std::make_unique<NativeSqliteSessions::Lease>(*sqliteSessions,false);
                         AppSession loaded;
                         if(sqliteSessions->load(sid,loaded,sessionTtl))
                             app.sessions[sid]=std::move(loaded);

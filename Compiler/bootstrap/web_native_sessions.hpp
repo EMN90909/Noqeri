@@ -72,8 +72,8 @@ struct NativeSqliteSessions {
         NativeSqliteSessions& store;
         bool committed=false;
     public:
-        explicit Lease(NativeSqliteSessions& sessions):store(sessions) {
-            store.run("BEGIN IMMEDIATE;");
+        explicit Lease(NativeSqliteSessions& sessions,bool write=true):store(sessions) {
+            store.run(write?"BEGIN IMMEDIATE;":"BEGIN;");
         }
         Lease(const Lease&)=delete;
         Lease& operator=(const Lease&)=delete;
