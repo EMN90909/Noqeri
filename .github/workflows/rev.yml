@@ -13,6 +13,7 @@ on:
       - 'Lib/std/rev.noqeri'
       - 'tests/cpp/rev_runtime_test.cpp'
       - 'tests/rev_record_replay.noqeri'
+      - 'tests/rev_dummy_web_app.noqeri'
       - 'tests/rev_e2e_chain.sh'
       - '.github/workflows/rev.yml'
   workflow_dispatch:
@@ -64,6 +65,29 @@ jobs:
           strict_lock = true
           EOF
           ./build/noqeri rev gantry-run /tmp/gh_rev_test/job.nqreplay
+
+      - name: Dummy Web Application Error Recognition
+        run: |
+          ./build/noqeri rev record tests/rev_dummy_web_app.noqeri --out /tmp/gh_rev_test/web-good.nqrev
+          ./build/noqeri rev replay /tmp/gh_rev_test/web-good.nqrev --program tests/rev_dummy_web_app.noqeri
+          python3 - << 'PY'
+          src = open("tests/rev_dummy_web_app.noqeri").read()
+          # Simulate a web regression: the same request now performs an unexpected
+          # error-reporting effect before rendering the response.
+          broken = src.replace(
+              'let rendered = revObserve("WebResponse.render", "/users/42", "200")',
+              'let bug = revObserve("ErrorReporter.report", "profile-render", "500")\n    let rendered = revObserve("WebResponse.render", "/users/42", "500")'
+          )
+          open("/tmp/gh_rev_test/web-broken.noqeri", "w").write(broken)
+          PY
+          if ./build/noqeri rev replay /tmp/gh_rev_test/web-good.nqrev --program /tmp/gh_rev_test/web-broken.noqeri > /tmp/gh_rev_test/web-error.log 2>&1; then
+            cat /tmp/gh_rev_test/web-error.log
+            echo "ERROR: REV failed to recognize the dummy web application regression"
+            exit 1
+          fi
+          cat /tmp/gh_rev_test/web-error.log
+          grep -qi "divergence" /tmp/gh_rev_test/web-error.log
+          echo "PASS: REV recognized the unexpected web error effect and failed replay closed"
 
       - name: Adversarial Tamper Test (Single-Byte Flip)
         run: |
