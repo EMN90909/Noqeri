@@ -175,10 +175,10 @@ Model train(const std::vector<Sample>& samples,const Options& options,TrainingRe
         for(std::size_t k=train_count;k>1;--k)
             std::swap(train_perm[k-1],train_perm[static_cast<std::size_t>(next_u32())%k]);
         const double decay=options.learning_rate/(1.0+double(epoch)*0.005);
-        double* __restrict__ w=model.weights.data();
+        double* w=model.weights.data();
         for(std::size_t i=0;i<train_count;++i) {
             const std::size_t idx=train_perm[i];
-            const double* __restrict__ xrow=&norm_all[idx*dims];
+            const double* xrow=&norm_all[idx*dims];
             double dot=model.bias;
             for(std::size_t j=0;j<dims;++j) dot+=w[j]*xrow[j];
             const double error=sigmoid(dot)-labels_all[idx];
