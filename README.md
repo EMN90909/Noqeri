@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.5.7 hosted compiler" src="https://img.shields.io/badge/version-0.1.5.7%20hosted%20compiler-16A34A"></a>
+  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.6 hosted compiler" src="https://img.shields.io/badge/version-0.1.6%20hosted%20compiler-16A34A"></a>
   <a href="LICENSE"><img alt="MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563EB"></a>
   <a href="Doc/PRODUCTION_READINESS.md"><img alt="Production-oriented hosted compiler" src="https://img.shields.io/badge/readiness-hosted%20production-16A34A"></a>
 </p>
@@ -405,12 +405,12 @@ directly interchangeable with the historical local Intel Xeon measurements.
 
 ## Benchmarks
 
-Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks/suite/rebuild_and_benchmark.sh) (`Noqeri 0.1.5.7`, 1 compile warmup + 3 timed builds; 2 runtime warmups + 5 timed runs for compiled/JS and 1+2 for heavy Python; kernel `ru_maxrss` via `vfork`+`wait4` in [`harness_rss.c`](benchmarks/suite/harness_rss.c); deterministic output checksum verified on every run). Full per-version historical reports for `v0.1.5.1` through `v0.1.5.5` are in [`benchmarks/reports/`](benchmarks/reports/README.md).
+Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks/suite/rebuild_and_benchmark.sh) (`Noqeri 0.1.6`, 1 compile warmup + 3 timed builds; 2 runtime warmups + 5 timed runs for compiled/JS and 1+2 for heavy Python; kernel `ru_maxrss` via `vfork`+`wait4` in [`harness_rss.c`](benchmarks/suite/harness_rss.c); deterministic output checksum verified on every run). Full per-version historical reports for `v0.1.5.1` through `v0.1.5.5` are in [`benchmarks/reports/`](benchmarks/reports/README.md).
 
 - **CPU:** Intel Xeon CPU @ 2.30 GHz (2 vCPUs, AVX2/FMA)
-- **Toolchains:** `gcc`/`g++` 13.3.0 (`-O3 -march=native`), `clang` 18.1.3 (`-O3 -march=native`), `rustc` 1.100.0 (`-C opt-level=3 -C target-cpu=native`), `zig` 0.13.0 (`-O ReleaseFast`), `go` 1.24.3, `nim` 1.6.14 (`-d:release --opt:speed --passC:-march=native`), `node` v22.23.5, `python3` 3.12.16, `noqeri 0.1.5.7`
+- **Toolchains:** `gcc`/`g++` 13.3.0 (`-O3 -march=native`), `clang` 18.1.3 (`-O3 -march=native`), `rustc` 1.100.0 (`-C opt-level=3 -C target-cpu=native`), `zig` 0.13.0 (`-O ReleaseFast`), `go` 1.24.3, `nim` 1.6.14 (`-d:release --opt:speed --passC:-march=native`), `node` v22.23.5, `python3` 3.12.16, `noqeri 0.1.6`
 
-#### Summary (Median Execution Time, RAM & Compile Time — `v0.1.5.7`)
+#### Summary (Median Execution Time, RAM & Compile Time — `v0.1.6`)
 
 | Implementation | Modulo (10M) | Matrix (256x256) | Sorting (2k) | Image (512x512) | Peak Exec RAM (Min–Max) | Compile Time (Range) | Peak Compile RAM |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -427,7 +427,7 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 | **Python 3 (`CPython 3.12`)** | 2.983363 s | 4.347426 s | 0.338378 s | 0.236834 s | 7.12 – 17.12 MB | — (Interp) | — |
 | **Noqeri (`VM/Interp`)** | 7.547655 s | — | — | — | 3.80 MB | — (Interp) | — |
 
-#### Boot / Warmup, Memory Bandwidth & Heavy Workloads (`--suite extended`, `v0.1.5.7`)
+#### Boot / Warmup, Memory Bandwidth & Heavy Workloads (`--suite extended`, `v0.1.6`)
 
 | Implementation | Boot / Warmup | Bandwidth (64 MiB / 256 MiB) | Modulo Heavy (100M) | Matrix Heavy (512x512) | Sort Heavy (8k) | Image Heavy (1024x1024) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -515,7 +515,7 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 
 ## Project status
 
-**Current hosted compiler: `0.1.5.7`.** The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. This is a production-oriented pre-1.0 compiler release; native self-hosting, GPU execution, distributed failover and some platform packages remain separately qualified and must not be inferred from the hosted compiler claim.
+**Current hosted compiler: `0.1.6`.** The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. This is a production-oriented pre-1.0 compiler release; native self-hosting, GPU execution, distributed failover and some platform packages remain separately qualified and must not be inferred from the hosted compiler claim.
 
 Current priorities include native Stage-2 compiler parity, broader conformance and portability evidence, qualified GPU/graphics execution, secure distributed recovery and completed Registry/NoeSQL integration. These are tracked as separate qualification areas; they do not change the production status of the hosted compiler on its supported targets.
 
