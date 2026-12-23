@@ -60,7 +60,8 @@ def parse_result(output: str) -> tuple[int | None, float | None]:
 
 
 def compiler_available() -> tuple[str | None, str | None, str | None]:
-    noqeri = os.environ.get("NOQERI_BIN") or str(ROOT / "build/noqeri")
+    default_binary = ROOT / "build" / ("noqeri.exe" if os.name == "nt" else "noqeri")
+    noqeri = os.environ.get("NOQERI_BIN") or str(default_binary)
     llvm = os.environ.get("NOQERI_LLVM") or shutil.which("clang")
     if not Path(noqeri).exists():
         return None, None, "Noqeri compiler not found; set NOQERI_BIN"
@@ -79,7 +80,7 @@ def qualify(binary_dir: Path, noqeri: str, llvm: str, isa: str) -> tuple[dict[st
             source_name = "sort" if workload == "sorting" else workload
             source = SUITE / f"bench_{source_name}.noqeri"
             assembly = output_dir / f"{workload}.s"
-            binary = binary_dir / f"noqeri_{workload}_llvm"
+            binary = binary_dir / f"noqeri_{workload}_llvm{'.exe' if os.name == 'nt' else ''}"
             build_env = os.environ.copy()
             build_env["NOQERI_EXTERNAL_MAIN"] = "1"
             build = run([noqeri, "build", str(source), str(assembly), "-O3", "--backend=llvm", f"--isa={isa}"], build_env)
@@ -170,3 +171,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
