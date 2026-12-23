@@ -118,7 +118,9 @@ jobs:
         run: |
           set -euo pipefail
           ./build-portable/noqeri emit-c tests/portable_native_c_callback_abi.noqeri build-portable/callback.c
-          cc -std=c11 -O2 -Werror build-portable/callback.c tests/portable_native_c_callback_abi.c -lm -o build-portable/callback
+          cc -std=c11 -O2 -Werror -Dmain=noqeri_generated_main -c build-portable/callback.c -o build-portable/callback-generated.o
+          cc -std=c11 -O2 -Werror -c tests/portable_native_c_callback_abi.c -o build-portable/callback-harness.o
+          cc build-portable/callback-generated.o build-portable/callback-harness.o -lm -o build-portable/callback
           test "$(build-portable/callback)" = "PORTABLE_C_CALLBACK_ABI_PASS"
 
       - name: Qualify typed native ABI providers and fail-closed PGAS
