@@ -6,7 +6,7 @@ const read = file => readFile(new URL('../' + file, import.meta.url), 'utf8')
 
 test('active public language and toolchain release fields agree on 0.1.6', async () => {
   const checks = [
-    ['CMakeLists.txt', /project\(noqeri VERSION 0\.1\.6 LANGUAGES C CXX\)/],
+    ['CMakeLists.txt', /project\(noqeri VERSION 0\.1\.6\.0 LANGUAGES C CXX\)/],
     ['Include/noqeri/version.hpp', /NOQERI_COMPILER_VERSION = "0\.1\.6"/],
     ['Include/noqeri/version.hpp', /NOQERI_LANGUAGE_VERSION = "0\.1\.6"/],
     ['project.nqon', /^version = "0\.1\.6"$/m],
