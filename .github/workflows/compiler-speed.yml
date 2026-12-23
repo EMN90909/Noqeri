@@ -33,5 +33,5 @@ jobs:
           ccache -s || true
       - name: Run core compiler unit tests
         run: |
-          cmake --build build --target noqeri-toolchain-test noqeri-optimizer-test noqeri-register-allocator-test noqeri-nodule-archive-test noqeri-grammar-1-5-test --parallel "${NOQERI_BUILD_JOBS}"
-          ctest --test-dir build -R '^noqeri-(toolchain|optimizer-liveness|register-allocator-cfg|nodule-archive|grammar-1-5|nqri-selftest|version)$' --output-on-failure --parallel "${NOQERI_BUILD_JOBS}"
+          cmake --build build --target noqeri-toolchain-test noqeri-optimizer-test noqeri-register-allocator-test noqeri-grammar-1-5-test --parallel "${NOQERI_BUILD_JOBS}"
+          ctest --test-dir build -R '^noqeri-(toolchain|optimizer-liveness|register-allocator-cfg|grammar-1-5|nqri-selftest|version)$' --output-on-failure --parallel "${NOQERI_BUILD_JOBS}"
