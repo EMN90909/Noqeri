@@ -23,6 +23,6 @@ jobs:
       - name: Configure
         run: cmake -S . -B build-mcp -DBUILD_TESTING=ON -DNOQERI_WARNINGS_AS_ERRORS=ON
       - name: Build MCP server
-        run: cmake --build build-mcp --target noqeri-mcp --parallel
+        run: cmake --build build-mcp --target noqeri noqeri-mcp --parallel
       - name: Run MCP stdio smoke test
         run: ctest --test-dir build-mcp -R '^noqeri-mcp-stdio$' --output-on-failure
