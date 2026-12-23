@@ -6,6 +6,9 @@ on:
     paths:
       - 'Include/noqeri/rev.hpp'
       - 'Runtime/native/rev_runtime.cpp'
+      - 'Runtime/native/ai_runtime.cpp'
+      - 'Runtime/native/ai_framework_*.cpp'
+      - 'Runtime/native/ai_optimizer.cpp'
       - 'Compiler/bootstrap/abi_runtime_host.cpp'
       - 'Compiler/bootstrap/cli_host.cpp'
       - 'Compiler/bootstrap/parser_host.cpp'
