@@ -12,7 +12,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <bcrypt.h>
-#elif defined(__linux__)
+#elif defined(__linux__) && !defined(__ANDROID__)
 #include <cerrno>
 #include <sys/random.h>
 #endif
