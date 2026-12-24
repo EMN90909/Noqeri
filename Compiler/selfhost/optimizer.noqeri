@@ -86,18 +86,46 @@ export function nqOptimizerCanEliminateInstruction(item: *NqNirInstruction, resu
 function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
         constEpoch: []usize, constValue: []i64, copyEpoch: []usize, copyTarget: []isize,
         epochPtr: *usize): usize {
-    let cseOp: [int; 16]
-    let cseType: [int; 16]
-    let cseFlags: [u32; 16]
-    let cseLeft: [isize; 16]
-    let cseRight: [isize; 16]
-    let cseDest: [isize; 16]
+    let cseOp: [int; 32]
+    let cseType: [int; 32]
+    let cseFlags: [u32; 32]
+    let cseLeft: [isize; 32]
+    let cseRight: [isize; 32]
+    let cseWidth: [usize; 32]
+    let cseImm: [i64; 32]
+    let cseDest: [isize; 32]
     let cseLen: usize = 0 as usize
+    let varSym: [u64; 16]
+    let varReg: [isize; 16]
+    let varLen: usize = 0 as usize
+    let cImmVal: [i64; 16]
+    let cImmReg: [isize; 16]
+    let cImmLen: usize = 0 as usize
     let epoch: usize = epochPtr[0] + 1 as usize
+    let targetMark: usize = epoch
+    let isTarget: [usize; 131072]
+    let tScan: usize = 0 as usize
+    let insCount: usize = len(instructions)
+    while tScan < insCount {
+        let top: int = instructions[tScan].opcode
+        if top == nqNirJump() || top == nqNirBranch() {
+            let tgt: i64 = instructions[tScan].immediate
+            if tgt >= 0 as i64 && (tgt as usize) < insCount && (tgt as usize) < 131072 as usize {
+                isTarget[tgt as usize] = targetMark
+            }
+        }
+        tScan = tScan + 1 as usize
+    }
     let changes: usize = 0 as usize
     let index: usize = 0 as usize
 
-    while index < len(instructions) {
+    while index < insCount {
+        if index < 131072 as usize && isTarget[index] == targetMark {
+            epoch = epoch + 1 as usize
+            cseLen = 0 as usize
+            varLen = 0 as usize
+            cImmLen = 0 as usize
+        }
         let item: *NqNirInstruction = &instructions[index]
         let op: int = item.opcode
         if op == nqNirNop() {
@@ -106,7 +134,10 @@ function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
         }
 
         // Reset straight-line epoch across labels, branches, calls, effects, and memory stores.
-        let isBarrier: bool = op == nqNirLabel() || nqNirIsTerminator(op) || op == nqNirCall() || op == nqNirEffectCall() || op == nqNirStore() || op == nqNirStoreMemory() || op == nqNirAsm() || nqNirInstructionHasSideEffect(item)
+        // Note: BoundsCheck/OverflowCheck only trap on failure and do not mutate state.
+        // Local Store only updates its own scalar symbol in varSym.
+        let isSideEffectBarrier: bool = op != nqNirBoundsCheck() && op != nqNirOverflowCheck() && op != nqNirStore() && nqNirInstructionHasSideEffect(item)
+        let isBarrier: bool = op == nqNirLabel() || nqNirIsTerminator(op) || op == nqNirCall() || op == nqNirEffectCall() || op == nqNirStoreMemory() || op == nqNirAsm() || op == nqNirAddr() || isSideEffectBarrier
 
         // Rewrite operands through active single-block copy mapping first.
         if item.left >= 0 as isize && item.left < 131072 as isize {
@@ -129,12 +160,47 @@ function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
             let d: usize = item.dest as usize
             constEpoch[d] = 0 as usize
             copyEpoch[d] = 0 as usize
+            let vk: usize = 0 as usize
+            while vk < varLen {
+                if varReg[vk] == item.dest {
+                    varReg[vk] = nqNirNoValue()
+                }
+                vk = vk + 1 as usize
+            }
+            let ck: usize = 0 as usize
+            while ck < cImmLen {
+                if cImmReg[ck] == item.dest {
+                    cImmReg[ck] = nqNirNoValue()
+                }
+                ck = ck + 1 as usize
+            }
         }
 
         if op == nqNirConstI64() && item.dest >= 0 as isize && item.dest < 131072 as isize {
             let d: usize = item.dest as usize
             constEpoch[d] = epoch
             constValue[d] = item.immediate
+            let ck: usize = 0 as usize
+            let foundConstReg: isize = nqNirNoValue()
+            while ck < cImmLen {
+                if cImmVal[ck] == item.immediate && cImmReg[ck] >= 0 as isize {
+                    foundConstReg = cImmReg[ck]
+                    break
+                }
+                ck = ck + 1 as usize
+            }
+            if foundConstReg >= 0 as isize && foundConstReg != item.dest {
+                item.opcode = nqNirMove()
+                item.left = foundConstReg
+                item.immediate = 0 as i64
+                copyEpoch[d] = epoch
+                copyTarget[d] = foundConstReg
+                changes = changes + 1 as usize
+            } else if cImmLen < 16 as usize {
+                cImmVal[cImmLen] = item.immediate
+                cImmReg[cImmLen] = item.dest
+                cImmLen = cImmLen + 1 as usize
+            }
         } else if op == nqNirMove() && item.dest >= 0 as isize {
             if item.dest == item.left {
                 item.opcode = nqNirNop()
@@ -271,27 +337,130 @@ function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
                         copyTarget[item.dest as usize] = found
                     }
                     changes = changes + 1 as usize
-                } else if cseLen < 16 as usize {
+                } else if cseLen < 32 as usize {
                     cseOp[cseLen] = op
                     cseType[cseLen] = item.typeCode
                     cseFlags[cseLen] = item.flags
                     cseLeft[cseLen] = item.left
                     cseRight[cseLen] = item.right
+                    cseWidth[cseLen] = 0 as usize
+                    cseImm[cseLen] = 0 as i64
                     cseDest[cseLen] = item.dest
                     cseLen = cseLen + 1 as usize
                 }
             }
-        } else if op == nqNirBoundsCheck() && item.left >= 0 as isize && item.left < 131072 as isize && item.right >= 0 as isize && item.right < 131072 as isize {
-            if constEpoch[item.left as usize] == epoch && constEpoch[item.right as usize] == epoch {
-                let bIdx: i64 = constValue[item.left as usize]
-                let bLen: i64 = constValue[item.right as usize]
-                if bIdx >= 0 as i64 && bIdx < bLen {
+        } else if op == nqNirLoad() && !isBarrier && item.dest >= 0 as isize {
+            let vk: usize = 0 as usize
+            let foundVarReg: isize = nqNirNoValue()
+            while vk < varLen {
+                if varSym[vk] == item.symbol {
+                    foundVarReg = varReg[vk]
+                    break
+                }
+                vk = vk + 1 as usize
+            }
+            if foundVarReg >= 0 as isize && foundVarReg != item.dest {
+                item.opcode = nqNirMove()
+                item.left = foundVarReg
+                item.right = nqNirNoValue()
+                if item.dest < 131072 as isize {
+                    copyEpoch[item.dest as usize] = epoch
+                    copyTarget[item.dest as usize] = foundVarReg
+                }
+                changes = changes + 1 as usize
+            } else if vk < varLen {
+                varReg[vk] = item.dest
+            } else if varLen < 16 as usize {
+                varSym[varLen] = item.symbol
+                varReg[varLen] = item.dest
+                varLen = varLen + 1 as usize
+            }
+        } else if op == nqNirStore() && item.left >= 0 as isize {
+            let vk: usize = 0 as usize
+            while vk < varLen {
+                if varSym[vk] == item.symbol {
+                    varReg[vk] = item.left
+                    break
+                }
+                vk = vk + 1 as usize
+            }
+            if vk == varLen && varLen < 16 as usize {
+                varSym[varLen] = item.symbol
+                varReg[varLen] = item.left
+                varLen = varLen + 1 as usize
+            }
+        } else if op == nqNirPtrAdd() && !isBarrier && item.dest >= 0 as isize {
+            let k: usize = 0 as usize
+            let found: isize = -1 as isize
+            while k < cseLen {
+                if cseOp[k] == op && cseType[k] == item.typeCode && cseFlags[k] == item.flags && cseLeft[k] == item.left && cseRight[k] == item.right && cseWidth[k] == item.width && cseImm[k] == item.immediate {
+                    found = cseDest[k]
+                    break
+                }
+                k = k + 1 as usize
+            }
+            if found >= 0 as isize && found != item.dest {
+                item.opcode = nqNirMove()
+                item.left = found
+                item.right = nqNirNoValue()
+                if item.dest < 131072 as isize {
+                    copyEpoch[item.dest as usize] = epoch
+                    copyTarget[item.dest as usize] = found
+                }
+                changes = changes + 1 as usize
+            } else if cseLen < 32 as usize {
+                cseOp[cseLen] = op
+                cseType[cseLen] = item.typeCode
+                cseFlags[cseLen] = item.flags
+                cseLeft[cseLen] = item.left
+                cseRight[cseLen] = item.right
+                cseWidth[cseLen] = item.width
+                cseImm[cseLen] = item.immediate
+                cseDest[cseLen] = item.dest
+                cseLen = cseLen + 1 as usize
+            }
+        } else if op == nqNirBoundsCheck() {
+            let eliminated: bool = false
+            if item.left >= 0 as isize && item.left < 131072 as isize && item.right >= 0 as isize && item.right < 131072 as isize {
+                if constEpoch[item.left as usize] == epoch && constEpoch[item.right as usize] == epoch {
+                    let bIdx: i64 = constValue[item.left as usize]
+                    let bLen: i64 = constValue[item.right as usize]
+                    if bIdx >= 0 as i64 && bIdx < bLen {
+                        item.opcode = nqNirNop()
+                        item.dest = nqNirNoValue()
+                        item.left = nqNirNoValue()
+                        item.right = nqNirNoValue()
+                        changes = changes + 1 as usize
+                        eliminated = true
+                    }
+                }
+            }
+            if !eliminated {
+                let k: usize = 0 as usize
+                let foundBc: bool = false
+                while k < cseLen {
+                    if cseOp[k] == nqNirBoundsCheck() && cseLeft[k] == item.left && cseRight[k] == item.right {
+                        foundBc = true
+                        break
+                    }
+                    k = k + 1 as usize
+                }
+                if foundBc {
                     item.opcode = nqNirNop()
                     item.dest = nqNirNoValue()
                     item.left = nqNirNoValue()
                     item.right = nqNirNoValue()
                     changes = changes + 1 as usize
-                    isBarrier = false
+                } else if cseLen < 32 as usize {
+                    cseOp[cseLen] = nqNirBoundsCheck()
+                    cseType[cseLen] = 0
+                    cseFlags[cseLen] = 0 as u32
+                    cseLeft[cseLen] = item.left
+                    cseRight[cseLen] = item.right
+                    cseWidth[cseLen] = 0 as usize
+                    cseImm[cseLen] = 0 as i64
+                    cseDest[cseLen] = nqNirNoValue()
+                    cseLen = cseLen + 1 as usize
                 }
             }
         }
@@ -299,6 +468,8 @@ function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
         if isBarrier {
             epoch = epoch + 1 as usize
             cseLen = 0 as usize
+            varLen = 0 as usize
+            cImmLen = 0 as usize
         }
         index = index + 1 as usize
     }
