@@ -345,7 +345,7 @@ function nqX64LoadSsaReg(buf: []u8, pos: *usize, hwReg: int, regBaseOff: usize, 
             return true
         }
         let pk: usize = 0 as usize
-        while pk < 6 as usize {
+        while pk < 4 as usize {
             if poolSsa[pk] == ssaReg {
                 return nqX64EmitMovRR(buf, pos, hwReg, poolHw[pk])
             }
@@ -360,7 +360,7 @@ function nqX64FindPoolHw(ssaReg: isize, numRegs: usize, poolSsa: []isize, poolHw
         let su: usize = ssaReg as usize
         if regAliasHw[su] >= 0 { return regAliasHw[su] }
         let pk: usize = 0 as usize
-        while pk < 6 as usize {
+        while pk < 4 as usize {
             if poolSsa[pk] == ssaReg { return poolHw[pk] }
             pk = pk + 1 as usize
         }
@@ -382,7 +382,7 @@ function nqX64StoreSsaDest(buf: []u8, pos: *usize, pc: usize, regBaseOff: usize,
             let oldestIdx: usize = 0 as usize
             let oldestUse: usize = 999999999 as usize
             let pk: usize = 0 as usize
-            while pk < 6 as usize {
+            while pk < 4 as usize {
                 let cur: isize = poolSsa[pk]
                 if cur < 0 as isize || ((cur as usize) < numRegs && regLastUsePc[cur as usize] <= pc) {
                     freeIdx = pk as isize
@@ -847,11 +847,17 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
     let varFirstStorePc: [usize; 2048]
     let varFirstStoreLeft: [isize; 2048]
     let varFirstLoadPc: [usize; 2048]
+    let varFirstPc: [usize; 2048]
+    let varLastPc: [usize; 2048]
+    let varSpansCall: [bool; 2048]
+    let varWeight: [usize; 2048]
     let calleeCandidates: [int; 5] = [3, 12, 13, 14, 15]
+    let callerCandidates: [int; 2] = [6, 7]
     let savedHwRegs: [int; 5]
-    let poolHw: [int; 6] = [8, 9, 10, 11, 6, 7]
-    let poolSsa: [isize; 6]
+    let poolHw: [int; 4] = [8, 9, 10, 11]
+    let poolSsa: [isize; 4]
     let isTarget: [usize; 32769]
+    let loopDepthDelta: [isize; 32769]
     let fnTargetMark: usize = 0 as usize
     let instrOffsets: [usize; 32769]
     let jumpPatches: [NqX64JumpPatch; 16384]
@@ -912,6 +918,9 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     varFirstStorePc[varCount] = countPc
                     varFirstStoreLeft[varCount] = -1 as isize
                     varFirstLoadPc[varCount] = countPc
+                    varFirstPc[varCount] = countPc
+                    varLastPc[varCount] = 0 as usize
+                    varSpansCall[varCount] = true
                     varCount = varCount + 1 as usize
                 }
                 if ins.opcode == nqNirAddr() {
@@ -921,6 +930,8 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     }
                 } else {
                     varUses[vi] = varUses[vi] + 1 as usize
+                    if pc < varFirstPc[vi] { varFirstPc[vi] = pc }
+                    if pc > varLastPc[vi] { varLastPc[vi] = pc }
                     if ins.opcode == nqNirLoad() {
                         varLoads[vi] = varLoads[vi] + 1 as usize
                         if pc < varFirstLoadPc[vi] { varFirstLoadPc[vi] = pc }
@@ -1107,7 +1118,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 if nextPc < countPc && regLastUsePc[d as usize] == nextPc && (nextPc >= 32769 as usize || isTarget[nextPc] != fnTargetMark) {
                     let nextIns: *NqNirInstruction = &instructions[firstPc + nextPc]
                     let nop: int = nextIns.opcode
-                    if nextIns.left == d && nextIns.right != d && (nop == nqNirMove() || nop == nqNirCast() || nop == nqNirStore() || nop == nqNirPtrAdd() || nop == nqNirLoadMemory() || nop == nqNirStoreMemory() || nop == nqNirSliceData() || nop == nqNirSliceLen() || nop == nqNirBoundsCheck() || (nop >= nqNirAdd() && nop <= nqNirGe()) || nop == nqNirBranch() || nop == nqNirReturn() || nop == nqNirTry()) {
+                    if (nextIns.left == d && nextIns.right != d && (nop == nqNirMove() || nop == nqNirCast() || nop == nqNirStore() || nop == nqNirPtrAdd() || nop == nqNirLoadMemory() || nop == nqNirStoreMemory() || nop == nqNirSliceData() || nop == nqNirSliceLen() || nop == nqNirBoundsCheck() || (nop >= nqNirAdd() && nop <= nqNirGe()) || nop == nqNirBranch() || nop == nqNirReturn() || nop == nqNirTry())) || (nextIns.right == d && nextIns.left != d && nextIns.typeCode != nqAstTypeFloat() && (nop == nqNirAdd() || nop == nqNirMul() || nop == nqNirStoreMemory())) {
                         regLastUsePc[d as usize] = pc
                     }
                 }
@@ -1115,16 +1126,90 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
             pc = pc + 1 as usize
         }
 
-        // Greedy top-5 callee-saved GPR allocation for hot non-addressed locals
+        // Compute loop-depth-weighted variable scores (1 at depth 0, 16 at depth 1, 256 at depth 2, 4096 at depth >= 3)
+        let di: usize = 0 as usize
+        while di <= countPc { loopDepthDelta[di] = 0 as isize di = di + 1 as usize }
+        pc = 0 as usize
+        while pc < countPc {
+            let lIns: *NqNirInstruction = &instructions[firstPc + pc]
+            if lIns.opcode == nqNirJump() || lIns.opcode == nqNirBranch() {
+                if lIns.immediate >= firstPc as i64 {
+                    let lTgt: usize = (lIns.immediate as usize) - firstPc
+                    if lTgt < pc {
+                        loopDepthDelta[lTgt] = loopDepthDelta[lTgt] + 1 as isize
+                        loopDepthDelta[pc + 1 as usize] = loopDepthDelta[pc + 1 as usize] - 1 as isize
+                    }
+                }
+            }
+            pc = pc + 1 as usize
+        }
+        let wvi: usize = 0 as usize
+        while wvi < varCount { varWeight[wvi] = 0 as usize wvi = wvi + 1 as usize }
+        let curLoopDepth: isize = 0 as isize
+        pc = 0 as usize
+        while pc < countPc {
+            curLoopDepth = curLoopDepth + loopDepthDelta[pc]
+            let wIns: *NqNirInstruction = &instructions[firstPc + pc]
+            if wIns.opcode == nqNirLoad() || wIns.opcode == nqNirStore() {
+                let wi: usize = 0 as usize
+                while wi < varCount && varSymbols[wi] != wIns.symbol { wi = wi + 1 as usize }
+                if wi < varCount && varUses[wi] > 0 as usize {
+                    let wAdd: usize = 1 as usize
+                    if curLoopDepth == 1 as isize { wAdd = 16 as usize }
+                    else if curLoopDepth == 2 as isize { wAdd = 256 as usize }
+                    else if curLoopDepth >= 3 as isize { wAdd = 4096 as usize }
+                    varWeight[wi] = varWeight[wi] + wAdd
+                }
+            }
+            pc = pc + 1 as usize
+        }
+
+        // Caller-saved variable registers (rsi, rdi) are safe for variables whose entire lifetime
+        // strictly follows all Call/EffectCall/StackAlloc/Asm/Parameter instructions with no backedge to them.
+        let lastClobberPc: isize = -1 as isize
+        let cScan: usize = 0 as usize
+        while cScan < countPc {
+            let opSp: int = instructions[firstPc + cScan].opcode
+            if opSp == nqNirCall() || opSp == nqNirEffectCall() || opSp == nqNirStackAlloc() || opSp == nqNirAsm() || opSp == nqNirParameter() {
+                lastClobberPc = cScan as isize
+            }
+            cScan = cScan + 1 as usize
+        }
+        let vsi: usize = 0 as usize
+        while vsi < varCount {
+            if !varHasAddr[vsi] && varUses[vsi] > 1 as usize && varLoads[vsi] > 0 as usize && varFirstPc[vsi] <= varLastPc[vsi] {
+                if (varFirstPc[vsi] as isize) > lastClobberPc && lastClobberPc < (firstJumpTargetPc as isize) {
+                    varSpansCall[vsi] = false
+                } else {
+                    varSpansCall[vsi] = true
+                }
+            }
+            vsi = vsi + 1 as usize
+        }
+
+        // Greedy top-5 callee-saved GPR allocation (preferring call-spanning locals first, weighted by loop depth)
         let usedCalleeCount: usize = 0 as usize
         while usedCalleeCount < 5 as usize {
             let bestVi: isize = -1 as isize
-            let bestScore: usize = 1 as usize
+            let bestScore: usize = 0 as usize
+            let bestNeedCallee: bool = false
             let vscan: usize = 0 as usize
             while vscan < varCount {
-                if varReg[vscan] < 0 && !varHasAddr[vscan] && varUses[vscan] > bestScore {
-                    bestScore = varUses[vscan]
-                    bestVi = vscan as isize
+                if varReg[vscan] < 0 && !varHasAddr[vscan] && varUses[vscan] > 1 as usize && varLoads[vscan] > 0 as usize {
+                    let needC: bool = varSpansCall[vscan]
+                    let take: bool = false
+                    if bestVi < 0 as isize {
+                        take = true
+                    } else if needC && !bestNeedCallee {
+                        take = true
+                    } else if needC == bestNeedCallee && varWeight[vscan] > bestScore {
+                        take = true
+                    }
+                    if take {
+                        bestScore = varWeight[vscan]
+                        bestNeedCallee = needC
+                        bestVi = vscan as isize
+                    }
                 }
                 vscan = vscan + 1 as usize
             }
@@ -1133,6 +1218,24 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
             varReg[bestVi as usize] = hwR
             savedHwRegs[usedCalleeCount] = hwR
             usedCalleeCount = usedCalleeCount + 1 as usize
+        }
+
+        // Assign up to 2 caller-saved registers (rsi, rdi) to remaining call-free hot locals
+        let usedCallerCount: usize = 0 as usize
+        while usedCallerCount < 2 as usize {
+            let bestVi: isize = -1 as isize
+            let bestScore: usize = 0 as usize
+            let vscan: usize = 0 as usize
+            while vscan < varCount {
+                if varReg[vscan] < 0 && !varHasAddr[vscan] && !varSpansCall[vscan] && varUses[vscan] > 1 as usize && varLoads[vscan] > 0 as usize && varWeight[vscan] > bestScore {
+                    bestScore = varWeight[vscan]
+                    bestVi = vscan as isize
+                }
+                vscan = vscan + 1 as usize
+            }
+            if bestVi < 0 as isize { break }
+            varReg[bestVi as usize] = callerCandidates[usedCallerCount]
+            usedCallerCount = usedCallerCount + 1 as usize
         }
 
         // Frame layout (all negative offsets from rbp):
@@ -1195,7 +1298,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
         let pendingCount: usize = 0 as usize
         let raxReg: isize = -1 as isize
         let pkInit: usize = 0 as usize
-        while pkInit < 6 as usize { poolSsa[pkInit] = -1 as isize pkInit = pkInit + 1 as usize }
+        while pkInit < 4 as usize { poolSsa[pkInit] = -1 as isize pkInit = pkInit + 1 as usize }
 
         pc = 0 as usize
         while pc < countPc {
@@ -1206,7 +1309,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
             if op == nqNirLabel() {
                 raxReg = -1 as isize
                 let pkZ: usize = 0 as usize
-                while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
             } else if op == nqNirNop() {
                 // no-op
             } else if op == nqNirParameter() {
@@ -1349,7 +1452,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 raxReg = ins.dest
             } else if op == nqNirStackAlloc() {
                 let pkZ: usize = 0 as usize
-                while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                 raxReg = -1 as isize
                 let sz: usize = ins.width
                 if sz == 0 as usize { sz = 8 as usize }
@@ -1381,20 +1484,24 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
                 }
             } else if op == nqNirPtrAdd() {
-                if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                 let w: usize = ins.width
                 if w == 0 as usize { w = 1 as usize }
+                let baseHw: int = nqX64FindPoolHw(ins.left, numRegs, slice(poolSsa), slice(poolHw), slice(regAliasHw))
+                if baseHw < 0 || baseHw % 8 == 4 || baseHw % 8 == 5 || (w != 8 as usize && w != 4 as usize && w != 2 as usize) {
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    baseHw = 0
+                }
                 let idxHw: int = nqX64FindPoolHw(ins.right, numRegs, slice(poolSsa), slice(poolHw), slice(regAliasHw))
-                if idxHw < 0 || idxHw % 8 == 4 || w > 8 as usize {
+                if idxHw < 0 || idxHw % 8 == 4 || w > 8 as usize || (baseHw == 0 && idxHw == 0) {
                     if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                     idxHw = 1
                 }
                 if w == 8 as usize {
-                    if !nqX64EmitLeaSibRax(slice(textBuf), &textPos, 0, idxHw, 3) { return -2 as isize }
+                    if !nqX64EmitLeaSibRax(slice(textBuf), &textPos, baseHw, idxHw, 3) { return -2 as isize }
                 } else if w == 4 as usize {
-                    if !nqX64EmitLeaSibRax(slice(textBuf), &textPos, 0, idxHw, 2) { return -2 as isize }
+                    if !nqX64EmitLeaSibRax(slice(textBuf), &textPos, baseHw, idxHw, 2) { return -2 as isize }
                 } else if w == 2 as usize {
-                    if !nqX64EmitLeaSibRax(slice(textBuf), &textPos, 0, idxHw, 1) { return -2 as isize }
+                    if !nqX64EmitLeaSibRax(slice(textBuf), &textPos, baseHw, idxHw, 1) { return -2 as isize }
                 } else if w == 1 as usize {
                     if !nqX64EmitAluRR(slice(textBuf), &textPos, 0x01 as u8, 0, idxHw) { return -2 as isize }
                 } else {
@@ -1446,26 +1553,52 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 if !nqX64StoreSsaDest(slice(textBuf), &textPos, pc, regBaseOff, ins.dest, 0, numRegs, slice(regDefCount), slice(regSingleBlock), slice(regLastUsePc), slice(poolSsa), slice(poolHw)) { return -2 as isize }
                 raxReg = ins.dest
             } else if op == nqNirStoreMemory() {
-                if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
-                raxReg = ins.left
                 let w: usize = ins.width
+                let addrHw: int = nqX64FindPoolHw(ins.left, numRegs, slice(poolSsa), slice(poolHw), slice(regAliasHw))
                 let valHw: int = nqX64FindPoolHw(ins.right, numRegs, slice(poolSsa), slice(poolHw), slice(regAliasHw))
-                if w != 1 as usize && w != 2 as usize && w != 4 as usize && valHw >= 0 {
-                    if !nqX64EmitStoreMem64Reg(slice(textBuf), &textPos, 0, valHw) { return -2 as isize }
-                } else {
-                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
-                    if w == 1 as usize {
-                        // mov BYTE PTR [rax], cl -> 88 08
-                        if !nqX64Put8(slice(textBuf), &textPos, 0x88 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
-                    } else if w == 2 as usize {
-                        // mov WORD PTR [rax], cx -> 66 89 08
-                        if !nqX64Put8(slice(textBuf), &textPos, 0x66 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
-                    } else if w == 4 as usize {
-                        // mov DWORD PTR [rax], ecx -> 89 08
-                        if !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
+                if w != 1 as usize && w != 2 as usize && w != 4 as usize && addrHw >= 0 && addrHw % 8 != 4 && addrHw % 8 != 5 {
+                    if valHw >= 0 {
+                        if !nqX64EmitStoreMem64Reg(slice(textBuf), &textPos, addrHw, valHw) { return -2 as isize }
                     } else {
-                        // mov QWORD PTR [rax], rcx -> 48 89 08
-                        if !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
+                        if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                        raxReg = ins.right
+                        if !nqX64EmitStoreMem64Reg(slice(textBuf), &textPos, addrHw, 0) { return -2 as isize }
+                    }
+                } else if raxReg >= 0 as isize && raxReg == ins.right && raxReg != ins.left {
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    if w == 1 as usize {
+                        // mov BYTE PTR [rcx], al -> 88 01
+                        if !nqX64Put8(slice(textBuf), &textPos, 0x88 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x01 as u8) { return -2 as isize }
+                    } else if w == 2 as usize {
+                        // mov WORD PTR [rcx], ax -> 66 89 01
+                        if !nqX64Put8(slice(textBuf), &textPos, 0x66 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x01 as u8) { return -2 as isize }
+                    } else if w == 4 as usize {
+                        // mov DWORD PTR [rcx], eax -> 89 01
+                        if !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x01 as u8) { return -2 as isize }
+                    } else {
+                        // mov QWORD PTR [rcx], rax -> 48 89 01
+                        if !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x01 as u8) { return -2 as isize }
+                    }
+                } else {
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    raxReg = ins.left
+                    if w != 1 as usize && w != 2 as usize && w != 4 as usize && valHw >= 0 {
+                        if !nqX64EmitStoreMem64Reg(slice(textBuf), &textPos, 0, valHw) { return -2 as isize }
+                    } else {
+                        if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                        if w == 1 as usize {
+                            // mov BYTE PTR [rax], cl -> 88 08
+                            if !nqX64Put8(slice(textBuf), &textPos, 0x88 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
+                        } else if w == 2 as usize {
+                            // mov WORD PTR [rax], cx -> 66 89 08
+                            if !nqX64Put8(slice(textBuf), &textPos, 0x66 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
+                        } else if w == 4 as usize {
+                            // mov DWORD PTR [rax], ecx -> 89 08
+                            if !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
+                        } else {
+                            // mov QWORD PTR [rax], rcx -> 48 89 08
+                            if !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x89 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x08 as u8) { return -2 as isize }
+                        }
                     }
                 }
             } else if op == nqNirSliceData() {
@@ -1489,7 +1622,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
                 regIsSlice[ins.dest as usize] = true
                 let pkZ: usize = 0 as usize
-                while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                 raxReg = ins.dest
             } else if op == nqNirBoundsCheck() {
                 if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
@@ -1511,14 +1644,67 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 boundsFailCount = boundsFailCount + 1 as usize
                 if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
             } else if op >= nqNirAdd() && op <= nqNirMod() {
-                if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                 let isUns: bool = (ins.flags / nqNirFlagUnsigned()) % 2 as u32 == 1 as u32
                 let hasRConst: bool = ins.typeCode != nqAstTypeFloat() && ins.right >= 0 as isize && (ins.right as usize) < numRegs && regIsConst[ins.right as usize]
                 let rImm: i64 = 0 as i64
                 if hasRConst { rImm = regConstVal[ins.right as usize] }
+                let fusedStore: bool = false
+                if (op == nqNirAdd() || op == nqNirSub()) && ins.typeCode != nqAstTypeFloat() && ins.left >= 0 as isize && (ins.left as usize) < numRegs && regAliasHw[ins.left as usize] >= 0 && ins.dest >= 0 as isize && (ins.dest as usize) < numRegs && regDefCount[ins.dest as usize] == 1 as u8 && !regIsConst[ins.dest as usize] && ins.right != ins.dest {
+                    let stPc: usize = pc + 1 as usize
+                    while stPc < countPc && (stPc >= 32769 as usize || isTarget[stPc] != fnTargetMark) {
+                        let stSkipOp: int = instructions[firstPc + stPc].opcode
+                        let stSkipDest: isize = instructions[firstPc + stPc].dest
+                        if stSkipOp == nqNirNop() || ((stSkipOp == nqNirConstI64() || stSkipOp == nqNirLoad()) && stSkipDest >= 0 as isize && (stSkipDest as usize) < numRegs && regIsConst[stSkipDest as usize]) {
+                            stPc = stPc + 1 as usize
+                        } else {
+                            break
+                        }
+                    }
+                    if stPc < countPc && (stPc >= 32769 as usize || isTarget[stPc] != fnTargetMark) && (regLastUsePc[ins.dest as usize] == stPc || regLastUsePc[ins.dest as usize] == pc) {
+                        let stIns: *NqNirInstruction = &instructions[firstPc + stPc]
+                        if stIns.opcode == nqNirStore() && stIns.left == ins.dest {
+                            let svi: usize = 0 as usize
+                            while svi < varCount && varSymbols[svi] != stIns.symbol { svi = svi + 1 as usize }
+                            if svi < varCount && (varLoads[svi] > 0 as usize || varHasAddr[svi]) && varReg[svi] == regAliasHw[ins.left as usize] {
+                                let dstHw: int = varReg[svi]
+                                if hasRConst && rImm >= -2147483648 as i64 && rImm <= 2147483647 as i64 {
+                                    let fext: int = 0
+                                    if op == nqNirSub() { fext = 5 }
+                                    if !nqX64EmitAluRegImm32(slice(textBuf), &textPos, fext, dstHw, rImm) { return -2 as isize }
+                                } else {
+                                    let fAluOp: u8 = 0x01 as u8
+                                    if op == nqNirSub() { fAluOp = 0x29 as u8 }
+                                    let rhsHwF: int = nqX64FindPoolHw(ins.right, numRegs, slice(poolSsa), slice(poolHw), slice(regAliasHw))
+                                    if rhsHwF >= 0 {
+                                        if !nqX64EmitAluRR(slice(textBuf), &textPos, fAluOp, dstHw, rhsHwF) { return -2 as isize }
+                                    } else {
+                                        if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                                        raxReg = ins.right
+                                        if !nqX64EmitAluRR(slice(textBuf), &textPos, fAluOp, dstHw, 0) { return -2 as isize }
+                                    }
+                                }
+                                fusedStore = true
+                                while pc < stPc {
+                                    pc = pc + 1 as usize
+                                    instrOffsets[pc] = textPos
+                                }
+                            }
+                        }
+                    }
+                }
+                if !fusedStore {
+                let effLeft: isize = ins.left
+                let effRight: isize = ins.right
+                if (op == nqNirAdd() || op == nqNirMul()) && ins.typeCode != nqAstTypeFloat() && raxReg >= 0 as isize && raxReg == ins.right && raxReg != ins.left {
+                    effLeft = ins.right
+                    effRight = ins.left
+                    hasRConst = effRight >= 0 as isize && (effRight as usize) < numRegs && regIsConst[effRight as usize]
+                    if hasRConst { rImm = regConstVal[effRight as usize] } else { rImm = 0 as i64 }
+                }
+                if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, effLeft, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                 let didFast: bool = false
                 if ins.typeCode == nqAstTypeFloat() {
-                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, effRight, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                     // movq xmm0, rax (66 48 0f 6e c0); movq xmm1, rcx (66 48 0f 6e c9)
                     if !nqX64Put8(slice(textBuf), &textPos, 0x66 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x0f as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x6e as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xc0 as u8) { return -2 as isize }
                     if !nqX64Put8(slice(textBuf), &textPos, 0x66 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x0f as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x6e as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xc9 as u8) { return -2 as isize }
@@ -1608,7 +1794,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     }
                 }
                 if !didFast {
-                    let rhsHw: int = nqX64FindPoolHw(ins.right, numRegs, slice(poolSsa), slice(poolHw), slice(regAliasHw))
+                    let rhsHw: int = nqX64FindPoolHw(effRight, numRegs, slice(poolSsa), slice(poolHw), slice(regAliasHw))
                     if rhsHw >= 0 && (op == nqNirAdd() || op == nqNirSub() || op == nqNirMul()) {
                         if op == nqNirAdd() {
                             if !nqX64EmitAluRR(slice(textBuf), &textPos, 0x01 as u8, 0, rhsHw) { return -2 as isize }
@@ -1619,7 +1805,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                             if !nqX64Put8(slice(textBuf), &textPos, 0x0f as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xaf as u8) || !nqX64Put8(slice(textBuf), &textPos, (192 + (rhsHw % 8)) as u8) { return -2 as isize }
                         }
                     } else {
-                        if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                        if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, effRight, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                         if op == nqNirAdd() {
                             if !nqX64EmitAluRR(slice(textBuf), &textPos, 0x01 as u8, 0, 1) { return -2 as isize }
                         } else if op == nqNirSub() {
@@ -1642,6 +1828,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 }
                 if !nqX64StoreSsaDest(slice(textBuf), &textPos, pc, regBaseOff, ins.dest, 0, numRegs, slice(regDefCount), slice(regSingleBlock), slice(regLastUsePc), slice(poolSsa), slice(poolHw)) { return -2 as isize }
                 raxReg = ins.dest
+                }
             } else if op == nqNirNeg() {
                 if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                 // neg rax -> 48 f7 d8
@@ -1680,7 +1867,14 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     while brPc < countPc && (brPc >= 32769 as usize || isTarget[brPc] != fnTargetMark) {
                         let brSkipOp: int = instructions[firstPc + brPc].opcode
                         let brSkipDest: isize = instructions[firstPc + brPc].dest
-                        if brSkipOp == nqNirNop() || ((brSkipOp == nqNirConstI64() || brSkipOp == nqNirLoad()) && brSkipDest >= 0 as isize && (brSkipDest as usize) < numRegs && regIsConst[brSkipDest as usize]) {
+                        let skipDeadStore: bool = false
+                        if brSkipOp == nqNirStore() {
+                            let dvi: usize = 0 as usize
+                            let dSym: u64 = instructions[firstPc + brPc].symbol
+                            while dvi < varCount && varSymbols[dvi] != dSym { dvi = dvi + 1 as usize }
+                            if dvi < varCount && varLoads[dvi] == 0 as usize && !varHasAddr[dvi] { skipDeadStore = true }
+                        }
+                        if skipDeadStore || brSkipOp == nqNirNop() || ((brSkipOp == nqNirConstI64() || brSkipOp == nqNirLoad()) && brSkipDest >= 0 as isize && (brSkipDest as usize) < numRegs && regIsConst[brSkipDest as usize]) {
                             brPc = brPc + 1 as usize
                         } else {
                             break
@@ -1703,7 +1897,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                             jumpPatchCount = jumpPatchCount + 1 as usize
                             if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
                             let pkZ: usize = 0 as usize
-                            while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                            while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                             raxReg = -1 as isize
                             while pc < brPc {
                                 pc = pc + 1 as usize
@@ -1726,7 +1920,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 }
             } else if op == nqNirJump() {
                 let pkZ: usize = 0 as usize
-                while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                 raxReg = -1 as isize
                 if !nqX64Put8(slice(textBuf), &textPos, 0xe9 as u8) { return -2 as isize }
                 if jumpPatchCount >= 16384 as usize { return -45 as isize }
@@ -1737,7 +1931,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
             } else if op == nqNirBranch() {
                 if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                 let pkZ: usize = 0 as usize
-                while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                 raxReg = -1 as isize
                 // test rax, rax; jz rel32 -> 48 85 c0 0f 84 disp32
                 if !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x85 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xc0 as u8) { return -2 as isize }
@@ -1754,7 +1948,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 if aIdx + 1 as usize > pendingCount { pendingCount = aIdx + 1 as usize }
             } else if op == nqNirCall() || op == nqNirEffectCall() {
                 let pkZ: usize = 0 as usize
-                while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                 let arity: usize = ins.width
                 raxReg = -1 as isize
                 if ins.symbol == symLenId && arity == 1 as usize {
@@ -1933,7 +2127,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     if !nqX64EmitMovImm64(slice(textBuf), &textPos, 0, 0 as i64) { return -2 as isize }
                 }
                 let pkZ: usize = 0 as usize
-                while pkZ < 6 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                 if usesArena {
                     if symArenaReset < 0 as isize {
                         symArenaReset = nqX64FindOrAddExtern(slice(syms), &symCount, slice(strtabBuf), &strtabPos, slice(rtResetName), 0 as u64)
