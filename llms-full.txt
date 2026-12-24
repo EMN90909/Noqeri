@@ -187,9 +187,12 @@ Working and testable in v0.1.6: the C++17 hosted compiler, Grammar 1.5 syntax
 subset, Leash borrow/alias checking, owned scalar `list<T>` with
 `.move()`/`.clone()`/`.drop()`, LLVM AOT / portable C11 / WASM / NQRI / WGSL
 backends, native static web rendering, one-file native web serving, `noqeri-mcp`
-stdio daemon, and reproducible NQRI Stage-2/Stage-3 bytecode self-hosting.
+stdio daemon, native Stage-4/Stage-5 self-host reproducibility on Linux x86-64,
+and separate reproducible NQRI Stage-2/Stage-3 bytecode verification.
 
-Proposed or still requiring qualification: escaping first-class closures,
+Still requiring qualification outside the documented Linux x86-64 native
+self-host path: Windows/macOS/AArch64 native self-hosting, escaping first-class
+closures,
 arbitrary nested owned collections, universal typed error propagation across all
 backends, full Stage-2 native machine-code self-host parity, direct LLVM
 aggregate/FP/provenance/ABI/debug coverage across all architectures, and

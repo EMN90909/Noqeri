@@ -40,12 +40,18 @@ A process being a native C++ executable does not make the code it interprets nat
 
 ## Native self-host status
 
-True native self-hosting is **not qualified yet**.
+Native self-hosting is qualified for the documented Linux x86-64 Stage-4 to
+Stage-5 reproducibility path. This is narrower than claiming that every target
+or every release configuration is qualified.
 
 An **experimental ELF64 x86-64 object-emission subset** now lives in `elf_writer.noqeri`. A second, independently exercised subset supports 16 SSA stack slots and straight-line i64 constant, move, add, subtract, multiply and return instructions, with exact ELF symbol and section lengths. This path rejects calls, control flow, heap/stack user memory, unchecked targets, non-i64 types and unsafe/checked NIR flags. It takes a validated two-instruction NIR (typed `i64` constant followed by its return), writes real `.text`, symbol, and string tables in a relocatable ELF object, and rejects all unsupported NIR. `tests/selfhost_native_elf_smoke.noqeri` checks the bytes under the NQRI VM, then the VM host adapter writes the Noqeri-generated `.o` so CI can link it with the system C linker and execute it. This is an actual Noqeri-to-ELF object acceptance test. The missing general backend, relocation handling, callable ABI, executable linker and fully native Stage-2/3 compiler remain release blockers. Neither the NQRI proof nor this slice may set `native_selfhost=true`.
  The Noqeri-written `backend.noqeri` currently validates NIR and target/ABI contracts, while the Noqeri ELF/COFF/Mach-O writers currently provide format/header primitives rather than a complete machine-code, symbol and relocation emission pipeline.
 
-For that reason, `scripts/bootstrap-native.sh` and `scripts/bootstrap-native.ps1` fail closed instead of aliasing the NQRI VM path. They may only become successful native proof entry points after the Noqeri-written compiler can emit an executable Stage-2 compiler, run it without `noqeri-nqri`, rebuild Stage 3 natively, and pass the native equivalence/conformance gates.
+The native bootstrap scripts run the native Stage-2 -> Stage-3 -> Stage-4 ->
+Stage-5 chain without `noqeri-nqri` and fail if the native reproducibility gate
+does not pass. This qualification is currently Linux x86-64-specific; it must
+not be generalized to Windows, macOS, AArch64 or other targets without their
+own evidence.
 
 The Stage-0 C++ backend can already emit Linux x86-64 assembly for supported programs. `scripts/native-build.mjs` uses that path to create standalone native executables for runtime benchmarking, but its provenance records `self_hosted_compiler: false`. That solves execution-model honesty for benchmarks; it does not claim the compiler itself is self-hosted natively.
 

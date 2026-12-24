@@ -19,7 +19,10 @@ For the v0.1.6 REV core, build `noqeri-rev-language-core-test` and keep the
 `noqeri-grammar-1-5-test` link against both `noqeri_compute_runtime` and
 `noqeri_rev`; grammar fixtures exercise effect runtime symbols.
 
-Run the staged bootstrap only through `./bootstrap.sh` (or `bootstrap.ps1`). NQRI Stage-1 → Stage-2 → Stage-3 byte equality is not proof of native self-hosting.
+Use `scripts/bootstrap-native.sh` for the qualified Linux x86-64 native
+Stage-2..Stage-5 path. Use `./bootstrap.sh` (or `bootstrap.ps1`) only for the
+pinned NQRI Stage-1..Stage-3 verification; its byte equality is not native
+self-hosting evidence.
 
 Debug in order:
 

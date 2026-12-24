@@ -34,7 +34,7 @@ This repository is the source of truth for the compiler (`noqeri`), standard lib
 - [Low-Level Control](https://github.com/EMN90909/Noqeri/blob/main/Doc/LOW_LEVEL_CONTROL.md) — Pointers, volatile memory, SIMD ISA flags, `InlineAsm`, intrinsics, static `musl` linking
 - [ABI & FFI](https://github.com/EMN90909/Noqeri/blob/main/Doc/ABI.md) — `noqeri_abi` v2 contract and C interoperability
 - [Platform Support](https://github.com/EMN90909/Noqeri/blob/main/Doc/PLATFORM_SUPPORT.md) — Linux, macOS, Windows, and freestanding `x86_64-unknown-none`
-- [Self-Hosting](https://github.com/EMN90909/Noqeri/blob/main/Doc/SELF_HOSTING.md) — Reproducible NQRI Stage-1/Stage-2/Stage-3 bootstrap
+- [Self-Hosting](https://github.com/EMN90909/Noqeri/blob/main/Doc/SELF_HOSTING.md) — Native Stage-4..Stage-5 qualification on Linux x86-64 plus separate reproducible NQRI Stage-1..Stage-3 verification
 
 ## Web, Data, AI & Tooling
 

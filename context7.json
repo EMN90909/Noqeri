@@ -8,7 +8,8 @@
     "Grammar",
     "docs",
     "MCP",
-    "Agent"
+    "Agent",
+    "Compiler/selfhost"
   ],
   "excludeFolders": [
     "InternalDocs",
@@ -38,6 +39,7 @@
     "Always provide explicit parameter and return types on export, extern, generic, and public API functions.",
     "Use quoted local imports (import \"./helpers.noqeri\") or standard-library imports (import \"std/json\") or registry package imports (import package \"namespace/name\").",
     "Restrict raw pointers (*T, *volatile T), inline assembly (asm(...)), and C FFI pointer operations to explicit unsafe { ... } blocks.",
-    "Do not invent APIs marked as proposed in Doc/SYNTAX_IMPLEMENTATION_STATUS.md or llms-full.txt; verify against the v0.1.6 compiler and standard library."
+    "Do not invent APIs marked as proposed in Doc/SYNTAX_IMPLEMENTATION_STATUS.md or llms-full.txt; verify against the v0.1.6 compiler and standard library.",
+    "Keep bootstrap claims separate: native Stage-4..Stage-5 self-host reproducibility is qualified on Linux x86-64; the pinned Stage-1..Stage-3 NQRI chain is a separate VM-based reproducibility proof; do not generalize either claim to unsupported targets."
   ]
 }

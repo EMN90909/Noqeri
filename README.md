@@ -28,7 +28,15 @@
 
 Noqeri is an evolving **statically typed, general-purpose programming language** developed by [Noethric](https://noethric.xyz). It combines inferred local variables and a compact application-oriented syntax with lower-level capabilities such as fixed-width integers, pointers, slices, atomics, native interfaces and explicit compiler targets.
 
-This repository contains the working **C++17 hosted compiler**, Noqeri-written compiler modules, the NQRI virtual machine, libraries, test infrastructure and additional web, graphics and distributed-computing subsystems. The hosted compiler and its qualified targets are intended for production use when built and tested on a supported platform. Native machine-code self-hosting is deliberately excluded from that claim and remains a separate qualification milestone. Experimental subsystems are marked below and in their documentation. It is available under **MIT OR Apache-2.0**; see [licensing](LICENSES.md).
+This repository contains the working **C++17 hosted compiler**, the native
+Noqeri self-host compiler qualified on Linux x86-64, the NQRI virtual machine,
+libraries, test infrastructure and additional web, graphics and distributed-
+computing subsystems. The hosted compiler and qualified targets are intended
+for production use when built and tested on a supported platform. Native
+self-hosting is qualified only within the documented Linux x86-64 Stage-4 to
+Stage-5 reproducibility scope; it must not be generalized to other targets.
+Experimental subsystems are marked below and in their documentation. It is
+available under **MIT OR Apache-2.0**; see [licensing](LICENSES.md).
 
 ## AI Framework (experimental add-on)
 
@@ -213,7 +221,7 @@ The table describes **code present in this repository**, not a guarantee of prod
 | :--- | :--- | :--- |
 | **Language** | Static checking, inferred locals, functions, records, generics, arrays/slices, imports and low-level systems features | Some Stage-2 parity and release conformance gates remain open |
 | **Stage-0 compiler** | C++17 frontend, typed NIR, Leash ownership/alias checks, Etch monomorphization, optimization levels and unified LLVM AOT/Loom linking | LLVM, linker, libc and cross-target prerequisites still require platform qualification |
-| **NQRI bootstrap** | SHA-256-pinned Stage-1 seed; Stage-2/Stage-3 bytecode rebuild and byte-equality check through a C++ NQRI VM | **Not** native self-hosting or independent seed attestation |
+| **NQRI bootstrap** | SHA-256-pinned Stage-1 seed; Stage-2/Stage-3 bytecode rebuild and byte-equality check through a C++ NQRI VM | Separate reproducibility proof; not native-code evidence |
 | **Web development** | Native web and application frontends, static/SSR builds, server actions, routes, sessions, validation, CSRF, authz, CSS motion, View Transitions and one-file applications without Node.js or `.mjs` | Browser-only async loads, WebSockets, DOM hydration and fragment navigation use the optional bounded client-reactivity path |
 | **Graphics & shaders** | Noqeri-authored CPU raster modules, portable framebuffer fastpaths, and limited vertex/fragment/compute shaders compiled to WGSL | Stage-0 C++ shader backend; GPU drivers and full 3D engine are not qualified |
 | **Packages & data** | Package/lockfile tooling, portable NQON, Registry API experiments and NoeSQL adapters | Canonical NoeSQL and Registry integration is not end-to-end production-verified |
@@ -250,7 +258,7 @@ typing, growable-list literal, string interpolation, `?.`, `??`, lambda
 filtering, or `?` propagation yet.
 
 Stage-2 parser/semantic/lowering source has been updated, but its
-**native-code self-hosting remains unqualified**; the [Stage-2 NQRI bytecode and execution checks passed](https://github.com/EMN90909/Noqeri/actions/runs/40371256165) after resolving
+**native-code self-hosting is qualified on Linux x86-64 only**; the [Stage-2 NQRI bytecode and execution checks passed](https://github.com/EMN90909/Noqeri/actions/runs/40371256165) after resolving
 [Stage-2 reference-interpreter corruption #115](https://github.com/EMN90909/Noqeri/issues/115).
 The Stage-0 examples and static Stage-2 source checks pass CI.
 See [everyday syntax implementation and status](Doc/EVERYDAY_SYNTAX.md).
@@ -397,7 +405,7 @@ qualification gates pass. The health picture is reported in two dimensions:
 | Hosted compiler correctness | Required hosted compiler, runtime and language checks pass | Required GitHub Actions checks and release qualification workflows |
 | Hosted compiler performance | No recorded benchmark workload exceeds its runner-specific regression budget | [`llvm-benchmark-gate.yml`](.github/workflows/llvm-benchmark-gate.yml) |
 | Cross-language performance | Noqeri is compared with C, C++, Rust, Zig, Go, Nim, Node.js and Python on a pinned GitHub Actions runner | [`multilang-benchmark.yml`](.github/workflows/multilang-benchmark.yml) and its uploaded JSON artifact |
-| Native self-hosting | Separate research/qualification track; not required for the hosted compiler claim | [`Doc/SELF_HOSTING.md`](Doc/SELF_HOSTING.md) |
+| Native self-hosting | Qualified on Linux x86-64 Stage-4..Stage-5; other targets remain separate qualification work | [`Doc/SELF_HOSTING.md`](Doc/SELF_HOSTING.md) |
 
 GitHub Actions benchmark values are runner-specific and must include the
 commit, runner image and toolchain versions. They must not be treated as

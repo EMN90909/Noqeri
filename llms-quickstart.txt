@@ -120,12 +120,12 @@ Working in v0.1.6: core compiler (`check`, `run`, `build`, `build-exe`,
 closures, owned scalar `list<T>` with `.move()`/`.clone()`/`.drop()`), Leash
 borrow checking, native static web rendering, one-file native web serving,
 `noqeri-mcp` stdio daemon, and reproducible NQRI Stage-2/Stage-3 bytecode
-self-hosting.
+self-hosting on Linux x86-64; the NQRI Stage-1..Stage-3 chain is a separate
+bytecode reproducibility verification path.
 
 Proposed or incomplete: arbitrary browser DOM APIs without JavaScript, general
 WebSocket/client state in the no-JS path, escaping first-class closures,
-complete Stage-2 native machine-code self-host parity, and every architecture
-target.
+native self-host qualification for every architecture target.
 
 See `Doc/LANGUAGE_REFERENCE.md`, `Doc/reference/stdlib.md`, `Doc/WEB_NATIVE.md`,
 and `Doc/SYNTAX_IMPLEMENTATION_STATUS.md` before generating a larger application.

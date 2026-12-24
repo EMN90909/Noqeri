@@ -48,7 +48,10 @@ A native-code self-host claim requires all of these additional facts:
 6. native ABI, linker, relocation, object validation and compiler conformance suites pass on every claimed target;
 7. the proof record can truthfully set `native_codegen=true` and `native_selfhost=true`.
 
-Until those gates pass, `scripts/bootstrap-native.*` must fail closed. The Stage-0 C++ AOT backend may still be used to measure standalone native program execution, but those measurements must record `self_hosted_compiler=false` and are not proof of a native self-hosted compiler.
+For targets without a completed native gate, `scripts/bootstrap-native.*` must
+fail closed. The Stage-0 C++ AOT backend may still be used to measure
+standalone native program execution, but those measurements must record
+`self_hosted_compiler=false` and are not proof for an unqualified target.
 
 ## Strict local verifier
 
