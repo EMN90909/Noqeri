@@ -44,8 +44,8 @@ The Stage-0 C++ backend can already emit Linux x86-64 assembly for supported pro
 The canonical Stage-1 pin currently identifies:
 
 ```text
-sha256 fd0e81d7861e8a5d58c16f165cadd3c27596e7af0b1f0313690a7059b8aa4121
-bytes  4716617
+sha256 d6700b0d0b8e1ccd912f40013f8b7998caba27d79b6403bab528fde3f00837a3
+bytes  5247939
 ```
 
 That exact seed was reproduced by both GCC-built and Clang-built Stage-0 compilers in GitHub Actions run `39585410281`. In the same accepted run, Stage 2 and Stage 3 were byte-identical and both hashed to `7fed1cfc89ae551c3c2eaa5b3309311ddbfe7a075d890e7df5ef06c9e7a0a409`.
@@ -105,13 +105,13 @@ The `Compiler/selfhost/native_pipeline.noqeri` module now connects the Noqeri-wr
 ### Full native compiler self-hosting and reproducibility qualification
 
 The Noqeri self-hosting pipeline provides full native self-hosting on Linux x86-64:
-- The full multi-function compiler closure is written in Noqeri (`Compiler/selfhost/native_x64.noqeri`, `elf_writer.noqeri`, `native_pipeline.noqeri`).
-- The hash-pinned native Stage-2 seed (`Compiler/selfhost/trusted-stage2-native.o`) links with `Runtime/native/selfhost_native_rt.c` to form the standalone native compiler `noqeri-stage2-native`.
+- The full multi-function compiler closure is written in Noqeri (`Compiler/selfhost/native_x64.noqeri`, `native_arm64.noqeri`, `elf_writer.noqeri`, `native_pipeline.noqeri`).
+- The hash-pinned native Stage-2 seed (`Compiler/selfhost/trusted-stage2-native.o`) links with `Runtime/native/selfhost_native_rt.c` to form the standalone native compiler `noqeri-stage2-native` (with `compile` for x86-64 and `compile-arm64` for AArch64 ELF64).
 - `noqeri-stage2-native` compiles `Compiler/selfhost/native-codegen-sources.txt` to produce Stage 3 (`stage3/compiler.o`), which is linked into `noqeri-stage3-native`.
 - `noqeri-stage3-native` compiles Stage 4 (`stage4/compiler.o`), which is linked into `noqeri-stage4-native`.
 - `noqeri-stage4-native` compiles Stage 5 (`stage5/compiler.o`), which is linked into `noqeri-stage5-native`.
 - The reproducibility gate (`scripts/bootstrap-native.sh` / CTest `noqeri-native-selfhost-reproducibility`) verifies:
-  1. 100% bit-for-bit identical ELF64 object output: `cmp -s stage4/compiler.o stage5/compiler.o` (SHA-256: `56d94d123396ae1e69ee6adf392d6347b3cbd233311419235e941d5c7bf668cd`).
-  2. 100% bit-for-bit identical linked executable binaries: `cmp -s noqeri-stage4-native noqeri-stage5-native` (SHA-256: `d6c4e616d7474a1da000122b79cea270ebc1478bbcfa3da85b8fc840c31d4687`).
+  1. 100% bit-for-bit identical ELF64 object output: `cmp -s stage4/compiler.o stage5/compiler.o` (SHA-256: `4e71d21cde07ebe1bdfc966fcbbfdcbe70d7772797bf2b9498798bb27960f46e`).
+  2. 100% bit-for-bit identical linked executable binaries: `cmp -s noqeri-stage4-native noqeri-stage5-native` (SHA-256: `6c06ec2edd68f5ea4f26e75c31fbd00bbcdacd04a337625ab4bb3a4092fb3de8`).
   3. Validation program compilation: `noqeri-stage4-native` compiles a Noqeri program to a native ELF64 object, links and executes with exit code 42.
 

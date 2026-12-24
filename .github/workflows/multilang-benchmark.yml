@@ -40,11 +40,14 @@ jobs:
             -DNOQERI_WEB_CLOUD_DRIVERS=OFF \
             -DNOQERI_AI_OPENCL=OFF
           cmake --build build-benchmark --target noqeri --parallel 2
+      - name: Bootstrap self-hosted native compiler (Stage-4)
+        run: bash scripts/bootstrap-native.sh
       - name: Verify equivalent benchmark workloads
         run: python3 benchmarks/suite/verify_workload_equivalence.py
       - name: Run Noqeri versus other languages
         env:
           NOQERI_BIN: ${{ github.workspace }}/build-benchmark/noqeri
+          NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
           ZIG_BIN: zig
           CLANG_BIN: clang
         run: |

@@ -1,0 +1,49 @@
+module embedded.peripherals
+
+// Typed hardware effect declarations for REV-Embedded freestanding targets.
+// Any firmware function interacting with physical pins or buses declares `uses`
+// over these explicit effect boundaries so REV can trace, record, and replay
+// sensor inputs while suppressing physical outputs during host replay.
+
+effect GPIO {
+    read(pin: int) -> int
+    write(pin: int, value: int)
+}
+
+effect I2C {
+    read(addr: int, reg: int) -> int
+    write(addr: int, reg: int, value: int) -> int
+}
+
+effect SPI {
+    transfer(cs: int, tx: int) -> int
+}
+
+effect UART {
+    writeByte(port: int, byte: int)
+    readByte(port: int) -> int
+}
+
+effect Timer {
+    micros() -> int
+    delayMs(ms: int)
+}
+
+effect ADC {
+    sample(channel: int) -> int
+}
+
+effect MMIO {
+    read32(addr: usize) -> u32
+    write32(addr: usize, value: u32)
+}
+
+export function clampPercent(raw: int) -> int {
+    if raw < 0 {
+        return 0
+    }
+    if raw > 100 {
+        return 100
+    }
+    return raw
+}

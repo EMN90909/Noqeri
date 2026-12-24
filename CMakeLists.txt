@@ -1001,6 +1001,11 @@ if(BUILD_TESTING)
  target_compile_features(noqeri-ai-rev-test PRIVATE cxx_std_17)
  target_link_libraries(noqeri-ai-rev-test PRIVATE noqeri_ai noqeri_rev Threads::Threads)
  add_test(NAME noqeri-ai-rev COMMAND noqeri-ai-rev-test)
+
+ add_executable(noqeri-rev-embedded-irrigation-test tests/cpp/rev_embedded_irrigation_test.cpp)
+ target_include_directories(noqeri-rev-embedded-irrigation-test PRIVATE Include Include/noqeri)
+ target_compile_features(noqeri-rev-embedded-irrigation-test PRIVATE cxx_std_17)
+ add_test(NAME noqeri-rev-embedded-irrigation COMMAND noqeri-rev-embedded-irrigation-test)
 endif()
 
 add_library(noqeri_websocket_server STATIC Runtime/native/websocket_server.cpp)

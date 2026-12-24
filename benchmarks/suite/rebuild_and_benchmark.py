@@ -2,7 +2,9 @@
 import argparse
 import json
 import os
+import platform
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -10,11 +12,16 @@ import sys
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "../.."))
 NOQERI_BIN = os.environ.get("NOQERI_BIN", os.path.join(ROOT_DIR, "build/noqeri"))
+NOQERI_SELFHOST_BIN = os.environ.get(
+    "NOQERI_SELFHOST_BIN",
+    os.path.join(ROOT_DIR, "build-selfhost-native/noqeri-stage4-native"),
+)
 ZIG_BIN = os.environ.get("ZIG_BIN", "/home/antigravity/tools/zig")
 CLANG_BIN = os.environ.get("CLANG_BIN", "clang")
 HARNESS_RSS_SRC = os.path.join(SCRIPT_DIR, "harness_rss.c")
 HARNESS_RSS_BIN = os.path.join(SCRIPT_DIR, "harness_rss")
 HARNESS_TIMED = os.path.join(SCRIPT_DIR, "harness_timed.c")
+SELFHOST_APP_RT = os.path.join(ROOT_DIR, "Runtime/native/selfhost_app_rt.c")
 INCLUDE_DIR = os.path.join(ROOT_DIR, "Include/noqeri")
 
 COMPILE_WARMUPS = 1
@@ -93,6 +100,35 @@ def fmt_ram(kb):
     return f"{kb} KB"
 
 
+def tool_exists(name_or_path):
+    if os.path.isabs(name_or_path) or os.sep in name_or_path:
+        return os.path.exists(name_or_path) and os.access(name_or_path, os.X_OK)
+    return shutil.which(name_or_path) is not None
+
+
+def collect_environment_info():
+    cpu_model = platform.processor() or "unknown"
+    try:
+        with open("/proc/cpuinfo", "r") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    cpu_model = line.split(":", 1)[1].strip()
+                    break
+    except OSError:
+        pass
+    info = {
+        "os": f"{platform.system()} {platform.release()}",
+        "arch": platform.machine(),
+        "cpu": cpu_model,
+        "cpu_count": os.cpu_count(),
+        "noqeri_cpp_bin": NOQERI_BIN,
+        "noqeri_selfhost_bin": NOQERI_SELFHOST_BIN if tool_exists(NOQERI_SELFHOST_BIN) else None,
+        "noqeri_cpp_size_bytes": os.path.getsize(NOQERI_BIN) if os.path.exists(NOQERI_BIN) else None,
+        "noqeri_selfhost_size_bytes": os.path.getsize(NOQERI_SELFHOST_BIN) if os.path.exists(NOQERI_SELFHOST_BIN) else None,
+    }
+    return info
+
+
 def build_specs(src_stem, binary_suffix):
     c_bin = os.path.join(SCRIPT_DIR, f"c_{binary_suffix}")
     cpp_bin = os.path.join(SCRIPT_DIR, f"cpp_{binary_suffix}")
@@ -104,6 +140,8 @@ def build_specs(src_stem, binary_suffix):
     nq_llvm_bin = os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_llvm")
     nq_c_s = os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_c.s")
     nq_c_bin = os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_c")
+    nq_sh_o = os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_selfhost.o")
+    nq_sh_bin = os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_selfhost")
     nq_src = os.path.join(SCRIPT_DIR, f"bench_{src_stem}.noqeri")
 
     ext_env = os.environ.copy()
@@ -112,6 +150,8 @@ def build_specs(src_stem, binary_suffix):
     specs = [
         {
             "label": "C (gcc -O3)",
+            "requires": ["gcc"],
+            "binary": c_bin,
             "outputs": [c_bin],
             "compile_steps": [
                 (["gcc", "-O3", "-march=native", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.c"), "-o", c_bin], None)
@@ -120,6 +160,8 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "C++ (g++ -O3)",
+            "requires": ["g++"],
+            "binary": cpp_bin,
             "outputs": [cpp_bin],
             "compile_steps": [
                 (["g++", "-O3", "-march=native", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.cpp"), "-o", cpp_bin], None)
@@ -128,6 +170,8 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "Rust (rustc -O3)",
+            "requires": ["rustc"],
+            "binary": rust_bin,
             "outputs": [rust_bin],
             "compile_steps": [
                 (["rustc", "-C", "opt-level=3", "-C", "target-cpu=native", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.rs"), "-o", rust_bin], None)
@@ -136,6 +180,8 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "Zig (ReleaseFast)",
+            "requires": [ZIG_BIN],
+            "binary": zig_bin,
             "outputs": [zig_bin, zig_obj],
             "compile_steps": [
                 ([ZIG_BIN, "build-exe", "-O", "ReleaseFast", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.zig"), "--name", f"zig_{binary_suffix}"], None)
@@ -144,6 +190,8 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "Golang (go build)",
+            "requires": ["go"],
+            "binary": go_bin,
             "outputs": [go_bin],
             "compile_steps": [
                 (["go", "build", "-o", go_bin, os.path.join(SCRIPT_DIR, f"bench_{src_stem}.go")], None)
@@ -152,6 +200,8 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "Noqeri (LLVM AOT)",
+            "requires": [NOQERI_BIN],
+            "binary": nq_llvm_bin,
             "outputs": [nq_llvm_s, nq_llvm_bin],
             "compile_steps": [
                 ([NOQERI_BIN, "build-exe", nq_src, nq_llvm_bin, "-O3", "--backend=llvm", "--isa=avx2", "--freestanding"], None),
@@ -163,6 +213,8 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "Noqeri (C Compat)",
+            "requires": [NOQERI_BIN],
+            "binary": nq_c_bin,
             "outputs": [nq_c_s, nq_c_bin],
             "compile_steps": [
                 ([NOQERI_BIN, "build-exe", nq_src, nq_c_bin, "-O3", "--backend=c", "--freestanding"], None),
@@ -173,13 +225,30 @@ def build_specs(src_stem, binary_suffix):
             "run_cmd": [nq_c_bin],
         },
         {
+            "label": "Noqeri (Selfhost NIR)",
+            "requires": [NOQERI_SELFHOST_BIN],
+            "binary": nq_sh_bin,
+            "outputs": [nq_sh_o, nq_sh_bin],
+            "compile_steps": [
+                ([NOQERI_SELFHOST_BIN, "compile", nq_src, nq_sh_o], None),
+                (["gcc", "-O2", "-no-pie", "-z", "noexecstack", SELFHOST_APP_RT, nq_sh_o, "-o", nq_sh_bin], None)
+                if src_stem == "boot"
+                else (["gcc", "-O2", "-no-pie", "-z", "noexecstack", "-DNQ_APP_BENCH_TIMED", SELFHOST_APP_RT, nq_sh_o, "-o", nq_sh_bin], None),
+            ],
+            "run_cmd": [nq_sh_bin],
+        },
+        {
             "label": "JS (Number)",
+            "requires": ["node"],
+            "binary": None,
             "outputs": [],
             "compile_steps": None,
             "run_cmd": ["node", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.js")],
         },
         {
             "label": "Nim (nim -d:release)",
+            "requires": ["nim"],
+            "binary": os.path.join(SCRIPT_DIR, f"nim_{binary_suffix}"),
             "outputs": [os.path.join(SCRIPT_DIR, f"nim_{binary_suffix}")],
             "compile_steps": [
                 (["nim", "c", "-d:release", "--opt:speed", "--hints:off", "--warnings:off", "--passC:-march=native", f"-o:{os.path.join(SCRIPT_DIR, f'nim_{binary_suffix}')}", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.nim")], None)
@@ -188,6 +257,8 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "Python 3 (CPython)",
+            "requires": ["python3"],
+            "binary": None,
             "outputs": [],
             "compile_steps": None,
             "run_cmd": ["python3", os.path.join(SCRIPT_DIR, f"bench_{src_stem}.py")],
@@ -199,6 +270,8 @@ def build_specs(src_stem, binary_suffix):
     if os.path.exists(bigint_path):
         specs.append({
             "label": "JS (BigInt)",
+            "requires": ["node"],
+            "binary": None,
             "outputs": [],
             "compile_steps": None,
             "run_cmd": ["node", bigint_path],
@@ -206,6 +279,8 @@ def build_specs(src_stem, binary_suffix):
     if src_stem == "modulo":
         specs.append({
             "label": "Noqeri (VM/Interp)",
+            "requires": [NOQERI_BIN],
+            "binary": None,
             "outputs": [],
             "compile_steps": None,
             "run_cmd": [NOQERI_BIN, "run", nq_src],
@@ -282,17 +357,20 @@ def main():
     parser.add_argument("--json", default="", help="Optional JSON report path")
     parser.add_argument("--suite", choices=["standard", "extended", "all"], default="all", help="Which workloads to run")
     parser.add_argument("--workloads", default="", help="Optional comma-separated workload names")
+    parser.add_argument("--skip-missing", action="store_true", help="Skip benchmark specs whose compiler/runtime binary is not installed")
     args = parser.parse_args()
 
     ensure_harness_rss()
 
     nq_ver = subprocess.run([NOQERI_BIN, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[0]
-    print("=" * 104, flush=True)
+    env_info = collect_environment_info()
+    print("=" * 116, flush=True)
     print(f"NOQERI MULTI-LANGUAGE BENCHMARK SUITE ({nq_ver})", flush=True)
+    print(f"Host: {env_info['os']} ({env_info['arch']}) | CPU: {env_info['cpu']} x{env_info['cpu_count']}", flush=True)
     print(f"Compile: {COMPILE_WARMUPS} warmup + {COMPILE_RUNS} runs (median) | Exec: {EXEC_WARMUPS} warmups + {EXEC_RUNS} runs (median) | RAM: kernel ru_maxrss", flush=True)
-    print("=" * 104, flush=True)
+    print("=" * 116, flush=True)
 
-    report = {"noqeri_version": nq_ver, "workloads": {}}
+    report = {"noqeri_version": nq_ver, "environment": env_info, "workloads": {}}
     selected = (
         WORKLOADS if args.suite == "standard"
         else EXTENDED_WORKLOADS if args.suite == "extended"
@@ -306,16 +384,26 @@ def main():
         print(f"\n### Workload: {name.upper()} ({description})", flush=True)
         print(f"Expected Checksum: {expected_cs}", flush=True)
         print(
-            f"{'Implementation':<22} | {'Exec Time (s)':<13} | {'Exec RAM':<10} | {'Compile (s)':<11} | {'Compile RAM':<11} | {'Checksum':<14} | {'Status'}"
+            f"{'Implementation':<22} | {'Exec Time (s)':<13} | {'Exec RAM':<10} | {'Compile (s)':<11} | {'Compile RAM':<11} | {'Bin KB':<8} | {'Status'}"
             + (" | BW (GB/s)" if name == "bandwidth" else ""),
             flush=True,
         )
-        print("-" * (116 if name == "bandwidth" else 104), flush=True)
+        print("-" * (124 if name == "bandwidth" else 112), flush=True)
 
         rows = []
         for spec in build_specs(src_stem, name):
+            missing = [req for req in spec.get("requires", []) if not tool_exists(req)]
+            if missing:
+                if args.skip_missing:
+                    print(f"{spec['label']:<22} | {'—':<13} | {'—':<10} | {'—':<11} | {'—':<11} | {'—':<8} | SKIPPED (missing {', '.join(missing)})", flush=True)
+                    rows.append({"implementation": spec["label"], "status": f"SKIPPED (missing {', '.join(missing)})"})
+                    continue
+                raise RuntimeError(f"Missing required tool(s) for {spec['label']}: {', '.join(missing)}")
             comp_s, comp_kb = measure_compile(spec)
             exec_s, exec_kb, cs = measure_exec(spec, expected_cs, use_wall=(name == "boot"))
+            bin_path = spec.get("binary")
+            bin_bytes = os.path.getsize(bin_path) if (bin_path and os.path.exists(bin_path)) else None
+            bin_kb_str = f"{bin_bytes / 1024.0:.1f}" if bin_bytes is not None else "—"
             verified = cs == expected_cs
             status = "PASS" if verified else f"MISMATCH ({cs})"
             comp_s_str = f"{comp_s:.4f}" if comp_s is not None else ("— (Interp)" if "VM" in spec["label"] else "— (JIT)")
@@ -324,7 +412,7 @@ def main():
             bw_gbs = (0.268435456 / exec_s) if (name == "bandwidth" and exec_s > 0) else None
             bw_str = f" | {bw_gbs:.2f} GB/s" if bw_gbs is not None else ""
             print(
-                f"{spec['label']:<22} | {exec_s:<13.6f} | {exec_kb_str:<10} | {comp_s_str:<11} | {comp_kb_str:<11} | {str(cs):<14} | {status}{bw_str}",
+                f"{spec['label']:<22} | {exec_s:<13.6f} | {exec_kb_str:<10} | {comp_s_str:<11} | {comp_kb_str:<11} | {bin_kb_str:<8} | {status}{bw_str}",
                 flush=True,
             )
             row = {
@@ -333,6 +421,7 @@ def main():
                 "exec_maxrss_kb": exec_kb,
                 "compile_seconds": round(comp_s, 6) if comp_s is not None else None,
                 "compile_maxrss_kb": comp_kb,
+                "binary_bytes": bin_bytes,
                 "checksum": cs,
                 "status": status,
             }

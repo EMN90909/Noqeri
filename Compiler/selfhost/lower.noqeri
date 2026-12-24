@@ -284,6 +284,13 @@ function nqLowerAddress(source: []u8, nodes: []NqAstNode, nodeIndex: isize, inst
             if dataOp < 0 as isize { return dataOp }
             instructions[dataOp as usize].left = base
             pointer = dataReg
+        } else if baseNode.typeCode == nqAstTypeArray() && baseNode.arrayLength > 0 as usize {
+            let lengthReg: isize = nqLowerEmitConst(instructions, state, baseNode.arrayLength as i64, nqAstTypeUsize())
+            if lengthReg < 0 as isize { return lengthReg }
+            let check: isize = nqLowerEmit(instructions, state, nqNirBoundsCheck(), nqNirNoValue())
+            if check < 0 as isize { return check }
+            instructions[check as usize].left = indexValue
+            instructions[check as usize].right = lengthReg
         } else if baseNode.tag == nqAstArray() {
             let lengthReg: isize = nqLowerEmitConst(instructions, state, baseNode.extra as i64, nqAstTypeUsize())
             if lengthReg < 0 as isize { return lengthReg }
@@ -639,13 +646,20 @@ function nqLowerExpressionInternal(source: []u8, nodes: []NqAstNode, nodeIndex: 
             emitIndex = emitIndex + 1 as usize
         }
         let reg: isize = nqLowerAllocRegister(state)
-        let call: isize = nqLowerEmit(instructions, state, nqNirCall(), reg)
+        let callOp: int = nqNirCall()
+        let callFlags: u32 = 0 as u32
+        if (node.flags / nqAstFlagEffect()) % 2 as u32 == 1 as u32 {
+            callOp = nqNirEffectCall()
+            callFlags = nqNirFlagEffect()
+        }
+        let call: isize = nqLowerEmit(instructions, state, callOp, reg)
         if call < 0 as isize { return call }
         instructions[call as usize].symbol = symbol
         instructions[call as usize].sourceStart = callee.start
         instructions[call as usize].sourceEnd = callee.end
         instructions[call as usize].width = argumentIndex
         instructions[call as usize].typeCode = node.typeCode
+        instructions[call as usize].flags = callFlags
         return reg
     }
     return nqLowerUnsupported()
@@ -1035,7 +1049,7 @@ export function nqLowerProgram(source: []u8, nodes: []NqAstNode, first: isize, i
     while cursor >= 0 as isize {
         if cursor as usize >= len(nodes) { return nqLowerBadAst() }
         let node: *NqAstNode = &nodes[cursor as usize]
-        if node.tag == nqAstFunction() {
+        if node.tag == nqAstFunction() && (node.flags / nqAstFlagExtern()) % 2 as u32 == 0 as u32 {
             if functionCount >= len(functions) { return nqLowerCapacity() }
             let savedOwnedCount: usize = state.ownedCount
             let savedOwnedSymbols: [u64; 64]
@@ -1053,7 +1067,7 @@ export function nqLowerProgram(source: []u8, nodes: []NqAstNode, first: isize, i
             }
             if status < 0 as isize { return status }
             functionCount = functionCount + 1 as usize
-        } else if node.tag != nqAstModule() && node.tag != nqAstImport() && node.tag != nqAstRecord() {
+        } else if node.tag != nqAstFunction() && node.tag != nqAstEffect() && node.tag != nqAstModule() && node.tag != nqAstImport() && node.tag != nqAstRecord() {
             if functionCount == 0 as usize || functions[functionCount - 1 as usize].symbol != 4294967296 as u64 {
                 if functionCount >= len(functions) { return nqLowerCapacity() }
                 functions[functionCount].symbol = 4294967296 as u64

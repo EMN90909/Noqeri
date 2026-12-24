@@ -17,24 +17,35 @@ export function nqTargetLinuxX64(): int { return 3 }
 export function nqTargetLinuxArm64(): int { return 4 }
 export function nqTargetMacX64(): int { return 5 }
 export function nqTargetMacArm64(): int { return 6 }
+export function nqTargetX64BareMetal(): int { return 7 }
+export function nqTargetArm64BareMetal(): int { return 8 }
+export function nqTargetCortexM0Plus(): int { return 9 }
+export function nqTargetCortexM4(): int { return 10 }
+export function nqTargetRiscV32(): int { return 11 }
 export function nqObjectCoff(): int { return 1 }
 export function nqObjectElf(): int { return 2 }
 export function nqObjectMachO(): int { return 3 }
+export function nqObjectElf32(): int { return 4 }
 export function nqArchX64(): int { return 1 }
 export function nqArchArm64(): int { return 2 }
+export function nqArchArmThumb(): int { return 3 }
+export function nqArchRiscV32(): int { return 4 }
 export function nqAbiWin64(): int { return 1 }
 export function nqAbiSysV64(): int { return 2 }
 export function nqAbiAapcs64(): int { return 3 }
 export function nqAbiAppleArm64(): int { return 4 }
+export function nqAbiEabi32(): int { return 5 }
+export function nqAbiRiscV32(): int { return 6 }
 
-export function nqTargetValid(target: int): bool { return target >= nqTargetWindowsX64() && target <= nqTargetMacArm64() }
-export function nqTargetObjectFormat(target: int): int { if !nqTargetValid(target) { return 0 } if target <= nqTargetWindowsArm64() { return nqObjectCoff() } if target <= nqTargetLinuxArm64() { return nqObjectElf() } return nqObjectMachO() }
-export function nqTargetArchitecture(target: int): int { if !nqTargetValid(target) { return 0 } if target == nqTargetWindowsArm64() || target == nqTargetLinuxArm64() || target == nqTargetMacArm64() { return nqArchArm64() } return nqArchX64() }
-export function nqTargetAbi(target: int): int { if !nqTargetValid(target) { return 0 } if target == nqTargetWindowsX64() || target == nqTargetWindowsArm64() { return nqAbiWin64() } if target == nqTargetLinuxX64() { return nqAbiSysV64() } if target == nqTargetLinuxArm64() { return nqAbiAapcs64() } if target == nqTargetMacArm64() { return nqAbiAppleArm64() } return nqAbiSysV64() }
-export function nqTargetPointerBytes(target: int): usize { if nqTargetValid(target) { return 8 as usize } return 0 as usize }
-export function nqTargetStackAlignment(target: int): usize { if nqTargetValid(target) { return 16 as usize } return 0 as usize }
+export function nqTargetValid(target: int): bool { return target >= nqTargetWindowsX64() && target <= nqTargetRiscV32() }
+export function nqTargetIsFreestanding(target: int): bool { return target >= nqTargetX64BareMetal() && target <= nqTargetRiscV32() }
+export function nqTargetObjectFormat(target: int): int { if !nqTargetValid(target) { return 0 } if target <= nqTargetWindowsArm64() { return nqObjectCoff() } if target == nqTargetLinuxX64() || target == nqTargetLinuxArm64() || target == nqTargetX64BareMetal() || target == nqTargetArm64BareMetal() { return nqObjectElf() } if target >= nqTargetCortexM0Plus() && target <= nqTargetRiscV32() { return nqObjectElf32() } return nqObjectMachO() }
+export function nqTargetArchitecture(target: int): int { if !nqTargetValid(target) { return 0 } if target == nqTargetWindowsArm64() || target == nqTargetLinuxArm64() || target == nqTargetMacArm64() || target == nqTargetArm64BareMetal() { return nqArchArm64() } if target == nqTargetCortexM0Plus() || target == nqTargetCortexM4() { return nqArchArmThumb() } if target == nqTargetRiscV32() { return nqArchRiscV32() } return nqArchX64() }
+export function nqTargetAbi(target: int): int { if !nqTargetValid(target) { return 0 } if target == nqTargetWindowsX64() || target == nqTargetWindowsArm64() { return nqAbiWin64() } if target == nqTargetLinuxX64() || target == nqTargetX64BareMetal() { return nqAbiSysV64() } if target == nqTargetLinuxArm64() || target == nqTargetArm64BareMetal() { return nqAbiAapcs64() } if target == nqTargetMacArm64() { return nqAbiAppleArm64() } if target == nqTargetCortexM0Plus() || target == nqTargetCortexM4() { return nqAbiEabi32() } if target == nqTargetRiscV32() { return nqAbiRiscV32() } return nqAbiSysV64() }
+export function nqTargetPointerBytes(target: int): usize { if !nqTargetValid(target) { return 0 as usize } if target >= nqTargetCortexM0Plus() && target <= nqTargetRiscV32() { return 4 as usize } return 8 as usize }
+export function nqTargetStackAlignment(target: int): usize { if !nqTargetValid(target) { return 0 as usize } if target == nqTargetCortexM0Plus() || target == nqTargetCortexM4() { return 8 as usize } return 16 as usize }
 export function nqTargetLittleEndian(target: int): bool { return nqTargetValid(target) }
-export function nqTargetSupportsShared(target: int): bool { return nqTargetValid(target) }
+export function nqTargetSupportsShared(target: int): bool { return nqTargetValid(target) && !nqTargetIsFreestanding(target) }
 export function nqTargetSupportsStatic(target: int): bool { return nqTargetValid(target) }
 export function nqTargetSupportsDebug(target: int): bool { return nqTargetValid(target) }
 export function nqTargetPageAlignment(target: int): usize { if target == nqTargetMacArm64() { return 16384 as usize } if nqTargetValid(target) { return 4096 as usize } return 0 as usize }

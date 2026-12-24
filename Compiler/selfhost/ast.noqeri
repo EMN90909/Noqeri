@@ -28,6 +28,7 @@ export function nqAstFlagGeneric(): u32 { return 16 as u32 }
 // Bit 32 is reserved for nqZeroInitFlag() in zero_init.noqeri.
 // Owned-list contextual promotion must not reinterpret typed zero init.
 export function nqAstFlagGrowableIntList(): u32 { return 64 as u32 }
+export function nqAstFlagEffect(): u32 { return 128 as u32 }
 
 export function nqAstInvalid(): int { return 0 }
 export function nqAstModule(): int { return 1 }
@@ -61,12 +62,13 @@ export function nqAstBreak(): int { return 28 }
 export function nqAstContinue(): int { return 29 }
 export function nqAstRepeat(): int { return 30 }
 export function nqAstFor(): int { return 31 }
+export function nqAstEffect(): int { return 32 }
 
-export function nqAstNodeTagValid(tag: int): bool { return tag >= nqAstModule() && tag <= nqAstFor() }
+export function nqAstNodeTagValid(tag: int): bool { return tag >= nqAstModule() && tag <= nqAstEffect() }
 export function nqAstIsStatement(tag: int): bool { return tag == nqAstBinding() || tag == nqAstBlock() || tag == nqAstIf() || tag == nqAstWhile() || tag == nqAstRepeat() || tag == nqAstFor() || tag == nqAstReturn() || tag == nqAstThrow() || tag == nqAstExpressionStatement() || tag == nqAstBreak() || tag == nqAstContinue() }
 export function nqAstIsExpression(tag: int): bool { return (tag >= nqAstAssign() && tag <= nqAstArray()) || tag == nqAstNull() }
 export function nqAstIsLiteral(tag: int): bool { return (tag >= nqAstInteger() && tag <= nqAstArray()) || tag == nqAstNull() }
-export function nqAstIsDeclaration(tag: int): bool { return tag == nqAstModule() || tag == nqAstImport() || tag == nqAstFunction() || tag == nqAstRecord() || tag == nqAstBinding() }
+export function nqAstIsDeclaration(tag: int): bool { return tag == nqAstModule() || tag == nqAstImport() || tag == nqAstFunction() || tag == nqAstRecord() || tag == nqAstBinding() || tag == nqAstEffect() }
 
 export function nqAstTypeUnknown(): int { return 0 }
 export function nqAstTypeVoid(): int { return 1 }

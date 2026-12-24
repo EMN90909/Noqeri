@@ -667,7 +667,8 @@ bool CheckedIrEvaluator::validate(const NirProgram& program, Diagnostics& d, std
                 case NirOp::Unary: valid=shape(1,true); break;
                 case NirOp::Binary: valid=shape(2,true); break;
                 case NirOp::Cast: valid=shape(1,true); break;
-                case NirOp::Call: valid=i.dest.has_value(); break;
+                case NirOp::Call:
+                case NirOp::EffectCall: valid=i.dest.has_value(); break;
                 case NirOp::AddressOf: valid=shape(0,true); break;
                 case NirOp::LoadMemory: valid=shape(1,true); break;
                 case NirOp::StoreMemory: valid=shape(2,false); break;
@@ -850,7 +851,7 @@ bool LeashVerifier::validate(const NirProgram& program, Diagnostics& d, std::siz
                 }
             }
             if(in.op==NirOp::Store && !in.args.empty()) localRoot[in.text]=root(in.args.front());
-            if(in.op==NirOp::Call) {
+            if(in.op==NirOp::Call||in.op==NirOp::EffectCall) {
                 const auto callee=functions.find(in.text);
                 for(const auto arg:in.args) if(root(arg)!=invalid) {
                     const bool trustedRuntimeCall=in.text.rfind("nq",0)==0;

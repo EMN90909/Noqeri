@@ -29,6 +29,8 @@ benchmarks/suite/go_*
 benchmarks/suite/noqeri_*
 benchmarks/suite/rust_*
 benchmarks/suite/zig_*
+benchmarks/suite/nim_*
+benchmarks/suite/harness_rss
 !benchmarks/suite/*.c
 !benchmarks/suite/*.cpp
 !benchmarks/suite/*.go

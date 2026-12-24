@@ -125,7 +125,7 @@ std::uint32_t binaryOpcode(const std::string& op) {
 
 std::size_t expansionCount(const NirInstruction& instruction) {
     if (instruction.op == NirOp::CheckNonNull) return 0;
-    if (instruction.op == NirOp::Call) return instruction.args.size() + 1;
+    if (instruction.op == NirOp::Call || instruction.op == NirOp::EffectCall) return instruction.args.size() + 1;
     if (instruction.op == NirOp::PtrOffset && instruction.args.size() == 1) return 2;
     return 1;
 }
@@ -220,7 +220,8 @@ bool translateFunction(const NirFunction& fn,
             case NirOp::Cast:
                 if (i.args.size() != 1) { diagnostics.error("NQR-B9006", {}, "malformed cast in C++ NIR"); return false; }
                 x.opcode = 43; x.left = i.args[0]; x.typeCode = typeCode(i.text); out.push_back(x); break;
-            case NirOp::Call: {
+            case NirOp::Call:
+            case NirOp::EffectCall: {
                 for (std::size_t a = 0; a < i.args.size(); ++a) {
                     StableInstruction arg;
                     arg.opcode = 46;

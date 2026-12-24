@@ -39,6 +39,43 @@ int main() {
     REV_CHECK(std::any_of(invalid.diagnostics.items().begin(), invalid.diagnostics.items().end(),
         [](const Diagnostic& diagnostic) { return diagnostic.code == "NQR-R4003"; }));
 
+    {
+        std::string effectOptSource =
+            "effect Sensor {\n"
+            "    read() -> int\n"
+            "}\n"
+            "effect Relay {\n"
+            "    set(v: int) -> int\n"
+            "}\n"
+            "function sample() -> int uses Sensor, Relay {\n"
+            "    const first = Sensor.read()\n"
+            "    const second = Sensor.read()\n"
+            "    const unused = Relay.set(1)\n"
+            "    return first + second\n"
+            "}\n";
+        noe::CompileOptions opts;
+        opts.optimization = noe::OptimizationLevel::O3;
+        auto optResult = noe::compileSource(effectOptSource, opts);
+        if (optResult.diagnostics.hasErrors()) {
+            std::cerr << "REV optimizer check failed to compile\n";
+            return 1;
+        }
+        int sensorReads = 0;
+        int relaySets = 0;
+        for (const auto& fn : optResult.nir.functions) {
+            if (fn.name != "sample") continue;
+            for (const auto& ins : fn.code) {
+                if (ins.op == noe::NirOp::EffectCall && ins.text == "Sensor.read") ++sensorReads;
+                if (ins.op == noe::NirOp::EffectCall && ins.text == "Relay.set") ++relaySets;
+            }
+        }
+        if (sensorReads != 2 || relaySets != 1) {
+            std::cerr << "REV optimizer altered observable EffectCall count: sensorReads="
+                      << sensorReads << " relaySets=" << relaySets << "\n";
+            return 1;
+        }
+    }
+
     std::cout << "REV language core PASS\n";
     return 0;
 }

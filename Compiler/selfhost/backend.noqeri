@@ -33,7 +33,7 @@ export function nqBackendClassErrorFlow(): int { return 10 }
 export function nqBackendClassSafetyCheck(): int { return 11 }
 export function nqBackendClassAbi(): int { return 12 }
 
-export function nqBackendTargetReady(target: int): bool { return nqTargetValid(target) && nqTargetPointerBytes(target) == 8 as usize }
+export function nqBackendTargetReady(target: int): bool { return nqTargetValid(target) && (nqTargetPointerBytes(target) == 8 as usize || nqTargetPointerBytes(target) == 4 as usize) }
 export function nqBackendOpcodeReady(opcode: int): bool { return nqNirOpcodeValid(opcode) }
 export function nqBackendValidate(target: int, opcode: int): isize { if !nqBackendTargetReady(target) { return nqBackendUnsupportedTarget() } if !nqBackendOpcodeReady(opcode) { return nqBackendUnsupportedOpcode() } return nqBackendOk() }
 export function nqBackendPrologueStackAlign(target: int): usize { return nqTargetStackAlignment(target) }
@@ -48,7 +48,7 @@ export function nqBackendOpcodeClass(opcode: int): int {
     if opcode == nqNirLoad() || opcode == nqNirStore() || opcode == nqNirAddr() || opcode == nqNirPtrAdd() || opcode == nqNirStackAlloc() || opcode == nqNirLoadMemory() || opcode == nqNirStoreMemory() || opcode == nqNirSliceData() || opcode == nqNirSliceLen() || opcode == nqNirMakeSlice() { return nqBackendClassMemory() }
     if nqNirIsPureArithmetic(opcode) || opcode == nqNirNeg() || opcode == nqNirNot() { return nqBackendClassArithmetic() }
     if opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirReturn() || opcode == nqNirPhi() { return nqBackendClassControl() }
-    if opcode == nqNirCall() || opcode == nqNirCallArg() { return nqBackendClassCall() }
+    if opcode == nqNirCall() || opcode == nqNirEffectCall() || opcode == nqNirCallArg() { return nqBackendClassCall() }
     if opcode == nqNirParameter() { return nqBackendClassAbi() }
     if opcode >= nqNirAtomicLoad() && opcode <= nqNirFence() { return nqBackendClassAtomic() }
     if opcode == nqNirIntrinsic() { return nqBackendClassIntrinsic() }

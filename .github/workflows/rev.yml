@@ -5,12 +5,16 @@ on:
     branches: [ main ]
     paths:
       - 'Include/noqeri/rev.hpp'
+      - 'Include/noqeri/rev_embedded.h'
       - 'Include/noqeri/ast.hpp'
       - 'Include/noqeri/nir.hpp'
       - 'Compiler/type_checker.cpp'
+      - 'Compiler/optimizer.cpp'
       - 'Compiler/nir.cpp'
       - 'Compiler/nir_analysis.cpp'
       - 'Runtime/native/rev_runtime.cpp'
+      - 'Runtime/native/selfhost_native_rt.c'
+      - 'Runtime/native/selfhost_app_rt.c'
       - 'Runtime/native/ai_runtime.cpp'
       - 'Runtime/native/ai_framework_*.cpp'
       - 'Runtime/native/ai_optimizer.cpp'
@@ -18,12 +22,15 @@ on:
       - 'Compiler/bootstrap/abi_runtime_host.cpp'
       - 'Compiler/bootstrap/cli_host.cpp'
       - 'Compiler/bootstrap/parser_host.cpp'
-      - 'Compiler/type_checker.cpp'
+      - 'Compiler/selfhost/**'
       - 'Lib/std/rev.noqeri'
+      - 'Lib/embedded/**'
+      - 'examples/smart_irrigation/**'
       - 'tests/cpp/rev_runtime_test.cpp'
       - 'tests/cpp/rev_language_core_test.cpp'
       - 'tests/cpp/rev_security_migration_test.cpp'
       - 'tests/cpp/rev_stress_test.cpp'
+      - 'tests/cpp/rev_embedded_irrigation_test.cpp'
       - 'tests/cpp/ai_rev_test.cpp'
       - 'tests/cpp/rev_test_support.hpp'
       - 'tests/mcp_stdio_smoke.py'
@@ -45,15 +52,26 @@ jobs:
         run: cmake -B build -DBUILD_TESTING=ON
 
       - name: Build noqeri, noqeri-mcp, and REV/AI test suites
-        run: cmake --build build --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-language-core-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
+        run: cmake --build build --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-language-core-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-rev-embedded-irrigation-test noqeri-ai-rev-test -j4
 
       - name: Run REV C++, AI, MCP, Security, Migration & Stress Tests
         run: |
           cd build && ctest -R "noqeri-rev-|noqeri-ai-rev|noqeri-mcp-stdio" --output-on-failure -V
           cd ..
           ./build/noqeri run tests/mcp_rev_tools.noqeri
+          ./build/noqeri check Lib/embedded/peripherals.noqeri
+          ./build/noqeri check examples/smart_irrigation/main.noqeri
+          gcc -x c -std=c11 -ffreestanding -nostdlib -Wall -Wextra -Werror -O2 -I. -c Include/noqeri/rev_embedded.h -o /tmp/rev_embedded_freestanding.o
+          size /tmp/rev_embedded_freestanding.o
           ./build/noqeri rev record tests/rev_mcp_e2e.noqeri --out /tmp/rev_mcp_ci.nqrev
           ./build/noqeri rev replay /tmp/rev_mcp_ci.nqrev --program tests/rev_mcp_e2e.noqeri
+
+      - name: Selfhost REV & ARM64 QEMU Emulation Smoke
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+          bash scripts/bootstrap-native.sh
+          bash tests/selfhost_rev_arm64_test.sh
 
       - name: Run REV CLI End-to-End Qualification
         run: |
@@ -197,6 +215,6 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -DBUILD_TESTING=ON
       - name: Build REV & AI test suites
-        run: cmake --build build --config Release --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-language-core-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
+        run: cmake --build build --config Release --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-language-core-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-rev-embedded-irrigation-test noqeri-ai-rev-test -j4
       - name: Run REV CTest suite
         run: ctest --test-dir build -C Release -R "noqeri-rev-|noqeri-ai-rev|noqeri-mcp-stdio" --output-on-failure

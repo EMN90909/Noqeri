@@ -9,7 +9,7 @@ export function nqOptimizerLevelValid(level: int): bool { return level >= nqOptL
 export function nqOptimizerCanFold(opcode: int): bool { return nqNirIsPureArithmetic(opcode) }
 export function nqOptimizerCanEliminate(opcode: int, resultUsed: bool): bool { return !resultUsed && !nqNirHasSideEffect(opcode) }
 export function nqOptimizerShouldInline(instructions: usize, level: int): bool { if level == nqOptLevelNone() { return false } if level == nqOptLevelSize() { return instructions <= 6 as usize } if level == nqOptLevelSpeed() { return instructions <= 24 as usize } return instructions <= 64 as usize }
-export function nqOptimizerPassBudget(level: int): int { if level <= 0 { return 0 } if level == 1 { return 2 } if level == 2 { return 5 } return 8 }
+export function nqOptimizerPassBudget(level: int): int { if level <= 0 { return 0 } if level == 1 { return 1 } if level == 2 { return 2 } return 3 }
 
 function nqOptimizerI64Max(): i64 { return 9223372036854775807 as i64 }
 function nqOptimizerI64Min(): i64 { return -9223372036854775807 as i64 - 1 as i64 }
@@ -78,36 +78,241 @@ function nqOptimizerValueUsedAfter(instructions: []NqNirInstruction, after: usiz
     return false
 }
 
-export function nqOptimizerConstantFold(instructions: []NqNirInstruction): usize {
+export function nqOptimizerCanEliminateInstruction(item: *NqNirInstruction, resultUsed: bool): bool {
+    if item == null { return false }
+    return !resultUsed && !nqNirInstructionHasSideEffect(item)
+}
+
+function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
+        constEpoch: []usize, constValue: []i64, copyEpoch: []usize, copyTarget: []isize,
+        epochPtr: *usize): usize {
+    let cseOp: [int; 16]
+    let cseType: [int; 16]
+    let cseFlags: [u32; 16]
+    let cseLeft: [isize; 16]
+    let cseRight: [isize; 16]
+    let cseDest: [isize; 16]
+    let cseLen: usize = 0 as usize
+    let epoch: usize = epochPtr[0] + 1 as usize
     let changes: usize = 0 as usize
     let index: usize = 0 as usize
+
     while index < len(instructions) {
         let item: *NqNirInstruction = &instructions[index]
-        if nqOptimizerCanFold(item.opcode) && item.dest >= 0 as isize {
-            let leftValue: i64 = 0 as i64
-            let rightValue: i64 = 0 as i64
-            if nqOptimizerFindConstBefore(instructions, index, item.left, &leftValue) && nqOptimizerFindConstBefore(instructions, index, item.right, &rightValue) {
+        let op: int = item.opcode
+        if op == nqNirNop() {
+            index = index + 1 as usize
+            continue
+        }
+
+        // Reset straight-line epoch across labels, branches, calls, effects, and memory stores.
+        let isBarrier: bool = op == nqNirLabel() || nqNirIsTerminator(op) || op == nqNirCall() || op == nqNirEffectCall() || op == nqNirStore() || op == nqNirStoreMemory() || op == nqNirAsm() || nqNirInstructionHasSideEffect(item)
+
+        // Rewrite operands through active single-block copy mapping first.
+        if item.left >= 0 as isize && item.left < 131072 as isize {
+            let l: usize = item.left as usize
+            if copyEpoch[l] == epoch && copyTarget[l] >= 0 as isize && copyTarget[l] != item.left {
+                item.left = copyTarget[l]
+                changes = changes + 1 as usize
+            }
+        }
+        if item.right >= 0 as isize && item.right < 131072 as isize {
+            let r: usize = item.right as usize
+            if copyEpoch[r] == epoch && copyTarget[r] >= 0 as isize && copyTarget[r] != item.right {
+                item.right = copyTarget[r]
+                changes = changes + 1 as usize
+            }
+        }
+
+        // Invalidate existing mappings if item.dest overwrites a tracked register.
+        if item.dest >= 0 as isize && item.dest < 131072 as isize {
+            let d: usize = item.dest as usize
+            constEpoch[d] = 0 as usize
+            copyEpoch[d] = 0 as usize
+        }
+
+        if op == nqNirConstI64() && item.dest >= 0 as isize && item.dest < 131072 as isize {
+            let d: usize = item.dest as usize
+            constEpoch[d] = epoch
+            constValue[d] = item.immediate
+        } else if op == nqNirMove() && item.dest >= 0 as isize {
+            if item.dest == item.left {
+                item.opcode = nqNirNop()
+                item.dest = nqNirNoValue()
+                item.left = nqNirNoValue()
+                changes = changes + 1 as usize
+            } else if item.left >= 0 as isize && item.left < 131072 as isize && constEpoch[item.left as usize] == epoch {
+                let cval: i64 = constValue[item.left as usize]
+                item.opcode = nqNirConstI64()
+                item.left = nqNirNoValue()
+                item.immediate = cval
+                if item.dest < 131072 as isize {
+                    constEpoch[item.dest as usize] = epoch
+                    constValue[item.dest as usize] = cval
+                }
+                changes = changes + 1 as usize
+            } else if item.dest < 131072 as isize && item.left >= 0 as isize {
+                copyEpoch[item.dest as usize] = epoch
+                copyTarget[item.dest as usize] = item.left
+            }
+        } else if nqOptimizerCanFold(op) && item.dest >= 0 as isize && item.typeCode != nqAstTypeFloat() {
+            let hasLeftConst: bool = item.left >= 0 as isize && item.left < 131072 as isize && constEpoch[item.left as usize] == epoch
+            let hasRightConst: bool = item.right >= 0 as isize && item.right < 131072 as isize && constEpoch[item.right as usize] == epoch
+            if hasLeftConst && hasRightConst {
                 let folded: i64 = 0 as i64
-                if nqOptimizerFoldI64(item.opcode, leftValue, rightValue, &folded) > 0 {
+                if nqOptimizerFoldI64(op, constValue[item.left as usize], constValue[item.right as usize], &folded) > 0 {
                     item.opcode = nqNirConstI64()
                     item.left = nqNirNoValue()
                     item.right = nqNirNoValue()
                     item.immediate = folded
+                    if item.dest < 131072 as isize {
+                        constEpoch[item.dest as usize] = epoch
+                        constValue[item.dest as usize] = folded
+                    }
+                    changes = changes + 1 as usize
+                }
+            } else if op == nqNirSub() && item.left == item.right {
+                item.opcode = nqNirConstI64()
+                item.left = nqNirNoValue()
+                item.right = nqNirNoValue()
+                item.immediate = 0 as i64
+                if item.dest < 131072 as isize {
+                    constEpoch[item.dest as usize] = epoch
+                    constValue[item.dest as usize] = 0 as i64
+                }
+                changes = changes + 1 as usize
+            } else if op == nqNirEq() && item.left == item.right {
+                item.opcode = nqNirConstI64()
+                item.left = nqNirNoValue()
+                item.right = nqNirNoValue()
+                item.immediate = 1 as i64
+                if item.dest < 131072 as isize {
+                    constEpoch[item.dest as usize] = epoch
+                    constValue[item.dest as usize] = 1 as i64
+                }
+                changes = changes + 1 as usize
+            } else if op == nqNirNe() && item.left == item.right {
+                item.opcode = nqNirConstI64()
+                item.left = nqNirNoValue()
+                item.right = nqNirNoValue()
+                item.immediate = 0 as i64
+                if item.dest < 131072 as isize {
+                    constEpoch[item.dest as usize] = epoch
+                    constValue[item.dest as usize] = 0 as i64
+                }
+                changes = changes + 1 as usize
+            } else if hasRightConst {
+                let rv: i64 = constValue[item.right as usize]
+                if (op == nqNirAdd() || op == nqNirSub()) && rv == 0 as i64 {
+                    item.opcode = nqNirMove()
+                    item.right = nqNirNoValue()
+                    changes = changes + 1 as usize
+                } else if (op == nqNirMul() || op == nqNirDiv()) && rv == 1 as i64 {
+                    item.opcode = nqNirMove()
+                    item.right = nqNirNoValue()
+                    changes = changes + 1 as usize
+                } else if op == nqNirMul() && rv == 0 as i64 {
+                    item.opcode = nqNirConstI64()
+                    item.left = nqNirNoValue()
+                    item.right = nqNirNoValue()
+                    item.immediate = 0 as i64
+                    if item.dest < 131072 as isize {
+                        constEpoch[item.dest as usize] = epoch
+                        constValue[item.dest as usize] = 0 as i64
+                    }
+                    changes = changes + 1 as usize
+                } else if op == nqNirMul() && rv == -1 as i64 {
+                    item.opcode = nqNirNeg()
+                    item.right = nqNirNoValue()
+                    changes = changes + 1 as usize
+                }
+            } else if hasLeftConst {
+                let lv: i64 = constValue[item.left as usize]
+                if op == nqNirAdd() && lv == 0 as i64 {
+                    item.opcode = nqNirMove()
+                    item.left = item.right
+                    item.right = nqNirNoValue()
+                    changes = changes + 1 as usize
+                } else if op == nqNirMul() && lv == 1 as i64 {
+                    item.opcode = nqNirMove()
+                    item.left = item.right
+                    item.right = nqNirNoValue()
+                    changes = changes + 1 as usize
+                } else if op == nqNirMul() && lv == 0 as i64 {
+                    item.opcode = nqNirConstI64()
+                    item.left = nqNirNoValue()
+                    item.right = nqNirNoValue()
+                    item.immediate = 0 as i64
+                    if item.dest < 131072 as isize {
+                        constEpoch[item.dest as usize] = epoch
+                        constValue[item.dest as usize] = 0 as i64
+                    }
                     changes = changes + 1 as usize
                 }
             }
-        } else if item.opcode == nqNirMove() && item.dest >= 0 as isize {
-            let moved: i64 = 0 as i64
-            if nqOptimizerFindConstBefore(instructions, index, item.left, &moved) {
-                item.opcode = nqNirConstI64()
-                item.left = nqNirNoValue()
-                item.immediate = moved
-                changes = changes + 1 as usize
+
+            // Straight-line local CSE on unchanged pure arithmetic instructions (never EffectCall/Call/Div/Mod with trapping risk).
+            if !isBarrier && item.opcode == op && op != nqNirDiv() && op != nqNirMod() {
+                let k: usize = 0 as usize
+                let found: isize = -1 as isize
+                while k < cseLen {
+                    if cseOp[k] == op && cseType[k] == item.typeCode && cseFlags[k] == item.flags && cseLeft[k] == item.left && cseRight[k] == item.right {
+                        found = cseDest[k]
+                        break
+                    }
+                    k = k + 1 as usize
+                }
+                if found >= 0 as isize && found != item.dest {
+                    item.opcode = nqNirMove()
+                    item.left = found
+                    item.right = nqNirNoValue()
+                    if item.dest < 131072 as isize {
+                        copyEpoch[item.dest as usize] = epoch
+                        copyTarget[item.dest as usize] = found
+                    }
+                    changes = changes + 1 as usize
+                } else if cseLen < 16 as usize {
+                    cseOp[cseLen] = op
+                    cseType[cseLen] = item.typeCode
+                    cseFlags[cseLen] = item.flags
+                    cseLeft[cseLen] = item.left
+                    cseRight[cseLen] = item.right
+                    cseDest[cseLen] = item.dest
+                    cseLen = cseLen + 1 as usize
+                }
             }
+        } else if op == nqNirBoundsCheck() && item.left >= 0 as isize && item.left < 131072 as isize && item.right >= 0 as isize && item.right < 131072 as isize {
+            if constEpoch[item.left as usize] == epoch && constEpoch[item.right as usize] == epoch {
+                let bIdx: i64 = constValue[item.left as usize]
+                let bLen: i64 = constValue[item.right as usize]
+                if bIdx >= 0 as i64 && bIdx < bLen {
+                    item.opcode = nqNirNop()
+                    item.dest = nqNirNoValue()
+                    item.left = nqNirNoValue()
+                    item.right = nqNirNoValue()
+                    changes = changes + 1 as usize
+                    isBarrier = false
+                }
+            }
+        }
+
+        if isBarrier {
+            epoch = epoch + 1 as usize
+            cseLen = 0 as usize
         }
         index = index + 1 as usize
     }
+    epochPtr[0] = epoch
     return changes
+}
+
+export function nqOptimizerConstantFold(instructions: []NqNirInstruction): usize {
+    let constEpoch: [usize; 131072]
+    let constValue: [i64; 131072]
+    let copyEpoch: [usize; 131072]
+    let copyTarget: [isize; 131072]
+    let epoch: usize = 0 as usize
+    return nqOptimizerCopyPropAndFoldWithScratch(instructions, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), &epoch)
 }
 
 export function nqOptimizerAlgebraicSimplify(instructions: []NqNirInstruction): usize {
@@ -115,16 +320,44 @@ export function nqOptimizerAlgebraicSimplify(instructions: []NqNirInstruction): 
     let index: usize = 0 as usize
     while index < len(instructions) {
         let item: *NqNirInstruction = &instructions[index]
-        if item.opcode == nqNirMove() && item.dest == item.left { item.opcode = nqNirNop() changes = changes + 1 as usize }
-        else if (item.opcode == nqNirAdd() || item.opcode == nqNirSub() || item.opcode == nqNirMul() || item.opcode == nqNirDiv()) && item.dest >= 0 as isize {
-            let rightValue: i64 = 0 as i64
-            if nqOptimizerFindConstBefore(instructions, index, item.right, &rightValue) {
-                if (item.opcode == nqNirAdd() || item.opcode == nqNirSub()) && rightValue == 0 as i64 { item.opcode = nqNirMove() item.right = nqNirNoValue() changes = changes + 1 as usize }
-                else if (item.opcode == nqNirMul() || item.opcode == nqNirDiv()) && rightValue == 1 as i64 { item.opcode = nqNirMove() item.right = nqNirNoValue() changes = changes + 1 as usize }
-                else if item.opcode == nqNirMul() && rightValue == 0 as i64 { item.opcode = nqNirConstI64() item.left = nqNirNoValue() item.right = nqNirNoValue() item.immediate = 0 as i64 changes = changes + 1 as usize }
-            }
+        if item.opcode == nqNirMove() && item.dest == item.left { item.opcode = nqNirNop() item.dest = nqNirNoValue() item.left = nqNirNoValue() changes = changes + 1 as usize }
+        else if item.opcode == nqNirSub() && item.left >= 0 as isize && item.left == item.right && item.dest >= 0 as isize && item.typeCode != nqAstTypeFloat() {
+            item.opcode = nqNirConstI64()
+            item.left = nqNirNoValue()
+            item.right = nqNirNoValue()
+            item.immediate = 0 as i64
+            changes = changes + 1 as usize
         }
         index = index + 1 as usize
+    }
+    return changes
+}
+
+function nqOptimizerDeadCodeEliminateWithLive(instructions: []NqNirInstruction, live: []u8, mark: u8): usize {
+    let changes: usize = 0 as usize
+    let index: usize = len(instructions)
+    while index > 0 as usize {
+        index = index - 1 as usize
+        let item: *NqNirInstruction = &instructions[index]
+        if item.opcode == nqNirNop() { continue }
+        let keep: bool = true
+        if item.dest >= 0 as isize {
+            let dest: usize = item.dest as usize
+            let resultUsed: bool = dest >= len(live)
+            if dest < len(live) && live[dest] == mark { resultUsed = true }
+            if nqOptimizerCanEliminateInstruction(item, resultUsed) {
+                item.opcode = nqNirNop()
+                item.dest = nqNirNoValue()
+                item.left = nqNirNoValue()
+                item.right = nqNirNoValue()
+                changes = changes + 1 as usize
+                keep = false
+            } else if dest < len(live) { live[dest] = 0 as u8 }
+        }
+        if keep {
+            if item.left >= 0 as isize && item.left as usize < len(live) { live[item.left as usize] = mark }
+            if item.right >= 0 as isize && item.right as usize < len(live) { live[item.right as usize] = mark }
+        }
     }
     return changes
 }
@@ -134,41 +367,24 @@ export function nqOptimizerDeadCodeEliminate(instructions: []NqNirInstruction): 
     // every defined register. Registers are monotone and SSA-like in the
     // self-hosted lowerer; the arena is bounded by the NIR instruction cap.
     let live: [u8; 262144]
-    let changes: usize = 0 as usize
-    let index: usize = len(instructions)
-    while index > 0 as usize {
-        index = index - 1 as usize
-        let item: *NqNirInstruction = &instructions[index]
-        let keep: bool = true
-        if item.dest >= 0 as isize {
-            let dest: usize = item.dest as usize
-            let resultUsed: bool = dest >= len(live)
-            if dest < len(live) && live[dest] != 0 as u8 { resultUsed = true }
-            if nqOptimizerCanEliminate(item.opcode, resultUsed) {
-                item.opcode = nqNirNop()
-                item.left = nqNirNoValue()
-                item.right = nqNirNoValue()
-                changes = changes + 1 as usize
-                keep = false
-            } else if dest < len(live) { live[dest] = 0 as u8 }
-        }
-        if keep {
-            if item.left >= 0 as isize && item.left as usize < len(live) { live[item.left as usize] = 1 as u8 }
-            if item.right >= 0 as isize && item.right as usize < len(live) { live[item.right as usize] = 1 as u8 }
-        }
-    }
-    return changes
+    return nqOptimizerDeadCodeEliminateWithLive(instructions, slice(live), 1 as u8)
 }
 
 export function nqOptimizerRun(instructions: []NqNirInstruction, level: int): usize {
     if !nqOptimizerLevelValid(level) || level == nqOptLevelNone() { return 0 as usize }
+    let constEpoch: [usize; 131072]
+    let constValue: [i64; 131072]
+    let copyEpoch: [usize; 131072]
+    let copyTarget: [isize; 131072]
+    let live: [u8; 262144]
+    let epoch: usize = 0 as usize
     let total: usize = 0 as usize
     let round: int = 0
     let budget: int = nqOptimizerPassBudget(level)
     while round < budget {
-        let changed: usize = nqOptimizerConstantFold(instructions)
+        let changed: usize = nqOptimizerCopyPropAndFoldWithScratch(instructions, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), &epoch)
         changed = changed + nqOptimizerAlgebraicSimplify(instructions)
-        changed = changed + nqOptimizerDeadCodeEliminate(instructions)
+        changed = changed + nqOptimizerDeadCodeEliminateWithLive(instructions, slice(live), (round + 1) as u8)
         total = total + changed
         if changed == 0 as usize { return total }
         round = round + 1

@@ -270,6 +270,16 @@ bool TypeChecker::check(const Program&program){
     functions_["mcpCall"]={std::vector<Type>{simple(TypeKind::String),simple(TypeKind::String),simple(TypeKind::String)},simple(TypeKind::String),{}};
     functions_["randInt"]={std::vector<Type>{simple(TypeKind::I64),simple(TypeKind::I64)},simple(TypeKind::I64),{}};
 
+    effects_["Clock"]={{"clockMillis",{},std::string("int"),{}},{"now",{},std::string("int"),{}}};
+    effects_["Random"]={{"randInt",{{"min",std::string("int"),{}},{"max",std::string("int"),{}}},std::string("int"),{}}};
+    effects_["GPIO"]={{"read",{{"pin",std::string("int"),{}}},std::string("int"),{}},{"write",{{"pin",std::string("int"),{}},{"value",std::string("int"),{}}},std::nullopt,{}}};
+    effects_["I2C"]={{"read",{{"addr",std::string("int"),{}},{"reg",std::string("int"),{}}},std::string("int"),{}},{"write",{{"addr",std::string("int"),{}},{"reg",std::string("int"),{}},{"val",std::string("int"),{}}},std::string("int"),{}}};
+    effects_["SPI"]={{"transfer",{{"cs",std::string("int"),{}},{"tx",std::string("int"),{}}},std::string("int"),{}}};
+    effects_["UART"]={{"writeByte",{{"port",std::string("int"),{}},{"byte",std::string("int"),{}}},std::nullopt,{}},{"readByte",{{"port",std::string("int"),{}}},std::string("int"),{}}};
+    effects_["Timer"]={{"micros",{},std::string("int"),{}},{"delayMs",{{"ms",std::string("int"),{}}},std::nullopt,{}}};
+    effects_["ADC"]={{"sample",{{"channel",std::string("int"),{}}},std::string("int"),{}}};
+    effects_["MMIO"]={{"read32",{{"addr",std::string("usize"),{}}},std::string("u32"),{}},{"write32",{{"addr",std::string("usize"),{}},{"val",std::string("u32"),{}}},std::nullopt,{}}};
+
     for(const auto&stmt:program.statements)if(auto eff=std::dynamic_pointer_cast<EffectStmt>(stmt)){
         effects_[eff->name]=eff->operations;
     }
@@ -1461,9 +1471,11 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             diagnostics_.error("NOE-T3053",e->span,"unknown intrinsic '"+e->builtinText+"'");return simple(TypeKind::Unknown);
         }
         auto it=functions_.find(name);if(it==functions_.end()){diagnostics_.error("NOE-T3011",e->span,"unknown function '"+name+"'");return simple(TypeKind::Unknown);}const auto&sig=it->second;if(name!="print"&&e->args.size()!=sig.params.size())diagnostics_.error("NOE-T3012",e->span,"wrong argument count for '"+name+"'");
-        for(const auto&required:sig.usesEffects)if(!activeEffects_.count(required))
-            diagnostics_.error("NQR-R4006",e->span,"calling effectful function '"+name+"' requires capability '"+required+"'",
-                "declare the capability with `uses "+required+"`");
+        if(insideFunction_){
+            for(const auto&required:sig.usesEffects)if(!activeEffects_.count(required))
+                diagnostics_.error("NQR-R4006",e->span,"calling effectful function '"+name+"' requires capability '"+required+"'",
+                    "declare the capability with `uses "+required+"`");
+        }
         std::unordered_map<std::string,Type> bindings;
         e->implicitSharedBorrowArgs.assign(e->args.size(),false);
         e->implicitBorrowCounts.assign(e->args.size(),0);

@@ -143,9 +143,17 @@ export function nqNqriWrite(source: []u8, functions: []NqNirFunction, instructio
     while instructionIndex < len(instructions) {
         let instruction: *NqNirInstruction = &instructions[instructionIndex]
         if !nqNirInstructionValid(instruction) || instruction.sourceEnd > len(source) { return nqNqriInvalid() }
-        if !nqNqriWriteU32(out, offset, instruction.opcode as u32) { return nqNqriCapacity() }
+        let wireOpcode: u32 = instruction.opcode as u32
+        let wireFlags: u32 = instruction.flags
+        if instruction.opcode == nqNirEffectCall() {
+            wireOpcode = nqNirCall() as u32
+            if (wireFlags / nqNirFlagEffect()) % 2 as u32 == 0 as u32 {
+                wireFlags = wireFlags + nqNirFlagEffect()
+            }
+        }
+        if !nqNqriWriteU32(out, offset, wireOpcode) { return nqNqriCapacity() }
         if !nqNqriWriteU32(out, offset + 4 as usize, instruction.typeCode as u32) { return nqNqriCapacity() }
-        if !nqNqriWriteU32(out, offset + 8 as usize, instruction.flags) { return nqNqriCapacity() }
+        if !nqNqriWriteU32(out, offset + 8 as usize, wireFlags) { return nqNqriCapacity() }
         if !nqNqriWriteU32(out, offset + 12 as usize, 0 as u32) { return nqNqriCapacity() }
         if !nqNqriWriteI64(out, offset + 16 as usize, instruction.dest as i64) { return nqNqriCapacity() }
         if !nqNqriWriteI64(out, offset + 24 as usize, instruction.left as i64) { return nqNqriCapacity() }

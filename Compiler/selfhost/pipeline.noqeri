@@ -153,6 +153,11 @@ export function nqPipelineCompileToNir(source: []u8, target: int, debug: bool, u
         if !nqNirFunctionValid(&functions[fi], instructionCount) { out.status = nqBackendInvalidNir() return out.status }
         fi = fi + 1 as usize
     }
+    let verifyErr: isize = -1 as isize
+    if !nqNirVerifyProgram(slice(functions, functionCount), active, &verifyErr) {
+        out.status = nqBackendInvalidNir()
+        return out.status
+    }
     out.firstAst = first
     out.astCount = astCount
     out.instructionCount = instructionCount

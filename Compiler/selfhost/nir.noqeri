@@ -34,6 +34,7 @@ export function nqNirFlagUnsigned(): u32 { return 4 as u32 }
 export function nqNirFlagUnsafe(): u32 { return 8 as u32 }
 // For StackAlloc only: immediate carries the array's element count, including zero.
 export function nqNirFlagArrayLength(): u32 { return 16 as u32 }
+export function nqNirFlagEffect(): u32 { return 32 as u32 }
 
 export function nqNirNop(): int { return 0 }
 export function nqNirConstI64(): int { return 1 }
@@ -83,10 +84,18 @@ export function nqNirLabel(): int { return 44 }
 export function nqNirConstString(): int { return 45 }
 export function nqNirCallArg(): int { return 46 }
 export function nqNirParameter(): int { return 47 }
+export function nqNirEffectCall(): int { return 48 }
 
-export function nqNirOpcodeValid(opcode: int): bool { return opcode >= nqNirNop() && opcode <= nqNirParameter() }
+export function nqNirOpcodeValid(opcode: int): bool { return opcode >= nqNirNop() && opcode <= nqNirEffectCall() }
 export function nqNirHasSideEffect(opcode: int): bool {
-    return opcode == nqNirStore() || opcode == nqNirStoreMemory() || opcode == nqNirCall() || opcode == nqNirCallArg() || opcode == nqNirParameter() || opcode == nqNirReturn() || opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirTry() || opcode == nqNirThrow() || opcode == nqNirBoundsCheck() || opcode == nqNirOverflowCheck() || (opcode >= nqNirAtomicStore() && opcode <= nqNirAsm())
+    return opcode == nqNirStore() || opcode == nqNirStoreMemory() || opcode == nqNirCall() || opcode == nqNirEffectCall() || opcode == nqNirCallArg() || opcode == nqNirParameter() || opcode == nqNirReturn() || opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirTry() || opcode == nqNirThrow() || opcode == nqNirBoundsCheck() || opcode == nqNirOverflowCheck() || (opcode >= nqNirAtomicStore() && opcode <= nqNirAsm())
+}
+export function nqNirInstructionHasSideEffect(instruction: *NqNirInstruction): bool {
+    if instruction == null { return true }
+    if nqNirHasSideEffect(instruction.opcode) { return true }
+    if (instruction.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 { return true }
+    if (instruction.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32 { return true }
+    return false
 }
 export function nqNirIsTerminator(opcode: int): bool { return opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirReturn() || opcode == nqNirThrow() }
 export function nqNirIsPureArithmetic(opcode: int): bool {
@@ -141,7 +150,7 @@ export function nqNirInstructionInvalidReason(instruction: *NqNirInstruction): i
     if instruction.opcode == nqNirPtrAdd() && (instruction.left < 0 as isize || instruction.right < 0 as isize) { return 14 }
     if instruction.opcode == nqNirMakeSlice() && (instruction.left < 0 as isize || instruction.right < 0 as isize) { return 15 }
     if instruction.opcode == nqNirBranch() && instruction.left < 0 as isize { return 16 }
-    if instruction.opcode == nqNirCall() && instruction.symbol == 0 as u64 { return 17 }
+    if (instruction.opcode == nqNirCall() || instruction.opcode == nqNirEffectCall()) && instruction.symbol == 0 as u64 { return 17 }
     if instruction.opcode == nqNirCallArg() && instruction.left < 0 as isize { return 18 }
     if instruction.opcode == nqNirParameter() && instruction.symbol == 0 as u64 { return 19 }
     return 0
@@ -168,6 +177,41 @@ export function nqNirProgramValid(instructions: []NqNirInstruction): bool {
 export function nqNirFunctionValid(function: *NqNirFunction, instructionCount: usize): bool {
     if function == null || function.symbol == 0 as u64 || function.nameEnd <= function.nameStart || function.firstInstruction > instructionCount { return false }
     return function.instructionCount <= instructionCount - function.firstInstruction
+}
+
+export function nqNirVerifyProgram(functions: []NqNirFunction, instructions: []NqNirInstruction, outErrorIndex: *isize): bool {
+    if outErrorIndex != null { outErrorIndex[0] = -1 as isize }
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        let fn: *NqNirFunction = &functions[fi]
+        if !nqNirFunctionValid(fn, len(instructions)) {
+            if outErrorIndex != null { outErrorIndex[0] = fi as isize }
+            return false
+        }
+        let fnEnd: usize = fn.firstInstruction + fn.instructionCount
+        let pc: usize = fn.firstInstruction
+        while pc < fnEnd {
+            let ins: *NqNirInstruction = &instructions[pc]
+            if !nqNirInstructionValid(ins) {
+                if outErrorIndex != null { outErrorIndex[0] = pc as isize }
+                return false
+            }
+            if ins.opcode == nqNirJump() || ins.opcode == nqNirBranch() {
+                if ins.immediate < 0 as i64 {
+                    if outErrorIndex != null { outErrorIndex[0] = pc as isize }
+                    return false
+                }
+                let targetPc: usize = ins.immediate as usize
+                if targetPc < fn.firstInstruction || targetPc > fnEnd {
+                    if outErrorIndex != null { outErrorIndex[0] = pc as isize }
+                    return false
+                }
+            }
+            pc = pc + 1 as usize
+        }
+        fi = fi + 1 as usize
+    }
+    return true
 }
 
 export function nqNirMakeConst(out: *NqNirInstruction, dest: isize, value: i64, typeCode: int): void {

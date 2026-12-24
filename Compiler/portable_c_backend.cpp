@@ -2508,7 +2508,7 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     }
     std::unordered_set<std::string> calledFunctions;
     auto collectCalls=[&](const NirFunction& f){
-        for(const auto& ins:f.code)if(ins.op==NirOp::Call)calledFunctions.insert(ins.text);
+        for(const auto& ins:f.code)if(ins.op==NirOp::Call||ins.op==NirOp::EffectCall)calledFunctions.insert(ins.text);
     };
     collectCalls(program.entry);
     for(const auto& f:program.functions)collectCalls(f);
@@ -2553,7 +2553,7 @@ bool PortableCBackend::emitSource(const NirProgram& program,
     bool needsHostIo=false;
     auto scanRuntimeNeeds=[&](const NirFunction& f){
         for(const auto& ins:f.code){
-            if(ins.op==NirOp::Call){
+            if(ins.op==NirOp::Call||ins.op==NirOp::EffectCall){
                 if(ins.text.rfind("http",0)==0||ins.text.rfind("websocket",0)==0)needsNetRuntime=true;
                 if(isListRuntimeCall(ins.text))needsListRuntime=true;
                 if(ins.text=="clockMillis")needsClock=true;

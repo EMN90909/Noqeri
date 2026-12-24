@@ -136,7 +136,7 @@ std::optional<NirValue>fold(const std::string&op,const NirValue&a,const NirValue
     if(auto x=std::get_if<std::string>(&a))if(auto y=std::get_if<std::string>(&b)){if(op=="+")return NirValue(*x+*y);if(op=="==")return NirValue(*x==*y);if(op=="!=")return NirValue(*x!=*y);}
     if(op=="&&")return NirValue(truthy(a)&&truthy(b));if(op=="||")return NirValue(truthy(a)||truthy(b));return std::nullopt;
 }
-bool sideEffect(const NirInstruction&i){switch(i.op){case NirOp::CheckNonNull:case NirOp::CheckBounds:case NirOp::Store:case NirOp::StoreMemory:case NirOp::Call:case NirOp::AtomicStore:case NirOp::AtomicExchange:case NirOp::AtomicCompareExchange:case NirOp::AtomicFence:case NirOp::Intrinsic:case NirOp::InlineAsm:case NirOp::Try:case NirOp::Throw:case NirOp::Jump:case NirOp::JumpIfFalse:case NirOp::Return:return true;case NirOp::LoadMemory:case NirOp::AtomicLoad:return i.isVolatile||i.op==NirOp::AtomicLoad;case NirOp::Binary:return i.text=="/"||i.text=="%";default:return false;}}
+bool sideEffect(const NirInstruction&i){switch(i.op){case NirOp::CheckNonNull:case NirOp::CheckBounds:case NirOp::Store:case NirOp::StoreMemory:case NirOp::Call:case NirOp::EffectCall:case NirOp::AtomicStore:case NirOp::AtomicExchange:case NirOp::AtomicCompareExchange:case NirOp::AtomicFence:case NirOp::Intrinsic:case NirOp::InlineAsm:case NirOp::Try:case NirOp::Throw:case NirOp::Jump:case NirOp::JumpIfFalse:case NirOp::Return:return true;case NirOp::LoadMemory:case NirOp::AtomicLoad:return i.isVolatile||i.op==NirOp::AtomicLoad;case NirOp::Binary:return i.text=="/"||i.text=="%";default:return false;}}
 bool constants(NirFunction&fn){
     bool changed=false;std::unordered_map<Reg,NirValue>known;
     std::unordered_set<std::size_t> leaders{0};
@@ -525,7 +525,7 @@ bool promoteLocalLoads(NirFunction& fn){
     using Facts=std::unordered_map<std::string,Reg>;
     const auto barrier=[](NirOp op)->bool{
         switch(op){
-            case NirOp::Call:case NirOp::InlineAsm:case NirOp::StoreMemory:
+            case NirOp::Call:case NirOp::EffectCall:case NirOp::InlineAsm:case NirOp::StoreMemory:
             case NirOp::AtomicStore:case NirOp::AtomicExchange:
             case NirOp::AtomicCompareExchange:case NirOp::AtomicFence:
             case NirOp::Try:case NirOp::Throw:return true;
@@ -752,7 +752,7 @@ bool localGvn(NirFunction& fn) {
             }
             if(in.op==NirOp::StoreMemory||in.op==NirOp::AtomicStore||
                in.op==NirOp::AtomicExchange||in.op==NirOp::AtomicCompareExchange||
-               in.op==NirOp::Call||in.op==NirOp::Intrinsic||
+               in.op==NirOp::Call||in.op==NirOp::EffectCall||in.op==NirOp::Intrinsic||
                in.op==NirOp::InlineAsm||in.op==NirOp::Try){
                 memoryLoads.clear();
             }
@@ -813,7 +813,7 @@ bool globalGvn(NirFunction& fn) {
     const Graph g = graphOf(fn);
     if (!g.uniqueDefs || !g.validDominance) return false;
     const auto barrier = [](NirOp op) {
-        return op == NirOp::Call || op == NirOp::InlineAsm ||
+        return op == NirOp::Call || op == NirOp::EffectCall || op == NirOp::InlineAsm ||
                op == NirOp::StoreMemory ||
                op == NirOp::AtomicStore || op == NirOp::AtomicExchange ||
                op == NirOp::AtomicCompareExchange;
@@ -1035,7 +1035,7 @@ bool hoistLoopLiteral(NirFunction& fn) {
                     if((in.op==NirOp::Store||in.op==NirOp::AddressOf)&&in.text==instruction.text){
                         modifiedInLoop=true;break;
                     }
-                    if(in.op==NirOp::Call||in.op==NirOp::InlineAsm){
+                    if(in.op==NirOp::Call||in.op==NirOp::EffectCall||in.op==NirOp::InlineAsm){
                         modifiedInLoop=true;break;
                     }
                 }
@@ -1156,7 +1156,7 @@ bool eliminateGuardedBounds(NirFunction& fn,const Graph& g){
     // defining Load and each candidate CheckBounds, potentially quadratic
     // or worse when several guards protect large array-heavy loops.
     const auto barrier=[](NirOp op){
-        return op==NirOp::Call||op==NirOp::InlineAsm||
+        return op==NirOp::Call||op==NirOp::EffectCall||op==NirOp::InlineAsm||
                op==NirOp::AtomicStore||
                op==NirOp::AtomicExchange||
                op==NirOp::AtomicCompareExchange;
@@ -1658,7 +1658,7 @@ bool memoryClobber(const NirInstruction& in){
         case NirOp::Store:case NirOp::StoreMemory:
         case NirOp::AtomicLoad:case NirOp::AtomicStore:
         case NirOp::AtomicExchange:case NirOp::AtomicCompareExchange:
-        case NirOp::AtomicFence:case NirOp::Call:case NirOp::Intrinsic:
+        case NirOp::AtomicFence:case NirOp::Call:case NirOp::EffectCall:case NirOp::Intrinsic:
         case NirOp::InlineAsm:return true;
         default:return false;
     }
@@ -1894,7 +1894,7 @@ bool lowerSingleLoopPhi(NirFunction& fn){
             if(in.target!=back+1||in.args.size()!=1)return false;
             ++guards;
         }else if(in.op==NirOp::Jump||in.op==NirOp::Return||
-                 in.op==NirOp::Call||in.op==NirOp::Intrinsic||
+                 in.op==NirOp::Call||in.op==NirOp::EffectCall||in.op==NirOp::Intrinsic||
                  in.op==NirOp::StoreMemory||in.op==NirOp::AtomicStore||
                  in.op==NirOp::AtomicExchange||
                  in.op==NirOp::AtomicCompareExchange||
@@ -2133,7 +2133,7 @@ bool foldLatchCopyDefs(NirFunction& fn){
         auto& castIn=fn.code[pc+1];
         if(!opIn.dest||opIn.op==NirOp::Nop||opIn.op==NirOp::Jump||
            opIn.op==NirOp::JumpIfFalse||opIn.op==NirOp::Return||
-           opIn.op==NirOp::Throw||opIn.op==NirOp::Call)continue;
+           opIn.op==NirOp::Throw||opIn.op==NirOp::Call||opIn.op==NirOp::EffectCall)continue;
         if(castIn.op!=NirOp::Cast||!castIn.dest||castIn.args.size()!=1||
            castIn.args[0]!=*opIn.dest)continue;
         const Reg tmp=*opIn.dest;

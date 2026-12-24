@@ -7,11 +7,13 @@ export function nqCoffMachineX64(): u16 { return 0x8664 as u16 }
 export function nqCoffMachineArm64(): u16 { return 0xaa64 as u16 }
 export function nqElfMachineX64(): u16 { return 62 as u16 }
 export function nqElfMachineArm64(): u16 { return 183 as u16 }
+export function nqElfMachineArm(): u16 { return 40 as u16 }
+export function nqElfMachineRiscV(): u16 { return 243 as u16 }
 export function nqMachCpuX64(): u32 { return 0x01000007 as u32 }
 export function nqMachCpuArm64(): u32 { return 0x0100000c as u32 }
-export function nqObjectMachine(target: int): u32 { if !nqTargetValid(target) { return 0 as u32 } let format: int = nqTargetObjectFormat(target) let arch: int = nqTargetArchitecture(target) if format == nqObjectCoff() { if arch == nqArchArm64() { return nqCoffMachineArm64() as u32 } return nqCoffMachineX64() as u32 } if format == nqObjectElf() { if arch == nqArchArm64() { return nqElfMachineArm64() as u32 } return nqElfMachineX64() as u32 } if format == nqObjectMachO() { if arch == nqArchArm64() { return nqMachCpuArm64() } return nqMachCpuX64() } return 0 as u32 }
-export function nqObjectSectionAlignment(target: int, executable: bool): usize { if !nqTargetValid(target) { return 0 as usize } if executable { return 16 as usize } return 8 as usize }
-export function nqObjectSymbolAlignment(target: int): usize { if !nqTargetValid(target) { return 0 as usize } if nqTargetArchitecture(target) == nqArchArm64() { return 4 as usize } return 1 as usize }
+export function nqObjectMachine(target: int): u32 { if !nqTargetValid(target) { return 0 as u32 } let format: int = nqTargetObjectFormat(target) let arch: int = nqTargetArchitecture(target) if format == nqObjectCoff() { if arch == nqArchArm64() { return nqCoffMachineArm64() as u32 } return nqCoffMachineX64() as u32 } if format == nqObjectElf() || format == nqObjectElf32() { if arch == nqArchArm64() { return nqElfMachineArm64() as u32 } if arch == nqArchArmThumb() { return nqElfMachineArm() as u32 } if arch == nqArchRiscV32() { return nqElfMachineRiscV() as u32 } return nqElfMachineX64() as u32 } if format == nqObjectMachO() { if arch == nqArchArm64() { return nqMachCpuArm64() } return nqMachCpuX64() } return 0 as u32 }
+export function nqObjectSectionAlignment(target: int, executable: bool): usize { if !nqTargetValid(target) { return 0 as usize } if executable { if nqTargetArchitecture(target) == nqArchArmThumb() { return 4 as usize } return 16 as usize } return 8 as usize }
+export function nqObjectSymbolAlignment(target: int): usize { if !nqTargetValid(target) { return 0 as usize } let arch: int = nqTargetArchitecture(target) if arch == nqArchArm64() || arch == nqArchArmThumb() || arch == nqArchRiscV32() { return 4 as usize } return 1 as usize }
 
 export function nqObjectAlignUp(value: usize, alignment: usize): usize {
     if alignment == 0 as usize { return value }

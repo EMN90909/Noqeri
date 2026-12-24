@@ -6,6 +6,8 @@
 
 extern int64_t nqNativeMainCompile(const uint8_t* sourcePtr, size_t sourceLen,
                                    uint8_t* outPtr, size_t outCap);
+extern int64_t nqNativeMainCompileArm64(const uint8_t* sourcePtr, size_t sourceLen,
+                                        uint8_t* outPtr, size_t outCap);
 
 // Simple bump-chunk arena for large (>4KB) local arrays in Noqeri-compiled functions.
 typedef struct NqArenaChunk {
@@ -180,15 +182,24 @@ int main(int argc, char** argv) {
     size_t src_len = 0;
     uint8_t* src = NULL;
     const char* out_path = NULL;
+    int arm64 = 0;
     if (argc == 5 && strcmp(argv[1], "compile-manifest") == 0) {
         src = bundle_manifest(argv[2], argv[3], &src_len);
         out_path = argv[4];
+    } else if (argc == 5 && strcmp(argv[1], "compile-manifest-arm64") == 0) {
+        src = bundle_manifest(argv[2], argv[3], &src_len);
+        out_path = argv[4];
+        arm64 = 1;
     } else if (argc == 4 && strcmp(argv[1], "compile") == 0) {
         src = read_single_file(argv[2], &src_len);
         out_path = argv[3];
+    } else if (argc == 4 && strcmp(argv[1], "compile-arm64") == 0) {
+        src = read_single_file(argv[2], &src_len);
+        out_path = argv[3];
+        arm64 = 1;
     } else {
-        fprintf(stderr, "usage:\n  %s --selftest\n  %s compile <source.noqeri> <out.o>\n  %s compile-manifest <root> <manifest> <out.o>\n",
-                argv[0], argv[0], argv[0]);
+        fprintf(stderr, "usage:\n  %s --selftest\n  %s compile <source.noqeri> <out.o>\n  %s compile-arm64 <source.noqeri> <out.o>\n  %s compile-manifest <root> <manifest> <out.o>\n",
+                argv[0], argv[0], argv[0], argv[0]);
         return 2;
     }
     if (!src || src_len == 0) {
@@ -199,7 +210,8 @@ int main(int argc, char** argv) {
     size_t out_cap = 16u * 1024u * 1024u;
     uint8_t* out = (uint8_t*)malloc(out_cap);
     if (!out) return 1;
-    int64_t written = nqNativeMainCompile(src, src_len, out, out_cap);
+    int64_t written = arm64 ? nqNativeMainCompileArm64(src, src_len, out, out_cap)
+                            : nqNativeMainCompile(src, src_len, out, out_cap);
     if (written < 0) {
         fprintf(stderr, "noqeri native compiler: compilation failed with status %lld\n", (long long)written);
         free(out);

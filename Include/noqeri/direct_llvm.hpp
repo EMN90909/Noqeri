@@ -175,7 +175,8 @@ private:
                     }else return bad("unsupported binary operator "+op);
                     store(*i.dest,t);break;
                 }
-                case NirOp::Call:{
+                case NirOp::Call:
+                case NirOp::EffectCall:{
                     const auto it=symbols_.find(i.text);
                     if(it==symbols_.end()||!i.dest||i.args.size()!=it->second.fn->params.size()||(!scalar(kind)&&kind!=TypeKind::Void))return bad("unsupported call "+i.text);
                     std::vector<std::string> args;for(auto r:i.args)args.push_back(read(r));
