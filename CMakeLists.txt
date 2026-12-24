@@ -175,7 +175,7 @@ endif()
 # Bootstrap transport uses libcurl TLS when available; SHA-256 is bundled
 # from the compiler implementation and works without extra libraries.
 # Offline/help commands still compile on restricted cross-build toolchains.
-add_executable(noqeri-pkg Runtime/native/sdk_registry.cpp Runtime/native/nodule_pack.cpp)
+add_executable(noqeri-pkg Runtime/native/sdk_registry.cpp Runtime/native/stash_pack.cpp)
 target_compile_features(noqeri-pkg PRIVATE cxx_std_17)
 find_package(CURL QUIET)
 if(CURL_FOUND)
@@ -785,7 +785,7 @@ if(BUILD_TESTING)
   Compiler/bootstrap/formatter_host.cpp
   Compiler/bootstrap/package_host.cpp)
  target_include_directories(noqeri-grammar-1-5-test PRIVATE Include Include/noqeri Compiler/bootstrap)
- target_link_libraries(noqeri-grammar-1-5-test PRIVATE noqeri_compute_runtime Threads::Threads)
+ target_link_libraries(noqeri-grammar-1-5-test PRIVATE noqeri_compute_runtime noqeri_rev Threads::Threads)
  target_compile_features(noqeri-grammar-1-5-test PRIVATE cxx_std_17)
  noqeri_apply_warnings(noqeri-grammar-1-5-test)
  add_test(NAME noqeri-grammar-1-5 COMMAND noqeri-grammar-1-5-test)
@@ -977,6 +977,12 @@ if(BUILD_TESTING)
  target_compile_features(noqeri-rev-runtime-test PRIVATE cxx_std_17)
  target_link_libraries(noqeri-rev-runtime-test PRIVATE noqeri_rev Threads::Threads)
  add_test(NAME noqeri-rev-runtime COMMAND noqeri-rev-runtime-test)
+
+ add_executable(noqeri-rev-language-core-test tests/cpp/rev_language_core_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
+ target_include_directories(noqeri-rev-language-core-test PRIVATE Include Include/noqeri Compiler/bootstrap)
+ target_compile_features(noqeri-rev-language-core-test PRIVATE cxx_std_17)
+ target_link_libraries(noqeri-rev-language-core-test PRIVATE noqeri_rev Threads::Threads)
+ add_test(NAME noqeri-rev-language-core COMMAND noqeri-rev-language-core-test)
 
  add_executable(noqeri-rev-security-test tests/cpp/rev_security_migration_test.cpp $<TARGET_OBJECTS:noqeri_frontend_objs>)
  target_include_directories(noqeri-rev-security-test PRIVATE Include Include/noqeri Compiler/bootstrap)

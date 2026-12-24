@@ -18,7 +18,7 @@ Leash eliminates spatial and temporal memory bugs in safe Noqeri code (removing 
 
 1. **`unsafe` / FFI / Raw Pointers & `InlineAsm`:** Any code dropping into raw pointers (`*T`, `*volatile T`), C FFI (`extern`), or `NirOp::InlineAsm` steps outside Leash's static proof boundary. Treat those blocks as a small, audited trust boundary—validate lengths, bounds, and lifetimes before crossing into raw C or assembly.
 2. **Integer Overflow & Arithmetic Wraparound:** Memory safety is not arithmetic safety. Unchecked index math or size calculations passed into allocations or slices can still wrap or underflow if bounds are not checked—especially on untrusted inputs like external network payloads or large CSV/TSV/NQSV files.
-3. **Logic Bugs, Injection & Deserialization:** Leash stops memory corruption, not SQL/command injection, path traversal, auth flaws, or malformed input parsing. Input validation (`nodule_pack.cpp` path-traversal rejection, `noqerisql` parameterized query policies, strict parser limits) sits at the application and parser layer.
+3. **Logic Bugs, Injection & Deserialization:** Leash stops memory corruption, not SQL/command injection, path traversal, auth flaws, or malformed input parsing. Input validation (`stash_pack.cpp` path-traversal rejection, `noqerisql` parameterized query policies, strict parser limits) sits at the application and parser layer.
 4. **Compiler & Optimizer Soundness:** The `fb4f866` fix to `!alias.scope` / `!noalias` metadata in `Include/noqeri/direct_llvm.hpp` illustrates why compiler passes need strict tests: malformed or speculative alias metadata can trick LLVM into reordering or eliding a load/store across an alias boundary. Keeping `LeashVerifier`, `DirectLlvm`, and backend tests tight protects soundness as `Swarm` passes grow.
 
 ---
@@ -26,7 +26,7 @@ Leash eliminates spatial and temporal memory bugs in safe Noqeri code (removing 
 ## 3. Keeping Security Tight While Scaling Swarm & Parsers
 
 - **Keep `unsafe` / FFI tiny and wrapped:** Expose safe Noqeri APIs over any C/LLVM/SIMD/arena internals so callers get Leash guarantees by default. When using `swarm.dispatch` / `nq_swarm_dispatch` or `extern` FFI, wrap *only* the raw dispatch call in `unsafe { ... }` so surrounding task/worker setup remains checked by `SendSyncChecker` and `LeashVerifier`.
-- **Bound untrusted inputs early:** Enforce max record/row/line/allocation sizes when parsing external formats (NQSV, NQON, `.ndl` archives, network payloads) so crafted inputs cannot trigger runaway memory growth or integer wraparound.
+- **Bound untrusted inputs early:** Enforce max record/row/line/allocation sizes when parsing external formats (NQSV, NQON, `.stash` archives, network payloads) so crafted inputs cannot trigger runaway memory growth or integer wraparound.
 - **Test edge cases alongside happy paths:** Pair every new Leash or `Swarm` rule with negative tests verifying that bad aliases, escapes, zero-sized allocations, and arena resets still fail closed.
 
 ---

@@ -1,8 +1,8 @@
-# Noqeri Documentation (v0.1.5.7)
+# Noqeri Documentation (v0.1.6)
 
 <p align="center"><img src="_static/noqeri-logo.webp" alt="noqeri logo" width="420"></p>
 
-> **Current Version:** `0.1.5.7` (`main`) · **Edition:** `2026` · **ABI:** `v2` · **License:** `MIT OR Apache-2.0`
+> **Current Version:** `0.1.6` (`main`) · **Edition:** `2026` · **ABI:** `v2` · **License:** `MIT OR Apache-2.0`
 
 Noqeri is a statically typed, general-purpose systems and application programming language designed for readable code, compile-time memory safety (**Leash**), explicit systems control, and JavaScript-free native web applications.
 
@@ -15,7 +15,7 @@ Public documentation is organized below so you can learn the language, look up e
 - [Getting Started](GETTING_STARTED.md) — Install or bootstrap `noqeri`, write your first program, use `repeat` / `while`, and run sanitizer diagnostics.
 - [Beginner Course](BEGINNER_COURSE.md) — Structured step-by-step introduction to Noqeri programming.
 - [Beginner Language APIs](BEGINNER_LANGUAGE_APIS.md) — Everyday conventions and current boundaries.
-- [Projects & Manifests](PROJECTS.md) — `project.nqon`, `noqeri.lock`, and `.ndl` package distribution.
+- [Projects & Manifests](PROJECTS.md) — `project.nqon`, `noqeri.lock`, and `.stash` package distribution.
 - [Workspaces & Builds](WORKSPACES_AND_BUILDS.md) — Multi-file workspaces and build profiles.
 
 ## 2. Language & Grammar Reference
@@ -27,7 +27,8 @@ Public documentation is organized below so you can learn the language, look up e
 - [Control Flow, Closures & Comprehensions](reference/control-flow.md) — `if`/`else`, `repeat`, `while`, `loop`, `for-in`, `defer`, `|x| expr`, and comprehensions.
 - [Error Handling & Leash Ownership](reference/errors-and-ownership.md) — `?` / `??`, `Result<T>` / `Outcome<T>`, non-lexical borrow checking, `.move()`/`.clone()`/`.drop()`, and `unsafe`.
 - [Concurrency, FFI & Systems Targets](reference/concurrency-and-ffi.md) — Threads, `SendSyncChecker`, `extern`/`export`, `noqeri bindgen`, `musl` static linking, and freestanding builds.
-- [Implementation Status (v0.1.5.7)](SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted surface vs. Stage-2 and proposed boundaries.
+- [Implementation Status (v0.1.6)](SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted surface vs. Stage-2 and proposed boundaries.
+- [v0.1.6 Qualification](V0_1_6_QUALIFICATION.md) — Fixed gates and remaining partial/experimental boundaries.
 
 ## 3. Standard Library Reference
 

@@ -1,4 +1,4 @@
-# Concurrency, FFI & Systems Targets (Noqeri v0.1.5.7)
+# Concurrency, FFI & Systems Targets (Noqeri v0.1.6)
 
 Noqeri scales from everyday applications to freestanding bare-metal targets, C interoperability, and multi-core concurrency.
 

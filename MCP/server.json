@@ -1,6 +1,6 @@
 {
   "name": "prowl-noqeri-mcp",
-  "version": "0.1.5.7",
+  "version": "0.1.6",
   "protocol": "2025-06-18",
   "status": "native-stdio-with-prowl-relay",
   "transports": {
@@ -15,7 +15,15 @@
     "noqeri.syntax_reference",
     "noqeri.libraries_list",
     "noqeri.docs_search",
-    "noqeri.capabilities"
+    "noqeri.capabilities",
+    "noqeri.rev_record",
+    "noqeri.rev_replay",
+    "noqeri.rev_verify",
+    "noqeri.rev_inspect",
+    "noqeri.rev_diff",
+    "noqeri.rev_fork",
+    "noqeri.rev_effect_schema",
+    "noqeri.rev_explain_divergence"
   ],
   "resources": [
     "noqeri://syntax/reference",

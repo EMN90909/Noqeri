@@ -1,4 +1,4 @@
-# Type System Reference (Noqeri v0.1.5.7)
+# Type System Reference (Noqeri v0.1.6)
 
 Noqeri is statically typed with local type inference and conservative, explicit conversion rules. Unknown type names are always diagnosed as compile-time errors rather than becoming dynamic values.
 

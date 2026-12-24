@@ -20,3 +20,5 @@ Run focused tests first, then the broader suite. Add acceptance and rejection/re
 
 Evidence requires the current build, a successful exit and assertions checking the behavior under discussion. Source inspection, generated files or skipped tests are not passing qualification. Never hide failures with broad skips, relaxed assertions or unexplained golden-file changes.
 
+The v0.1.6 benchmark gate is `python3 benchmarks/suite/verify_workload_equivalence.py` followed by the multi-language harness. It must pass before comparing timing results. The MCP stdio smoke test must validate JSON-RPC `result`/`error` fields and the v0.1.6 server version.
+

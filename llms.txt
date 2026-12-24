@@ -1,6 +1,6 @@
 # Noqeri
 
-> Current version: **v0.1.5.7** (`main`) | Edition: `2026` | ABI: `v2` | License: `MIT OR Apache-2.0`
+> Current version: **v0.1.6** (`main`) | Edition: `2026` | ABI: `v2` | License: `MIT OR Apache-2.0`
 
 Noqeri is a statically typed, general-purpose systems and application programming language developed by Noethric. It combines inferred local variables and readable application syntax with explicit systems control: fixed-width integers, pointers, slices, Leash compile-time ownership/borrowing, C ABI/FFI, LLVM AOT, portable C11, WebAssembly, NQRI bytecode VM, and a JavaScript-free native web toolchain.
 
@@ -16,7 +16,7 @@ This repository is the source of truth for the compiler (`noqeri`), standard lib
 - [Errors & Leash Ownership](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/errors-and-ownership.md) — `?`/`??`, `Result<T>`/`Outcome<T>`, borrow checking, `.move()`/`.clone()`/`.drop()`, `unsafe`
 - [Concurrency, FFI & Targets](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/concurrency-and-ffi.md) — Threads, `SendSyncChecker`, `bindgen`, `noqeri_abi` v2, freestanding & `musl`
 - [Standard Library Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/reference/stdlib.md) — Categorized guide to `Lib/std/*`, `Lib/security/*`, `Lib/web/*`, `Lib/ai/*`, and `Lib/test/*`
-- [Implementation Status (v0.1.5.7)](https://github.com/EMN90909/Noqeri/blob/main/Doc/SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted features vs. Stage-2/proposed boundaries
+- [Implementation Status (v0.1.6)](https://github.com/EMN90909/Noqeri/blob/main/Doc/SYNTAX_IMPLEMENTATION_STATUS.md) — Verified hosted features vs. Stage-2/proposed boundaries
 
 ## Getting Started, CLI & Projects
 
@@ -24,7 +24,7 @@ This repository is the source of truth for the compiler (`noqeri`), standard lib
 - [Beginner Course](https://github.com/EMN90909/Noqeri/blob/main/Doc/BEGINNER_COURSE.md) — Step-by-step introduction to Noqeri
 - [Toolchain & Pipeline](https://github.com/EMN90909/Noqeri/blob/main/Doc/TOOLCHAIN.md) — Compiler architecture (`lexer -> parser -> type checker -> Leash -> NIR -> optimizer -> backends`)
 - [CLI Reference](https://github.com/EMN90909/Noqeri/blob/main/Doc/using/cli.md) — All `noqeri` commands, optimization levels, backend flags, and safety flags
-- [Projects & Packages](https://github.com/EMN90909/Noqeri/blob/main/Doc/PROJECTS.md) — `project.nqon`, `noqeri.lock`, and `.ndl` package distribution
+- [Projects & Packages](https://github.com/EMN90909/Noqeri/blob/main/Doc/PROJECTS.md) — `project.nqon`, `noqeri.lock`, and `.stash` package distribution
 - [Editor Setup](https://github.com/EMN90909/Noqeri/blob/main/Doc/howto/editor-setup.md) — `noqeri lsp`, `noqeri format`, VS Code, JetBrains, Vim/Neovim, Sublime
 
 ## Systems, Memory Safety & Backends
@@ -47,5 +47,5 @@ This repository is the source of truth for the compiler (`noqeri`), standard lib
 
 ## AI-Optimized Summaries
 
-- [llms-full.txt](https://github.com/EMN90909/Noqeri/blob/main/llms-full.txt) — Complete single-file AI language & toolchain reference (v0.1.5.7)
+- [llms-full.txt](https://github.com/EMN90909/Noqeri/blob/main/llms-full.txt) — Complete single-file AI language & toolchain reference (v0.1.6)
 - [llms-quickstart.txt](https://github.com/EMN90909/Noqeri/blob/main/llms-quickstart.txt) — Verified quickstart examples and CLI commands

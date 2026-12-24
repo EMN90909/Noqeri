@@ -2,22 +2,22 @@
 
 The 167 library source modules under Lib/ remain part of the core repository.
 Published external packages use their upstream repositories (see
-external-nodules.lock.json) and immutable, SHA-256-pinned Nodules releases.
+external-stashes.lock.json) and immutable, SHA-256-pinned Stashes releases.
 The lock records registry-declared source provenance, not an independent
 attestation that the archive was built from a particular upstream commit.
 
-    scripts/release/build-nodules-suite.sh
-    scripts/release/build-nodules-suite.sh --all
-    scripts/release/build-nodules-suite.sh --all --offline
+    scripts/release/build-stashes-suite.sh
+    scripts/release/build-stashes-suite.sh --all
+    scripts/release/build-stashes-suite.sh --all --offline
 
 The default stages the historical 13-package distribution suite from the
 pinned public registry commit. --all stages all 27 indexed packages.
-NOQERI_NODULE_OUT controls the output directory. A valid local archive is
+NOQERI_STASH_OUT controls the output directory. A valid local archive is
 reused; missing or corrupt archives fail in offline mode. No package code is
 executed. Do not hand-edit a digest to make a download pass.
 
 The older local package sources are retained for compatibility and explicit
-development builds (scripts/release/build-nodules-suite.sh --local).
+development builds (scripts/release/build-stashes-suite.sh --local).
 They are not the default distribution source. Local development archives
 must not be published under an existing immutable release identity.
 
@@ -65,7 +65,7 @@ backend. The package archives themselves are then produced with `noqeri pkg
 pack`; publishing is a separate authenticated registry operation.
 
 For a Gcore CDN mirroring the same distribution/ paths, set
-NOQERI_NODULE_ARCHIVE_BASE to the HTTPS CDN base (with the pinned content
+NOQERI_STASH_ARCHIVE_BASE to the HTTPS CDN base (with the pinned content
 available under distribution/). Downloads still require the pinned digest.
 The native SDK also supports NOQERI_REGISTRY_ARCHIVE_BASE for distribution/
 archive paths; API-relative download routes use the API origin.

@@ -22,7 +22,14 @@ def send(proc, request):
         if len(headers) > 8192:
             raise RuntimeError("MCP response headers too large")
     length = int(next(line.split(b":", 1)[1] for line in headers.splitlines() if line.lower().startswith(b"content-length:")))
-    return json.loads(proc.stdout.read(length))
+    response = json.loads(proc.stdout.read(length))
+    if response.get("jsonrpc") != "2.0":
+        raise AssertionError(f"MCP response has wrong JSON-RPC version: {response}")
+    if "result" not in response and "error" not in response:
+        raise AssertionError(f"MCP response has neither result nor error: {response}")
+    if "result" in response and "error" in response:
+        raise AssertionError(f"MCP response contains both result and error: {response}")
+    return response
 
 
 def main():
@@ -37,7 +44,9 @@ def main():
                 env["NOQERI_COMPILER"] = str(candidate)
         proc = subprocess.Popen([str(binary), *sys.argv[3:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         try:
-            assert send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})["result"]["serverInfo"]["name"] == "noqeri-mcp"
+            initialize = send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})["result"]
+            assert initialize["serverInfo"]["name"] == "noqeri-mcp"
+            assert initialize["serverInfo"]["version"] == "0.1.6"
             tools = send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
             tool_names = {tool["name"] for tool in tools}
             assert {

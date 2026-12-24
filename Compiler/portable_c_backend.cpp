@@ -1574,7 +1574,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
                 return (src.isNumeric()||src.kind==TypeKind::Bool||src.kind==TypeKind::Pointer)&&
                        (in.type.isNumeric()||in.type.kind==TypeKind::Bool||in.type.kind==TypeKind::Pointer);
             }
-            case NirOp::Call:{
+            case NirOp::Call:case NirOp::EffectCall:{
                 if(in.text=="print"||in.text=="textLength")
                     return in.args.size()==1;
                 if(in.text=="clockMillis")
@@ -2215,7 +2215,7 @@ bool emitFunction(std::ostream& out,const NirFunction& fn,
             }
             break;
         }
-        case NirOp::Call:
+        case NirOp::Call:case NirOp::EffectCall:
             if(in.text=="print"){
                 int type=-1;
                 if(supportedScalar(srcKind)){

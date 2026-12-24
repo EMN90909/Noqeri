@@ -5,19 +5,32 @@ on:
     branches: [ main ]
     paths:
       - 'Include/noqeri/rev.hpp'
+      - 'Include/noqeri/ast.hpp'
+      - 'Include/noqeri/nir.hpp'
+      - 'Compiler/type_checker.cpp'
+      - 'Compiler/nir.cpp'
+      - 'Compiler/nir_analysis.cpp'
       - 'Runtime/native/rev_runtime.cpp'
       - 'Runtime/native/ai_runtime.cpp'
       - 'Runtime/native/ai_framework_*.cpp'
       - 'Runtime/native/ai_optimizer.cpp'
+      - 'Runtime/native/mcp_server.cpp'
       - 'Compiler/bootstrap/abi_runtime_host.cpp'
       - 'Compiler/bootstrap/cli_host.cpp'
       - 'Compiler/bootstrap/parser_host.cpp'
       - 'Compiler/type_checker.cpp'
       - 'Lib/std/rev.noqeri'
       - 'tests/cpp/rev_runtime_test.cpp'
+      - 'tests/cpp/rev_language_core_test.cpp'
+      - 'tests/cpp/rev_security_migration_test.cpp'
+      - 'tests/cpp/rev_stress_test.cpp'
+      - 'tests/cpp/ai_rev_test.cpp'
+      - 'tests/cpp/rev_test_support.hpp'
+      - 'tests/mcp_stdio_smoke.py'
       - 'tests/rev_record_replay.noqeri'
       - 'tests/rev_dummy_web_app.noqeri'
       - 'tests/rev_e2e_chain.sh'
+      - 'CMakeLists.txt'
       - '.github/workflows/rev.yml'
   workflow_dispatch:
 
@@ -32,7 +45,7 @@ jobs:
         run: cmake -B build -DBUILD_TESTING=ON
 
       - name: Build noqeri, noqeri-mcp, and REV/AI test suites
-        run: cmake --build build --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
+        run: cmake --build build --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-language-core-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
 
       - name: Run REV C++, AI, MCP, Security, Migration & Stress Tests
         run: |
@@ -184,6 +197,6 @@ jobs:
       - name: Configure CMake
         run: cmake -B build -DBUILD_TESTING=ON
       - name: Build REV & AI test suites
-        run: cmake --build build --config Release --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
+        run: cmake --build build --config Release --target noqeri noqeri-mcp noqeri-rev-runtime-test noqeri-rev-language-core-test noqeri-rev-security-test noqeri-rev-stress-test noqeri-ai-rev-test -j4
       - name: Run REV CTest suite
         run: ctest --test-dir build -C Release -R "noqeri-rev-|noqeri-ai-rev|noqeri-mcp-stdio" --output-on-failure

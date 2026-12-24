@@ -44,8 +44,8 @@ versions, bad alignment, duplicate/overlapping ranges and payload hash
 mismatches before exposing a section.
 
 FNV-1a-64 is intentionally a crc-class integrity check, not authentication.
-It must not be reused for Nodules signatures, package provenance or any other
-tamper-resistance claim. Signed Nodules require a separate cryptographic
+It must not be reused for Stashes signatures, package provenance or any other
+tamper-resistance claim. Signed Stashes require a separate cryptographic
 signature and verification path.
 
 ## Reserved keystone sections

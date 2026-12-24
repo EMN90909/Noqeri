@@ -2,7 +2,7 @@
 
 Tern is the companion Noqeri package for explicit native HTTP application
 primitives. It lives at [EMN90909/tern](https://github.com/EMN90909/tern) and
-is published as `noqeri/tern` in Nodules.
+is published as `noqeri/tern` in Stashes.
 
 The package uses the native HTTP and WebSocket ABI and `.nqon` project
 manifests. The portable C backend now emits the bounded socket runtime for

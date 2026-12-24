@@ -63,6 +63,8 @@ jobs:
           grep -R -- '-flto=thin' build-llvm/compile_commands.json
       - name: Run dense, tiled and sparse kernel correctness tests
         run: ctest --test-dir build-llvm --output-on-failure -R '^noqeri-ai-swarm-kernels$'
+      - name: Verify equivalent benchmark workloads
+        run: python3 benchmarks/suite/verify_workload_equivalence.py
       - name: Verify ThinLTO and parallel LLD link flags
         run: |
           cmake --build build-llvm --target noqeri --clean-first --verbose 2>&1 | tee build-llvm/thinlto-build.log

@@ -45,11 +45,11 @@ Package authors can create a registry artifact directly from a project or
 library directory:
 
 ```sh
-noqeri pkg pack ./library target/library-0.1.0.ndl
-noqeri pkg publish ./library target/library-0.1.0.ndl
+noqeri pkg pack ./library target/library-0.1.0.stash
+noqeri pkg publish ./library target/library-0.1.0.stash
 ```
 
-The artifact format is the Noqeri Nodule Distribution Layer (`.ndl`). It is
+The artifact format is the Noqeri Stash Distribution Layer (`.stash`). It is
 deterministic, bounded to the registry limits, and contains no executable
 install step.
 

@@ -7,7 +7,8 @@ duplicating them in a second project.
 
 ## Current status
 
-The repository now ships a dependency-free native `noqeri-mcp` stdio daemon.
+The repository now ships a dependency-free native `noqeri-mcp` stdio daemon for
+Noqeri v0.1.6.
 It is the local MCP server for AI tools: it can expose the language reference,
 discover the complete `Lib/` tree, search versioned documentation, scaffold an
 app or web project, write bounded files, and invoke the compiler's explicit
@@ -33,6 +34,10 @@ Available tools:
 - `noqeri.rev_fork` - fork a `.nqrev` trace at a specific event sequence
 - `noqeri.rev_effect_schema` - extract `.nqeffect` schemas from a Noqeri file
 - `noqeri.rev_explain_divergence` - replay and return structured divergence explanation & remediation
+
+Every successful MCP response uses the JSON-RPC `result` field and every
+protocol failure uses the JSON-RPC `error` field. The stdio smoke test checks
+this contract before exercising the tools, including the REV workflow.
 
 Resources:
 

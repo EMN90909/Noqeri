@@ -1,6 +1,6 @@
 # Noqeri production toolchain contract
 
-> **Current version: Noqeri v0.1.5.7 (main).** The toolchain also includes portable C and direct WebAssembly paths; the LLVM pipeline below describes the native LLVM route, not every backend. Ownership and backend parity remain feature-specific. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+> **Current version: Noqeri v0.1.6 (main).** The toolchain also includes portable C and direct WebAssembly paths; the LLVM pipeline below describes the native LLVM route, not every backend. Ownership and backend parity remain feature-specific. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
 
 The native toolchain is one checked pipeline:
 

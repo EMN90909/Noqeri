@@ -1,5 +1,6 @@
 #include "noqeri/noqeri.hpp"
 #include <cassert>
+#include "rev_test_support.hpp"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -30,7 +31,7 @@ int main() {
     )";
 
     auto compiled = compileSource(source);
-    assert(!compiled.diagnostics.hasErrors());
+    REV_CHECK(!compiled.diagnostics.hasErrors());
 
     // 2. Record execution
     RevSession rec(RevMode::Record);
@@ -39,24 +40,24 @@ int main() {
         RevScopedSession scope(&rec);
         // Run via Interpreter with defaultHostApi
         int rc = Interpreter(defaultHostApi(), false).run(compiled.nir);
-        assert(rc == 0);
+        REV_CHECK(rc == 0);
     }
-    assert(rec.journal().events.size() == 3);
-    assert(rec.journal().events[0].effectId == "Clock.clockMillis");
-    assert(rec.journal().events[1].effectId == "Random.randInt");
-    assert(rec.journal().events[2].effectId == "PaymentGateway.charge");
+    REV_CHECK(rec.journal().events.size() == 3);
+    REV_CHECK(rec.journal().events[0].effectId == "Clock.clockMillis");
+    REV_CHECK(rec.journal().events[1].effectId == "Random.randInt");
+    REV_CHECK(rec.journal().events[2].effectId == "PaymentGateway.charge");
 
     // 3. Binary .nqrev write & read + integrity verification
     const auto tracePath = tmpDir / "test.nqrev";
     const auto jsonPath = tmpDir / "test.nqrev.json";
     std::string err;
-    assert(rec.journal().writeBinary(tracePath, err));
-    assert(rec.journal().writeJson(jsonPath, err));
+    REV_CHECK(rec.journal().writeBinary(tracePath, err));
+    REV_CHECK(rec.journal().writeJson(jsonPath, err));
 
     RevJournal loaded;
-    assert(loaded.readBinary(tracePath, err));
-    assert(loaded.events.size() == 3);
-    assert(loaded.rootHash == rec.journal().rootHash);
+    REV_CHECK(loaded.readBinary(tracePath, err));
+    REV_CHECK(loaded.events.size() == 3);
+    REV_CHECK(loaded.rootHash == rec.journal().rootHash);
 
     // 4. Replay execution must NOT call live functions and must produce identical observations
     RevSession rep(RevMode::Replay);
@@ -71,15 +72,15 @@ int main() {
             ++liveCalls;
             return NirValue(std::int64_t(999999));
         }, err);
-        assert(v0.has_value() && liveCalls == 0);
-        assert(std::get<std::int64_t>(*v0) == std::get<std::int64_t>(*revDeserializeNirValue(loaded.events[0].resultPayload)));
+        REV_CHECK(v0.has_value() && liveCalls == 0);
+        REV_CHECK(std::get<std::int64_t>(*v0) == std::get<std::int64_t>(*revDeserializeNirValue(loaded.events[0].resultPayload)));
 
         auto v1 = rep.interceptEffect("Random.randInt", "abi:randInt", {NirValue(std::int64_t(100)), NirValue(std::int64_t(999))}, [&](std::string&) -> std::optional<NirValue> {
             ++liveCalls;
             return NirValue(std::int64_t(-1));
         }, err);
-        assert(v1.has_value() && liveCalls == 0);
-        assert(std::get<std::int64_t>(*v1) == std::get<std::int64_t>(*revDeserializeNirValue(loaded.events[1].resultPayload)));
+        REV_CHECK(v1.has_value() && liveCalls == 0);
+        REV_CHECK(std::get<std::int64_t>(*v1) == std::get<std::int64_t>(*revDeserializeNirValue(loaded.events[1].resultPayload)));
     }
 
     // 5. Divergence detection: mismatched effect or exhausted trace must fail closed (never call live)
@@ -89,30 +90,30 @@ int main() {
             ++liveCalls;
             return NirValue(std::string("live"));
         }, err);
-        assert(!div.has_value());
-        assert(liveCalls == 0);
-        assert(rep.lastDivergence().diverged);
-        assert(rep.lastDivergence().sequence == 3);
+        REV_CHECK(!div.has_value());
+        REV_CHECK(liveCalls == 0);
+        REV_CHECK(rep.lastDivergence().diverged);
+        REV_CHECK(rep.lastDivergence().sequence == 3);
     }
 
     // 6. Privacy-aware redaction
     {
         RevSession sec(RevMode::Record);
         sec.recordCustomObservation("Auth.login", "password=super_secret_123", "token=abc_xyz", "redact");
-        assert(sec.journal().events.size() == 1);
-        assert(sec.journal().events[0].policyDecision == RevPolicyDecision::Redact);
-        assert(sec.journal().events[0].inputPayload.find("super_secret_123") == std::string::npos);
-        assert(sec.journal().events[0].inputPayload.find("[REDACTED:sha256:") != std::string::npos);
+        REV_CHECK(sec.journal().events.size() == 1);
+        REV_CHECK(sec.journal().events[0].policyDecision == RevPolicyDecision::Redact);
+        REV_CHECK(sec.journal().events[0].inputPayload.find("super_secret_123") == std::string::npos);
+        REV_CHECK(sec.journal().events[0].inputPayload.find("[REDACTED:sha256:") != std::string::npos);
     }
 
     // 7. Fork & Diff
     {
         auto forked = loaded.forkAt(2, "fork-test");
-        assert(forked.events.size() == 2);
-        assert(forked.parentTraceId == loaded.traceId);
+        REV_CHECK(forked.events.size() == 2);
+        REV_CHECK(forked.parentTraceId == loaded.traceId);
         auto d = RevJournal::diff(loaded, forked);
-        assert(d.diverged);
-        assert(d.sequence == 3);
+        REV_CHECK(d.diverged);
+        REV_CHECK(d.sequence == 3);
     }
 
     // 8. Lock, Effect Schema, Proof, Replay Spec
@@ -124,14 +125,14 @@ int main() {
         lk.effectSchemaHash = revSha256Hex("PaymentGateway");
         lk.rootTraceHash = loaded.rootHash;
         const auto lockPath = tmpDir / "test.nqrev.lock";
-        assert(writeRevLockFile(lockPath, lk, err));
+        REV_CHECK(writeRevLockFile(lockPath, lk, err));
         RevLock lk2;
-        assert(readRevLockFile(lockPath, lk2, err));
-        assert(lk2.rootTraceHash == lk.rootTraceHash);
+        REV_CHECK(readRevLockFile(lockPath, lk2, err));
+        REV_CHECK(lk2.rootTraceHash == lk.rootTraceHash);
 
         const auto proofPath = tmpDir / "test.nqproof";
-        assert(rep.writeProof(proofPath, true, "verified", err));
-        assert(std::filesystem::exists(proofPath));
+        REV_CHECK(rep.writeProof(proofPath, true, "verified", err));
+        REV_CHECK(std::filesystem::exists(proofPath));
     }
 
     // 9. Tamper test: flip a single byte in .nqrev and assert integrity check catches it
@@ -140,10 +141,10 @@ int main() {
         std::filesystem::copy_file(tracePath, tamperedPath, std::filesystem::copy_options::overwrite_existing);
         {
             std::fstream f(tamperedPath, std::ios::in | std::ios::out | std::ios::binary);
-            assert(f.good());
+            REV_CHECK(f.good());
             f.seekg(0, std::ios::end);
             const auto sz = f.tellg();
-            assert(sz > 32);
+            REV_CHECK(sz > 32);
             const auto pos = static_cast<std::streamoff>(sz) - 10;
             f.seekg(pos);
             char b = 0;
@@ -154,8 +155,8 @@ int main() {
         }
         RevJournal tampered;
         std::string tamperErr;
-        assert(!tampered.readBinary(tamperedPath, tamperErr));
-        assert(!tamperErr.empty());
+        REV_CHECK(!tampered.readBinary(tamperedPath, tamperErr));
+        REV_CHECK(!tamperErr.empty());
     }
 
     // 10. Extra / out-of-order effect divergence test
@@ -177,17 +178,17 @@ int main() {
             print(total)
         )";
         auto mutatedCompiled = compileSource(mutatedSource);
-        assert(!mutatedCompiled.diagnostics.hasErrors());
+        REV_CHECK(!mutatedCompiled.diagnostics.hasErrors());
 
         RevSession mutRep(RevMode::Replay);
         mutRep.journal() = loaded;
         {
             RevScopedSession scope(&mutRep);
             int rc = Interpreter(defaultHostApi(), false).run(mutatedCompiled.nir);
-            assert(rc != 0);
+            REV_CHECK(rc != 0);
         }
-        assert(mutRep.lastDivergence().diverged);
-        assert(mutRep.lastDivergence().sequence == 4);
+        REV_CHECK(mutRep.lastDivergence().diverged);
+        REV_CHECK(mutRep.lastDivergence().sequence == 4);
     }
 
     std::filesystem::remove_all(tmpDir);

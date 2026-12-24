@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Native bootstrap adapter for the Noqeri registry. No Node.js or JavaScript
 // runtime: HTTPS and SHA-256 are provided by platform-native libraries.
-#include "nodule_pack.hpp"
+#include "stash_pack.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -200,18 +200,18 @@ void listFiles(const std::string& base,const std::string& path,std::map<std::str
  }
 }
 std::uint32_t crc32(std::string_view value){std::uint32_t crc=0xffffffffu;for(unsigned char byte:value){crc^=byte;for(int bit=0;bit<8;++bit)crc=(crc>>1)^(0xedb88320u&-(crc&1u));}return ~crc;}
-std::uint32_t le32(const std::string& value,std::size_t offset){if(offset+4>value.size())fail("truncated nodule gzip footer");return static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset]))|(static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset+1]))<<8)|(static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset+2]))<<16)|(static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset+3]))<<24);}
-std::size_t tarNumber(const std::string& value,std::size_t offset,std::size_t length){if(offset+length>value.size())fail("truncated nodule tar header");std::string text=value.substr(offset,length);while(!text.empty()&&(text.back()==' '||text.back()=='\0'))text.pop_back();if(text.empty())return 0;std::size_t number=0;for(unsigned char byte:text){if(byte<'0'||byte>'7')fail("invalid nodule tar number");number=number*8+(byte-'0');}return number;}
-std::map<std::string,std::string> unpackNodule(const std::string& archive){
+std::uint32_t le32(const std::string& value,std::size_t offset){if(offset+4>value.size())fail("truncated stash gzip footer");return static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset]))|(static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset+1]))<<8)|(static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset+2]))<<16)|(static_cast<std::uint32_t>(static_cast<unsigned char>(value[offset+3]))<<24);}
+std::size_t tarNumber(const std::string& value,std::size_t offset,std::size_t length){if(offset+length>value.size())fail("truncated stash tar header");std::string text=value.substr(offset,length);while(!text.empty()&&(text.back()==' '||text.back()=='\0'))text.pop_back();if(text.empty())return 0;std::size_t number=0;for(unsigned char byte:text){if(byte<'0'||byte>'7')fail("invalid stash tar number");number=number*8+(byte-'0');}return number;}
+std::map<std::string,std::string> unpackStash(const std::string& archive){
  if(archive.size()<18||static_cast<unsigned char>(archive[0])!=0x1f||static_cast<unsigned char>(archive[1])!=0x8b||static_cast<unsigned char>(archive[2])!=0x08)fail("registry artifact is not gzip");
  std::string tar;std::size_t input=10;bool final=false;
- while(!final){if(input>=archive.size()-8)fail("truncated nodule deflate stream");const unsigned char flags=static_cast<unsigned char>(archive[input++]);final=(flags&1u)!=0;if((flags&6u)!=0)fail("unsupported nodule compression; repack with noqeri pkg pack");if(input+4>archive.size()-8)fail("truncated nodule stored block");const auto length=static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input]))|(static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input+1]))<<8);const auto inverse=static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input+2]))|(static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input+3]))<<8);input+=4;if(static_cast<std::uint16_t>(~length)!=inverse||input+length>archive.size()-8)fail("invalid nodule stored block");tar.append(archive,input,length);input+=length;if(tar.size()>9*1024*1024)fail("nodule contents exceed size limit");}
- if(crc32(tar)!=le32(archive,archive.size()-8)||static_cast<std::uint32_t>(tar.size())!=le32(archive,archive.size()-4))fail("nodule gzip integrity mismatch");
+ while(!final){if(input>=archive.size()-8)fail("truncated stash deflate stream");const unsigned char flags=static_cast<unsigned char>(archive[input++]);final=(flags&1u)!=0;if((flags&6u)!=0)fail("unsupported stash compression; repack with noqeri pkg pack");if(input+4>archive.size()-8)fail("truncated stash stored block");const auto length=static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input]))|(static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input+1]))<<8);const auto inverse=static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input+2]))|(static_cast<std::uint16_t>(static_cast<unsigned char>(archive[input+3]))<<8);input+=4;if(static_cast<std::uint16_t>(~length)!=inverse||input+length>archive.size()-8)fail("invalid stash stored block");tar.append(archive,input,length);input+=length;if(tar.size()>9*1024*1024)fail("stash contents exceed size limit");}
+ if(crc32(tar)!=le32(archive,archive.size()-8)||static_cast<std::uint32_t>(tar.size())!=le32(archive,archive.size()-4))fail("stash gzip integrity mismatch");
  std::map<std::string,std::string> files;std::size_t offset=0;int zeroBlocks=0;std::size_t bytes=0;
  while(offset+512<=tar.size()){
-  const bool zero=std::all_of(tar.begin()+static_cast<std::ptrdiff_t>(offset),tar.begin()+static_cast<std::ptrdiff_t>(offset+512),[](char byte){return byte==0;});if(zero){++zeroBlocks;offset+=512;if(zeroBlocks==2)break;continue;}zeroBlocks=0;const auto& header=tar; if(header.compare(offset+257,5,"ustar",5)!=0)fail("nodule tar is not ustar");std::string name=header.substr(offset,100);name.erase(std::find(name.begin(),name.end(),'\0'),name.end());safePath(name);if(files.count(name))fail("unsafe or duplicate nodule path");if(static_cast<unsigned char>(header[offset+156])!='0')fail("nodule contains a non-regular entry");const auto size=tarNumber(tar,offset+124,12);const auto dataStart=offset+512;if(size>tar.size()-dataStart)fail("nodule entry exceeds archive bounds");const auto content=tar.substr(dataStart,size);bytes+=size;if(bytes>8*1024*1024||files.size()>=256)fail("nodule limits exceeded");files.emplace(std::move(name),content);offset=dataStart+((size+511)/512)*512;
+  const bool zero=std::all_of(tar.begin()+static_cast<std::ptrdiff_t>(offset),tar.begin()+static_cast<std::ptrdiff_t>(offset+512),[](char byte){return byte==0;});if(zero){++zeroBlocks;offset+=512;if(zeroBlocks==2)break;continue;}zeroBlocks=0;const auto& header=tar; if(header.compare(offset+257,5,"ustar",5)!=0)fail("stash tar is not ustar");std::string name=header.substr(offset,100);name.erase(std::find(name.begin(),name.end(),'\0'),name.end());safePath(name);if(files.count(name))fail("unsafe or duplicate stash path");if(static_cast<unsigned char>(header[offset+156])!='0')fail("stash contains a non-regular entry");const auto size=tarNumber(tar,offset+124,12);const auto dataStart=offset+512;if(size>tar.size()-dataStart)fail("stash entry exceeds archive bounds");const auto content=tar.substr(dataStart,size);bytes+=size;if(bytes>8*1024*1024||files.size()>=256)fail("stash limits exceeded");files.emplace(std::move(name),content);offset=dataStart+((size+511)/512)*512;
  }
- if(zeroBlocks<2||!files.count("package.noqeri"))fail("nodule manifest or tar terminator missing");return files;
+ if(zeroBlocks<2||!files.count("package.noqeri"))fail("stash manifest or tar terminator missing");return files;
 }
 Package fetch(const std::string& coord,std::string requested){
  if(!requested.empty()){try{return verify(coord,requested);}catch(const std::exception&){if(offline())throw;}}
@@ -224,9 +224,9 @@ Package fetch(const std::string& coord,std::string requested){
  }
  auto [version,base,expectedHash]=release(coord,requested);
  try{auto pkg=verify(coord,version);if(!expectedHash.empty()&&pkg.integrity!=expectedHash)fail("published registry SHA256 mismatch");return pkg;}catch(const std::exception&){}
- std::map<std::string,std::string> files;size_t bytes=0;const bool archiveArtifact=base.rfind("/v1/",0)==0||base.rfind("https://",0)==0||(base.size()>=4&&base.compare(base.size()-4,4,".ndl")==0);
+ std::map<std::string,std::string> files;size_t bytes=0;const bool archiveArtifact=base.rfind("/v1/",0)==0||base.rfind("https://",0)==0||(base.size()>=4&&base.compare(base.size()-4,4,".stash")==0);
  if(archiveArtifact){
-  const auto archive=get(archiveUrl(base),8*1024*1024);if(!expectedHash.empty()&&hashBytes(archive)!=expectedHash)fail("published archive SHA256 mismatch");files=unpackNodule(archive);for(const auto& item:files)bytes+=item.second.size();
+  const auto archive=get(archiveUrl(base),8*1024*1024);if(!expectedHash.empty()&&hashBytes(archive)!=expectedHash)fail("published archive SHA256 mismatch");files=unpackStash(archive);for(const auto& item:files)bytes+=item.second.size();
  }else listFiles(base,base,files,bytes,0);
  if(!files.count("package.noqeri"))fail("registry package manifest missing");
  auto entry=std::regex(R"re(\bentry\s*:\s*"([^"]+)")re");
@@ -363,9 +363,9 @@ int main(int argc,char** argv){
    bool rejected=false;try{safePath("../escape");}catch(const std::exception&){rejected=true;}
    if(!rejected)fail("path traversal regression");
    if(splitSpec("noqeri/core@0.4.0").second!="0.4.0")fail("coordinate parsing regression");
-   const auto noduleRoot=fs::temp_directory_path()/"noqeri-nodule-selftest";fs::remove_all(noduleRoot);fs::create_directories(noduleRoot/"src");
-   write(noduleRoot/"package.noqeri","package {\n name: \"noqeri/selftest\"\n version: \"0.1.0\"\n entry: \"src/main.noqeri\"\n}\n");write(noduleRoot/"src/main.noqeri","print(\"nodule\")\n");
-   auto noduleA=fs::temp_directory_path()/"noqeri-nodule-selftest-a.ndl",noduleB=fs::temp_directory_path()/"noqeri-nodule-selftest-b.ndl";noqeri::nodule::pack(noduleRoot,noduleA);noqeri::nodule::pack(noduleRoot,noduleB);if(read(noduleA)!=read(noduleB)||read(noduleA).substr(0,3)!="\x1f\x8b\x08")fail("nodule reproducibility regression");fs::remove_all(noduleRoot);fs::remove(noduleA);fs::remove(noduleB);
+   const auto stashRoot=fs::temp_directory_path()/"noqeri-stash-selftest";fs::remove_all(stashRoot);fs::create_directories(stashRoot/"src");
+   write(stashRoot/"package.noqeri","package {\n name: \"noqeri/selftest\"\n version: \"0.1.0\"\n entry: \"src/main.noqeri\"\n}\n");write(stashRoot/"src/main.noqeri","print(\"stash\")\n");
+   auto stashA=fs::temp_directory_path()/"noqeri-stash-selftest-a.stash",stashB=fs::temp_directory_path()/"noqeri-stash-selftest-b.stash";noqeri::stash::pack(stashRoot,stashA);noqeri::stash::pack(stashRoot,stashB);if(read(stashA)!=read(stashB)||read(stashA).substr(0,3)!="\x1f\x8b\x08")fail("stash reproducibility regression");fs::remove_all(stashRoot);fs::remove(stashA);fs::remove(stashB);
    // Align transport policy with the Noqeri registry source policy.
 #if defined(NOQERI_REGISTRY_NETWORK)
    const std::string plain=std::string("ht")+"tp://";
@@ -380,18 +380,18 @@ int main(int argc,char** argv){
    std::cout<<"native registry selftest: OK\n";return 0;
   }
   if(argc>=2&&std::string(argv[1])=="pack"){
-   if(argc<3||argc>4)fail("pack expects a package directory and optional output .ndl path");
-   noqeri::nodule::pack(argv[2],argc==4?argv[3]:""); return 0;
+   if(argc<3||argc>4)fail("pack expects a package directory and optional output .stash path");
+   noqeri::stash::pack(argv[2],argc==4?argv[3]:""); return 0;
   }
   if(argc>=2&&std::string(argv[1])=="publish"){
-   if(argc<3||argc>4)fail("publish expects a package directory and optional output .ndl path");
+   if(argc<3||argc>4)fail("publish expects a package directory and optional output .stash path");
    const auto registry=env("NOQERI_PRIVATE_REGISTRY_URL",registryApi());
    const auto token=env("NOQERI_REGISTRY_TOKEN",env("NOQERI_PUBLISH_TOKEN"));
-   noqeri::nodule::publish(argv[2],argc==4?argv[3]:"",registry,token); return 0;
+   noqeri::stash::publish(argv[2],argc==4?argv[3]:"",registry,token); return 0;
   }
   if(argc<2||std::string(argv[1])=="help"||std::string(argv[1])=="--help"){
    std::cout<<"Noqeri native registry (Node.js-free)\n"
-   <<"  noqeri pkg pack <directory> [output.ndl]\n  noqeri pkg publish <directory> [output.ndl]\n"
+   <<"  noqeri pkg pack <directory> [output.stash]\n  noqeri pkg publish <directory> [output.stash]\n"
    <<"  noqeri pkg add namespace/name[@version]\n  noqeri pkg install\n  noqeri pkg resolve file.noqeri\n"
    <<"  noqeri pkg vendor [--offline]\n  noqeri pkg audit [--offline]\n";return 0;}
   std::string command=argv[1];if(command=="add"){if(argc!=3)fail("add expects one coordinate");add(argv[2]);}

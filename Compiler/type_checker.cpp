@@ -256,7 +256,7 @@ Type TypeChecker::substituteGeneric(const Type& type,const std::unordered_map<st
 
 bool TypeChecker::check(const Program&program){
     markGrowableIntLists(program.statements);
-    functions_.clear();records_.clear();effects_.clear();
+    functions_.clear();records_.clear();effects_.clear();activeEffects_.clear();
     functions_["print"]={std::vector<Type>{simple(TypeKind::Unknown)},simple(TypeKind::Void),{}};
     functions_["clockMillis"]={{},simple(TypeKind::I64),{}};
     functions_["platform"]={{},simple(TypeKind::String),{}};
@@ -272,6 +272,11 @@ bool TypeChecker::check(const Program&program){
 
     for(const auto&stmt:program.statements)if(auto eff=std::dynamic_pointer_cast<EffectStmt>(stmt)){
         effects_[eff->name]=eff->operations;
+    }
+    for(const auto&stmt:program.statements)if(auto fn=std::dynamic_pointer_cast<FunctionStmt>(stmt)){
+        for(const auto&effect:fn->usesEffects)if(!effects_.count(effect))
+            diagnostics_.error("NQR-R4001",fn->span,"function '"+fn->name+"' uses unknown effect '"+effect+"'",
+                "declare the effect before using it");
     }
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt))records_[r->name]=RecordType{};
     for(const auto&stmt:program.statements)if(auto r=std::dynamic_pointer_cast<RecordStmt>(stmt)){
@@ -334,7 +339,7 @@ bool TypeChecker::check(const Program&program){
         Type ret=fn->returnType?resolveType(*fn->returnType,fn->span):
             (fn->isExport||fn->isExtern||fn->isForward||!fn->genericParams.empty()?
              simple(TypeKind::Void):simple(TypeKind::Unknown));
-        FunctionType next{params,ret,fn->genericParams,fn->isExtern,fn->isExport,{},fn->isForward,fn->isNoAlloc,fn->isNoBlock};
+        FunctionType next{params,ret,fn->genericParams,fn->isExtern,fn->isExport,{},fn->isForward,fn->isNoAlloc,fn->isNoBlock,fn->usesEffects};
         auto existing=functions_.find(fn->name);
         if(existing==functions_.end())functions_[fn->name]=next;
         else{
@@ -763,8 +768,9 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
     if(auto s=std::dynamic_pointer_cast<ThrowStmt>(stmt)){Type code=checkExpr(s->value);if(!insideFunction_)diagnostics_.error("NOE-T3031",s->span,"throw is only valid inside a function");if(!code.isInteger()&&code.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3032",s->span,"throw requires an integer error code");if(!currentReturn_.isInteger()&&currentReturn_.kind!=TypeKind::Unknown)diagnostics_.error("NOE-T3033",s->span,"throw requires an integer-returning function","use an integer status return such as isize when using lightweight try/throw");return;}
     if(auto s=std::dynamic_pointer_cast<FunctionStmt>(stmt)){
         auto sig=functions_[s->name];if(s->isExtern||s->isForward)return;
-        Type saved=currentReturn_;bool savedInside=insideFunction_;auto savedGenerics=activeGenericParams_;const auto savedLoopDepth=loopDepth_;
+        Type saved=currentReturn_;bool savedInside=insideFunction_;auto savedGenerics=activeGenericParams_;auto savedEffects=activeEffects_;const auto savedLoopDepth=loopDepth_;
         currentReturn_=sig.result;insideFunction_=true;loopDepth_=0;activeGenericParams_.clear();for(const auto&g:s->genericParams)activeGenericParams_.insert(g);
+        activeEffects_.clear();activeEffects_.insert(s->usesEffects.begin(),s->usesEffects.end());
         pushScope();for(std::size_t i=0;i<s->params.size();++i)define(s->params[i].name,sig.params[i],false,s->params[i].span);
         // Only a single unconditional return is inferred. This is deliberately
         // stricter than flow-sensitive inference; it avoids hidden recursive
@@ -805,7 +811,7 @@ void TypeChecker::checkStmt(const StmtPtr&stmt){
         currentReturn_=sig.result;
         for(const auto&x:s->body->statements)checkStmt(x);
         popScope();
-        currentReturn_=saved;insideFunction_=savedInside;loopDepth_=savedLoopDepth;activeGenericParams_=std::move(savedGenerics);return;
+        currentReturn_=saved;insideFunction_=savedInside;loopDepth_=savedLoopDepth;activeGenericParams_=std::move(savedGenerics);activeEffects_=std::move(savedEffects);return;
     }
 }
 
@@ -1102,6 +1108,36 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
     }
     if(auto e=std::dynamic_pointer_cast<CallExpr>(expr)){
         std::string name=calleeName(e->callee);
+        if(auto member=std::dynamic_pointer_cast<MemberExpr>(e->callee)){
+            if(auto effectName=std::dynamic_pointer_cast<NameExpr>(member->object)){
+                auto effect=effects_.find(effectName->name);
+                if(effect!=effects_.end()){
+                    const auto op=std::find_if(effect->second.begin(),effect->second.end(),
+                        [&](const EffectOpDecl& candidate){return candidate.name==member->member;});
+                    if(op==effect->second.end()){
+                        diagnostics_.error("NQR-R4002",e->span,"effect '"+effectName->name+"' has no operation '"+member->member+"'");
+                        return simple(TypeKind::Unknown);
+                    }
+                    if(!insideFunction_||!activeEffects_.count(effectName->name))
+                        diagnostics_.error("NQR-R4003",e->span,"effect '"+effectName->name+"' is not permitted in this function",
+                            "declare it with `uses "+effectName->name+"` after the return type");
+                    if(e->args.size()!=op->params.size())
+                        diagnostics_.error("NQR-R4004",e->span,"wrong argument count for effect operation '"+
+                            effectName->name+"."+member->member+"'");
+                    for(std::size_t i=0;i<e->args.size();++i){
+                        const Type actual=checkExpr(e->args[i]);
+                        if(i<op->params.size()&&op->params[i].annotation){
+                            const Type expected=resolveType(*op->params[i].annotation,op->params[i].span);
+                            if(!canAssignValue(expected,actual,e->args[i]))
+                                diagnostics_.error("NQR-R4005",e->args[i]->span,"effect argument type mismatch: expected "+expected.name()+", found "+actual.name());
+                        }
+                    }
+                    e->isEffectCall=true;e->effectName=effectName->name;e->effectOperation=member->member;
+                    e->builtinResultType=op->returnType?resolveType(*op->returnType,op->span):simple(TypeKind::Void);
+                    return e->builtinResultType;
+                }
+            }
+        }
         if(auto closure=resolveLambda(name)){
             if(e->args.size()!=1){
                 diagnostics_.error("NQR-T3115",e->span,
@@ -1425,6 +1461,9 @@ Type TypeChecker::checkExpr(const ExprPtr&expr){
             diagnostics_.error("NOE-T3053",e->span,"unknown intrinsic '"+e->builtinText+"'");return simple(TypeKind::Unknown);
         }
         auto it=functions_.find(name);if(it==functions_.end()){diagnostics_.error("NOE-T3011",e->span,"unknown function '"+name+"'");return simple(TypeKind::Unknown);}const auto&sig=it->second;if(name!="print"&&e->args.size()!=sig.params.size())diagnostics_.error("NOE-T3012",e->span,"wrong argument count for '"+name+"'");
+        for(const auto&required:sig.usesEffects)if(!activeEffects_.count(required))
+            diagnostics_.error("NQR-R4006",e->span,"calling effectful function '"+name+"' requires capability '"+required+"'",
+                "declare the capability with `uses "+required+"`");
         std::unordered_map<std::string,Type> bindings;
         e->implicitSharedBorrowArgs.assign(e->args.size(),false);
         e->implicitBorrowCounts.assign(e->args.size(),0);

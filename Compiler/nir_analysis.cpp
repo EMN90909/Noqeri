@@ -86,7 +86,7 @@ void NirAnalyzer::analyze(const Program&program,NirProgram&nir,std::size_t jobs)
             case NirOp::Unary:t=in.text=="!"?simple(TypeKind::Bool):(in.args.empty()?Type{}:regType(fn,in.args[0]));break;
             case NirOp::Binary:t=comparison(in.text)?simple(TypeKind::Bool):(in.args.empty()?Type{}:regType(fn,in.args[0]));break;
             case NirOp::Cast:t=typeFromName(in.text);break;
-            case NirOp::Call:{
+            case NirOp::Call:case NirOp::EffectCall:{
                 if(in.type.kind!=TypeKind::Unknown)t=in.type;
                 else {auto it=returns.find(in.text);
                     if(it!=returns.end())t=it->second;

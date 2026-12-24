@@ -14,7 +14,7 @@ using Reg = std::uint32_t;
 using BlockId = std::uint32_t;
 
 enum class NirOp {
-    Const,Load,Store,Unary,Binary,Cast,Call,
+    Const,Load,Store,Unary,Binary,Cast,Call,EffectCall,
     AddressOf,LoadMemory,StoreMemory,PtrOffset,StackAlloc,
     MakeSlice,SliceData,SliceLen,
     CheckNonNull,CheckBounds,
@@ -52,6 +52,7 @@ struct NirFunction {
     bool isNoBlock=false;
     std::string sectionName;
     std::string abiName;
+    std::vector<std::string> usesEffects;
 };
 struct NirProgram { NirFunction entry; std::vector<NirFunction> functions; std::vector<compute::ComputeKernel> computeKernels; };
 std::string printNir(const NirProgram& program);

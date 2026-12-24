@@ -1,6 +1,6 @@
-# Noqeri syntax and runtime implementation status — v0.1.5.7
+# Noqeri syntax and runtime implementation status — v0.1.6
 
-**Last source review: 2026-12-19 | Branch: main | Version: 0.1.5.7 (development/SDK metadata).**
+**Last source review: 2026-12-24 | Branch: main | Version: 0.1.6 (development/SDK metadata).**
 
 Noqeri is a statically typed, general-purpose systems and application programming language with inferred locals, generic functions and records, checked collections, explicit ownership and borrowing, native compilation, C interoperability and WebAssembly support. The hosted compiler is C++17-bootstrapped, with Noqeri-authored compiler components and reproducible NQRI bytecode bootstrap stages.
 
@@ -24,7 +24,7 @@ The following reflects current source and documented qualification, not a fresh 
 | Native compilation | LLVM AOT/Loom executable pipeline, portable C11 compatibility backend, direct scalar LLVM lowering and direct native optimization work. Target support and execution qualification differ. |
 | WebAssembly | Typed-NIR WASM backend present and registered WASM smoke test; not universal language parity. |
 | Self-hosting | Reproducible Stage-2/Stage-3 NQRI bytecode bootstrap has historical passing evidence. Native self-host reproducibility test exists; current release-wide native machine-code self-host qualification is not established by this review. |
-| SDK and tooling | v0.1.5.7 metadata, compiler/CLI, NQRI runtime, standard library, package tools, diagnostics, formatter, LSP, native MCP and remote build command. Live remote service availability and distributed SDK artifacts are separate gates. |
+| SDK and tooling | v0.1.6 metadata, compiler/CLI, NQRI runtime, standard library, Stashes package tools, diagnostics, formatter, LSP, native MCP and remote build command. Live remote service availability and distributed SDK artifacts are separate gates. |
 
 ### Examples of current hosted syntax
 
@@ -47,7 +47,7 @@ function example(): int {
 
 ## Current source and verification references
 
-- [Changelog](../CHANGELOG.md) — v0.1.5.7 SDK/MCP/cloud-build alignment and v0.1.5.6 hosted compiler and FFI changes.
+- [Changelog](../CHANGELOG.md) — v0.1.6 REV language-core, Stashes and qualification alignment.
 - [Parser](../Compiler/bootstrap/parser_host.cpp) and [type checker](../Compiler/type_checker.cpp) — current interpolation, local closures and owned-list semantics.
 - [Build and test registration](../CMakeLists.txt) — hosted compiler, native owned collections, Leash, Send/Sync, grammar 1.5, native selfhost reproducibility and WASM smoke tests.
 - [Language reference](LANGUAGE_REFERENCE.md), [toolchain contract](TOOLCHAIN_PRODUCTION.md), [production readiness](PRODUCTION_READINESS.md) and [SDK](SDK.md).

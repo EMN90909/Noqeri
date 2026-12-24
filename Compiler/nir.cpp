@@ -63,7 +63,7 @@ NirProgram Lowerer::lower(const Program&program){
             loopDeferredBoundaries_.clear();
             bindingScopes_.clear();
             pushBindings();
-            NirFunction nf;nf.name=f->name;nf.genericParams=f->genericParams;nf.isExtern=f->isExtern||f->isForward;nf.isExport=f->isExport;nf.isNoAlloc=f->isNoAlloc;nf.isNoBlock=f->isNoBlock;nf.sectionName=f->sectionName.value_or("");nf.abiName=f->abiName.value_or("");for(const auto&p:f->params)nf.params.push_back(p.name);
+            NirFunction nf;nf.name=f->name;nf.genericParams=f->genericParams;nf.isExtern=f->isExtern||f->isForward;nf.isExport=f->isExport;nf.isNoAlloc=f->isNoAlloc;nf.isNoBlock=f->isNoBlock;nf.sectionName=f->sectionName.value_or("");nf.abiName=f->abiName.value_or("");nf.usesEffects=f->usesEffects;for(const auto&p:f->params)nf.params.push_back(p.name);
             if(!f->isExtern&&!f->isForward){
                 // Parameter names are part of the function ABI and are also
                 // the names used by the NIR type analysis. Locals receive
@@ -722,6 +722,12 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
             return *slice.dest;
         }
         std::string name=calleeName(e->callee);
+        if(e->isEffectCall){
+            NirInstruction effect;effect.op=NirOp::EffectCall;effect.dest=fn.nextReg++;
+            effect.text=e->effectName+"."+e->effectOperation;effect.type=e->builtinResultType;
+            for(const auto&arg:e->args)effect.args.push_back(lowerExpr(fn,arg));
+            emit(fn,effect);return *effect.dest;
+        }
         if(name=="sizeOf"||name=="sizeof"||name=="alignOf"||name=="alignof"){
             NirInstruction i;i.op=NirOp::Const;i.dest=fn.nextReg++;
             i.literal=static_cast<std::int64_t>(e->builtinCount);
@@ -894,7 +900,7 @@ Reg Lowerer::lowerExpr(NirFunction&fn,const ExprPtr&expr){
 }
 
 std::string printNir(const NirProgram&p){
-    std::ostringstream out;auto one=[&](const NirFunction&f){if(f.isExport)out<<"export ";if(f.isExtern)out<<"extern ";out<<"function "<<f.name;if(!f.genericParams.empty()){out<<'<';for(std::size_t g=0;g<f.genericParams.size();++g){if(g)out<<", ";out<<f.genericParams[g];}out<<'>'; }out<<'(';for(std::size_t i=0;i<f.params.size();++i){if(i)out<<", ";out<<f.params[i];}out<<") {\n";
+    std::ostringstream out;auto one=[&](const NirFunction&f){if(f.isExport)out<<"export ";if(f.isExtern)out<<"extern ";out<<"function "<<f.name;if(!f.genericParams.empty()){out<<'<';for(std::size_t g=0;g<f.genericParams.size();++g){if(g)out<<", ";out<<f.genericParams[g];}out<<'>'; }out<<'(';for(std::size_t i=0;i<f.params.size();++i){if(i)out<<", ";out<<f.params[i];}out<<')';if(!f.usesEffects.empty()){out<<" uses ";for(std::size_t i=0;i<f.usesEffects.size();++i){if(i)out<<", ";out<<f.usesEffects[i];}}out<<" {\n";
         for(const auto&part:f.partitions)out<<"  @partition "<<part.name<<" strategy="<<part.strategy<<" nodes="<<part.nodes<<" elements="<<part.elements<<"\n";
         for(std::size_t pc=0;pc<f.code.size();++pc){const auto&i=f.code[pc];out<<"  "<<pc<<": ";if(i.dest)out<<'%'<<*i.dest<<" = ";switch(i.op){
             case NirOp::Const:out<<"const "<<literalText(i.literal);break;case NirOp::Load:out<<"load "<<i.text;break;case NirOp::Store:out<<"store "<<i.text<<", %"<<i.args[0];break;case NirOp::Unary:out<<"unary "<<i.text<<" %"<<i.args[0];break;case NirOp::Binary:out<<"binary "<<i.text<<" %"<<i.args[0]<<", %"<<i.args[1];break;case NirOp::Cast:out<<"cast "<<i.text<<" %"<<i.args[0];break;case NirOp::AddressOf:out<<"address_of "<<i.text;break;
@@ -902,7 +908,7 @@ std::string printNir(const NirProgram&p){
             case NirOp::MakeSlice:out<<"make_slice %"<<i.args[0]<<", %"<<i.args[1];break;case NirOp::SliceData:out<<"slice_data %"<<i.args[0];break;case NirOp::SliceLen:out<<"slice_len %"<<i.args[0];break;case NirOp::CheckNonNull:out<<"check_non_null %"<<i.args[0];break;case NirOp::CheckBounds:out<<"check_bounds %"<<i.args[0]<<", %"<<i.args[1];break;
             case NirOp::AtomicLoad:out<<"atomic_load."<<i.width<<" %"<<i.args[0];break;case NirOp::AtomicStore:out<<"atomic_store."<<i.width<<" %"<<i.args[0]<<", %"<<i.args[1];break;case NirOp::AtomicExchange:out<<"atomic_exchange."<<i.width<<" %"<<i.args[0]<<", %"<<i.args[1];break;case NirOp::AtomicCompareExchange:out<<"atomic_compare_exchange."<<i.width<<" %"<<i.args[0]<<", %"<<i.args[1]<<", %"<<i.args[2];break;case NirOp::AtomicFence:out<<"atomic_fence";break;
             case NirOp::Intrinsic:out<<"intrinsic \""<<i.text<<"\"";break;case NirOp::InlineAsm:out<<"asm \""<<i.text<<"\"";break;case NirOp::Try:out<<"try %"<<i.args[0];break;case NirOp::Throw:out<<"throw %"<<i.args[0];break;
-            case NirOp::Call:out<<"call "<<i.text<<'(';for(std::size_t a=0;a<i.args.size();++a){if(a)out<<", ";out<<'%'<<i.args[a];}out<<')';break;case NirOp::Jump:out<<"jump "<<i.target;break;case NirOp::JumpIfFalse:out<<"jump_if_false %"<<i.args[0]<<", "<<i.target;break;case NirOp::Return:out<<"return"<<(i.args.empty()?"":" %"+std::to_string(i.args[0]));break;case NirOp::Nop:out<<"nop";break;
+            case NirOp::Call:case NirOp::EffectCall:out<<(i.op==NirOp::EffectCall?"effect ":"call ")<<i.text<<'(';for(std::size_t a=0;a<i.args.size();++a){if(a)out<<", ";out<<'%'<<i.args[a];}out<<')';break;case NirOp::Jump:out<<"jump "<<i.target;break;case NirOp::JumpIfFalse:out<<"jump_if_false %"<<i.args[0]<<", "<<i.target;break;case NirOp::Return:out<<"return"<<(i.args.empty()?"":" %"+std::to_string(i.args[0]));break;case NirOp::Nop:out<<"nop";break;
         }out<<"\n";}out<<"}\n";};one(p.entry);for(const auto&f:p.functions)one(f);return out.str();
 }
 } // namespace noe

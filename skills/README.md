@@ -11,6 +11,12 @@ These skills are executable guidance for AI agents working in this repository. R
 
 All skills require `AGENTS.md` first. Do not weaken a test, contract, bootstrap gate or diagnostic merely to obtain a pass.
 
+## v0.1.6 core conventions
+
+- REV is a language-core effect system: declare `effect Name { ... }`, grant a function capabilities with `uses Name`, and use typed `Name.operation(...)` calls. `rev_runtime.cpp` supplies execution, recording and replay; it is not the source of the language contract.
+- Stashes are the package/archive vocabulary. New package, archive, registry and agent guidance must use `stash`, `stashes`, `.stash`, `stashes-v1` and `stash-1`; preserve older version numbers only when documenting compatibility fixtures.
+- The active compiler and SDK version is `0.1.6`. Historical release reports remain historical evidence and must not be copied into current claims.
+
 ## REV Evidence
 
 Every skill verification should produce or cite REV evidence where applicable:

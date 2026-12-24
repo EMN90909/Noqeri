@@ -63,6 +63,12 @@ struct CallExpr final : Expr {
     bool growableListMethod=false;
     bool volatileAccess=false;
     Type builtinResultType{};
+    // Checked language-level effect boundary. This is not an ordinary ABI
+    // call: the type checker verifies the enclosing `uses` capability and
+    // the lowerer emits an explicit EffectCall instruction.
+    bool isEffectCall=false;
+    std::string effectName;
+    std::string effectOperation;
 };
 struct CastExpr final : Expr { ExprPtr value; std::string typeName; bool rawPointerConversion=false; };
 struct IndexExpr final : Expr { CursorLayout cursor; ExprPtr object,index; std::size_t elementSize=1; bool volatileAccess=false; bool baseIsSlice=false; bool baseIsPointer=false; bool baseIsReference=false; bool hasFixedBound=false; std::size_t fixedBound=0; bool growableListRead=false; Type elementType{}; };

@@ -2,7 +2,7 @@ name: Browser playground compiler
 on:
   push:
     branches: [main]
-    paths: ['Tools/browser/**', 'Compiler/**', 'Include/**', 'Runtime/native/nodule_pack.cpp', '.github/workflows/playground-wasm.yml']
+    paths: ['Tools/browser/**', 'Compiler/**', 'Include/**', 'Runtime/native/stash_pack.cpp', '.github/workflows/playground-wasm.yml']
   workflow_dispatch:
 permissions:
   contents: write

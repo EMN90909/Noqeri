@@ -1,4 +1,4 @@
-# Lexical Reference (Noqeri v0.1.5.7)
+# Lexical Reference (Noqeri v0.1.6)
 
 `.noqeri` source files are UTF-8 encoded text. Semicolons (`;`) are optional at statement boundaries. Whitespace and comments may appear between any two tokens.
 

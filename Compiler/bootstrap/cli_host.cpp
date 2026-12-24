@@ -500,7 +500,7 @@ bool isOrdinaryNoqeriSource(const std::filesystem::path& path) {
     const auto file = path.filename().string();
     if (path.extension() != ".noqeri") return false;
     if (file == "project.noqeri") return false;
-    // Nodules manifests use the .noqeri suffix for historical compatibility,
+    // Stashes manifests use the .noqeri suffix for historical compatibility,
     // but contain TOML rather than Noqeri source. They are validated by the
     // package/manifest commands, not by the language source sweep.
     if (file == "package.noqeri") return false;
@@ -2003,7 +2003,7 @@ int main(int argc, char** argv) {
                 const auto start=std::chrono::steady_clock::now();
                 const bool loaded=graph->load(path,d);
                 const auto& files=graph->sources();
-                bool hit=loaded&&previousValid&&previous.size()==files.size()&&previousDigests==graph->loadedNdlDigests();
+                bool hit=loaded&&previousValid&&previous.size()==files.size()&&previousDigests==graph->loadedStashDigests();
                 if(hit&&previousEdges.size()!=graph->modules().size())hit=false;
                 if(hit)for(std::size_t i=0;i<previousEdges.size();++i)if(previousEdges[i]!=graph->modules()[i].imports){hit=false;break;}
                 if(hit)for(std::size_t i=0;i<files.size();++i){
@@ -2016,7 +2016,7 @@ int main(int argc, char** argv) {
                     auto result=compileProgram(graph->mergedProgram(),std::move(d),options,graph);
                     d=std::move(result.diagnostics);
                     previousValid=!d.hasErrors();
-                    if(previousValid){previous=files;previousDigests=graph->loadedNdlDigests();previousEdges.clear();for(const auto& mod:graph->modules())previousEdges.push_back(mod.imports);}
+                    if(previousValid){previous=files;previousDigests=graph->loadedStashDigests();previousEdges.clear();for(const auto& mod:graph->modules())previousEdges.push_back(mod.imports);}
                 }else if(!loaded){previousValid=false;}
                 const bool ok=loaded&&!d.hasErrors();
                 if(!ok){previous.clear();previousDigests.clear();previousEdges.clear();}

@@ -1,5 +1,6 @@
 #include "noqeri/noqeri.hpp"
 #include <cassert>
+#include "rev_test_support.hpp"
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -30,12 +31,12 @@ int main() {
         {
             RevScopedSession scope(&rec);
             int32_t rc = noqeri_rev_opaque_boundary("c_crypto_sign", "msg1", buf, sizeof(buf), sampleOpaqueCFunction, nullptr);
-            assert(rc == 0);
-            assert(std::string(buf) == "native_ok:msg1");
-            assert(g_cNativeCalls == 1);
+            REV_CHECK(rc == 0);
+            REV_CHECK(std::string(buf) == "native_ok:msg1");
+            REV_CHECK(g_cNativeCalls == 1);
         }
-        assert(rec.journal().events.size() == 1);
-        assert(rec.journal().events[0].effectId == "OpaqueNative.c_crypto_sign");
+        REV_CHECK(rec.journal().events.size() == 1);
+        REV_CHECK(rec.journal().events[0].effectId == "OpaqueNative.c_crypto_sign");
 
         RevSession rep(RevMode::Replay);
         rep.journal() = rec.journal();
@@ -43,14 +44,14 @@ int main() {
         {
             RevScopedSession scope(&rep);
             int32_t rc = noqeri_rev_opaque_boundary("c_crypto_sign", "msg1", repBuf, sizeof(repBuf), sampleOpaqueCFunction, nullptr);
-            assert(rc == 0);
-            assert(std::string(repBuf) == "native_ok:msg1");
-            assert(g_cNativeCalls == 1); // MUST NOT invoke live C function during replay!
+            REV_CHECK(rc == 0);
+            REV_CHECK(std::string(repBuf) == "native_ok:msg1");
+            REV_CHECK(g_cNativeCalls == 1); // MUST NOT invoke live C function during replay!
 
             // Unrecorded / unexpected opaque native call must fail closed
             int32_t badRc = noqeri_rev_opaque_boundary("c_unbounded_syscall", "x", repBuf, sizeof(repBuf), sampleOpaqueCFunction, nullptr);
-            assert(badRc != 0);
-            assert(g_cNativeCalls == 1);
+            REV_CHECK(badRc != 0);
+            REV_CHECK(g_cNativeCalls == 1);
         }
     }
 
@@ -65,12 +66,12 @@ int main() {
                 [&](std::string&) -> std::optional<NirValue> {
                     return NirValue(std::string("token=tok_live_987654"));
                 }, err);
-            assert(v.has_value());
+            REV_CHECK(v.has_value());
         }
-        assert(rec.journal().encrypted);
-        assert(rec.journal().events[0].inputPayload.rfind("enc:", 0) == 0);
-        assert(rec.journal().events[0].resultPayload.rfind("enc:", 0) == 0);
-        assert(rec.journal().events[0].inputPayload.find("4111") == std::string::npos);
+        REV_CHECK(rec.journal().encrypted);
+        REV_CHECK(rec.journal().events[0].inputPayload.rfind("enc:", 0) == 0);
+        REV_CHECK(rec.journal().events[0].resultPayload.rfind("enc:", 0) == 0);
+        REV_CHECK(rec.journal().events[0].inputPayload.find("4111") == std::string::npos);
 
         // Unauthorized decrypt must fail
         RevSession repUnauth(RevMode::Replay);
@@ -85,7 +86,7 @@ int main() {
             auto v = repUnauth.interceptEffect("Payment.charge", "pay:1",
                 {NirValue(std::string("{\"card\":\"4111-1111\",\"cvv\":\"999\"}"))},
                 [&](std::string&) { return std::optional<NirValue>{}; }, err);
-            assert(!v.has_value());
+            REV_CHECK(!v.has_value());
         }
 
         // Authorized decrypt with right key must succeed
@@ -101,8 +102,8 @@ int main() {
             auto v = repAuth.interceptEffect("Payment.charge", "pay:1",
                 {NirValue(std::string("{\"card\":\"4111-1111\",\"cvv\":\"999\"}"))},
                 [&](std::string&) { return std::optional<NirValue>{}; }, err);
-            assert(v.has_value());
-            assert(std::get<std::string>(*v) == "token=tok_live_987654");
+            REV_CHECK(v.has_value());
+            REV_CHECK(std::get<std::string>(*v) == "token=tok_live_987654");
         }
     }
 
@@ -110,23 +111,23 @@ int main() {
     {
         const std::string nested = R"({"user":{"auth":{"password":"my_secret_pw","api_key":"ak_123"},"card":{"cvv":999}},"public":"safe_val"})";
         const std::string redacted = revRedactStructured(nested);
-        assert(redacted.find("my_secret_pw") == std::string::npos);
-        assert(redacted.find("ak_123") == std::string::npos);
-        assert(redacted.find("999") == std::string::npos);
-        assert(redacted.find("safe_val") != std::string::npos);
-        assert(redacted.find("[REDACTED:sha256:") != std::string::npos);
+        REV_CHECK(redacted.find("my_secret_pw") == std::string::npos);
+        REV_CHECK(redacted.find("ak_123") == std::string::npos);
+        REV_CHECK(redacted.find("999") == std::string::npos);
+        REV_CHECK(redacted.find("safe_val") != std::string::npos);
+        REV_CHECK(redacted.find("[REDACTED:sha256:") != std::string::npos);
 
         const std::string diag = revSanitizeDiagnostic("auth failed with token=secret_tok_999 and password=abc");
-        assert(diag.find("secret_tok_999") == std::string::npos);
-        assert(diag.find("abc") == std::string::npos);
+        REV_CHECK(diag.find("secret_tok_999") == std::string::npos);
+        REV_CHECK(diag.find("abc") == std::string::npos);
     }
 
     // 4. Keyed privacy hash (prevents rainbow-table secret leakage)
     {
         const std::string h1 = revHmacSha256Hex("tenant-a-salt", "1234");
         const std::string h2 = revHmacSha256Hex("tenant-b-salt", "1234");
-        assert(h1 != h2);
-        assert(h1 != revSha256Hex("1234"));
+        REV_CHECK(h1 != h2);
+        REV_CHECK(h1 != revSha256Hex("1234"));
     }
 
     // 5. Multi-tenant isolation, replay authorization, retention & deletion
@@ -139,25 +140,25 @@ int main() {
         RevAccessContext wrongTenant;
         wrongTenant.tenantId = "tenant-beta";
         wrongTenant.authorizedForReplay = true;
-        assert(!rec.journal().authorizeAccess(wrongTenant, "replay", 1000, err));
+        REV_CHECK(!rec.journal().authorizeAccess(wrongTenant, "replay", 1000, err));
 
         RevAccessContext noReplay;
         noReplay.tenantId = "tenant-alpha";
         noReplay.authorizedForReplay = false;
-        assert(!rec.journal().authorizeAccess(noReplay, "replay", 1000, err));
+        REV_CHECK(!rec.journal().authorizeAccess(noReplay, "replay", 1000, err));
 
         RevAccessContext validCtx;
         validCtx.tenantId = "tenant-alpha";
         validCtx.authorizedForReplay = true;
         validCtx.authorizedForDelete = true;
-        assert(rec.journal().authorizeAccess(validCtx, "replay", 1000, err));
+        REV_CHECK(rec.journal().authorizeAccess(validCtx, "replay", 1000, err));
         // Expired retention must block access
-        assert(!rec.journal().authorizeAccess(validCtx, "replay", 3000, err));
+        REV_CHECK(!rec.journal().authorizeAccess(validCtx, "replay", 3000, err));
 
         // Tombstone delete
-        assert(rec.journal().tombstoneDelete(validCtx, err));
-        assert(rec.journal().deleted);
-        assert(!rec.journal().verifyIntegrity(err));
+        REV_CHECK(rec.journal().tombstoneDelete(validCtx, err));
+        REV_CHECK(rec.journal().deleted);
+        REV_CHECK(!rec.journal().verifyIntegrity(err));
     }
 
     // 6. Compiler / runtime version migration (0.1.4 & 0.1.5 -> 0.1.6) + AEAD tamper check
@@ -167,28 +168,28 @@ int main() {
         legacy4.journal().compilerHash = "noqeri-0.1.4";
         legacy4.journal().runtimeHash = "rt-0.1.4";
         legacy4.recordCustomObservation("Std.Random.next", "1,10", "7");
-        assert(legacy4.journal().migrateFromLegacy("noqeri-0.1.6", "rt-0.1.6", err));
-        assert(legacy4.journal().formatVersion == "1");
-        assert(legacy4.journal().events[0].effectId == "Random.randInt");
-        assert(legacy4.journal().verifyIntegrity(err));
+        REV_CHECK(legacy4.journal().migrateFromLegacy("noqeri-0.1.6", "rt-0.1.6", err));
+        REV_CHECK(legacy4.journal().formatVersion == "1");
+        REV_CHECK(legacy4.journal().events[0].effectId == "Random.randInt");
+        REV_CHECK(legacy4.journal().verifyIntegrity(err));
 
         RevSession legacy5(RevMode::Record);
         legacy5.journal().formatVersion = "0.1.5";
         legacy5.journal().compilerHash = "noqeri-0.1.5";
         legacy5.journal().runtimeHash = "rt-0.1.5";
         legacy5.recordCustomObservation("Std.Clock.now", "0", "1700000000");
-        assert(legacy5.journal().migrateFromLegacy("noqeri-0.1.6", "rt-0.1.6", err));
-        assert(legacy5.journal().formatVersion == "1");
-        assert(legacy5.journal().events[0].effectId == "Clock.clockMillis");
-        assert(legacy5.journal().verifyIntegrity(err));
+        REV_CHECK(legacy5.journal().migrateFromLegacy("noqeri-0.1.6", "rt-0.1.6", err));
+        REV_CHECK(legacy5.journal().formatVersion == "1");
+        REV_CHECK(legacy5.journal().events[0].effectId == "Clock.clockMillis");
+        REV_CHECK(legacy5.journal().verifyIntegrity(err));
 
         // ChaCha20-Poly1305 AEAD tamper & wrong-key rejection
         std::string enc = revEncryptPayload("secret-aead-payload", "k1");
         std::string dec;
-        assert(revDecryptPayload(enc, "k1", dec) && dec == "secret-aead-payload");
-        assert(!revDecryptPayload(enc, "k2", dec));
+        REV_CHECK(revDecryptPayload(enc, "k1", dec) && dec == "secret-aead-payload");
+        REV_CHECK(!revDecryptPayload(enc, "k2", dec));
         enc.back() = (enc.back() == 'a' ? 'b' : 'a');
-        assert(!revDecryptPayload(enc, "k1", dec));
+        REV_CHECK(!revDecryptPayload(enc, "k1", dec));
 
         // CSPRNG nonce uniqueness across batch
         {
@@ -196,9 +197,9 @@ int main() {
             for (int i = 0; i < 64; ++i) {
                 std::string c = revEncryptPayload("payload", "batch-key");
                 auto p1 = c.find(':', 4);
-                assert(p1 != std::string::npos);
+                REV_CHECK(p1 != std::string::npos);
                 std::string nonceHex = c.substr(4, p1 - 4);
-                for (const auto& prev : nonces) assert(prev != nonceHex);
+                for (const auto& prev : nonces) REV_CHECK(prev != nonceHex);
                 nonces.push_back(nonceHex);
             }
         }
@@ -213,14 +214,14 @@ int main() {
             rec.journal().compilerHash = "noqeri-0.1.6";
             rec.journal().runtimeHash = "rt-0.1.6";
             rec.recordCustomObservation("Clock.clockMillis", "0", "42");
-            assert(rec.journal().writeBinary(tmpPath, err));
+            REV_CHECK(rec.journal().writeBinary(tmpPath, err));
             {
                 std::ofstream append(tmpPath, std::ios::binary | std::ios::app);
                 append.write("EXTRA", 5);
             }
             RevJournal loaded;
-            assert(!loaded.readBinary(tmpPath, err));
-            assert(err.find("trailing bytes") != std::string::npos);
+            REV_CHECK(!loaded.readBinary(tmpPath, err));
+            REV_CHECK(err.find("trailing bytes") != std::string::npos);
             std::filesystem::remove(tmpPath);
         }
 
@@ -236,7 +237,7 @@ int main() {
             std::string recErr;
             auto r = rec.interceptEffect("Secret.fetch", "cs1", {NirValue(std::int64_t(1))},
                 [](std::string&) -> std::optional<NirValue> { return NirValue(std::int64_t(99)); }, recErr);
-            assert(r.has_value() && std::get<std::int64_t>(*r) == 99);
+            REV_CHECK(r.has_value() && std::get<std::int64_t>(*r) == 99);
 
             RevSession rep(RevMode::Replay);
             rep.journal() = rec.journal();
@@ -247,11 +248,11 @@ int main() {
             std::string repErr;
             auto bad = rep.interceptEffect("Secret.fetch", "cs1", {NirValue(std::int64_t(1))},
                 [](std::string&) -> std::optional<NirValue> { return std::nullopt; }, repErr);
-            assert(!bad.has_value());
+            REV_CHECK(!bad.has_value());
             rep.setEncryptionKey("correct-key");
             auto ok = rep.interceptEffect("Secret.fetch", "cs1", {NirValue(std::int64_t(1))},
                 [](std::string&) -> std::optional<NirValue> { return std::nullopt; }, repErr);
-            assert(ok.has_value() && std::get<std::int64_t>(*ok) == 99);
+            REV_CHECK(ok.has_value() && std::get<std::int64_t>(*ok) == 99);
         }
     }
 

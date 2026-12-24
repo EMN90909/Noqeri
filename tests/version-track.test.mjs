@@ -14,7 +14,7 @@ test('active public language and toolchain release fields agree on 0.1.6', async
     ['Programs/version.noqeri', /nqLanguageVersionPatch\(\): int \{ return 6 \}/],
     ['scripts/qualify-release.mjs', /version: '0\.1\.6'/],
     ['tests/release-qualification.test.mjs', /report\.version, '0\.1\.6'/],
-    ['Runtime/native/nodule_pack.cpp', /m\.languageVersion\.empty\(\) \? "0\.1\.6"/],
+    ['Runtime/native/stash_pack.cpp', /m\.languageVersion\.empty\(\) \? "0\.1\.6"/],
     ['AndroidApp/app/build.gradle', /versionName '0\.1\.6'/],
     ['README.md', /Current hosted compiler: \x600\.1\.6\x60/]
   ]

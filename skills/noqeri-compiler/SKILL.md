@@ -15,6 +15,10 @@ cmake -S . -B build -DBUILD_TESTING=ON
 cmake --build build --target noqeri --parallel 2
 ```
 
+For the v0.1.6 REV core, build `noqeri-rev-language-core-test` and keep the
+`noqeri-grammar-1-5-test` link against both `noqeri_compute_runtime` and
+`noqeri_rev`; grammar fixtures exercise effect runtime symbols.
+
 Run the staged bootstrap only through `./bootstrap.sh` (or `bootstrap.ps1`). NQRI Stage-1 → Stage-2 → Stage-3 byte equality is not proof of native self-hosting.
 
 Debug in order:

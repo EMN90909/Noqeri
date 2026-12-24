@@ -354,7 +354,7 @@ bool EtchSpecializer::specialize(NirProgram& program, Isa isa,
         const auto duplicate=seen.find(original);
         if(duplicate!=seen.end()) {
             // A package graph can carry the same monomorphized Etch instance
-            // from two Nodules. Identical bodies are one specialization, not
+            // from two Stashes. Identical bodies are one specialization, not
             // two strong definitions. Conflicting bodies are rejected rather
             // than silently selecting whichever module was visited first.
             if(!sameFunctionBody(uniqueFunctions[duplicate->second],fn))
@@ -1031,7 +1031,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     const auto compiler=cuda?configuredTool("NOQERI_CUDA","nvcc"):configuredTool("NOQERI_LLVM","clang");
     if (options.thinLto) args.emplace_back(clangLike(compiler)?"-flto=thin":"-flto");
     // Loom's linker removes unreachable sections; give clang one section per
-    // function/data object so unused .ndl helpers disappear as well.
+    // function/data object so unused .stash helpers disappear as well.
     if(!cuda){
         args.emplace_back("-ffunction-sections");args.emplace_back("-fdata-sections");
         args.emplace_back("-fno-unwind-tables");args.emplace_back("-fno-asynchronous-unwind-tables");
@@ -1203,7 +1203,7 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
     }
     // Keep the generated entry ABI alive even when all useful work is hidden
     // behind package/helper sections. Runtime hooks remain reachable through
-    // this entry, while ordinary unreferenced .ndl helpers stay collectible.
+    // this entry, while ordinary unreferenced .stash helpers stay collectible.
     if(preserveAssets){
 #if defined(__APPLE__)
         args.emplace_back("-Wl,-u,_nq_embedded_asset_lookup");

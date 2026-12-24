@@ -10,7 +10,7 @@ em++ -std=c++17 -Oz -fexceptions -ffunction-sections -fdata-sections \
  Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp \
  Compiler/compute_ir.cpp Compiler/gpu_backend.cpp Compiler/nir_analysis.cpp \
  Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp \
- Compiler/portable_c_backend.cpp Compiler/linker.cpp Runtime/native/nodule_pack.cpp \
+ Compiler/portable_c_backend.cpp Compiler/linker.cpp Runtime/native/stash_pack.cpp \
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp \
  Compiler/bootstrap/interpreter_host.cpp Compiler/bootstrap/noqeridb_host.cpp \
  Tools/browser/playground.cpp -Wl,--gc-sections \

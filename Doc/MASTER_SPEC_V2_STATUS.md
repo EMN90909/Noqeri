@@ -27,7 +27,7 @@ Etch selection are available in the toolchain options.
 
 ## Package and SDK contract
 
-Nodules use `.ndl`, `nodules-v1` and `ndl-1`. The SDK contains the compiler,
+Stashes use `.stash`, `stashes-v1` and `stash-1`. The SDK contains the compiler,
 NQRI runtime, standard library, package manager, build tools and Leash runtime
 library when built through the distribution workflow. The cross-platform
 workflow validates installed SDKs, checksums and architecture-specific assets.
@@ -37,7 +37,7 @@ workflow validates installed SDKs, checksums and architecture-specific assets.
 - **SDK release:** `scripts/release/build-sdk.sh` builds the compiler, NQRI VM,
   native web compiler and package manager into one staged SDK, checks CPU-only
   linkage and scans all shipped executables for collector symbols.
-- **Web/registry:** Noqeriweb consumes the authenticated `nodules-v1`/`.ndl-1`
+- **Web/registry:** Noqeriweb consumes the authenticated `stashes-v1`/`.stash-1`
   index and only exposes release files whose names, origin and GitHub digest
   have been verified.
 
@@ -92,4 +92,4 @@ The CPU numerical kernel workstream is tracked in dependency order:
 | Tide / Anchor / Weave / Dynamic Precision | Reserved NQNX sections only | No streaming, identity, relationship or precision runtime logic is implied |
 
 NQNX's FNV-1a-64 field is a corruption-detection checksum only. It is not a
-cryptographic signature and must not be reused for Nodules authentication.
+cryptographic signature and must not be reused for Stashes authentication.

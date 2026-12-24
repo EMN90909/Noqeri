@@ -3,7 +3,7 @@
   "compiler": {
     "repository": "EMN90909/Noqeri",
     "commit": "917b4fc71fa1c65163ef1828e976ac52c9ca5e7f",
-    "version": "0.1.5.7"
+    "version": "0.1.6"
   },
   "archive_format": "stash-1",
   "packages": [

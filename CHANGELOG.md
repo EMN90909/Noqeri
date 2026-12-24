@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.6 — 2026-12-24 (REV language core, Stashes and qualification gates)
+
+- Promote REV effect declarations, `uses` capabilities and typed effect calls into the compiler AST, type checker and NIR rather than treating them as runtime-only metadata.
+- Complete the tracked legacy-package-to-Stashes rename and make current archive defaults and compatibility checks explicit for v0.1.6.
+- Fix the compiler-speed grammar test link so REV symbols are linked, harden REV tests against Release-build side-effect loss from `assert`, and require the REV language-core target on cross-platform CI.
+- Align MCP metadata and initialize responses with v0.1.6 and enforce the JSON-RPC `result`/`error` response contract in the stdio smoke test.
+- Add benchmark workload-equivalence verification and remove the Noqeri-only heavy radix-sort comparison so cross-language results use the same deterministic insertion-sort workload.
+
 ## 0.1.5.7 — 2026-12-14 (SDK, MCP and cloud-build alignment)
 
 - Align compiler, language, manifest and SDK metadata at `0.1.5.7`.
@@ -11,16 +19,16 @@
 - **Hosted compiler qualification**: The C++17 hosted compiler, ABI v2 and NQON manifest tooling are production-oriented on their qualified hosted targets. Native machine-code self-hosting remains a separate, explicitly unqualified milestone.
 - **C ABI & FFI Library Linking**: Added `-l<lib>`, `-L<dir>`, `-I<dir>`, and `--link=<file.c|.o|.a|.so>` support to `noqeri build` / `build-exe` compatibility mode so Noqeri programs can import and link external C libraries (`libm`, `NQON` C11, BLAS/vendor libraries) directly via `@abi("C") extern function`.
 - **AI & Low-Level Kernel Families**: Added `Include/noqeri/kernel_families.h`, `Runtime/native/kernel_families.c`, and `Lib/ai/kernels.noqeri` covering cache-blocked tiled GEMM + vendor BLAS dispatch hooks, low-bit quantization (`F16`/`BF16`/`FP8`/`NF4`/`MXFP4`/`INT8`/`INT4`), GGML-style block/ternary dot products (`Q8_0`/`Q4_0`/`TQ1_0`), and T-MAC/TL1-style lookup-table ternary GEMV.
-- **NQON `>` Latest Version Resolution**: Upgraded `project.nqon` parser (`Compiler/bootstrap/package_host.cpp`), `sdk_registry.cpp`, and `Runtime/package-manager.mjs` to resolve `>` to the latest non-yanked version in the Nodules registry.
+- **NQON `>` Latest Version Resolution**: Upgraded `project.nqon` parser (`Compiler/bootstrap/package_host.cpp`), `sdk_registry.cpp`, and `Runtime/package-manager.mjs` to resolve `>` to the latest non-yanked version in the Stashes registry.
 
 ## 0.1.5.2 — development candidate
 
 - Add opt-in direct LLVM scalar NIR lowering, without the C bridge for the supported subset.
 - Check array/view extent before constructing an explicitly sized slice; reject invalid or unmanaged extents in checked interpreter mode.
-- Advance public compiler/manifest version and retain ABI v2 compatibility for earlier 0.1.5-family NDL archives.
+- Advance public compiler/manifest version and retain ABI v2 compatibility for earlier 0.1.5-family STASH archives.
 - Add component and AOT regression tests. Full release qualification remains outstanding; not a production/stable release.
 
-## 0.1.5.1 — 2026-11-22 (AVX2 direct native, LLVM AOT, AI runtime, and strict .ndl archives)
+## 0.1.5.1 — 2026-11-22 (AVX2 direct native, LLVM AOT, AI runtime, and strict .stash archives)
 
 - Direct Native Backend (`--backend=native -O3`) optimization cycle:
   - General AVX2 4-lane/unrolled counted-loop vectorizer with runtime CPUID/XGETBV verification, invariant `hi32` hoisting, 32-bit exact Barrett modulo, and `vpmuludq` fast multiplication.
@@ -30,8 +38,8 @@
   - Non-aliasing scalar locals (`r_*`/`v_*`), non-escaping `directAllocs` arrays, cold trap attributes, and unsigned div/mod fastpaths.
 - AI SDK optimizations:
   - Runtime CPUID-dispatched AVX2+FMA 4x8 microkernel GEMM in `ai_framework_tensor.cpp`, cache-blocked `lm_runtime.cpp`, and contiguous raw-pointer `AdamWOptimizer::step`.
-- Strict `.ndl` (`NDL\x01`) Archive Loader, Verifier & Compiler Hookup:
-  - Header/table validation, `nodules.toml` parser, `0.1.5`/`0.1.5.1` + ABI v2 version gate, `adler32` frame/entry + SHA-256 verification, path traversal/symlink rejection, `ModuleGraph` resolution, and `tests/cpp/nodule_archive_test.cpp`.
+- Strict `.stash` (`STASH\x01`) Archive Loader, Verifier & Compiler Hookup:
+  - Header/table validation, `stashes.toml` parser, `0.1.5`/`0.1.5.1` + ABI v2 version gate, `adler32` frame/entry + SHA-256 verification, path traversal/symlink rejection, `ModuleGraph` resolution, and `tests/cpp/stash_archive_test.cpp`.
 - Universal version alignment to `0.1.5.1`.
 
 ## 0.1.5 — 2026-11-22 (native self-hosting and direct native optimizations)

@@ -1,4 +1,4 @@
-# Error Handling & Leash Ownership (Noqeri v0.1.5.7)
+# Error Handling & Leash Ownership (Noqeri v0.1.6)
 
 Noqeri combines explicit, exception-free error propagation with **Leash**—a compile-time ownership, borrowing, and thread-safety verifier with no tracing garbage collector.
 

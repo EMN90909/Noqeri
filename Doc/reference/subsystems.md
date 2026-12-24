@@ -1,4 +1,4 @@
-# Core Compiler & Runtime Subsystems: Leash, Loom, NIR, Etch, Swarm & Spark (v0.1.5.7)
+# Core Compiler & Runtime Subsystems: Leash, Loom, NIR, Etch, Swarm & Spark (v0.1.6)
 
 Noqeri's compiler and runtime architecture is built around six named subsystems—**Leash**, **Loom**, **NIR**, **Etch**, **Swarm**, and **Spark**—each with explicit contracts, zero hidden garbage collection, and clear safety boundaries.
 

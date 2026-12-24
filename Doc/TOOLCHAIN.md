@@ -1,4 +1,4 @@
-# Noqeri Toolchain & Compiler Pipeline (v0.1.5.7)
+# Noqeri Toolchain & Compiler Pipeline (v0.1.6)
 
 The Noqeri toolchain is unified under a single `noqeri` executable, paired with specialized runtime/daemon binaries (`noqeri-nqri`, `noqeri-web`, `noqeri-pkg`, `noqeri-mcp`, `noqeri-ai`).
 
@@ -42,7 +42,7 @@ The Noqeri toolchain is unified under a single `noqeri` executable, paired with 
 | **Swarm** | Multi-core parallel worker pool (`nq_compute_parallel_for`, `nq_swarm_dispatch`) and tiled GEMM compute runtime. |
 | **Spark** | Pure float compute kernel lowering to WebGPU WGSL (`noqeri compute-wgsl`, `noqeri shader`). |
 | **NQRI** | Portable bytecode format and VM (`noqeri-nqri`) used for cross-platform execution and reproducible self-hosting. |
-| **Nodule (`.ndl`)** | Content-addressed, script-free package distribution format managed via `noqeri pkg`. |
+| **Stash (`.stash`)** | Content-addressed, script-free package distribution format managed via `noqeri pkg`. |
 
 See [Core Compiler & Runtime Subsystems](reference/subsystems.md) for full details on Leash, Loom, NIR, Etch, Swarm, and Spark.
 

@@ -1,4 +1,4 @@
-# Platform Support (Noqeri v0.1.5.7)
+# Platform Support (Noqeri v0.1.6)
 
 The hosted compiler frontend, lexer, parser, type checker, Leash verifier, NIR optimizer, interpreter, and ABI v2 library are written in C++17 and tested on **Linux**, **macOS**, and **Windows**.
 

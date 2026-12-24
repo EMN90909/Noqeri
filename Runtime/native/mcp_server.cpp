@@ -363,7 +363,7 @@ int main() {
   while (read_message(request)) {
     const auto method = field(request, "method"); const auto id = id_value(request);
     if (!method) { respond(id, "invalid request", true); continue; }
-    if (*method == "initialize") respond(id, R"({"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"noqeri-mcp","version":"0.1.5.7"}})");
+    if (*method == "initialize") respond(id, R"({"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{}},"serverInfo":{"name":"noqeri-mcp","version":"0.1.6"}})");
     else if (*method == "notifications/initialized") {}
     else if (*method == "ping") respond(id, "{}");
     else if (*method == "tools/list") respond(id, "{\"tools\":" + tool_list() + "}");

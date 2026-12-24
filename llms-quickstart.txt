@@ -1,6 +1,6 @@
 # Noqeri quickstart for AI agents
 
-Status: **v0.1.5.7** (`main`, edition `2026`). Treat the compiler and the linked
+Status: **v0.1.6** (`main`, edition `2026`). Treat the compiler and the linked
 documentation as authoritative. Do not invent APIs marked proposed.
 
 ## Core program (Edition 1.5 style)
@@ -114,7 +114,7 @@ deployment behind the host's TLS/reverse proxy.
 
 ## Working versus proposed
 
-Working in v0.1.5.7: core compiler (`check`, `run`, `build`, `build-exe`,
+Working in v0.1.6: core compiler (`check`, `run`, `build`, `build-exe`,
 `build-lib`, `emit-c`, `wasm`, `nqri`), Grammar 1.5 (`fn`, `struct`, `:=`,
 `defer`, `repeat`, `for-in`, `f"..."` interpolation, local non-escaping `|x| expr`
 closures, owned scalar `list<T>` with `.move()`/`.clone()`/`.drop()`), Leash

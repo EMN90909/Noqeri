@@ -1,4 +1,4 @@
-# Standard Library Reference (Noqeri v0.1.5.7)
+# Standard Library Reference (Noqeri v0.1.6)
 
 Noqeri's standard library lives in `Lib/` and is resolved automatically via quoted imports (`import "std/json"`, `import "security/memory"`, `import "web/ui"`).
 

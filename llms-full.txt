@@ -2,7 +2,7 @@
 
 ## Truth boundary
 
-This file describes the verified repository surface for **v0.1.5.7** (`main`,
+This file describes the verified repository surface for **v0.1.6** (`main`,
 edition `2026`). It is a guide to writing code, not a promise that every
 roadmap item exists. When this file and the compiler disagree, the compiler
 wins. A feature labelled proposed must not be emitted as if it were available.
@@ -169,7 +169,7 @@ Package resolution is local and manifest-driven via `project.nqon` and
 `noqeri.lock` (legacy `project.noqeri` is migration-only; always generate
 `project.nqon`). Do not invent npm package names or assume a JavaScript package
 can be imported into native Noqeri. Packages are distributed as deterministic
-`.ndl` (Noqeri Nodule Distribution Layer) archives with no install-time scripts.
+`.stash` (Noqeri Stash Distribution Layer) archives with no install-time scripts.
 
 ## MCP inside this repository
 
@@ -183,7 +183,7 @@ arbitrary shell commands or fetches arbitrary URLs.
 
 ## Proposed versus working checklist
 
-Working and testable in v0.1.5.7: the C++17 hosted compiler, Grammar 1.5 syntax
+Working and testable in v0.1.6: the C++17 hosted compiler, Grammar 1.5 syntax
 subset, Leash borrow/alias checking, owned scalar `list<T>` with
 `.move()`/`.clone()`/`.drop()`, LLVM AOT / portable C11 / WASM / NQRI / WGSL
 backends, native static web rendering, one-file native web serving, `noqeri-mcp`
@@ -213,6 +213,6 @@ remote/Streamable-HTTP MCP transport.
 - `Doc/WEB_NATIVE.md` — native renderer and one-file apps
 - `Doc/WEB_FRAMEWORK.md` — web framework and optional reactive layer
 - `Doc/PLATFORM_SUPPORT.md` — target claims
-- `Doc/SYNTAX_IMPLEMENTATION_STATUS.md` — v0.1.5.7 feature boundary matrix
+- `Doc/SYNTAX_IMPLEMENTATION_STATUS.md` — v0.1.6 feature boundary matrix
 - `Agent/skills.md` — Edition 1.5 authoring style for coding agents
 - `MCP/README.md` — `noqeri-mcp` stdio daemon and cloud build

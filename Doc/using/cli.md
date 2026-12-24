@@ -1,4 +1,4 @@
-# Command-Line Reference (`noqeri` v0.1.5.7)
+# Command-Line Reference (`noqeri` v0.1.6)
 
 The `noqeri` CLI is the single entry point for checking, formatting, running, testing, compiling, packaging, and serving Noqeri code.
 
@@ -45,7 +45,7 @@ The `noqeri` CLI is the single entry point for checking, formatting, running, te
 | --- | --- |
 | `noqeri manifest [file]` | Read and validate `project.nqon`. |
 | `noqeri lock [file]` | Generate content-addressed `noqeri.lock`. |
-| `noqeri pkg pack\|publish\|add\|install\|resolve\|vendor\|audit ...` | Manage `.ndl` packages and registry dependencies. |
+| `noqeri pkg pack\|publish\|add\|install\|resolve\|vendor\|audit ...` | Manage `.stash` packages and registry dependencies. |
 | `noqeri audit [dir]` | Verify lockfile integrity and review capability permissions. |
 | `noqeri doctor [dir]` / `release-check [dir]` | Validate repository health and release readiness. |
 | `noqeri targets` / `toolchain` | List target contracts and Etch/Leash/Loom/LLVM capabilities. |

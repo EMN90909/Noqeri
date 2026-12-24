@@ -524,7 +524,7 @@ NirValue Interpreter::runFunction(const NirProgram&p,const NirFunction&fn,const 
                 }
                 break;
             }
-            case NirOp::Call:{std::vector<NirValue>a;for(auto r:i.args)a.push_back(get(r));auto user=std::find_if(p.functions.begin(),p.functions.end(),[&](const auto&x){return x.name==i.text&&!x.isExtern;});if(user!=p.functions.end()){regs[*i.dest]=runFunction(p,*user,a);if(checkedMemory&&user->resultType.kind==TypeKind::Pointer){const auto value=static_cast<std::uintptr_t>(asInt(regs[*i.dest]));if(value)pointerAllocations[*i.dest]=checkedRegions.allocationId(value,1);}break;}
+            case NirOp::Call:case NirOp::EffectCall:{std::vector<NirValue>a;for(auto r:i.args)a.push_back(get(r));auto user=std::find_if(p.functions.begin(),p.functions.end(),[&](const auto&x){return x.name==i.text&&!x.isExtern;});if(user!=p.functions.end()){regs[*i.dest]=runFunction(p,*user,a);if(checkedMemory&&user->resultType.kind==TypeKind::Pointer){const auto value=static_cast<std::uintptr_t>(asInt(regs[*i.dest]));if(value)pointerAllocations[*i.dest]=checkedRegions.allocationId(value,1);}break;}
                 if(i.text.rfind("nq_internal_interp_",0)==0){
                     if(i.text=="nq_internal_interp_join"){
                         if(a.size()!=2||!std::holds_alternative<std::string>(a[0])||

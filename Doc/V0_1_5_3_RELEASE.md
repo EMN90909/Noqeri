@@ -11,7 +11,7 @@ Highlights:
   from caller-owned `std/List<T>` descriptors;
 - benchmark AOT entry-point isolation and checksum validation on every timed
   run;
-- stale native-web/version gates removed and Nodule/Android version metadata
+- stale native-web/version gates removed and Stash/Android version metadata
   advanced to 0.1.5.3;
 - GitHub Actions distribution coverage for Linux, Windows, macOS, Android,
   FreeBSD and OpenBSD SDK targets.

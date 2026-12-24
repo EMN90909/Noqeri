@@ -40,6 +40,8 @@ jobs:
             -DNOQERI_WEB_CLOUD_DRIVERS=OFF \
             -DNOQERI_AI_OPENCL=OFF
           cmake --build build-benchmark --target noqeri --parallel 2
+      - name: Verify equivalent benchmark workloads
+        run: python3 benchmarks/suite/verify_workload_equivalence.py
       - name: Run Noqeri versus other languages
         env:
           NOQERI_BIN: ${{ github.workspace }}/build-benchmark/noqeri

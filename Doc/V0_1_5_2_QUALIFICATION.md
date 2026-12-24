@@ -12,7 +12,7 @@ assert production readiness. See InternalDocs/RELEASE_PROCESS.md.
 - Explicit-length array and slice constructions lower an existing bounds check
   against the original storage extent (zero is allowed). Checked execution
   additionally checks allocation extent, overflow and null backing.
-- Active language/compiler version and NDL compatibility gate advance to 0.1.5.2
+- Active language/compiler version and STASH compatibility gate advance to 0.1.5.2
   without changing ABI v2. Earlier supported archive versions remain accepted.
 
 ## Evidence in this editing environment
@@ -37,7 +37,7 @@ are not yet qualified. No release binaries, signatures or stable tag produced.
   typed thread ownership transfer and true data-race prevention.
 - Full checked pointer provenance and initialized-byte modeling.
 - Etch kernel-specific CPU/GPU specialization including CUDA.
-- Loom automatic static native-library/NDL linking and cross-platform SDKs.
+- Loom automatic static native-library/STASH linking and cross-platform SDKs.
 - Full local build, regression/sanitizer/fuzz/corpus/security/reproducibility
   gates, signed artifacts and validated performance evidence.
 

@@ -1,6 +1,6 @@
-# Production Readiness & Qualification (Noqeri v0.1.5.7)
+# Production Readiness & Qualification (Noqeri v0.1.6)
 
-> **Current version: Noqeri v0.1.5.7 (main).** Current source includes direct WebAssembly emission, owned scalar-list operations, Leash borrow checking, `noqeri-mcp` stdio daemon, and reproducible NQRI bytecode bootstrap evidence. Native machine-code self-hosting and release-wide cross-OS binary qualification remain separate gates. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+> **Current version: Noqeri v0.1.6 (main).** Current source includes compiler-native REV effect capabilities, direct WebAssembly emission, owned scalar-list operations, Leash borrow checking, `noqeri-mcp` stdio daemon, and reproducible NQRI bytecode bootstrap evidence. Native machine-code self-hosting and release-wide cross-OS binary qualification remain separate gates. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
 
 Noqeri is hardened toward production use with evidence-based gates rather than version-number claims.
 

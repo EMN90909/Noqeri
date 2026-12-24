@@ -1,5 +1,6 @@
 #include "noqeri/noqeri.hpp"
 #include <cassert>
+#include "rev_test_support.hpp"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
@@ -25,15 +26,15 @@ int main() {
                 return NirValue(static_cast<std::int64_t>(i * 7 + 42));
             },
             err);
-        assert(v.has_value());
+        REV_CHECK(v.has_value());
     }
     const auto t1 = std::chrono::steady_clock::now();
 
     // 2. Write & Read binary .nqrev + SHA-256 chain integrity verification
-    assert(rec.journal().writeBinary(tmpPath, err));
+    REV_CHECK(rec.journal().writeBinary(tmpPath, err));
     RevJournal loaded;
-    assert(loaded.readBinary(tmpPath, err));
-    assert(loaded.events.size() == kEvents);
+    REV_CHECK(loaded.readBinary(tmpPath, err));
+    REV_CHECK(loaded.events.size() == kEvents);
     const auto t2 = std::chrono::steady_clock::now();
 
     // 3. Replay 10,000 events without calling liveFn
@@ -50,11 +51,11 @@ int main() {
                 return NirValue(std::int64_t{-1});
             },
             err);
-        assert(v.has_value());
-        assert(std::get<std::int64_t>(*v) == static_cast<std::int64_t>(i * 7 + 42));
+        REV_CHECK(v.has_value());
+        REV_CHECK(std::get<std::int64_t>(*v) == static_cast<std::int64_t>(i * 7 + 42));
     }
-    assert(liveCalls == 0);
-    assert(rep.replayExhausted());
+    REV_CHECK(liveCalls == 0);
+    REV_CHECK(rep.replayExhausted());
     const auto t3 = std::chrono::steady_clock::now();
 
     // 4. Multi-threaded concurrent tenant isolation stress (4 threads x 1,000 events)
@@ -68,10 +69,10 @@ int main() {
             for (int j = 0; j < 1000; ++j) {
                 auto v = s.interceptEffect("Random.randInt", "mt", {NirValue(std::int64_t(j))},
                     [&](std::string&) { return std::optional<NirValue>(NirValue(std::int64_t(j + tid))); }, tErr);
-                assert(v.has_value());
+                REV_CHECK(v.has_value());
             }
-            assert(s.journal().events.size() == 1000);
-            assert(s.journal().verifyIntegrity(tErr));
+            REV_CHECK(s.journal().events.size() == 1000);
+            REV_CHECK(s.journal().verifyIntegrity(tErr));
         });
     }
     for (auto& th : threads) th.join();

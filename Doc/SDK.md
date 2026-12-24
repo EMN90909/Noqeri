@@ -1,6 +1,6 @@
 # Noqeri SDK — developer preview
 
-> **Current version: Noqeri v0.1.5.7 (main).** Current development/SDK metadata is v0.1.5.7. Published packages and platform qualification must be checked independently. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+> **Current version: Noqeri v0.1.6 (main).** Current development/SDK metadata is v0.1.6. Published packages and platform qualification must be checked independently. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
 
 The Noqeri SDK is the installable distribution of the Noqeri language. Select an archive or native installer for your host operating system and CPU. Older v0.1.4 release assets are historical and are not retroactively repackaged.
 
@@ -14,24 +14,24 @@ The Noqeri SDK is the installable distribution of the Noqeri language. Select an
 | Package manager | bin/noqeri-pkg (.exe on Windows) | Registry package addition, installation, resolution, vendoring and auditing |
 | Build tools | bin/noqeri-web, CLI build and build-exe, include/noqeri | Native build tooling and experimental web compiler |
 
-## Nodule packaging and publishing
+## Stash packaging and publishing
 
-The SDK's package tool produces a deterministic **Noqeri Nodule** (`.ndl`),
-also called the Nodule Distribution Layer. It is a gzip-compressed `ustar`
+The SDK's package tool produces a deterministic **Noqeri Stash** (`.stash`),
+also called the Stash Distribution Layer. It is a gzip-compressed `ustar`
 archive containing `package.noqeri`, the declared entry source, supporting
 `.noqeri` modules, documentation and tests. Archives are path-checked,
 bounded, reproducible and SHA-256 addressed.
 
 ```sh
-noqeri pkg pack ./my-library target/my-library-0.1.0.ndl
+noqeri pkg pack ./my-library target/my-library-0.1.0.stash
 NOQERI_PRIVATE_REGISTRY_URL=https://registry-private.example \
 NOQERI_REGISTRY_TOKEN=nq_... \
-noqeri pkg publish ./my-library target/my-library-0.1.0.ndl
+noqeri pkg publish ./my-library target/my-library-0.1.0.stash
 ```
 
 Publishing sends the archive and its manifest to the private Supabase-backed
 registry. Public discovery remains read-only: approved releases are mirrored
-into the public registry catalog and are downloaded as immutable `.ndl`
+into the public registry catalog and are downloaded as immutable `.stash`
 artifacts. Package installation never executes package code or install hooks.
 
 CMake installs all five components into the portable archives and system packages. The SDK does not claim that every standard-library module or native code-generation backend is production-complete.
@@ -75,7 +75,7 @@ Read Doc/DISTRIBUTION.md for the platform matrix, installer commands and securit
 
 **Implementation note:** The registry validation and bounds policy is now also expressed as Noqeri source in `Lib/std/registry.noqeri` for self-hosting. The current executable still uses a native C++ bootstrap adapter for the network, filesystem, manifest and SHA-256 operations, without JavaScript or Node.js. A completely self-hosted `.noqeri` implementation is not yet available; native runtime parity and cross-platform verification remain future work. An optional libcurl build dependency is distinct from a Node.js runtime dependency.
 
-## SDK 0.1.5.7 ecosystem commands
+## SDK 0.1.6 ecosystem commands
 
 - `noqeri stashes search QUERY` and `noqeri pkg install` use the native Stashes client; configure `NOQERI_STASHES_URL` if needed.
 - `noqeri mcp start` starts the installed native MCP server over stdio. Configure a client with command `noqeri` and args `["mcp", "start"]`; this does not create an HTTP listener.

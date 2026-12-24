@@ -42,6 +42,7 @@ terminator     := ";"
 functionDecl   := ("function" | "fn") IDENT genericParams?
                   "(" parameters? ")"
                   (":" type)?
+                  ("uses" qualifiedName ("," qualifiedName)*)?
                   (block | "=" expression terminator? | terminator?)
 
 genericParams  := "<" IDENT ("," IDENT)* ">"
@@ -288,6 +289,30 @@ asm("nop")
 Atomic operands must be bool, integer, or pointer values no wider than 8 bytes in the current backend.
 
 `record` uses declaration-order, naturally aligned field layout. `extern function` declares a symbol supplied by the embedding/linking environment. `export function` emits the declared name as an externally visible native symbol.
+
+## REV effect capabilities
+
+REV is part of the language's effect system, not a library convention. An effect
+declares a typed capability boundary and a function explicitly opts into the
+capabilities it may use:
+
+```nqr
+effect Clock {
+    now() -> i64
+}
+
+function readClock() -> i64 uses Clock {
+    return Clock.now()
+}
+```
+
+`Effect.operation(...)` is checked against the declared operation signature and
+the enclosing function's `uses` list. Calling an effectful function also
+requires the same capability. The compiler lowers the call to an explicit
+effect-boundary instruction in NIR; backends cannot silently treat it as an
+ordinary pure call. This makes record/replay, simulation, verification,
+authorization and deterministic scheduling properties visible to the compiler
+and tooling before a runtime is selected.
 
 These are general language facilities for applications, libraries, embedded software, runtimes, concurrency, FFI, kernels, and other performance-sensitive programs. They are not an operating-system-specific dialect.
 

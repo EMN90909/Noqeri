@@ -30,5 +30,5 @@ GitHub (DNS unavailable). CTest targets and additional compiler regressions are
 included for qualification on a complete checkout.
 
 Remaining: full Leash move/destructor lowering, lifetime-safe typed thread spawn/join,
-interprocedural borrow effects, Mini-Miri provenance, direct LLVM IR, CUDA and .ndl
+interprocedural borrow effects, Mini-Miri provenance, direct LLVM IR, CUDA and .stash
 static resolution. The toolchain capability command now describes current limits.

@@ -1,6 +1,6 @@
 # Noqeri language reference
 
-> **Current version: Noqeri v0.1.5.7 (main).** Current hosted syntax includes scalar expression interpolation, local non-escaping single-argument expression closures, and explicit owned scalar-list move/clone/drop. Stage-2 and backend parity remain feature-specific. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
+> **Current version: Noqeri v0.1.6 (main).** Current hosted syntax includes scalar expression interpolation, local non-escaping single-argument expression closures, explicit owned scalar-list move/clone/drop, and compiler-native REV effect capabilities. Stage-2 and backend parity remain feature-specific. See [current implementation status](SYNTAX_IMPLEMENTATION_STATUS.md) and [changelog](../CHANGELOG.md).
 
 Noqeri is a compact statically checked language with an application-friendly surface and explicit systems escape hatches. Ordinary code can use inferred variables, decisions, counted/conditional loops, functions, generic records, collections, files/data libraries and concurrency abstractions without first learning pointers or ABI machinery. Systems code can still use fixed-width types, raw pointers, volatile memory, atomics, FFI, intrinsics and constrained inline assembly.
 

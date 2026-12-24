@@ -1,5 +1,5 @@
 #include "noe.hpp"
-#include "nodule_archive.hpp"
+#include "stash_archive.hpp"
 #include <algorithm>
 #include <filesystem>
 #include <cstdlib>
@@ -270,14 +270,14 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
     sources_.clear();
     byCanonicalPath_.clear();
     overlays_.clear();
-    ndlLoadedArchives_.clear();
-    ndlPackageEntries_.clear();
+    stashLoadedArchives_.clear();
+    stashPackageEntries_.clear();
     lockPins_.clear();
-    loadedNdlVersions_.clear();
-    loadedNdlDigests_.clear();
-    loadingNdlArchives_.clear();
+    loadedStashVersions_.clear();
+    loadedStashDigests_.clear();
+    loadingStashArchives_.clear();
     loadingModules_.clear();
-    ndlSearchRoots_.clear();
+    stashSearchRoots_.clear();
 
     std::error_code ec;
     auto startDir=rootHint.has_parent_path()?rootHint.parent_path():rootHint;
@@ -288,11 +288,11 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
 
     std::filesystem::path lockFilePath;
     for(auto dir=canon;!dir.empty();){
-        ndlSearchRoots_.push_back(dir);
-        ndlSearchRoots_.push_back(dir/"stashes");
-        ndlSearchRoots_.push_back(dir/".noqeri"/"cache");
-        ndlSearchRoots_.push_back(dir/".noqeri"/"cache"/"registry-v1");
-        ndlSearchRoots_.push_back(dir/"distribution");
+        stashSearchRoots_.push_back(dir);
+        stashSearchRoots_.push_back(dir/"stashes");
+        stashSearchRoots_.push_back(dir/".noqeri"/"cache");
+        stashSearchRoots_.push_back(dir/".noqeri"/"cache"/"registry-v1");
+        stashSearchRoots_.push_back(dir/"distribution");
         if(lockFilePath.empty()){
             const auto cand=dir/"noqeri.lock";
             if(std::filesystem::is_regular_file(cand,ec))lockFilePath=cand;
@@ -301,10 +301,10 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
         if(up==dir)break;
         dir=up;
     }
-    if(const char* envCache=std::getenv("NOQERI_NODULE_CACHE");envCache&&*envCache)
-        ndlSearchRoots_.emplace_back(envCache);
+    if(const char* envCache=std::getenv("NOQERI_STASH_CACHE");envCache&&*envCache)
+        stashSearchRoots_.emplace_back(envCache);
     if(const char* home=std::getenv("NOQERI_HOME");home&&*home)
-        ndlSearchRoots_.push_back(std::filesystem::path(home)/"cache"/"registry-v1");
+        stashSearchRoots_.push_back(std::filesystem::path(home)/"cache"/"registry-v1");
 
     if(!lockFilePath.empty()){
         std::ifstream lf(lockFilePath,std::ios::binary);
@@ -321,7 +321,7 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
                     if(iss>>alias>>coord>>ver>>integrity){
                         std::string hex=integrity;
                         if(hex.rfind("sha256:",0)==0)hex=hex.substr(7);
-                        NdlLockPin pin{ver,hex};
+                        StashLockPin pin{ver,hex};
                         lockPins_[coord]=pin;
                         const auto slash=coord.find('/');
                         if(slash!=std::string::npos){
@@ -335,7 +335,7 @@ void ModuleGraph::resetGraphState(const std::filesystem::path& rootHint){
     }
 }
 
-std::filesystem::path ModuleGraph::resolveNdlArchiveCandidate(const std::string& spec,const std::string& requiredVersion,const std::filesystem::path& fromDir) const{
+std::filesystem::path ModuleGraph::resolveStashArchiveCandidate(const std::string& spec,const std::string& requiredVersion,const std::filesystem::path& fromDir) const{
     if(spec.empty()||spec[0]=='/'||spec.find("..")!=std::string::npos||spec.find('\\')!=std::string::npos)
         return {};
     std::string effectiveVer=requiredVersion;
@@ -349,19 +349,19 @@ std::filesystem::path ModuleGraph::resolveNdlArchiveCandidate(const std::string&
 
     std::vector<std::string> relCandidates;
     if(!effectiveVer.empty()){
-        relCandidates.push_back(dashed+"-"+effectiveVer+".ndl");
-        relCandidates.push_back(shortName+"-"+effectiveVer+".ndl");
-        relCandidates.push_back(spec+"-"+effectiveVer+".ndl");
+        relCandidates.push_back(dashed+"-"+effectiveVer+".stash");
+        relCandidates.push_back(shortName+"-"+effectiveVer+".stash");
+        relCandidates.push_back(spec+"-"+effectiveVer+".stash");
         if(slashPos!=std::string::npos){
             const std::string ns=spec.substr(0,slashPos);
-            relCandidates.push_back(ns+"/"+shortName+"/"+effectiveVer+"/"+shortName+".ndl");
-            relCandidates.push_back(ns+"/"+shortName+"/"+effectiveVer+"/archive.ndl");
+            relCandidates.push_back(ns+"/"+shortName+"/"+effectiveVer+"/"+shortName+".stash");
+            relCandidates.push_back(ns+"/"+shortName+"/"+effectiveVer+"/archive.stash");
         }
     }
-    const std::string directNdl=(std::filesystem::path(spec).extension()==".ndl")?spec:(spec+".ndl");
-    relCandidates.push_back(directNdl);
-    if(dashed!=spec)relCandidates.push_back(dashed+".ndl");
-    if(shortName!=spec)relCandidates.push_back(shortName+".ndl");
+    const std::string directStash=(std::filesystem::path(spec).extension()==".stash")?spec:(spec+".stash");
+    relCandidates.push_back(directStash);
+    if(dashed!=spec)relCandidates.push_back(dashed+".stash");
+    if(shortName!=spec)relCandidates.push_back(shortName+".stash");
 
     auto canonicalStr=[](const std::filesystem::path& p){
         std::error_code kek;
@@ -370,14 +370,14 @@ std::filesystem::path ModuleGraph::resolveNdlArchiveCandidate(const std::string&
         return w.lexically_normal().generic_string();
     };
 
-    // 1. Check in-memory ndlBuffers_ deterministically
+    // 1. Check in-memory stashBuffers_ deterministically
     std::vector<std::string> bufKeys;
-    bufKeys.reserve(ndlBuffers_.size());
-    for(const auto& kv:ndlBuffers_)bufKeys.push_back(kv.first);
+    bufKeys.reserve(stashBuffers_.size());
+    for(const auto& kv:stashBuffers_)bufKeys.push_back(kv.first);
     std::sort(bufKeys.begin(),bufKeys.end());
     for(const auto& rel:relCandidates){
         const std::string directKey=canonicalStr(fromDir/rel);
-        if(ndlBuffers_.count(directKey))return fromDir/rel;
+        if(stashBuffers_.count(directKey))return fromDir/rel;
         const std::string suffix="/"+rel;
         for(const auto& k:bufKeys){
             if(k==rel||(k.size()>=suffix.size()&&k.compare(k.size()-suffix.size(),suffix.size(),suffix)==0))
@@ -390,10 +390,10 @@ std::filesystem::path ModuleGraph::resolveNdlArchiveCandidate(const std::string&
     if(!fromDir.empty()){
         dirs.push_back(fromDir);
         dirs.push_back(fromDir/"stashes");
-        dirs.push_back(fromDir/"nodules");
+        dirs.push_back(fromDir/"stashes");
         dirs.push_back(fromDir/".noqeri"/"cache");
     }
-    dirs.insert(dirs.end(),ndlSearchRoots_.begin(),ndlSearchRoots_.end());
+    dirs.insert(dirs.end(),stashSearchRoots_.begin(),stashSearchRoots_.end());
 
     std::error_code ec;
     for(const auto& dir:dirs){
@@ -409,31 +409,31 @@ std::filesystem::path ModuleGraph::resolveNdlArchiveCandidate(const std::string&
 
 bool ModuleGraph::load(const std::filesystem::path&root,Diagnostics&diagnostics){resetGraphState(root);ModuleId rootId=0;return loadOne(root,diagnostics,&rootId)&&!diagnostics.hasErrors();}
 bool ModuleGraph::loadWithOverlay(const std::filesystem::path&root,const std::filesystem::path&overlayPath,std::string overlayText,Diagnostics&diagnostics){resetGraphState(root);std::error_code ec;auto canonical=std::filesystem::weakly_canonical(overlayPath,ec);if(ec)canonical=std::filesystem::absolute(overlayPath,ec);overlays_[canonical.lexically_normal().generic_string()]=std::move(overlayText);ModuleId rootId=0;return loadOne(root,diagnostics,&rootId)&&!diagnostics.hasErrors();}
-void ModuleGraph::addNdlOverlayBuffer(const std::filesystem::path& logicalArchivePath,std::string archiveBytes){
+void ModuleGraph::addStashOverlayBuffer(const std::filesystem::path& logicalArchivePath,std::string archiveBytes){
     std::error_code ec;
     auto canonical=std::filesystem::weakly_canonical(logicalArchivePath,ec);
     if(ec)canonical=std::filesystem::absolute(logicalArchivePath,ec);
-    ndlBuffers_[canonical.lexically_normal().generic_string()]=std::move(archiveBytes);
+    stashBuffers_[canonical.lexically_normal().generic_string()]=std::move(archiveBytes);
 }
-void ModuleGraph::clearNdlOverlays(){ndlBuffers_.clear();}
-bool ModuleGraph::loadNdlBuffer(const std::string& logicalName,const std::string& archiveBytes,Diagnostics& diagnostics){
+void ModuleGraph::clearStashOverlays(){stashBuffers_.clear();}
+bool ModuleGraph::loadStashBuffer(const std::string& logicalName,const std::string& archiveBytes,Diagnostics& diagnostics){
     std::filesystem::path logical=logicalName;
-    if(logical.extension()!=".ndl")logical+=".ndl";
+    if(logical.extension()!=".stash")logical+=".stash";
     resetGraphState(logical);
     std::error_code ec;
     auto canonical=std::filesystem::weakly_canonical(logical,ec);
     if(ec)canonical=std::filesystem::absolute(logical,ec);
     canonical=canonical.lexically_normal();
     const std::string prevBuf=[&](){
-        auto it=ndlBuffers_.find(canonical.generic_string());
-        return it!=ndlBuffers_.end()?it->second:std::string{};
+        auto it=stashBuffers_.find(canonical.generic_string());
+        return it!=stashBuffers_.end()?it->second:std::string{};
     }();
-    const bool hadPrev=ndlBuffers_.count(canonical.generic_string())>0;
-    ndlBuffers_[canonical.generic_string()]=archiveBytes;
+    const bool hadPrev=stashBuffers_.count(canonical.generic_string())>0;
+    stashBuffers_[canonical.generic_string()]=archiveBytes;
     ModuleId rootId=0;
     const bool ok=loadOne(canonical,diagnostics,&rootId)&&!diagnostics.hasErrors();
-    if(hadPrev)ndlBuffers_[canonical.generic_string()]=prevBuf;
-    else ndlBuffers_.erase(canonical.generic_string());
+    if(hadPrev)stashBuffers_[canonical.generic_string()]=prevBuf;
+    else stashBuffers_.erase(canonical.generic_string());
     return ok;
 }
 // Parse independent, previously unseen local siblings concurrently. Graph
@@ -493,17 +493,17 @@ void ModuleGraph::prefetchLocalImports(const std::filesystem::path& parent,const
     parallelParsed_+=completed.load(std::memory_order_relaxed);
 }
 bool ModuleGraph::loadOne(const std::filesystem::path&input,Diagnostics&diagnostics,ModuleId*out){std::error_code ec;auto canonical=std::filesystem::weakly_canonical(input,ec);if(ec){canonical=std::filesystem::absolute(input,ec);if(ec){diagnostics.error("NQR-M6000",{},"module source not found: "+input.string(),"check import paths relative to the importing file");return false;}}canonical=canonical.lexically_normal();const auto key=canonical.generic_string();if(auto found=byCanonicalPath_.find(key);found!=byCanonicalPath_.end()){if(out)*out=found->second;return true;}
-if(canonical.extension()==".ndl"||ndlBuffers_.count(key)){
-    if(loadingNdlArchives_.count(key)){
-        diagnostics.error("NQR-M6012",{},"circular .ndl dependency detected involving '"+input.string()+"'");
+if(canonical.extension()==".stash"||stashBuffers_.count(key)){
+    if(loadingStashArchives_.count(key)){
+        diagnostics.error("NQR-M6012",{},"circular .stash dependency detected involving '"+input.string()+"'");
         return false;
     }
-    auto loadedIt=ndlLoadedArchives_.find(key);
+    auto loadedIt=stashLoadedArchives_.find(key);
     std::filesystem::path entryVirtualPath;
-    if(loadedIt!=ndlLoadedArchives_.end()){
+    if(loadedIt!=stashLoadedArchives_.end()){
         entryVirtualPath=loadedIt->second;
     }else{
-        diagnostics.error("NQR-M6010",{},"legacy .ndl nodule archives are removed: '"+input.string()+"'","use stashes packages instead");
+        diagnostics.error("NQR-M6010",{},"legacy .stash archives are removed: '"+input.string()+"'","use stashes packages instead");
         return false;
     }
     ModuleId entryId=0;
@@ -586,19 +586,19 @@ ModuleUnit unit;unit.id=id;unit.source=sourceId;unit.path=canonical;unit.ast=ast
         };
         const bool existsNormal=std::filesystem::exists(child)||
             overlays_.count(childKey(child))>0||
-            ndlBuffers_.count(childKey(child))>0;
+            stashBuffers_.count(childKey(child))>0;
         if(!existsNormal && !standard) {
-            if(auto pkgIt=ndlPackageEntries_.find(imported->path);pkgIt!=ndlPackageEntries_.end()){
+            if(auto pkgIt=stashPackageEntries_.find(imported->path);pkgIt!=stashPackageEntries_.end()){
                 child=pkgIt->second;
             }else{
-                const auto cand=resolveNdlArchiveCandidate(imported->path,"",canonical.parent_path());
+                const auto cand=resolveStashArchiveCandidate(imported->path,"",canonical.parent_path());
                 if(!cand.empty())child=cand;
             }
         }
         const auto resolvedKey=childKey(child);
         if(!std::filesystem::exists(child) &&
            overlays_.find(resolvedKey)==overlays_.end() &&
-           ndlBuffers_.find(resolvedKey)==ndlBuffers_.end()) {
+           stashBuffers_.find(resolvedKey)==stashBuffers_.end()) {
             loadingModules_.erase(key);
             diagnostics.error("NQR-M6002",imported->span,
                 "cannot find imported module '"+imported->path+"'",

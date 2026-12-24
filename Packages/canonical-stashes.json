@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "edition": "2026",
+  "version": "1.1.0",
+  "packages": [
+    {"name":"dhow","repository":"https://github.com/EMN90909/Dhow","coordinate":"noqeri/dhow","version":"1.1.0","integrity":"sha256:f581cc8d0dba009bfdd76a0137df8632a4597c93174c954cc4d7ccd952af25f3","entry":"src/http.noqeri"},
+    {"name":"sock","repository":"https://github.com/EMN90909/Sock","coordinate":"noqeri/sock","version":"1.1.0","integrity":"sha256:c88339d9c5c5639aab793056febfc57478dceaa01a03110d18febaadcdeb1cfa","entry":"src/net.noqeri"},
+    {"name":"loc","repository":"https://github.com/EMN90909/Loc","coordinate":"noqeri/loc","version":"1.1.0","integrity":"sha256:44a1874a70d27ddc747a2fa94802152cf52ce8e6cff2dcfb20801b645a58294f","entry":"src/loc.noqeri"},
+    {"name":"jot","repository":"https://github.com/EMN90909/Jot","coordinate":"noqeri/jot","version":"1.1.0","integrity":"sha256:e05430dd09149609490510177973d3db27ef8f2650b4e346ae714584ffe532ee","entry":"src/json.noqeri"},
+    {"name":"rex","repository":"https://github.com/EMN90909/Rex","coordinate":"noqeri/rex","version":"1.1.0","integrity":"sha256:3696789f43de072125c2fcb0a0326e90c60bf80413c8d703cbc60e6c19ddca55","entry":"src/regex.noqeri"},
+    {"name":"octet","repository":"https://github.com/EMN90909/Octet","coordinate":"noqeri/octet","version":"1.1.0","integrity":"sha256:7e76a37a5394925f7b62887897d02887e09a2fd85a3c9f817fb58f5d251a30d5","entry":"src/octet.noqeri"},
+    {"name":"entropy","repository":"https://github.com/EMN90909/Entropy","coordinate":"noqeri/entropy","version":"1.1.0","integrity":"sha256:2982848fff8d120a8fb659425c0a7eaedabe6be16f52f3ea30f289224b5b374a","entry":"src/entropy.noqeri"},
+    {"name":"cipher","repository":"https://github.com/EMN90909/Cipher","coordinate":"noqeri/cipher","version":"1.1.0","integrity":"sha256:0f8b2d1393553ab05e7d7ef0cc7ccb70414f6ce205d273ad16e863b5108d5222","entry":"src/crypto.noqeri"},
+    {"name":"deflate","repository":"https://github.com/EMN90909/Deflate","coordinate":"noqeri/deflate","version":"1.1.0","integrity":"sha256:2a1c2067fbfab22d90ffad8142cb34a88a793612e9da08dc9ed140db5ef0030b","entry":"src/compress.noqeri"},
+    {"name":"mutex","repository":"https://github.com/EMN90909/Mutex","coordinate":"noqeri/mutex","version":"1.1.0","integrity":"sha256:eddc25375c3d4a6fcb5754e9026076fe4e91048f1e75b582c09bc54817e5eef7","entry":"src/sync.noqeri"},
+    {"name":"path","repository":"https://github.com/EMN90909/Path","coordinate":"noqeri/path","version":"1.1.0","integrity":"sha256:c091dd39c20552223e615693efd8d2b63754cffa9ba58299809d70853c5171a8","entry":"src/path.noqeri"},
+    {"name":"stdio","repository":"https://github.com/EMN90909/Stdio","coordinate":"noqeri/stdio","version":"1.1.0","integrity":"sha256:eba2f3ebbd1f7aa41a800c5325a5f71a488f720d5efeab8872a11555812488f3","entry":"src/std_io.noqeri"},
+    {"name":"inode","repository":"https://github.com/EMN90909/Inode","coordinate":"noqeri/inode","version":"1.1.0","integrity":"sha256:204595dd2865943a8317b3dd2462d603648511cea3626e929a85549e2d3b1262","entry":"src/fs.noqeri"},
+    {"name":"trace","repository":"https://github.com/EMN90909/Trace","coordinate":"noqeri/trace","version":"1.1.0","integrity":"sha256:5323014f405f04d33e62967f065abd14e7086f0761d01a24807dcf021946fd8b","entry":"src/log.noqeri"},
+    {"name":"lite","repository":"https://github.com/EMN90909/Lite","coordinate":"noqeri/lite","version":"1.1.0","integrity":"sha256:53d0a506ba4684a87821e472f3c3b1c0727fb12642270534786121bd491c9847","entry":"src/sqlite.noqeri"},
+    {"name":"assert","repository":"https://github.com/EMN90909/Assert","coordinate":"noqeri/assert","version":"1.1.0","integrity":"sha256:4e9eef3b61fbe4f68ecb15550e59531549d94e7d648dd967998d9812658ab5d3","entry":"src/test.noqeri"},
+    {"name":"epoch","repository":"https://github.com/EMN90909/Epoch","coordinate":"noqeri/epoch","version":"1.1.0","integrity":"sha256:7793b39d0fe97cb42d6df5cb9cdec8b1602505d45835cfb9f29851b5b695c69d","entry":"src/time.noqeri"},
+    {"name":"env","repository":"https://github.com/EMN90909/Env","coordinate":"noqeri/env","version":"1.1.0","integrity":"sha256:dac55e6721fbf46f492a63713dbc1e1901df49c4e2cdb79bf5c7da608b624766","entry":"src/env.noqeri"}
+  ]
+}

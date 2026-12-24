@@ -1,4 +1,4 @@
-# Control Flow, Closures & Comprehensions (Noqeri v0.1.5.7)
+# Control Flow, Closures & Comprehensions (Noqeri v0.1.6)
 
 Noqeri provides predictable, readable control flow without hidden runtime overhead. Condition parentheses are optional on `if` and `while`.
 
@@ -106,7 +106,7 @@ fn apply_bias(x: int): int {
 }
 ```
 
-> **Boundary:** Escaping first-class closures and general indirect function-pointer calls are not part of the v0.1.5.7 hosted surface.
+> **Boundary:** Escaping first-class closures and general indirect function-pointer calls are not part of the v0.1.6 hosted surface.
 
 ### Source-First Comprehensions
 

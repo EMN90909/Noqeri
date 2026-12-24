@@ -1,6 +1,7 @@
 #include "noqeri/ai.hpp"
 #include "noqeri/rev.hpp"
 #include <cassert>
+#include "rev_test_support.hpp"
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -33,18 +34,18 @@ int main() {
         std::cerr << "actual events=" << rec.journal().events.size() << "\n";
         for (const auto& ev : rec.journal().events) std::cerr << "  " << ev.effectId << "\n";
     }
-    assert(rec.journal().events.size() == 3);
-    assert(rec.journal().events[0].effectId == "AI.train.seed");
-    assert(rec.journal().events[1].effectId == "AI.checkpoint.save");
-    assert(rec.journal().events[2].effectId == "AI.infer");
+    REV_CHECK(rec.journal().events.size() == 3);
+    REV_CHECK(rec.journal().events[0].effectId == "AI.train.seed");
+    REV_CHECK(rec.journal().events[1].effectId == "AI.checkpoint.save");
+    REV_CHECK(rec.journal().events[2].effectId == "AI.infer");
 
     std::string err;
     const auto tracePath = tmpDir / "ai.nqrev";
-    assert(rec.journal().writeBinary(tracePath, err));
+    REV_CHECK(rec.journal().writeBinary(tracePath, err));
 
     // Replay AI.infer from recorded trace
     noe::RevSession rep(noe::RevMode::Replay);
-    assert(rep.journal().readBinary(tracePath, err));
+    REV_CHECK(rep.journal().readBinary(tracePath, err));
     // Advance past train.seed and checkpoint.save by replaying inference directly on a sub-journal
     noe::RevSession inferRep(noe::RevMode::Replay);
     inferRep.journal() = rec.journal();
@@ -62,12 +63,12 @@ int main() {
         noe::RevScopedSession scope(&inferReplay);
         p2 = noqeri_ai::predict_probability(model, {1.0, 0.5});
     }
-    assert(std::abs(p1 - p2) < 1e-12);
-    assert(std::abs(p1 - pRec) < 1e-12);
+    REV_CHECK(std::abs(p1 - p2) < 1e-12);
+    REV_CHECK(std::abs(p1 - pRec) < 1e-12);
 
     const auto proofPath = tmpDir / "ai.nqproof";
-    assert(inferReplay.writeProof(proofPath, true, "ai-rev-verified", err));
-    assert(std::filesystem::exists(proofPath));
+    REV_CHECK(inferReplay.writeProof(proofPath, true, "ai-rev-verified", err));
+    REV_CHECK(std::filesystem::exists(proofPath));
 
     std::filesystem::remove_all(tmpDir);
     std::cout << "PASS: ai_rev_test (AI.train.seed, AI.checkpoint.save, AI.infer record & replay, .nqai/.nqrev/.nqproof)\n";
