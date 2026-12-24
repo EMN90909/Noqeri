@@ -2,15 +2,15 @@
   "name": "noqeri-language",
   "displayName": "noqeri Language",
   "description": "Language support for noqeri (.noqeri)",
-  "version": "1.0.0",
+  "version": "0.1.6",
   "publisher": "noqeri-lang",
   "license": "MIT",
   "icon": "assets/noqeri-mark.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/EMN90909/NoeCode.git"
+    "url": "https://github.com/EMN90909/Noqeri.git"
   },
-  "homepage": "https://github.com/EMN90909/NoeCode#readme",
+  "homepage": "https://github.com/EMN90909/Noqeri#readme",
   "engines": {
     "vscode": "^1.85.0"
   },
