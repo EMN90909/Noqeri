@@ -568,7 +568,7 @@ function nqOptimizerResolveVarConst(instructions: []NqNirInstruction, sym: u64, 
 }
 
 function nqOptimizerEliminateProvenBoundsChecksWithScratch(instructions: []NqNirInstruction,
-        isTarget: []u8, regEpoch: []usize, regLo: []i64, regHi: []i64): usize {
+        isTarget: []u8, regEpoch: []usize, regLo: []i64, regHi: []isize): usize {
     let n: usize = len(instructions)
     if n == 0 as usize || n > 131072 as usize { return 0 as usize }
     let hasBnd: bool = false
@@ -865,7 +865,7 @@ function nqOptimizerEliminateProvenBoundsChecksWithScratch(instructions: []NqNir
         if op == nqNirConstI64() && d >= 0 as isize && (d as usize) < regCap {
             regEpoch[d as usize] = epoch
             regLo[d as usize] = ins.immediate
-            regHi[d as usize] = ins.immediate
+            regHi[d as usize] = ins.immediate as isize
         } else if op == nqNirLoad() && d >= 0 as isize && (d as usize) < regCap {
             let foundBnd: bool = false
             let li: usize = lpCount
@@ -874,7 +874,7 @@ function nqOptimizerEliminateProvenBoundsChecksWithScratch(instructions: []NqNir
                 if lpSym[li] == ins.symbol && pc >= lpStart[li] && pc <= lpEnd[li] {
                     regEpoch[d as usize] = epoch
                     regLo[d as usize] = lpLo[li]
-                    regHi[d as usize] = lpHi[li]
+                    regHi[d as usize] = lpHi[li] as isize
                     foundBnd = true
                     break
                 }
@@ -884,7 +884,7 @@ function nqOptimizerEliminateProvenBoundsChecksWithScratch(instructions: []NqNir
                 if nqOptimizerResolveVarConst(instructions, ins.symbol, pc, firstTarget, slice(addrSyms), addrCount, &cVal) {
                     regEpoch[d as usize] = epoch
                     regLo[d as usize] = cVal
-                    regHi[d as usize] = cVal
+                    regHi[d as usize] = cVal as isize
                 }
             }
         } else if (op == nqNirMove() || op == nqNirCast()) && d >= 0 as isize && (d as usize) < regCap && ins.left >= 0 as isize && (ins.left as usize) < regCap && regEpoch[ins.left as usize] == epoch {
@@ -896,29 +896,29 @@ function nqOptimizerEliminateProvenBoundsChecksWithScratch(instructions: []NqNir
         } else if (op == nqNirAdd() || op == nqNirSub() || op == nqNirMul()) && ins.typeCode != nqAstTypeFloat() && d >= 0 as isize && (d as usize) < regCap {
             if ins.left >= 0 as isize && (ins.left as usize) < regCap && ins.right >= 0 as isize && (ins.right as usize) < regCap && regEpoch[ins.left as usize] == epoch && regEpoch[ins.right as usize] == epoch {
                 let lLo: i64 = regLo[ins.left as usize]
-                let lHi: i64 = regHi[ins.left as usize]
+                let lHi: i64 = regHi[ins.left as usize] as i64
                 let rLo: i64 = regLo[ins.right as usize]
-                let rHi: i64 = regHi[ins.right as usize]
+                let rHi: i64 = regHi[ins.right as usize] as i64
                 if lLo >= -1000000000 as i64 && lHi <= 1000000000 as i64 && rLo >= -1000000000 as i64 && rHi <= 1000000000 as i64 {
                     if op == nqNirAdd() {
                         regEpoch[d as usize] = epoch
                         regLo[d as usize] = lLo + rLo
-                        regHi[d as usize] = lHi + rHi
+                        regHi[d as usize] = (lHi + rHi) as isize
                     } else if op == nqNirSub() {
                         regEpoch[d as usize] = epoch
                         regLo[d as usize] = lLo - rHi
-                        regHi[d as usize] = lHi - rLo
+                        regHi[d as usize] = (lHi - rLo) as isize
                     } else if lLo >= 0 as i64 && rLo >= 0 as i64 && lHi <= 1000000 as i64 && rHi <= 1000000 as i64 {
                         regEpoch[d as usize] = epoch
                         regLo[d as usize] = lLo * rLo
-                        regHi[d as usize] = lHi * rHi
+                        regHi[d as usize] = (lHi * rHi) as isize
                     }
                 }
             }
         } else if op == nqNirBoundsCheck() && ins.left >= 0 as isize && (ins.left as usize) < regCap && ins.right >= 0 as isize && (ins.right as usize) < regCap {
             if regEpoch[ins.left as usize] == epoch && regEpoch[ins.right as usize] == epoch {
                 let idxLo: i64 = regLo[ins.left as usize]
-                let idxHi: i64 = regHi[ins.left as usize]
+                let idxHi: i64 = regHi[ins.left as usize] as i64
                 let bndLo: i64 = regLo[ins.right as usize]
                 if idxLo >= 0 as i64 && idxHi < bndLo {
                     ins.opcode = nqNirNop()
