@@ -2,9 +2,19 @@
 
 Noqeri compiler semantics live in `Compiler/selfhost/*.noqeri`: lexical analysis, parsing, semantic analysis, generic inference, NIR lowering, optimization, safety checks, target policy and NQRI serialization are Noqeri-owned.
 
+## Compiler selection
+
+The normal development compiler is the native Stage-4 artifact produced by
+`scripts/bootstrap-native.sh` (`build-selfhost-native/noqeri-stage4-native`).
+It executes the Noqeri self-host compiler as native machine code and should be
+used for local compilation, benchmarks, and editor tooling. `scripts/build.sh`
+selects this path by default; set `NOQERI_BOOTSTRAP_MODEL=nqri` only when an
+independent NQRI reproducibility check is specifically required.
+
 ## Pinned NQRI bootstrap acceptance chain
 
-The current self-host bootstrap is an **NQRI bytecode bootstrap**. It is not a native-code self-host proof. `scripts/build.sh` and `scripts/build.ps1` delegate to `scripts/bootstrap-nqri.*` and enforce one concrete acceptance chain:
+The NQRI path is a **verification-only bootstrap**. It is not the everyday
+compiler path. `scripts/bootstrap-nqri.*` enforces one concrete acceptance chain:
 
 1. Build or locate `noqeri-nqri`, the C++ NQRI virtual machine in `Runtime/native/nqri_vm.cpp`.
 2. Load the committed Stage-1 compiler from `Compiler/selfhost/trusted-stage1.nqri` and its digest from `Compiler/selfhost/trusted-stage1.sha256`.

@@ -2,7 +2,7 @@
 private:
     std::unordered_map<std::int64_t,std::vector<Value>> growingIntLists_;
     std::int64_t nextGrowingIntList_=1;
-    struct Frame{std::vector<Value> regs;std::vector<std::uint8_t> regInit;std::unordered_map<std::uint64_t,std::shared_ptr<Cell>> cells;std::vector<Value> pendingArgs;std::vector<std::uint8_t> pendingArgInit;std::vector<Value> args;std::size_t pc=0;};
+    struct Frame{std::vector<Value> regs;std::vector<std::uint8_t> regInit;std::unordered_map<std::uint64_t,std::shared_ptr<Cell>> cells;std::vector<Value> pendingArgs;std::vector<std::uint8_t> pendingArgInit;std::vector<Value> callArgs;std::vector<Value> args;std::size_t pc=0;};
     const Value& getReg(Frame& frame,std::int64_t id,const Instruction&){if(id<0)throw RuntimeError("read of negative register");const auto idx=static_cast<std::size_t>(id);if(idx>=frame.regInit.size()||!frame.regInit[idx])throw RuntimeError("read of undefined register "+std::to_string(id));return frame.regs[idx];}
     void setReg(Frame& frame,std::int64_t id,Value value){if(id<0)return;const auto idx=static_cast<std::size_t>(id);if(idx>=frame.regs.size()){if(idx>=1048576u)throw RuntimeError("register index out of range");frame.regs.resize(idx+1);frame.regInit.resize(idx+1,0);}frame.regs[idx]=std::move(value);frame.regInit[idx]=1;}
     std::shared_ptr<Cell> cell(Frame& frame,std::uint64_t symbol){auto& c=frame.cells[symbol];if(!c)c=std::make_shared<Cell>();return c;}

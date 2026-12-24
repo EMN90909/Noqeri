@@ -12,4 +12,10 @@ if [ ! -x "$BUILD_DIR/noqeri" ] && [ ! -f "$BUILD_DIR/noqeri.exe" ] || [ "${NOQE
   cmake -S "$ROOT" -B "$BUILD_DIR" $GEN_ARGS -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING="${NOQERI_BUILD_TESTING:-OFF}"
   cmake --build "$BUILD_DIR" --config Release --target noqeri noqeri-nqri --parallel "$JOBS"
 fi
-NOQERI_NQRI_RUNTIME="${NOQERI_NQRI_RUNTIME:-$BUILD_DIR/noqeri-nqri}" BUILD_DIR="$BUILD_DIR" sh "$ROOT/scripts/bootstrap-nqri.sh" "$@"
+# Native Stage-4 is the normal compiler path. NQRI remains an explicit,
+# independently pinned reproducibility check (NOQERI_BOOTSTRAP_MODEL=nqri).
+if [ "${NOQERI_BOOTSTRAP_MODEL:-native}" = "nqri" ]; then
+  NOQERI_NQRI_RUNTIME="${NOQERI_NQRI_RUNTIME:-$BUILD_DIR/noqeri-nqri}" BUILD_DIR="$BUILD_DIR" sh "$ROOT/scripts/bootstrap-nqri.sh" "$@"
+else
+  BUILD_DIR="${NOQERI_NATIVE_BUILD_DIR:-$ROOT/build-selfhost-native}" bash "$ROOT/scripts/bootstrap-native.sh"
+fi
