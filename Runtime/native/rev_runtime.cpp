@@ -514,7 +514,7 @@ bool fillCsprng(unsigned char* out, std::size_t len) {
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
     arc4random_buf(out, len);
     return true;
-#elif defined(__linux__)
+#elif defined(__linux__) && (!defined(__ANDROID__) || (defined(__ANDROID_API__) && __ANDROID_API__ >= 28))
     std::size_t offset = 0;
     while (offset < len) {
         ssize_t n = ::getrandom(out + offset, len - offset, 0);

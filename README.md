@@ -440,7 +440,7 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 | Implementation | Boot / Warmup | Bandwidth (64 MiB / 256 MiB) | Modulo Heavy (100M) | Matrix Heavy (512x512) | Sort Heavy (8k) | Image Heavy (1024x1024) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | **Noqeri (`LLVM AOT`)** | 0.000319 s (384 KB) | 0.070906 s (3.79 GB/s) | **0.068737 s** (512 KB) | 0.074258 s (6.38 MB) | 0.01279 s | 0.007642 s (8.38 MB) |
-| **Noqeri (`Selfhost NIR`)** | 0.001727 s (384 KB) | 0.087761 s (3.06 GB/s) | 0.186778 s (512 KB) | 0.134308 s (6.38 MB) | 0.028830 s (640 KB) | 0.014732 s (8.38 MB) |
+| **Noqeri (`Selfhost NIR`)** | 0.001723 s (384 KB) | 0.084531 s (3.18 GB/s) | 0.148793 s (512 KB) | 0.091732 s (6.38 MB) | 0.037903 s (640 KB) | 0.012304 s (8.38 MB) |
 | **Noqeri (`C Compat`)** | **0.000280 s** (384 KB) | 0.075374 s (3.56 GB/s) | 0.098096 s (512 KB) | 0.111064 s (6.38 MB) | — | 0.008230 s (8.38 MB) |
 | **C (`gcc -O3`)** | 0.002039 s (384 KB) | 0.076143 s (3.53 GB/s) | 0.117227 s (512 KB) | 0.080223 s (6.38 MB) | 0.012749 s (640 KB) | 0.006898 s (8.38 MB) |
 | **C++ (`g++ -O3`)** | 0.003413 s (1.50 MB) | 0.087331 s (3.07 GB/s) | 0.112149 s (1.62 MB) | 0.080659 s (7.38 MB) | 0.006839 s (1.75 MB) | 0.007701 s (9.38 MB) |
