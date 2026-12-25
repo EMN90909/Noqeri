@@ -1005,6 +1005,10 @@ function nqOptimizerForwardDominatedLoadsWithScratch(instructions: []NqNirInstru
     i = 0 as usize
     while i < 256 as usize { slotEpoch[i] = 0 as usize i = i + 1 as usize }
     let epoch: usize = 1 as usize
+    let maxEpoch: usize = 1 as usize
+    let edgeTarget: [usize; 64]
+    let edgeEpoch: [usize; 64]
+    let edgeCount: usize = 0 as usize
     let changes: usize = 0 as usize
     let pc: usize = 0 as usize
     while pc < n {
@@ -1017,16 +1021,36 @@ function nqOptimizerForwardDominatedLoadsWithScratch(instructions: []NqNirInstru
             } else {
                 let prevOp: int = instructions[pc - 1 as usize].opcode
                 if prevOp == nqNirJump() || prevOp == nqNirReturn() || prevOp == nqNirThrow() {
-                    resetEpoch = true
+                    let ek: usize = 0 as usize
+                    let foundEdge: bool = false
+                    while ek < edgeCount {
+                        if edgeTarget[ek] == pc {
+                            epoch = edgeEpoch[ek]
+                            foundEdge = true
+                            break
+                        }
+                        ek = ek + 1 as usize
+                    }
+                    if !foundEdge { resetEpoch = true }
                 }
             }
         }
         if resetEpoch {
-            epoch = epoch + 1 as usize
+            maxEpoch = maxEpoch + 1 as usize
+            epoch = maxEpoch
+        }
+        if (op == nqNirJump() || op == nqNirBranch()) && ins.immediate > (pc as i64) {
+            let et: usize = ins.immediate as usize
+            if et < n && predCount[et] == 1 as u8 && edgeCount < 64 as usize {
+                edgeTarget[edgeCount] = et
+                edgeEpoch[edgeCount] = epoch
+                edgeCount = edgeCount + 1 as usize
+            }
         }
         let isBarrier: bool = ((ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32) || ((ins.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32) || op == nqNirStore() || op == nqNirStoreMemory() || op == nqNirCall() || op == nqNirEffectCall() || op == nqNirAsm() || op == nqNirAtomicStore() || op == nqNirAtomicExchange() || op == nqNirCmpXchg() || op == nqNirFence() || op == nqNirTry() || op == nqNirIntrinsic() || op == nqNirParameter() || op == nqNirReturn() || op == nqNirThrow()
         if isBarrier {
-            epoch = epoch + 1 as usize
+            maxEpoch = maxEpoch + 1 as usize
+            epoch = maxEpoch
         } else if ins.dest >= 0 as isize && (ins.dest as usize) < len(regEpoch) {
             let d: usize = ins.dest as usize
             if op == nqNirLoad() {
