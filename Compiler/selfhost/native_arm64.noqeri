@@ -370,7 +370,7 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
         }
 
         let numRegs: usize = (maxReg + 1 as isize) as usize
-        if numRegs > 65536 as usize { return -43 as isize }
+        if numRegs > 98304 as usize { return -43 as isize }
 
         let usedCalleeCount: usize = 0 as usize
         while usedCalleeCount < 5 as usize {

@@ -825,16 +825,16 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
     let symNativeMainArm64Id: u64 = nqNirSymbolId(slice(nativeMainArm64Name), 0 as usize, 24 as usize)
 
     // Per-function scratch tables
-    let regArrayLen: [usize; 65536]
-    let regIsSlice: [bool; 65536]
-    let regAddrVar: [isize; 65536]
-    let regDefCount: [u8; 65536]
-    let regIsConst: [bool; 65536]
-    let regConstVal: [i64; 65536]
-    let regDefBlock: [usize; 65536]
-    let regLastUsePc: [usize; 65536]
-    let regSingleBlock: [bool; 65536]
-    let regAliasHw: [int; 65536]
+    let regArrayLen: [usize; 98304]
+    let regIsSlice: [bool; 98304]
+    let regAddrVar: [isize; 98304]
+    let regDefCount: [u8; 98304]
+    let regIsConst: [bool; 98304]
+    let regConstVal: [i64; 98304]
+    let regDefBlock: [usize; 98304]
+    let regLastUsePc: [usize; 98304]
+    let regSingleBlock: [bool; 98304]
+    let regAliasHw: [int; 98304]
     let varSymbols: [u64; 2048]
     let varIsPtr: [bool; 2048]
     let varIsSlice: [bool; 2048]
@@ -894,7 +894,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
             if ins.dest > maxReg { maxReg = ins.dest }
             if ins.left > maxReg { maxReg = ins.left }
             if ins.right > maxReg { maxReg = ins.right }
-            if ins.dest >= 0 as isize && ins.dest < 65536 as isize {
+            if ins.dest >= 0 as isize && ins.dest < 98304 as isize {
                 regAddrVar[ins.dest as usize] = -1 as isize
             }
             if ins.opcode == nqNirLoad() || ins.opcode == nqNirStore() || ins.opcode == nqNirAddr() {
@@ -925,7 +925,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 }
                 if ins.opcode == nqNirAddr() {
                     varHasAddr[vi] = true
-                    if ins.dest >= 0 as isize && ins.dest < 65536 as isize {
+                    if ins.dest >= 0 as isize && ins.dest < 98304 as isize {
                         regAddrVar[ins.dest as usize] = vi as isize
                     }
                 } else {
@@ -944,10 +944,10 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     }
                 }
             }
-            if ins.opcode == nqNirMove() && ins.dest >= 0 as isize && ins.dest < 65536 as isize && ins.left >= 0 as isize && ins.left < 65536 as isize {
+            if ins.opcode == nqNirMove() && ins.dest >= 0 as isize && ins.dest < 98304 as isize && ins.left >= 0 as isize && ins.left < 98304 as isize {
                 regAddrVar[ins.dest as usize] = regAddrVar[ins.left as usize]
             }
-            if ins.opcode == nqNirPtrAdd() && ins.left >= 0 as isize && ins.left < 65536 as isize {
+            if ins.opcode == nqNirPtrAdd() && ins.left >= 0 as isize && ins.left < 98304 as isize {
                 let avi: isize = regAddrVar[ins.left as usize]
                 if avi >= 0 as isize {
                     varIsPtr[avi as usize] = true
@@ -990,7 +990,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
         }
 
         let numRegs: usize = (maxReg + 1 as isize) as usize
-        if numRegs > 65536 as usize { return -43 as isize }
+        if numRegs > 98304 as usize { return -43 as isize }
         let ri: usize = 0 as usize
         while ri < numRegs {
             regArrayLen[ri] = 0 as usize
@@ -1166,23 +1166,34 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
 
         // Caller-saved variable registers (rsi, rdi) are safe for variables whose entire lifetime
         // strictly follows all Call/EffectCall/StackAlloc/Asm/Parameter instructions with no backedge to them.
-        let lastClobberPc: isize = -1 as isize
-        let cScan: usize = 0 as usize
-        while cScan < countPc {
-            let opSp: int = instructions[firstPc + cScan].opcode
-            if opSp == nqNirCall() || opSp == nqNirEffectCall() || opSp == nqNirStackAlloc() || opSp == nqNirAsm() || opSp == nqNirParameter() {
-                lastClobberPc = cScan as isize
+        let lastBackedgePc: isize = -1 as isize
+        let bScan: usize = 0 as usize
+        while bScan < countPc {
+            let bIns: *NqNirInstruction = &instructions[firstPc + bScan]
+            if (bIns.opcode == nqNirJump() || bIns.opcode == nqNirBranch()) && bIns.immediate >= 0 as i64 {
+                let targetRel: isize = (bIns.immediate as isize) - (firstPc as isize)
+                if targetRel <= (bScan as isize) && (bScan as isize) > lastBackedgePc {
+                    lastBackedgePc = bScan as isize
+                }
             }
-            cScan = cScan + 1 as usize
+            bScan = bScan + 1 as usize
         }
         let vsi: usize = 0 as usize
         while vsi < varCount {
             if !varHasAddr[vsi] && varUses[vsi] > 1 as usize && varLoads[vsi] > 0 as usize && varFirstPc[vsi] <= varLastPc[vsi] {
-                if (varFirstPc[vsi] as isize) > lastClobberPc && lastClobberPc < (firstJumpTargetPc as isize) {
-                    varSpansCall[vsi] = false
-                } else {
-                    varSpansCall[vsi] = true
+                let spans: bool = false
+                let cScan: usize = 0 as usize
+                while cScan < countPc {
+                    let opSp: int = instructions[firstPc + cScan].opcode
+                    if opSp == nqNirCall() || opSp == nqNirEffectCall() || opSp == nqNirStackAlloc() || opSp == nqNirAsm() || opSp == nqNirParameter() {
+                        if (cScan >= varFirstPc[vsi] && cScan <= varLastPc[vsi]) || (cScan >= firstJumpTargetPc && (cScan as isize) <= lastBackedgePc) {
+                            spans = true
+                            break
+                        }
+                    }
+                    cScan = cScan + 1 as usize
                 }
+                varSpansCall[vsi] = spans
             }
             vsi = vsi + 1 as usize
         }
@@ -1200,9 +1211,9 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     let take: bool = false
                     if bestVi < 0 as isize {
                         take = true
-                    } else if needC && !bestNeedCallee {
+                    } else if varWeight[vscan] > bestScore {
                         take = true
-                    } else if needC == bestNeedCallee && varWeight[vscan] > bestScore {
+                    } else if varWeight[vscan] == bestScore && needC && !bestNeedCallee {
                         take = true
                     }
                     if take {
@@ -1300,11 +1311,232 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
         let pkInit: usize = 0 as usize
         while pkInit < 4 as usize { poolSsa[pkInit] = -1 as isize pkInit = pkInit + 1 as usize }
 
+        let unrollActive: bool = false
+        let unrollStartPc: usize = 0 as usize
+        let unrollEndPc: usize = 0 as usize
+        let unrollIter: int = 0
+        let unrollHeadOff: usize = 0 as usize
+        let unrollExitP1: usize = 0 as usize
+        let unrollExitP2: usize = 0 as usize
+        let unrollScalarHeadPc: usize = 0 as usize
+        let unrollScalarBackPc: usize = 0 as usize
+        let unrollScalarHeadOff: usize = 0 as usize
+        let unrollHasScalar: bool = false
+
         pc = 0 as usize
         while pc < countPc {
-            instrOffsets[pc] = textPos
+            if unrollActive && pc == unrollEndPc {
+                raxReg = -1 as isize
+                let pkU: usize = 0 as usize
+                while pkU < 4 as usize { poolSsa[pkU] = -1 as isize pkU = pkU + 1 as usize }
+                unrollIter = unrollIter + 1
+                if unrollIter < 4 {
+                    pc = unrollStartPc
+                    continue
+                }
+                if !nqX64Put8(slice(textBuf), &textPos, 0xe9 as u8) { return -2 as isize }
+                if !nqX64PutI32(slice(textBuf), &textPos, (unrollHeadOff as i64) - ((textPos + 4 as usize) as i64)) { return -2 as isize }
+                unrollActive = false
+                if unrollExitP1 != 0 as usize {
+                    if !nqX64PatchI32(slice(textBuf), unrollExitP1, (textPos as i64) - ((unrollExitP1 + 4 as usize) as i64)) { return -2 as isize }
+                }
+                if !nqX64PatchI32(slice(textBuf), unrollExitP2, (textPos as i64) - ((unrollExitP2 + 4 as usize) as i64)) { return -2 as isize }
+                unrollHasScalar = true
+                unrollScalarHeadOff = textPos
+                pc = unrollScalarHeadPc
+                continue
+            }
+            if !unrollActive && (!unrollHasScalar || pc != unrollScalarHeadPc) {
+                instrOffsets[pc] = textPos
+            }
             let ins: *NqNirInstruction = &instructions[firstPc + pc]
             let op: int = ins.opcode
+
+            if !unrollActive && (!unrollHasScalar || pc != unrollScalarHeadPc) && (op == nqNirLabel() || (pc < 32769 as usize && isTarget[pc] == fnTargetMark)) {
+                // Detect pure single-block counted while loop (supports branch-threaded headers)
+                let uBackPc: usize = 0 as usize
+                let uScanMax: usize = pc + 76 as usize
+                if uScanMax > countPc { uScanMax = countPc }
+                let uScan: usize = pc + 3 as usize
+                while uScan < uScanMax {
+                    let uIns: *NqNirInstruction = &instructions[firstPc + uScan]
+                    if uIns.opcode == nqNirJump() && uIns.immediate == (firstPc + pc) as i64 {
+                        uBackPc = uScan
+                        break
+                    }
+                    uScan = uScan + 1 as usize
+                }
+                if uBackPc > pc + 3 as usize {
+                    let uBranchPc: usize = 0 as usize
+                    let uBranchCount: usize = 0 as usize
+                    uScan = pc
+                    while uScan < uBackPc {
+                        if instructions[firstPc + uScan].opcode == nqNirBranch() {
+                            if uBranchCount == 0 as usize { uBranchPc = uScan }
+                            uBranchCount = uBranchCount + 1 as usize
+                        }
+                        uScan = uScan + 1 as usize
+                    }
+                    if uBranchCount == 1 as usize && uBranchPc >= pc + 3 as usize && uBranchPc + 3 as usize <= uBackPc && uBackPc - (uBranchPc + 1 as usize) <= 64 as usize {
+                        let cmpPcU: usize = uBranchPc - 1 as usize
+                        while cmpPcU > pc && instructions[firstPc + cmpPcU].opcode == nqNirNop() {
+                            cmpPcU = cmpPcU - 1 as usize
+                        }
+                        let brU: *NqNirInstruction = &instructions[firstPc + uBranchPc]
+                        let cmpU: *NqNirInstruction = &instructions[firstPc + cmpPcU]
+                        let exitRel: isize = (brU.immediate as isize) - (firstPc as isize)
+                        let condOk: bool = exitRel > (uBackPc as isize) && (cmpU.opcode == nqNirLt() || cmpU.opcode == nqNirLe()) && brU.left == cmpU.dest && cmpU.left >= 0 as isize && cmpU.right >= 0 as isize
+                        let hdrOk: bool = condOk
+                        let ivSym: u64 = 0 as u64
+                        let ivFound: bool = false
+                        let boundIsConst: bool = false
+                        let boundVal: i64 = 0 as i64
+                        let boundSym: u64 = 0 as u64
+                        let boundFound: bool = false
+                        if hdrOk && (cmpU.right as usize) < numRegs && regIsConst[cmpU.right as usize] {
+                            boundIsConst = true
+                            boundVal = regConstVal[cmpU.right as usize]
+                            boundFound = true
+                        }
+                        if hdrOk {
+                            uScan = pc
+                            while uScan < cmpPcU {
+                                let hIns: *NqNirInstruction = &instructions[firstPc + uScan]
+                                let hop: int = hIns.opcode
+                                if hop != nqNirLabel() && hop != nqNirLoad() && hop != nqNirConstI64() && hop != nqNirNop() { hdrOk = false break }
+                                if hIns.dest == cmpU.left {
+                                    if hop == nqNirLoad() { ivSym = hIns.symbol ivFound = true }
+                                    else { hdrOk = false break }
+                                }
+                                if !boundFound && hIns.dest == cmpU.right {
+                                    if hop == nqNirConstI64() { boundIsConst = true boundVal = hIns.immediate boundFound = true }
+                                    else if hop == nqNirLoad() { boundIsConst = false boundSym = hIns.symbol boundFound = true }
+                                    else { hdrOk = false break }
+                                }
+                                uScan = uScan + 1 as usize
+                            }
+                        }
+                        let ivVi: isize = -1 as isize
+                        let boundVi: isize = -1 as isize
+                        if hdrOk && ivFound && boundFound && (!boundIsConst || (boundVal >= 4 as i64 && boundVal <= 2000000000 as i64)) && (boundIsConst || boundSym != ivSym) {
+                            let viScan: usize = 0 as usize
+                            while viScan < varCount {
+                                if varSymbols[viScan] == ivSym { ivVi = viScan as isize }
+                                if !boundIsConst && varSymbols[viScan] == boundSym { boundVi = viScan as isize }
+                                viScan = viScan + 1 as usize
+                            }
+                            if ivVi < 0 as isize || varReg[ivVi as usize] < 0 || varHasAddr[ivVi as usize] { hdrOk = false }
+                            if !boundIsConst && (boundVi < 0 as isize || varHasAddr[boundVi as usize]) { hdrOk = false }
+                        } else {
+                            hdrOk = false
+                        }
+                        if hdrOk {
+                            // Verify no external or internal jump targets inside (pc .. uBackPc - 1]
+                            let jScan: usize = 0 as usize
+                            while jScan < countPc {
+                                let jIns: *NqNirInstruction = &instructions[firstPc + jScan]
+                                if (jIns.opcode == nqNirJump() || jIns.opcode == nqNirBranch()) && jIns.immediate >= 0 as i64 {
+                                    let jt: isize = (jIns.immediate as isize) - (firstPc as isize)
+                                    if jt > (pc as isize) && jt < (uBackPc as isize) { hdrOk = false break }
+                                    if jt == (pc as isize) && jScan > pc && jScan < uBackPc { hdrOk = false break }
+                                }
+                                jScan = jScan + 1 as usize
+                            }
+                        }
+                        if hdrOk {
+                            let ivStoreCount: usize = 0 as usize
+                            let stepOk: bool = false
+                            uScan = uBranchPc + 1 as usize
+                            while uScan < uBackPc {
+                                let bIns: *NqNirInstruction = &instructions[firstPc + uScan]
+                                let bop: int = bIns.opcode
+                                if bop == nqNirLabel() || bop == nqNirJump() || bop == nqNirBranch() || bop == nqNirCall() || bop == nqNirEffectCall() || bop == nqNirReturn() || bop == nqNirThrow() || bop == nqNirAsm() || bop == nqNirBoundsCheck() || bop == nqNirOverflowCheck() || bop == nqNirStackAlloc() || bop == nqNirAddr() || bop == nqNirTry() || (bop >= nqNirAtomicLoad() && bop <= nqNirIntrinsic()) {
+                                    hdrOk = false
+                                    break
+                                }
+                                if bop == nqNirStore() {
+                                    if !boundIsConst && bIns.symbol == boundSym { hdrOk = false break }
+                                    if bIns.symbol == ivSym {
+                                        ivStoreCount = ivStoreCount + 1 as usize
+                                        if ivStoreCount > 1 as usize || bIns.left < 0 as isize { hdrOk = false break }
+                                        let aScan: usize = uBranchPc + 1 as usize
+                                        while aScan < uScan {
+                                            let aIns: *NqNirInstruction = &instructions[firstPc + aScan]
+                                            if aIns.dest == bIns.left && aIns.opcode == nqNirAdd() && aIns.left >= 0 as isize && aIns.right >= 0 as isize {
+                                                let lConst1: bool = (aIns.left as usize) < numRegs && regIsConst[aIns.left as usize] && regConstVal[aIns.left as usize] == 1 as i64
+                                                let rConst1: bool = (aIns.right as usize) < numRegs && regIsConst[aIns.right as usize] && regConstVal[aIns.right as usize] == 1 as i64
+                                                let otherReg: isize = -1 as isize
+                                                if rConst1 { otherReg = aIns.left }
+                                                else if lConst1 { otherReg = aIns.right }
+                                                if otherReg >= 0 as isize {
+                                                    let lScan: usize = pc
+                                                    while lScan < aScan {
+                                                        let lIns: *NqNirInstruction = &instructions[firstPc + lScan]
+                                                        if lIns.dest == otherReg && lIns.opcode == nqNirLoad() && lIns.symbol == ivSym {
+                                                            stepOk = true
+                                                            break
+                                                        }
+                                                        lScan = lScan + 1 as usize
+                                                    }
+                                                }
+                                            }
+                                            aScan = aScan + 1 as usize
+                                        }
+                                    }
+                                }
+                                uScan = uScan + 1 as usize
+                            }
+                            if ivStoreCount != 1 as usize || !stepOk { hdrOk = false }
+                        }
+                        if hdrOk {
+                            raxReg = -1 as isize
+                            let pkZ: usize = 0 as usize
+                            while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
+                            unrollHeadOff = textPos
+                            let isUnsigned: bool = (cmpU.flags / nqNirFlagUnsigned()) % 2 as u32 == 1 as u32
+                            if boundIsConst {
+                                if !nqX64EmitMovImm64(slice(textBuf), &textPos, 0, boundVal - 3 as i64) { return -2 as isize }
+                                if !nqX64EmitAluRR(slice(textBuf), &textPos, 0x39 as u8, varReg[ivVi as usize], 0) { return -2 as isize }
+                                unrollExitP1 = 0 as usize
+                            } else {
+                                if varReg[boundVi as usize] >= 0 {
+                                    if !nqX64EmitMovRR(slice(textBuf), &textPos, 0, varReg[boundVi as usize]) { return -2 as isize }
+                                } else {
+                                    if !nqX64EmitLoadRbp(slice(textBuf), &textPos, 0, varBaseOff + (boundVi as usize) * 8 as usize) { return -2 as isize }
+                                }
+                                if !nqX64EmitAluRegImm32(slice(textBuf), &textPos, 7, 0, 3 as i64) { return -2 as isize }
+                                if !nqX64Put8(slice(textBuf), &textPos, 0x0f as u8) { return -2 as isize }
+                                let jcc1: u8 = 0x8c as u8
+                                if isUnsigned { jcc1 = 0x82 as u8 }
+                                if !nqX64Put8(slice(textBuf), &textPos, jcc1) { return -2 as isize }
+                                unrollExitP1 = textPos
+                                if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+                                if !nqX64EmitAluRegImm32(slice(textBuf), &textPos, 5, 0, 3 as i64) { return -2 as isize }
+                                if !nqX64EmitAluRR(slice(textBuf), &textPos, 0x39 as u8, varReg[ivVi as usize], 0) { return -2 as isize }
+                            }
+                            if !nqX64Put8(slice(textBuf), &textPos, 0x0f as u8) { return -2 as isize }
+                            let jcc2: u8 = 0x8d as u8
+                            if cmpU.opcode == nqNirLt() {
+                                if isUnsigned { jcc2 = 0x83 as u8 }
+                            } else {
+                                if isUnsigned { jcc2 = 0x87 as u8 }
+                                else { jcc2 = 0x8f as u8 }
+                            }
+                            if !nqX64Put8(slice(textBuf), &textPos, jcc2) { return -2 as isize }
+                            unrollExitP2 = textPos
+                            if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+                            unrollActive = true
+                            unrollStartPc = uBranchPc + 1 as usize
+                            unrollEndPc = uBackPc
+                            unrollIter = 0
+                            unrollScalarHeadPc = pc
+                            unrollScalarBackPc = uBackPc
+                            pc = unrollStartPc
+                            continue
+                        }
+                    }
+                }
+            }
 
             if op == nqNirLabel() {
                 raxReg = -1 as isize
@@ -1923,11 +2155,16 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                 while pkZ < 4 as usize { poolSsa[pkZ] = -1 as isize pkZ = pkZ + 1 as usize }
                 raxReg = -1 as isize
                 if !nqX64Put8(slice(textBuf), &textPos, 0xe9 as u8) { return -2 as isize }
-                if jumpPatchCount >= 16384 as usize { return -45 as isize }
-                jumpPatches[jumpPatchCount].codeOffset = textPos
-                jumpPatches[jumpPatchCount].targetLocalPc = (ins.immediate as usize) - firstPc
-                jumpPatchCount = jumpPatchCount + 1 as usize
-                if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+                if unrollHasScalar && pc == unrollScalarBackPc {
+                    unrollHasScalar = false
+                    if !nqX64PutI32(slice(textBuf), &textPos, (unrollScalarHeadOff as i64) - ((textPos + 4 as usize) as i64)) { return -2 as isize }
+                } else {
+                    if jumpPatchCount >= 16384 as usize { return -45 as isize }
+                    jumpPatches[jumpPatchCount].codeOffset = textPos
+                    jumpPatches[jumpPatchCount].targetLocalPc = (ins.immediate as usize) - firstPc
+                    jumpPatchCount = jumpPatchCount + 1 as usize
+                    if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+                }
             } else if op == nqNirBranch() {
                 if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
                 let pkZ: usize = 0 as usize
