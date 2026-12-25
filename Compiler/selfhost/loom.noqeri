@@ -1,0 +1,113 @@
+module noqeri.compiler.selfhost.loom
+import "nir.noqeri"
+
+// Pure-Noqeri Loom structured concurrency and synchronization verifier over NIR.
+// Recognizes task spawn/join, channel send/recv, and mutex/lock/unlock primitives,
+// verifying balanced structured concurrency scopes per function.
+
+record NqLoomReport {
+    functionsChecked: usize
+    taskSpawns: usize
+    channelOps: usize
+    syncBarriers: usize
+    scopeViolations: usize
+}
+
+export function nqLoomReportInit(report: *NqLoomReport): void {
+    if report == null { return }
+    report.functionsChecked = 0 as usize
+    report.taskSpawns = 0 as usize
+    report.channelOps = 0 as usize
+    report.syncBarriers = 0 as usize
+    report.scopeViolations = 0 as usize
+}
+
+function nqLoomMatchBytesPrefix(source: []u8, start: usize, end: usize, pat: []u8): bool {
+    let plen: usize = len(pat)
+    if start >= end || end > len(source) { return false }
+    if end - start < plen { return false }
+    let i: usize = 0 as usize
+    while i < plen {
+        if source[start + i] != pat[i] { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqLoomMatchBytesExact(source: []u8, start: usize, end: usize, pat: []u8): bool {
+    if start >= end || end > len(source) { return false }
+    if end - start != len(pat) { return false }
+    return nqLoomMatchBytesPrefix(source, start, end, pat)
+}
+
+function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instructions: []NqNirInstruction, report: *NqLoomReport): isize {
+    if fnInfo == null { return -930 as isize }
+    let firstPc: usize = fnInfo.firstInstruction
+    let countPc: usize = fnInfo.instructionCount
+    if firstPc + countPc > len(instructions) { return -930 as isize }
+
+    // ASCII byte patterns: "loom_spawn", "loom_join", "loom_lock", "loom_unlock", "loom_send", "loom_recv"
+    let pSpawn: [u8; 10] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 115 as u8, 112 as u8, 97 as u8, 119 as u8, 110 as u8]
+    let pJoin: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 106 as u8, 111 as u8, 105 as u8, 110 as u8]
+    let pLock: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
+    let pUnlock: [u8; 11] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 117 as u8, 110 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
+    let pSend: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 115 as u8, 101 as u8, 110 as u8, 100 as u8]
+    let pRecv: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 114 as u8, 101 as u8, 99 as u8, 118 as u8]
+
+    let openTasks: isize = 0 as isize
+    let openLocks: isize = 0 as isize
+    let pc: usize = 0 as usize
+    while pc < countPc {
+        let ins: *NqNirInstruction = &instructions[firstPc + pc]
+        if ins.opcode == nqNirCall() || ins.opcode == nqNirEffectCall() {
+            let s: usize = ins.sourceStart
+            let e: usize = ins.sourceEnd
+            if nqLoomMatchBytesExact(source, s, e, slice(pSpawn)) {
+                openTasks = openTasks + 1 as isize
+                report.taskSpawns = report.taskSpawns + 1 as usize
+            } else if nqLoomMatchBytesExact(source, s, e, slice(pJoin)) {
+                if openTasks <= 0 as isize {
+                    report.scopeViolations = report.scopeViolations + 1 as usize
+                    return -931 as isize
+                }
+                openTasks = openTasks - 1 as isize
+                report.syncBarriers = report.syncBarriers + 1 as usize
+            } else if nqLoomMatchBytesPrefix(source, s, e, slice(pLock)) {
+                openLocks = openLocks + 1 as isize
+                report.syncBarriers = report.syncBarriers + 1 as usize
+            } else if nqLoomMatchBytesPrefix(source, s, e, slice(pUnlock)) {
+                if openLocks <= 0 as isize {
+                    report.scopeViolations = report.scopeViolations + 1 as usize
+                    return -932 as isize
+                }
+                openLocks = openLocks - 1 as isize
+                report.syncBarriers = report.syncBarriers + 1 as usize
+            } else if nqLoomMatchBytesPrefix(source, s, e, slice(pSend)) || nqLoomMatchBytesPrefix(source, s, e, slice(pRecv)) {
+                report.channelOps = report.channelOps + 1 as usize
+            }
+        }
+        pc = pc + 1 as usize
+    }
+
+    if openTasks > 0 as isize || openLocks > 0 as isize {
+        report.scopeViolations = report.scopeViolations + 1 as usize
+        return -933 as isize
+    }
+    report.functionsChecked = report.functionsChecked + 1 as usize
+    return 0 as isize
+}
+
+export function nqLoomVerifyProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, report: *NqLoomReport): isize {
+    let localRep: NqLoomReport
+    let targetRep: *NqLoomReport = report
+    if targetRep == null { targetRep = &localRep }
+    nqLoomReportInit(targetRep)
+
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        let st: isize = nqLoomVerifyFunction(source, &functions[fi], instructions, targetRep)
+        if st < 0 as isize { return st }
+        fi = fi + 1 as usize
+    }
+    return 0 as isize
+}

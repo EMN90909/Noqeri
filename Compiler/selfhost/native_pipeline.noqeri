@@ -6,6 +6,13 @@ import "native_arm64.noqeri"
 import "ast.noqeri"
 import "nir.noqeri"
 import "targets.noqeri"
+import "leash.noqeri"
+import "etch.noqeri"
+import "loom.noqeri"
+import "swarm.noqeri"
+import "spark.noqeri"
+import "rev.noqeri"
+import "llvm_emitter.noqeri"
 
 // Noqeri-owned source -> native ELF64 object pipeline.
 export function nqCompileSourceToElf64(source: []u8, output: []u8): isize {
@@ -18,9 +25,18 @@ export function nqCompileSourceToElf64(source: []u8, output: []u8): isize {
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
     if result.functionCount != 1 as usize { return -902 as isize }
-    return nqElfWriteModule64(output, nqTargetLinuxX64(), source,
-        slice(functions, result.functionCount),
-        slice(instructions, result.instructionCount), true)
+    let fnSlice: []NqNirFunction = slice(functions, result.functionCount)
+    let inSlice: []NqNirInstruction = slice(instructions, result.instructionCount)
+    let leashSummary: NqLeashSummary
+    let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
+    if ls < 0 as isize { return ls }
+    let loomRep: NqLoomReport
+    let lr: isize = nqLoomVerifyProgram(source, fnSlice, inSlice, &loomRep)
+    if lr < 0 as isize { return lr }
+    let revRep: NqRevReport
+    let rv: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &revRep)
+    if rv < 0 as isize { return rv }
+    return nqElfWriteModule64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, true)
 }
 
 // Full multi-function Noqeri source -> native ELF64 object pipeline for native self-hosting.
@@ -33,9 +49,15 @@ export function nqCompileProgramToElf64(source: []u8, output: []u8, unsafeAllowe
     let status: isize = nqPipelineCompileToNir(source, nqTargetLinuxX64(), false, unsafeAllowed,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
-    return nqElfWriteModule64(output, nqTargetLinuxX64(), source,
-        slice(functions, result.functionCount),
-        slice(instructions, result.instructionCount), false)
+    let fnSlice: []NqNirFunction = slice(functions, result.functionCount)
+    let inSlice: []NqNirInstruction = slice(instructions, result.instructionCount)
+    let leashSummary: NqLeashSummary
+    let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
+    if ls < 0 as isize { return ls }
+    let revRep: NqRevReport
+    let rv: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &revRep)
+    if rv < 0 as isize { return rv }
+    return nqElfWriteModule64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, false)
 }
 
 // Full multi-function Noqeri source -> AArch64 ELF64 object pipeline (`EM_AARCH64`, AAPCS64).
@@ -48,9 +70,15 @@ export function nqCompileProgramToArm64Elf64(source: []u8, output: []u8, unsafeA
     let status: isize = nqPipelineCompileToNir(source, nqTargetLinuxArm64(), false, unsafeAllowed,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
-    return nqArm64WriteModule64(output, nqTargetLinuxArm64(), source,
-        slice(functions, result.functionCount),
-        slice(instructions, result.instructionCount), false)
+    let fnSlice: []NqNirFunction = slice(functions, result.functionCount)
+    let inSlice: []NqNirInstruction = slice(instructions, result.instructionCount)
+    let leashSummary: NqLeashSummary
+    let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
+    if ls < 0 as isize { return ls }
+    let revRep: NqRevReport
+    let rv: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &revRep)
+    if rv < 0 as isize { return rv }
+    return nqArm64WriteModule64(output, nqTargetLinuxArm64(), source, fnSlice, inSlice, false)
 }
 
 // Raw-pointer ABI entry point for the standalone native Stage-2/Stage-3 compiler driver.
@@ -68,4 +96,72 @@ export function nqNativeMainCompileArm64(sourcePtr: *u8, sourceLen: usize, outPt
     let out: []u8 = slice(outPtr, outCap)
     return nqCompileProgramToArm64Elf64(src, out, true)
 }
+
+// Unified raw-pointer dispatcher for pure-Noqeri check, LLVM IR, WGSL, REV, and Swarm modes:
+// mode 1 = check (Leash + Loom + Etch + REV + Swarm)
+// mode 2 = compile-llvm (emit Selfhost LLVM IR)
+// mode 3 = compute-wgsl (emit Spark WGSL compute shader)
+// mode 4 = rev-verify (returns effect count >= 0)
+// mode 5 = swarm-plan (returns parallel kernel count >= 0)
+export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
+    let src: []u8 = slice(sourcePtr, sourceLen)
+    let nodes: [NqAstNode; 131072]
+    let instructions: [NqNirInstruction; 262144]
+    let functions: [NqNirFunction; 8192]
+    let result: NqCompileResult
+    let status: isize = nqPipelineCompileToNir(src, nqTargetLinuxX64(), false, true,
+        slice(nodes), slice(instructions), slice(functions), &result)
+    if status < 0 as isize { return status }
+
+    let fnSlice: []NqNirFunction = slice(functions, result.functionCount)
+    let inSlice: []NqNirInstruction = slice(instructions, result.instructionCount)
+
+    let leashSummary: NqLeashSummary
+    let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
+    if ls < 0 as isize { return ls }
+
+    let loomRep: NqLoomReport
+    let lr: isize = nqLoomVerifyProgram(src, fnSlice, inSlice, &loomRep)
+    if lr < 0 as isize { return lr }
+
+    let revRep: NqRevReport
+    let rv: isize = nqRevAnalyzeProgram(src, fnSlice, inSlice, &revRep)
+    if rv < 0 as isize { return rv }
+
+    if mode == 4 { return rv }
+
+    let etchStats: NqEtchStats
+    nqEtchOptimizeProgram(fnSlice, inSlice, &etchStats)
+
+    let swarmPlan: NqSwarmPlan
+    let sp: isize = nqSwarmPlanProgram(fnSlice, inSlice, 4 as usize, &swarmPlan)
+    if sp < 0 as isize { return sp }
+
+    if mode == 5 { return sp }
+    if mode == 1 { return 0 as isize }
+
+    if outPtr == null || outCap == 0 as usize { return -901 as isize }
+    let out: []u8 = slice(outPtr, outCap)
+    if mode == 2 { return nqLlvmEmitModule(src, fnSlice, inSlice, out) }
+    if mode == 3 { return nqSparkEmitWgsl(src, fnSlice, inSlice, out) }
+    return -905 as isize
+}
+
+export function nqNativeMainCheck(sourcePtr: *u8, sourceLen: usize): isize {
+    return nqNativeMainDispatch(1, sourcePtr, sourceLen, sourcePtr, 1 as usize)
+}
+
+export function nqNativeMainCompileLlvm(sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    return nqNativeMainDispatch(2, sourcePtr, sourceLen, outPtr, outCap)
+}
+
+export function nqNativeMainEmitWgsl(sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    return nqNativeMainDispatch(3, sourcePtr, sourceLen, outPtr, outCap)
+}
+
+export function nqNativeMainVerifyRev(sourcePtr: *u8, sourceLen: usize): isize {
+    return nqNativeMainDispatch(4, sourcePtr, sourceLen, sourcePtr, 1 as usize)
+}
+
 

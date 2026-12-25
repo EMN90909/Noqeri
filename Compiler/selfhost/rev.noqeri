@@ -1,0 +1,144 @@
+module noqeri.compiler.selfhost.rev
+import "nir.noqeri"
+
+// Pure-Noqeri Deterministic Effect Virtualization (REV) compiler pass & trace verifier.
+// Effect categories:
+//   0 = Pure
+//   1 = StdIO / Console
+//   2 = Filesystem
+//   3 = Network / HTTP
+//   4 = Clock / RNG
+//   5 = Hardware / MMIO / GPIO / Sensor
+//   6 = Memory Alloc / Unclassified External
+
+record NqRevReport {
+    totalEffects: usize
+    ioEffects: usize
+    fsEffects: usize
+    netEffects: usize
+    clockRandEffects: usize
+    hwEffects: usize
+    externalEffects: usize
+    orderingViolations: usize
+    digest: u64
+}
+
+export function nqRevReportInit(report: *NqRevReport): void {
+    if report == null { return }
+    report.totalEffects = 0 as usize
+    report.ioEffects = 0 as usize
+    report.fsEffects = 0 as usize
+    report.netEffects = 0 as usize
+    report.clockRandEffects = 0 as usize
+    report.hwEffects = 0 as usize
+    report.externalEffects = 0 as usize
+    report.orderingViolations = 0 as usize
+    report.digest = 14695981039346656037 as u64
+}
+
+function nqRevSliceContains(source: []u8, start: usize, end: usize, sub: []u8): bool {
+    let slen: usize = len(sub)
+    if slen == 0 as usize || start >= end || end > len(source) { return false }
+    if end - start < slen { return false }
+    let i: usize = start
+    while i + slen <= end {
+        let k: usize = 0 as usize
+        let matched: bool = true
+        while k < slen {
+            if source[i + k] != sub[k] { matched = false break }
+            k = k + 1 as usize
+        }
+        if matched { return true }
+        i = i + 1 as usize
+    }
+    return false
+}
+
+export function nqRevClassifyCall(source: []u8, start: usize, end: usize): int {
+    let pGpio: [u8; 4] = [103 as u8, 112 as u8, 105 as u8, 111 as u8]
+    let pMmio: [u8; 4] = [109 as u8, 109 as u8, 105 as u8, 111 as u8]
+    let pUart: [u8; 4] = [117 as u8, 97 as u8, 114 as u8, 116 as u8]
+    let pSpi: [u8; 3] = [115 as u8, 112 as u8, 105 as u8]
+    let pI2c: [u8; 3] = [105 as u8, 50 as u8, 99 as u8]
+    let pClock: [u8; 5] = [99 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
+    let pRand: [u8; 4] = [114 as u8, 97 as u8, 110 as u8, 100 as u8]
+    let pHttp: [u8; 4] = [104 as u8, 116 as u8, 116 as u8, 112 as u8]
+    let pSock: [u8; 6] = [115 as u8, 111 as u8, 99 as u8, 107 as u8, 101 as u8, 116 as u8]
+    let pFile: [u8; 4] = [102 as u8, 105 as u8, 108 as u8, 101 as u8]
+    let pRead: [u8; 4] = [114 as u8, 101 as u8, 97 as u8, 100 as u8]
+    let pWrite: [u8; 5] = [119 as u8, 114 as u8, 105 as u8, 116 as u8, 101 as u8]
+    let pPrint: [u8; 5] = [112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8]
+
+    if nqRevSliceContains(source, start, end, slice(pGpio)) || nqRevSliceContains(source, start, end, slice(pMmio)) ||
+       nqRevSliceContains(source, start, end, slice(pUart)) || nqRevSliceContains(source, start, end, slice(pSpi)) ||
+       nqRevSliceContains(source, start, end, slice(pI2c)) {
+        return 5
+    }
+    if nqRevSliceContains(source, start, end, slice(pClock)) || nqRevSliceContains(source, start, end, slice(pRand)) {
+        return 4
+    }
+    if nqRevSliceContains(source, start, end, slice(pHttp)) || nqRevSliceContains(source, start, end, slice(pSock)) {
+        return 3
+    }
+    if nqRevSliceContains(source, start, end, slice(pFile)) || nqRevSliceContains(source, start, end, slice(pRead)) ||
+       nqRevSliceContains(source, start, end, slice(pWrite)) {
+        return 2
+    }
+    if nqRevSliceContains(source, start, end, slice(pPrint)) {
+        return 1
+    }
+    return 6
+}
+
+export function nqRevAnalyzeProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, report: *NqRevReport): isize {
+    let localRep: NqRevReport
+    let targetRep: *NqRevReport = report
+    if targetRep == null { targetRep = &localRep }
+    nqRevReportInit(targetRep)
+
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        let fnInfo: *NqNirFunction = &functions[fi]
+        let firstPc: usize = fnInfo.firstInstruction
+        let countPc: usize = fnInfo.instructionCount
+        if firstPc + countPc > len(instructions) { return -950 as isize }
+
+        let pc: usize = 0 as usize
+        while pc < countPc {
+            let ins: *NqNirInstruction = &instructions[firstPc + pc]
+            let op: int = ins.opcode
+            if op == nqNirEffectCall() || op == nqNirCall() {
+                let isExplicitEffect: bool = op == nqNirEffectCall()
+                let cat: int = nqRevClassifyCall(source, ins.sourceStart, ins.sourceEnd)
+                if isExplicitEffect || cat != 6 {
+                    targetRep.totalEffects = targetRep.totalEffects + 1 as usize
+                    if cat == 1 { targetRep.ioEffects = targetRep.ioEffects + 1 as usize }
+                    else if cat == 2 { targetRep.fsEffects = targetRep.fsEffects + 1 as usize }
+                    else if cat == 3 { targetRep.netEffects = targetRep.netEffects + 1 as usize }
+                    else if cat == 4 { targetRep.clockRandEffects = targetRep.clockRandEffects + 1 as usize }
+                    else if cat == 5 { targetRep.hwEffects = targetRep.hwEffects + 1 as usize }
+                    else { targetRep.externalEffects = targetRep.externalEffects + 1 as usize }
+                    targetRep.digest = (targetRep.digest * 1099511628211 as u64) + ins.symbol + (pc as u64) * 131 as u64 + cat as u64
+                }
+            }
+            pc = pc + 1 as usize
+        }
+        fi = fi + 1 as usize
+    }
+    return targetRep.totalEffects as isize
+}
+
+// Validate canonical REV binary journal header ("NQREV2\0\0" + u32 version + u32 eventCount + u32 payloadBytes).
+export function nqRevValidateTraceBuffer(trace: []u8): isize {
+    if len(trace) < 20 as usize { return -951 as isize }
+    if trace[0] != 78 as u8 || trace[1] != 81 as u8 || trace[2] != 82 as u8 ||
+       trace[3] != 69 as u8 || trace[4] != 86 as u8 || trace[5] != 50 as u8 ||
+       trace[6] != 0 as u8 || trace[7] != 0 as u8 {
+        return -952 as isize
+    }
+    let ver: u32 = trace[8] as u32 + (trace[9] as u32) * 256 as u32 + (trace[10] as u32) * 65536 as u32 + (trace[11] as u32) * 16777216 as u32
+    if ver != 2 as u32 { return -953 as isize }
+    let count: u32 = trace[12] as u32 + (trace[13] as u32) * 256 as u32 + (trace[14] as u32) * 65536 as u32 + (trace[15] as u32) * 16777216 as u32
+    if count > 1000000 as u32 { return -954 as isize }
+    return count as isize
+}

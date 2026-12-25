@@ -136,6 +136,8 @@ jobs:
           git add Compiler/selfhost/trusted-stage1.nqri Compiler/selfhost/trusted-stage1.sha256 Compiler/selfhost/stage1-seed.sha256 Compiler/selfhost/stage1-seed.json Compiler/selfhost/BOOTSTRAP.md
           git diff --cached --quiet && exit 0
           git commit -m 'chore(bootstrap): refresh reproducible Stage-1 NQRI pin after Stage-2/3 byte equality'
+          git checkout -- . || true
+          git clean -fd build-stage0-* || true
           # Parallel documentation/test pushes can advance main while this
           # CPU-heavy proof runs. Rebase only when the COMPILER inputs used to
           # generate the proof remain unchanged; never force-push, overwrite a
@@ -149,7 +151,7 @@ jobs:
               echo 'Compiler inputs changed since this proof; refusing stale pin' >&2
               exit 1
             fi
-            if ! git rebase --autostash origin/main; then
+            if ! git rebase origin/main; then
               git rebase --abort || true
               echo 'Bootstrap artifact conflict: another pin changed; refusing overwrite' >&2
               exit 1

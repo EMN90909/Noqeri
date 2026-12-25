@@ -20,6 +20,13 @@ Compiler/selfhost/nir.noqeri
 Compiler/selfhost/lower.noqeri
 Compiler/selfhost/optimizer.noqeri
 Compiler/selfhost/targets.noqeri
+Compiler/selfhost/leash.noqeri
+Compiler/selfhost/etch.noqeri
+Compiler/selfhost/loom.noqeri
+Compiler/selfhost/swarm.noqeri
+Compiler/selfhost/spark.noqeri
+Compiler/selfhost/rev.noqeri
+Compiler/selfhost/llvm_emitter.noqeri
 Compiler/selfhost/object_formats.noqeri
 Compiler/selfhost/abi.noqeri
 Compiler/selfhost/backend.noqeri

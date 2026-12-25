@@ -1,0 +1,156 @@
+module noqeri.compiler.selfhost.etch
+import "nir.noqeri"
+import "ast.noqeri"
+
+// Pure-Noqeri Etch compile-time specialization and proven-check elimination over NIR.
+// Propagates constant scalars, known non-negative bounds classes, and fixed array lengths
+// across straight-line basic blocks to prove redundant BoundsCheck instructions unnecessary.
+
+record NqEtchStats {
+    checksScanned: usize
+    checksEliminated: usize
+    castsSimplified: usize
+    constantsPropagated: usize
+}
+
+export function nqEtchStatsInit(stats: *NqEtchStats): void {
+    if stats == null { return }
+    stats.checksScanned = 0 as usize
+    stats.checksEliminated = 0 as usize
+    stats.castsSimplified = 0 as usize
+    stats.constantsPropagated = 0 as usize
+}
+
+function nqEtchOptimizeFunction(fnInfo: *NqNirFunction, instructions: []NqNirInstruction, stats: *NqEtchStats): isize {
+    if fnInfo == null { return 0 as isize }
+    let firstPc: usize = fnInfo.firstInstruction
+    let countPc: usize = fnInfo.instructionCount
+    if firstPc + countPc > len(instructions) { return 0 as isize }
+
+    let cap: usize = 16384 as usize
+    let isConst: [bool; 16384]
+    let constVal: [i64; 16384]
+    let checkedReg: [isize; 16384]
+    let checkedBound: [isize; 16384]
+    let arrSym: [u64; 256]
+    let arrLen: [i64; 256]
+    let arrCount: usize = 0 as usize
+    let regArrLen: [i64; 16384]
+
+    let initI: usize = 0 as usize
+    let initLim: usize = countPc * 2 as usize
+    if initLim > cap { initLim = cap }
+    while initI < initLim {
+        isConst[initI] = false
+        constVal[initI] = 0 as i64
+        regArrLen[initI] = 0 as i64
+        checkedReg[initI] = -1 as isize
+        checkedBound[initI] = -1 as isize
+        initI = initI + 1 as usize
+    }
+
+    let checkHistCount: usize = 0 as usize
+    let pc: usize = 0 as usize
+    while pc < countPc {
+        let ins: *NqNirInstruction = &instructions[firstPc + pc]
+        let op: int = ins.opcode
+
+        if op == nqNirLabel() || op == nqNirJump() || op == nqNirBranch() || op == nqNirCall() || op == nqNirEffectCall() {
+            checkHistCount = 0 as usize
+        }
+
+        if op == nqNirConstI64() && ins.dest >= 0 as isize && (ins.dest as usize) < cap {
+            isConst[ins.dest as usize] = true
+            constVal[ins.dest as usize] = ins.immediate
+            stats.constantsPropagated = stats.constantsPropagated + 1 as usize
+        } else if op == nqNirStackAlloc() && ins.dest >= 0 as isize && (ins.dest as usize) < cap {
+            if (ins.flags / nqNirFlagArrayLength()) % 2 as u32 == 1 as u32 && ins.immediate > 0 as i64 {
+                regArrLen[ins.dest as usize] = ins.immediate
+            }
+        } else if op == nqNirMove() && ins.dest >= 0 as isize && (ins.dest as usize) < cap && ins.left >= 0 as isize && (ins.left as usize) < cap {
+            if isConst[ins.left as usize] {
+                isConst[ins.dest as usize] = true
+                constVal[ins.dest as usize] = constVal[ins.left as usize]
+            }
+            if regArrLen[ins.left as usize] > 0 as i64 {
+                regArrLen[ins.dest as usize] = regArrLen[ins.left as usize]
+            }
+        } else if op == nqNirStore() && ins.left >= 0 as isize && (ins.left as usize) < cap {
+            if regArrLen[ins.left as usize] > 0 as i64 {
+                let ai: usize = 0 as usize
+                while ai < arrCount && arrSym[ai] != ins.symbol { ai = ai + 1 as usize }
+                if ai == arrCount && arrCount < 256 as usize {
+                    arrSym[arrCount] = ins.symbol
+                    arrLen[arrCount] = regArrLen[ins.left as usize]
+                    arrCount = arrCount + 1 as usize
+                }
+            }
+        } else if op == nqNirLoad() && ins.dest >= 0 as isize && (ins.dest as usize) < cap {
+            let ai: usize = 0 as usize
+            while ai < arrCount && arrSym[ai] != ins.symbol { ai = ai + 1 as usize }
+            if ai < arrCount {
+                regArrLen[ins.dest as usize] = arrLen[ai]
+            }
+        } else if op == nqNirCast() && ins.dest >= 0 as isize && (ins.dest as usize) < cap && ins.left >= 0 as isize && (ins.left as usize) < cap {
+            if isConst[ins.left as usize] {
+                isConst[ins.dest as usize] = true
+                constVal[ins.dest as usize] = constVal[ins.left as usize]
+                stats.castsSimplified = stats.castsSimplified + 1 as usize
+            }
+        } else if op == nqNirBoundsCheck() {
+            stats.checksScanned = stats.checksScanned + 1 as usize
+            let proven: bool = false
+            if ins.left >= 0 as isize && (ins.left as usize) < cap && ins.right >= 0 as isize && (ins.right as usize) < cap {
+                let lu: usize = ins.left as usize
+                let ru: usize = ins.right as usize
+                if isConst[lu] && isConst[ru] && constVal[lu] >= 0 as i64 && constVal[lu] < constVal[ru] {
+                    proven = true
+                }
+                if !proven {
+                    let hi: usize = 0 as usize
+                    while hi < checkHistCount {
+                        if checkedReg[hi] == ins.left && checkedBound[hi] == ins.right {
+                            proven = true
+                            break
+                        }
+                        if checkedReg[hi] == ins.left && checkedBound[hi] >= 0 as isize && (checkedBound[hi] as usize) < cap {
+                            let prevB: usize = checkedBound[hi] as usize
+                            if isConst[prevB] && isConst[ru] && constVal[prevB] <= constVal[ru] {
+                                proven = true
+                                break
+                            }
+                        }
+                        hi = hi + 1 as usize
+                    }
+                }
+                if !proven && checkHistCount < cap {
+                    checkedReg[checkHistCount] = ins.left
+                    checkedBound[checkHistCount] = ins.right
+                    checkHistCount = checkHistCount + 1 as usize
+                }
+            }
+            if proven {
+                ins.opcode = nqNirNop()
+                ins.left = nqNirNoValue()
+                ins.right = nqNirNoValue()
+                stats.checksEliminated = stats.checksEliminated + 1 as usize
+            }
+        }
+        pc = pc + 1 as usize
+    }
+    return stats.checksEliminated as isize
+}
+
+export function nqEtchOptimizeProgram(functions: []NqNirFunction, instructions: []NqNirInstruction, stats: *NqEtchStats): usize {
+    let localStats: NqEtchStats
+    let targetStats: *NqEtchStats = stats
+    if targetStats == null { targetStats = &localStats }
+    nqEtchStatsInit(targetStats)
+
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        nqEtchOptimizeFunction(&functions[fi], instructions, targetStats)
+        fi = fi + 1 as usize
+    }
+    return targetStats.checksEliminated
+}

@@ -229,12 +229,14 @@ def build_specs(src_stem, binary_suffix):
             "requires": [NOQERI_SELFHOST_BIN],
             "binary": nq_sh_bin,
             "outputs": [nq_sh_o, nq_sh_bin],
-            "compile_steps": [
-                ([NOQERI_SELFHOST_BIN, "compile", nq_src, nq_sh_o], None),
-                (["gcc", "-O2", "-no-pie", "-z", "noexecstack", SELFHOST_APP_RT, nq_sh_o, "-o", nq_sh_bin], None)
+            "compile_steps": (
+                [([NOQERI_SELFHOST_BIN, "build-exe", "--freestanding", nq_src, "-o", nq_sh_bin], None)]
                 if src_stem == "boot"
-                else (["gcc", "-O2", "-no-pie", "-z", "noexecstack", "-DNQ_APP_BENCH_TIMED", SELFHOST_APP_RT, nq_sh_o, "-o", nq_sh_bin], None),
-            ],
+                else [
+                    ([NOQERI_SELFHOST_BIN, "compile", nq_src, nq_sh_o], None),
+                    (["gcc", "-O2", "-no-pie", "-z", "noexecstack", "-DNQ_APP_BENCH_TIMED", SELFHOST_APP_RT, nq_sh_o, "-lpthread", "-lm", "-o", nq_sh_bin], None),
+                ]
+            ),
             "run_cmd": [nq_sh_bin],
         },
         {

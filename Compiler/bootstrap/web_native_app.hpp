@@ -860,7 +860,7 @@ bool tryParseAppRequest(std::string& received,AppRequest& req) {
     }
     return true;
 }
-AppRequest receiveAppRequest(int fd,std::string& pending) {
+[[maybe_unused]] AppRequest receiveAppRequest(int fd,std::string& pending) {
     const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(4);
     timeval sendTimeout{};sendTimeout.tv_sec=4;
     ::setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&sendTimeout,sizeof(sendTimeout));

@@ -25,12 +25,19 @@ jobs:
         shell: bash
         run: |
           time cmake --build build --target noqeri noqeri-nqri --parallel "${NOQERI_BUILD_JOBS}"
-      - name: Run selfhost check and compiler pass timing
+      - name: Run selfhost check and C++ compiler pass timing
         shell: bash
         run: |
           time ./build/noqeri check Compiler/selfhost/main.noqeri --time-passes
           ./build/noqeri doctor .
           ccache -s || true
+      - name: Selfhost NIR bootstrap & native compile speed gate
+        shell: bash
+        run: |
+          time bash scripts/bootstrap-native.sh
+          ./scripts/verify_no_gc_symbols.sh build-selfhost-native/noqeri-stage4-native
+          time ./build-selfhost-native/noqeri-stage4-native compile benchmarks/suite/bench_matrix.noqeri /tmp/speed_matrix.o
+          time ./build-selfhost-native/noqeri-stage4-native compile-llvm benchmarks/suite/bench_modulo_heavy.noqeri /tmp/speed_mod.ll
       - name: Run core compiler unit tests
         run: |
           cmake --build build --target noqeri-toolchain-test noqeri-optimizer-test noqeri-register-allocator-test noqeri-grammar-1-5-test --parallel "${NOQERI_BUILD_JOBS}"

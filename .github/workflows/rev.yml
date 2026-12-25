@@ -71,6 +71,9 @@ jobs:
           set -euo pipefail
           sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
           bash scripts/bootstrap-native.sh
+          ./build-selfhost-native/noqeri-stage4-native check examples/smart_irrigation/main.noqeri
+          ./build-selfhost-native/noqeri-stage4-native rev verify examples/smart_irrigation/main.noqeri
+          ./build-selfhost-native/noqeri-stage4-native rev verify tests/rev_record_replay.noqeri
           bash tests/selfhost_rev_arm64_test.sh
 
       - name: Run REV CLI End-to-End Qualification

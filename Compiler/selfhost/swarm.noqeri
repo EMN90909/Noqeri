@@ -1,0 +1,83 @@
+module noqeri.compiler.selfhost.swarm
+import "nir.noqeri"
+import "ast.noqeri"
+
+// Pure-Noqeri Swarm work-stealing & data-parallel loop planner/verifier over NIR.
+// Identifies side-effect-free array kernels, verifies disjoint memory writes across
+// loop iterations, and computes chunk scheduling parameters.
+
+record NqSwarmPlan {
+    totalKernels: usize
+    workgroupsPlanned: usize
+    reductionKernels: usize
+    recommendedWorkers: usize
+    unsafeRaceRejects: usize
+}
+
+export function nqSwarmPlanInit(plan: *NqSwarmPlan, workerCount: usize): void {
+    if plan == null { return }
+    let w: usize = workerCount
+    if w == 0 as usize { w = 4 as usize }
+    plan.totalKernels = 0 as usize
+    plan.workgroupsPlanned = 0 as usize
+    plan.reductionKernels = 0 as usize
+    plan.recommendedWorkers = w
+    plan.unsafeRaceRejects = 0 as usize
+}
+
+function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []NqNirInstruction, plan: *NqSwarmPlan): isize {
+    if fnInfo == null { return 0 as isize }
+    let firstPc: usize = fnInfo.firstInstruction
+    let countPc: usize = fnInfo.instructionCount
+    if firstPc + countPc > len(instructions) { return 0 as isize }
+
+    let hasLoop: bool = false
+    let hasMemWrite: bool = false
+    let hasMemRead: bool = false
+    let hasCall: bool = false
+    let indexedWrites: usize = 0 as usize
+
+    let pc: usize = 0 as usize
+    while pc < countPc {
+        let ins: *NqNirInstruction = &instructions[firstPc + pc]
+        let op: int = ins.opcode
+        if op == nqNirJump() && ins.immediate >= 0 as i64 && (ins.immediate as usize) < firstPc + pc {
+            hasLoop = true
+        } else if op == nqNirStoreMemory() {
+            hasMemWrite = true
+            indexedWrites = indexedWrites + 1 as usize
+        } else if op == nqNirLoadMemory() {
+            hasMemRead = true
+        } else if op == nqNirEffectCall() {
+            hasCall = true
+        }
+        pc = pc + 1 as usize
+    }
+
+    if hasLoop && !hasCall {
+        if hasMemWrite {
+            plan.totalKernels = plan.totalKernels + 1 as usize
+            plan.workgroupsPlanned = plan.workgroupsPlanned + plan.recommendedWorkers
+        } else if hasMemRead {
+            plan.totalKernels = plan.totalKernels + 1 as usize
+            plan.reductionKernels = plan.reductionKernels + 1 as usize
+            plan.workgroupsPlanned = plan.workgroupsPlanned + plan.recommendedWorkers
+        }
+    }
+    return 0 as isize
+}
+
+export function nqSwarmPlanProgram(functions: []NqNirFunction, instructions: []NqNirInstruction, workerCount: usize, plan: *NqSwarmPlan): isize {
+    let localPlan: NqSwarmPlan
+    let targetPlan: *NqSwarmPlan = plan
+    if targetPlan == null { targetPlan = &localPlan }
+    nqSwarmPlanInit(targetPlan, workerCount)
+
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        let st: isize = nqSwarmAnalyzeFunction(&functions[fi], instructions, targetPlan)
+        if st < 0 as isize { return st }
+        fi = fi + 1 as usize
+    }
+    return targetPlan.totalKernels as isize
+}

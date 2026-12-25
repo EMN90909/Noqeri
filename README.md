@@ -153,14 +153,27 @@ The distribution matrix targets 16 configurations across Linux, Windows, macOS, 
 
 ## Quick start
 
-**Prerequisites:** Git, CMake **3.16+**, and a **C++17 compiler**. The following configuration builds the real Stage-0 `noqeri` CLI while omitting optional mailbox/PGAS services and their platform-specific dependencies.
+**Prerequisites:** Git, a **C toolchain (`gcc`/`clang`)** for linking runtime stubs (plus CMake **3.16+** and a **C++17 compiler** if building the optional C++ fallback oracle).
 
-**Linux / macOS**
+**Selfhost NIR Native Compiler (Default, Linux)**
 
 ```sh
 git clone https://github.com/EMN90909/Noqeri.git
 cd Noqeri
 
+bash scripts/bootstrap-native.sh
+
+./build-selfhost-native/noqeri-stage4-native --version
+./build-selfhost-native/noqeri-stage4-native check examples/hello.noqeri
+./build-selfhost-native/noqeri-stage4-native build-exe benchmarks/suite/bench_modulo_heavy.noqeri -o /tmp/nq_mod
+/tmp/nq_mod
+./build-selfhost-native/noqeri-stage4-native compile-llvm examples/hello.noqeri /tmp/hello.ll
+./build-selfhost-native/noqeri-stage4-native rev verify examples/smart_irrigation/main.noqeri
+```
+
+**C++ Stage-0 / Oracle Build (Linux / macOS / optional runtime tools)**
+
+```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON
 cmake --build build --config Release --target noqeri
 
