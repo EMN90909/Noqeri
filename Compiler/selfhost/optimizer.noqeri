@@ -997,18 +997,31 @@ function nqOptimizerForwardDominatedLoadsWithScratch(instructions: []NqNirInstru
         }
         i = i + 1 as usize
     }
-    let slotEpoch: [usize; 1024]
-    let slotK1: [i64; 1024]
-    let slotK2: [i64; 1024]
-    let slotImm: [i64; 1024]
-    let slotDest: [isize; 1024]
+    let slotEpoch: [usize; 256]
+    let slotK1: [i64; 256]
+    let slotK2: [i64; 256]
+    let slotImm: [i64; 256]
+    let slotDest: [isize; 256]
+    i = 0 as usize
+    while i < 256 as usize { slotEpoch[i] = 0 as usize i = i + 1 as usize }
     let epoch: usize = 1 as usize
     let changes: usize = 0 as usize
     let pc: usize = 0 as usize
     while pc < n {
         let ins: *NqNirInstruction = &instructions[pc]
         let op: int = ins.opcode
-        if pc == 0 as usize || predCount[pc] != 1 as u8 || instructions[pc - 1 as usize].opcode == nqNirJump() || instructions[pc - 1 as usize].opcode == nqNirReturn() || instructions[pc - 1 as usize].opcode == nqNirThrow() {
+        let resetEpoch: bool = (pc == 0 as usize)
+        if !resetEpoch {
+            if predCount[pc] != 1 as u8 {
+                resetEpoch = true
+            } else {
+                let prevOp: int = instructions[pc - 1 as usize].opcode
+                if prevOp == nqNirJump() || prevOp == nqNirReturn() || prevOp == nqNirThrow() {
+                    resetEpoch = true
+                }
+            }
+        }
+        if resetEpoch {
             epoch = epoch + 1 as usize
         }
         let isBarrier: bool = ((ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32) || ((ins.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32) || op == nqNirStore() || op == nqNirStoreMemory() || op == nqNirCall() || op == nqNirEffectCall() || op == nqNirAsm() || op == nqNirAtomicStore() || op == nqNirAtomicExchange() || op == nqNirCmpXchg() || op == nqNirFence() || op == nqNirTry() || op == nqNirIntrinsic() || op == nqNirParameter() || op == nqNirReturn() || op == nqNirThrow()
@@ -1039,11 +1052,15 @@ function nqOptimizerForwardDominatedLoadsWithScratch(instructions: []NqNirInstru
                 let lk2: i64 = ins.right as i64
                 if regEpoch[ins.left as usize] == epoch {
                     lk1 = regKey1[ins.left as usize]
-                    if regKey2[ins.left as usize] >= 0 as isize { lk2 = (regKey2[ins.left as usize] as i64) * 1315423911 as i64 + (ins.right as i64) }
+                    if regKey2[ins.left as usize] >= 0 as isize { lk2 = ((regKey2[ins.left as usize] as i64) % 1000003 as i64) * 131 as i64 + (ins.right as i64) }
                 }
-                let hRaw: i64 = (((lk1 * 2246822519 as i64) + (lk2 * 3266489917 as i64) + ins.immediate + (ins.width as i64) + (ins.typeCode as i64)) % 1024 as i64)
-                let h: usize = (((hRaw + 1024 as i64) % 1024 as i64)) as usize
-                let sig: i64 = ins.immediate * 65536 as i64 + (ins.width as i64) * 256 as i64 + (ins.typeCode as i64)
+                let m1: i64 = lk1 % 256 as i64
+                let m2: i64 = lk2 % 256 as i64
+                let m3: i64 = ins.immediate % 256 as i64
+                let hRaw: i64 = (m1 * 131 as i64 + m2 * 37 as i64 + m3 + (ins.width as i64) + (ins.typeCode as i64)) % 256 as i64
+                if hRaw < 0 as i64 { hRaw = hRaw + 256 as i64 }
+                let h: usize = hRaw as usize
+                let sig: i64 = (ins.immediate % 1000000007 as i64) * 65536 as i64 + (ins.width as i64) * 256 as i64 + (ins.typeCode as i64)
                 if slotEpoch[h] == epoch && slotK1[h] == lk1 && slotK2[h] == lk2 && slotImm[h] == sig && slotDest[h] >= 0 as isize && slotDest[h] != ins.dest {
                     ins.opcode = nqNirMove()
                     ins.left = slotDest[h]
