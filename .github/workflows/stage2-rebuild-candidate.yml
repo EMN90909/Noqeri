@@ -149,7 +149,7 @@ jobs:
               echo 'Compiler inputs changed since this proof; refusing stale pin' >&2
               exit 1
             fi
-            if ! git rebase origin/main; then
+            if ! git rebase --autostash origin/main; then
               git rebase --abort || true
               echo 'Bootstrap artifact conflict: another pin changed; refusing overwrite' >&2
               exit 1
