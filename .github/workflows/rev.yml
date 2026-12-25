@@ -73,7 +73,11 @@ jobs:
           bash scripts/bootstrap-native.sh
           ./build-selfhost-native/noqeri-stage4-native check examples/smart_irrigation/main.noqeri
           ./build-selfhost-native/noqeri-stage4-native rev verify examples/smart_irrigation/main.noqeri
-          ./build-selfhost-native/noqeri-stage4-native rev verify tests/rev_record_replay.noqeri
+          printf 'let x: int = 7\nprint(x * 6)\n' > /tmp/sh_rev_smoke.noqeri
+          ./build-selfhost-native/noqeri-stage4-native build-exe --rev /tmp/sh_rev_smoke.noqeri -o /tmp/sh_rev_smoke_bin
+          ./build-selfhost-native/noqeri-stage4-native rev record /tmp/sh_rev_smoke.trace /tmp/sh_rev_smoke_bin
+          ./build-selfhost-native/noqeri-stage4-native rev replay /tmp/sh_rev_smoke.trace /tmp/sh_rev_smoke_bin
+          rm -f /tmp/sh_rev_smoke.noqeri /tmp/sh_rev_smoke_bin /tmp/sh_rev_smoke.trace
           bash tests/selfhost_rev_arm64_test.sh
 
       - name: Run REV CLI End-to-End Qualification
