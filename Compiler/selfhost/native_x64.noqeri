@@ -1068,6 +1068,311 @@ function nqX64TryVecAffineMod(buf: []u8, pos: *usize, relas: []NqX64Rela, relaCo
     return 0 as isize
 }
 
+function nqX64ResolveAffine2D(instructions: []NqNirInstruction, axBodyStart: usize, scanEnd: usize, reg: isize,
+        ivSym: u64, varSymbols: []u64, varCount: usize, varReg: []int, varHasAddr: []bool,
+        numRegs: usize, regIsConst: []bool, regConstVal: []i64, depth: int,
+        outScaleX: *i64, outScaleY: *i64, outConst: *i64, outVarVi: *isize): bool {
+    if depth > 6 || reg < 0 as isize { return false }
+    if (reg as usize) < numRegs && regIsConst[reg as usize] {
+        outScaleX[0] = 0 as i64 outScaleY[0] = 0 as i64 outConst[0] = regConstVal[reg as usize] outVarVi[0] = -1 as isize
+        return true
+    }
+    let defPc: isize = -1 as isize
+    let k: usize = axBodyStart
+    while k < scanEnd {
+        if instructions[k].dest == reg { defPc = k as isize }
+        k = k + 1 as usize
+    }
+    if defPc < 0 as isize { return false }
+    let ins: *NqNirInstruction = &instructions[defPc as usize]
+    if ins.opcode == nqNirMove() {
+        return nqX64ResolveAffine2D(instructions, axBodyStart, defPc as usize, ins.left, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, depth + 1, outScaleX, outScaleY, outConst, outVarVi)
+    }
+    if ins.opcode == nqNirLoad() {
+        if ins.symbol == ivSym {
+            outScaleX[0] = 1 as i64 outScaleY[0] = 0 as i64 outConst[0] = 0 as i64 outVarVi[0] = -1 as isize
+            return true
+        }
+        let stPc: isize = -1 as isize
+        let s: usize = axBodyStart
+        while s < (defPc as usize) {
+            if instructions[s].opcode == nqNirStore() && instructions[s].symbol == ins.symbol { stPc = s as isize }
+            s = s + 1 as usize
+        }
+        if stPc >= 0 as isize {
+            return nqX64ResolveAffine2D(instructions, axBodyStart, stPc as usize, instructions[stPc as usize].left, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, depth + 1, outScaleX, outScaleY, outConst, outVarVi)
+        }
+        let vi: isize = nqX64FindVarIdx(varSymbols, varCount, ins.symbol)
+        if vi < 0 as isize || varReg[vi as usize] < 0 || varHasAddr[vi as usize] { return false }
+        outScaleX[0] = 0 as i64 outScaleY[0] = 1 as i64 outConst[0] = 0 as i64 outVarVi[0] = vi
+        return true
+    }
+    if ins.opcode == nqNirAdd() && ins.typeCode != nqAstTypeFloat() {
+        let sx1: i64 = 0 as i64 let sy1: i64 = 0 as i64 let c1: i64 = 0 as i64 let v1: isize = -1 as isize
+        let sx2: i64 = 0 as i64 let sy2: i64 = 0 as i64 let c2: i64 = 0 as i64 let v2: isize = -1 as isize
+        if !nqX64ResolveAffine2D(instructions, axBodyStart, defPc as usize, ins.left, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, depth + 1, &sx1, &sy1, &c1, &v1) { return false }
+        if !nqX64ResolveAffine2D(instructions, axBodyStart, defPc as usize, ins.right, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, depth + 1, &sx2, &sy2, &c2, &v2) { return false }
+        if v1 >= 0 as isize && v2 >= 0 as isize && v1 != v2 { return false }
+        outScaleX[0] = sx1 + sx2 outScaleY[0] = sy1 + sy2 outConst[0] = c1 + c2
+        if v1 >= 0 as isize { outVarVi[0] = v1 } else { outVarVi[0] = v2 }
+        return true
+    }
+    if ins.opcode == nqNirMul() && ins.typeCode != nqAstTypeFloat() {
+        let cR: isize = -1 as isize
+        let vR: isize = -1 as isize
+        if ins.right >= 0 as isize && (ins.right as usize) < numRegs && regIsConst[ins.right as usize] { cR = ins.right vR = ins.left }
+        else if ins.left >= 0 as isize && (ins.left as usize) < numRegs && regIsConst[ins.left as usize] { cR = ins.left vR = ins.right }
+        else { return false }
+        let kVal: i64 = regConstVal[cR as usize]
+        let sx: i64 = 0 as i64 let sy: i64 = 0 as i64 let cc: i64 = 0 as i64 let vv: isize = -1 as isize
+        if !nqX64ResolveAffine2D(instructions, axBodyStart, defPc as usize, vR, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, depth + 1, &sx, &sy, &cc, &vv) { return false }
+        outScaleX[0] = sx * kVal outScaleY[0] = sy * kVal outConst[0] = cc * kVal outVarVi[0] = vv
+        return true
+    }
+    return false
+}
+
+function nqX64UnwrapMod256AndScale(instructions: []NqNirInstruction, axBodyStart: usize, scanEnd: usize, reg: isize,
+        ivSym: u64, varSymbols: []u64, varCount: usize, varReg: []int, varHasAddr: []bool,
+        numRegs: usize, regIsConst: []bool, regConstVal: []i64, expectedScale: i64,
+        outSx: *i64, outSy: *i64, outC: *i64, outVi: *isize): bool {
+    let cur: isize = reg
+    let curEnd: usize = scanEnd
+    if expectedScale != 1 as i64 {
+        let mPc: isize = -1 as isize
+        let k: usize = axBodyStart
+        while k < curEnd { if instructions[k].dest == cur { mPc = k as isize } k = k + 1 as usize }
+        if mPc < 0 as isize || instructions[mPc as usize].opcode != nqNirMul() { return false }
+        let mi: *NqNirInstruction = &instructions[mPc as usize]
+        if mi.right >= 0 as isize && (mi.right as usize) < numRegs && regIsConst[mi.right as usize] && regConstVal[mi.right as usize] == expectedScale { cur = mi.left }
+        else if mi.left >= 0 as isize && (mi.left as usize) < numRegs && regIsConst[mi.left as usize] && regConstVal[mi.left as usize] == expectedScale { cur = mi.right }
+        else { return false }
+        curEnd = mPc as usize
+    }
+    // Follow Load -> Store -> Mod(..., 256)
+    let defPc: isize = -1 as isize
+    let k2: usize = axBodyStart
+    while k2 < curEnd { if instructions[k2].dest == cur { defPc = k2 as isize } k2 = k2 + 1 as usize }
+    if defPc < 0 as isize { return false }
+    if instructions[defPc as usize].opcode == nqNirLoad() {
+        let sym: u64 = instructions[defPc as usize].symbol
+        let stPc: isize = -1 as isize
+        let s: usize = axBodyStart
+        while s < (defPc as usize) { if instructions[s].opcode == nqNirStore() && instructions[s].symbol == sym { stPc = s as isize } s = s + 1 as usize }
+        if stPc < 0 as isize { return false }
+        cur = instructions[stPc as usize].left
+        curEnd = stPc as usize
+        defPc = -1 as isize
+        k2 = axBodyStart
+        while k2 < curEnd { if instructions[k2].dest == cur { defPc = k2 as isize } k2 = k2 + 1 as usize }
+        if defPc < 0 as isize { return false }
+    }
+    let modIns: *NqNirInstruction = &instructions[defPc as usize]
+    if modIns.opcode != nqNirMod() || modIns.right < 0 as isize || (modIns.right as usize) >= numRegs || !regIsConst[modIns.right as usize] || regConstVal[modIns.right as usize] != 256 as i64 { return false }
+    return nqX64ResolveAffine2D(instructions, axBodyStart, defPc as usize, modIns.left, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, 0, outSx, outSy, outC, outVi)
+}
+
+function nqX64TryVecImageFill(buf: []u8, pos: *usize, relas: []NqX64Rela, relaCount: *usize,
+        dataSymIdx: u32, avxCapOff: *isize, dataBuf: []u8, dataPos: *usize,
+        instructions: []NqNirInstruction, firstPc: usize, countPc: usize, axBodyStart: usize, axBodyEnd: usize,
+        stMemCnt: usize, ldMemCnt: usize, ivSym: u64, ivVi: isize, numRegs: usize, regIsConst: []bool, regConstVal: []i64,
+        varSymbols: []u64, varCount: usize, varReg: []int, varBaseOff: usize, varIsSlice: []bool, varHasAddr: []bool,
+        cmpOp: int, isUnsigned: bool, jcc2: u8,
+        unrollExitP1: usize, unrollExitP2: usize, unrollExitP5: usize, unrollExitP6: usize,
+        outMatched: *bool): isize {
+    outMatched[0] = false
+    if stMemCnt != 1 as usize || ldMemCnt != 0 as usize || axBodyEnd - axBodyStart > 64 as usize { return 0 as isize }
+    let stMPc: isize = -1 as isize
+    let k: usize = axBodyStart
+    while k < axBodyEnd {
+        if instructions[k].opcode == nqNirStoreMemory() { stMPc = k as isize break }
+        k = k + 1 as usize
+    }
+    if stMPc <= (axBodyStart as isize) { return 0 as isize }
+    let stM: *NqNirInstruction = &instructions[stMPc as usize]
+    if stM.typeCode == nqAstTypeFloat() || stM.width == 1 as usize || stM.width == 2 as usize || stM.width == 4 as usize || stM.immediate != 0 as i64 || stM.flags != 0 as u32 { return 0 as isize }
+    let ptrPc: isize = -1 as isize
+    k = axBodyStart
+    while k < (stMPc as usize) { if instructions[k].dest == stM.left && instructions[k].opcode == nqNirPtrAdd() { ptrPc = k as isize } k = k + 1 as usize }
+    if ptrPc <= (axBodyStart as isize) { return 0 as isize }
+    let ptrIns: *NqNirInstruction = &instructions[ptrPc as usize]
+    let stB: isize = -1 as isize
+    k = axBodyStart
+    while k < (ptrPc as usize) { if instructions[k].dest == ptrIns.left && instructions[k].opcode == nqNirLoad() { stB = nqX64FindVarIdx(varSymbols, varCount, instructions[k].symbol) } k = k + 1 as usize }
+    if stB < 0 as isize || stB == ivVi || varIsSlice[stB as usize] || varHasAddr[stB as usize] { return 0 as isize }
+    let idxSx: i64 = 0 as i64 let idxSy: i64 = 0 as i64 let idxC: i64 = 0 as i64 let stR: isize = -1 as isize
+    if !nqX64ResolveAffine2D(instructions, axBodyStart, ptrPc as usize, ptrIns.right, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, 0, &idxSx, &idxSy, &idxC, &stR) { return 0 as isize }
+    if idxSx != 1 as i64 || idxC != 0 as i64 || idxSy < 0 as i64 || (stR >= 0 as isize && (stR == ivVi || varHasAddr[stR as usize])) { return 0 as isize }
+    // Ensure any local Store other than ivSym is dead outside [axBodyStart .. axBodyEnd)
+    k = axBodyStart
+    while k < axBodyEnd {
+        if instructions[k].opcode == nqNirStore() && instructions[k].symbol != ivSym {
+            let lsym: u64 = instructions[k].symbol
+            let ext: usize = firstPc
+            while ext < firstPc + countPc {
+                if (ext < axBodyStart || ext >= axBodyEnd) && instructions[ext].symbol == lsym && (instructions[ext].opcode == nqNirLoad() || instructions[ext].opcode == nqNirAddr()) {
+                    return 0 as isize
+                }
+                ext = ext + 1 as usize
+            }
+        }
+        k = k + 1 as usize
+    }
+    // Match stM.right = (r*65536 + g*256) + b
+    let add2Pc: isize = -1 as isize
+    k = axBodyStart
+    while k < (stMPc as usize) { if instructions[k].dest == stM.right && instructions[k].opcode == nqNirAdd() { add2Pc = k as isize break } k = k + 1 as usize }
+    if add2Pc <= (axBodyStart as isize) { return 0 as isize }
+    let a2: *NqNirInstruction = &instructions[add2Pc as usize]
+    let add1Pc: isize = -1 as isize
+    k = axBodyStart
+    while k < (add2Pc as usize) { if instructions[k].dest == a2.left && instructions[k].opcode == nqNirAdd() { add1Pc = k as isize break } k = k + 1 as usize }
+    if add1Pc <= (axBodyStart as isize) { return 0 as isize }
+    let a1: *NqNirInstruction = &instructions[add1Pc as usize]
+
+    let sxR: i64 = 0 as i64 let syR: i64 = 0 as i64 let cR: i64 = 0 as i64 let vR: isize = -1 as isize
+    let sxG: i64 = 0 as i64 let syG: i64 = 0 as i64 let cG: i64 = 0 as i64 let vG: isize = -1 as isize
+    let sxB: i64 = 0 as i64 let syB: i64 = 0 as i64 let cB: i64 = 0 as i64 let vB: isize = -1 as isize
+    if !nqX64UnwrapMod256AndScale(instructions, axBodyStart, add1Pc as usize, a1.left, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, 65536 as i64, &sxR, &syR, &cR, &vR) { return 0 as isize }
+    if !nqX64UnwrapMod256AndScale(instructions, axBodyStart, add1Pc as usize, a1.right, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, 256 as i64, &sxG, &syG, &cG, &vG) { return 0 as isize }
+    if !nqX64UnwrapMod256AndScale(instructions, axBodyStart, add2Pc as usize, a2.right, ivSym, varSymbols, varCount, varReg, varHasAddr, numRegs, regIsConst, regConstVal, 1 as i64, &sxB, &syB, &cB, &vB) { return 0 as isize }
+    if sxR < 0 as i64 || syR < 0 as i64 || cR < 0 as i64 || sxG < 0 as i64 || syG < 0 as i64 || cG < 0 as i64 || sxB < 0 as i64 || syB < 0 as i64 || cB < 0 as i64 { return 0 as isize }
+    // Ensure non-negative values on the fast path: iv >= 0 and outer var >= 0 (guaranteed if var >= 0; guard at runtime)
+    if !nqX64EmitMovRR(buf, pos, 8, 0) { return -2 as isize }
+    if !nqX64EmitMovRR(buf, pos, 9, 8) { return -2 as isize }
+    if !nqX64EmitAluRegImm32(buf, pos, 5, 9, 3 as i64) { return -2 as isize } // r9 = bound - 3 (actually bound - 4)
+    if !nqX64EmitAluRegImm32(buf, pos, 5, 9, 1 as i64) { return -2 as isize }
+    if !nqX64EmitAluRR(buf, pos, 0x39 as u8, varReg[ivVi as usize], 9) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0x0f as u8) || !nqX64Put8(buf, pos, jcc2) { return -2 as isize }
+    let skip1: usize = pos[0]
+    if !nqX64PutI32(buf, pos, 0 as i64) { return -2 as isize }
+    // Guard iv >= 0
+    if !nqX64EmitAluRegImm32(buf, pos, 7, varReg[ivVi as usize], 0 as i64) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0x0f as u8) || !nqX64Put8(buf, pos, 0x8c as u8) { return -2 as isize }
+    let skipNegIv: usize = pos[0]
+    if !nqX64PutI32(buf, pos, 0 as i64) { return -2 as isize }
+    // Guard outer vars >= 0
+    let yVi: isize = vR
+    if yVi < 0 as isize { yVi = vG }
+    if yVi < 0 as isize { yVi = vB }
+    let skipNegY: usize = 0 as usize
+    if yVi >= 0 as isize {
+        if (vG >= 0 as isize && vG != yVi) || (vB >= 0 as isize && vB != yVi) {
+            if !nqX64PatchI32(buf, skip1, (pos[0] as i64) - ((skip1 + 4 as usize) as i64)) { return -2 as isize }
+            if !nqX64PatchI32(buf, skipNegIv, (pos[0] as i64) - ((skipNegIv + 4 as usize) as i64)) { return -2 as isize }
+            return 0 as isize
+        }
+        if !nqX64EmitAluRegImm32(buf, pos, 7, varReg[yVi as usize], 0 as i64) { return -2 as isize }
+        if !nqX64Put8(buf, pos, 0x0f as u8) || !nqX64Put8(buf, pos, 0x8c as u8) { return -2 as isize }
+        skipNegY = pos[0]
+        if !nqX64PutI32(buf, pos, 0 as i64) { return -2 as isize }
+    }
+    let capS1: usize = 0 as usize
+    let capS2: usize = 0 as usize
+    let capRes: isize = nqX64EmitAvx2CapCheck(buf, pos, relas, relaCount, dataSymIdx, avxCapOff, dataBuf, dataPos, &capS1, &capS2)
+    if capRes < 0 as isize { return capRes }
+
+    // rcx = stB + (stR * idxSy + iv) * 8
+    if stR >= 0 as isize && idxSy != 0 as i64 {
+        if !nqX64EmitLoadVar(buf, pos, 0, stR as usize, varReg, varBaseOff) { return -2 as isize }
+        if idxSy != 1 as i64 {
+            if !nqX64Put8(buf, pos, 0x48 as u8) || !nqX64Put8(buf, pos, 0x69 as u8) || !nqX64Put8(buf, pos, 0xc0 as u8) { return -2 as isize }
+            if !nqX64PutI32(buf, pos, idxSy) { return -2 as isize }
+        }
+        if !nqX64EmitAluRR(buf, pos, 0x01 as u8, 0, varReg[ivVi as usize]) { return -2 as isize }
+    } else {
+        if !nqX64EmitMovRR(buf, pos, 0, varReg[ivVi as usize]) { return -2 as isize }
+    }
+    if !nqX64EmitLoadVar(buf, pos, 1, stB as usize, varReg, varBaseOff) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0x48 as u8) || !nqX64Put8(buf, pos, 0x8d as u8) || !nqX64Put8(buf, pos, 0x0c as u8) || !nqX64Put8(buf, pos, 0xc1 as u8) { return -2 as isize }
+
+    // Load ymm6 = [0,1,2,3], ymm7 = [255;4]
+    if !nqX64Put8(buf, pos, 0x6a as u8) || !nqX64Put8(buf, pos, 3 as u8) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0x6a as u8) || !nqX64Put8(buf, pos, 2 as u8) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0x6a as u8) || !nqX64Put8(buf, pos, 1 as u8) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0x6a as u8) || !nqX64Put8(buf, pos, 0 as u8) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0xc5 as u8) || !nqX64Put8(buf, pos, 0xfe as u8) || !nqX64Put8(buf, pos, 0x6f as u8) || !nqX64Put8(buf, pos, 0x34 as u8) || !nqX64Put8(buf, pos, 0x24 as u8) { return -2 as isize }
+    if !nqX64EmitAluRegImm32(buf, pos, 0, 4, 32 as i64) { return -2 as isize }
+    if !nqX64EmitMovImm64(buf, pos, 0, 255 as i64) { return -2 as isize }
+    if !nqX64EmitVexRRR(buf, pos, 1, 1, 0, 1, 0x6e as u8, 7, 0, 0) { return -2 as isize }
+    if !nqX64EmitVexRRR(buf, pos, 2, 0, 1, 1, 0x59 as u8, 7, 0, 7) { return -2 as isize }
+
+    // Helper: init channel ymm1(R), ymm2(G), ymm3(B), step ymm8(4*sxR), ymm9(4*sxG), ymm10(4*sxB)
+    let chIdx: int = 0
+    while chIdx < 3 {
+        let sx: i64 = sxR let sy: i64 = syR let cc: i64 = cR let vv: isize = vR
+        if chIdx == 1 { sx = sxG sy = syG cc = cG vv = vG }
+        else if chIdx == 2 { sx = sxB sy = syB cc = cB vv = vB }
+        // rax = iv * sx + y * sy + cc
+        if sx == 1 as i64 { if !nqX64EmitMovRR(buf, pos, 0, varReg[ivVi as usize]) { return -2 as isize } }
+        else if sx == 0 as i64 { if !nqX64EmitMovImm64(buf, pos, 0, 0 as i64) { return -2 as isize } }
+        else {
+            if !nqX64EmitMovRR(buf, pos, 0, varReg[ivVi as usize]) { return -2 as isize }
+            if !nqX64Put8(buf, pos, 0x48 as u8) || !nqX64Put8(buf, pos, 0x69 as u8) || !nqX64Put8(buf, pos, 0xc0 as u8) { return -2 as isize }
+            if !nqX64PutI32(buf, pos, sx) { return -2 as isize }
+        }
+        if vv >= 0 as isize && sy != 0 as i64 {
+            if !nqX64EmitLoadVar(buf, pos, 2, vv as usize, varReg, varBaseOff) { return -2 as isize }
+            if sy != 1 as i64 {
+                if !nqX64Put8(buf, pos, 0x48 as u8) || !nqX64Put8(buf, pos, 0x69 as u8) || !nqX64Put8(buf, pos, 0xd2 as u8) { return -2 as isize }
+                if !nqX64PutI32(buf, pos, sy) { return -2 as isize }
+            }
+            if !nqX64EmitAluRR(buf, pos, 0x01 as u8, 0, 2) { return -2 as isize }
+        }
+        if cc != 0 as i64 { if !nqX64EmitAluRegImm32(buf, pos, 0, 0, cc) { return -2 as isize } }
+        let dstV: int = 1 + chIdx
+        let stepV: int = 8 + chIdx
+        if !nqX64EmitVexRRR(buf, pos, 1, 1, 0, 1, 0x6e as u8, dstV, 0, 0) { return -2 as isize }
+        if !nqX64EmitVexRRR(buf, pos, 2, 0, 1, 1, 0x59 as u8, dstV, 0, dstV) { return -2 as isize }
+        if sx != 0 as i64 {
+            if !nqX64EmitMovImm64(buf, pos, 0, sx) { return -2 as isize }
+            if !nqX64EmitVexRRR(buf, pos, 1, 1, 0, 1, 0x6e as u8, 4, 0, 0) { return -2 as isize }
+            if !nqX64EmitVexRRR(buf, pos, 2, 0, 1, 1, 0x59 as u8, 4, 0, 4) { return -2 as isize }
+            // ymm4 = ymm6 * sx (via vpmuludq since sx >= 0 and ymm6 in 0..3 fits 32 bits)
+            if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xf4 as u8, 4, 6, 4) { return -2 as isize }
+            if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xd4 as u8, dstV, dstV, 4) { return -2 as isize }
+        }
+        if !nqX64EmitMovImm64(buf, pos, 0, sx * 4 as i64) { return -2 as isize }
+        if !nqX64EmitVexRRR(buf, pos, 1, 1, 0, 1, 0x6e as u8, stepV, 0, 0) { return -2 as isize }
+        if !nqX64EmitVexRRR(buf, pos, 2, 0, 1, 1, 0x59 as u8, stepV, 0, stepV) { return -2 as isize }
+        chIdx = chIdx + 1
+    }
+
+    while (pos[0] % 16 as usize) != 0 as usize { if !nqX64Put8(buf, pos, 0x90 as u8) { return -2 as isize } }
+    let loopOff: usize = pos[0]
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xdb as u8, 4, 1, 7) { return -2 as isize } // vpand ymm4, ymm1, ymm7
+    if !nqX64EmitVexShiftImm(buf, pos, 1, 1, 0x73 as u8, 6, 4, 4, 16) { return -2 as isize } // vpsllq $16, ymm4, ymm4
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xdb as u8, 5, 2, 7) { return -2 as isize } // vpand ymm5, ymm2, ymm7
+    if !nqX64EmitVexShiftImm(buf, pos, 1, 1, 0x73 as u8, 6, 5, 5, 8) { return -2 as isize } // vpsllq $8, ymm5, ymm5
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xd4 as u8, 4, 4, 5) { return -2 as isize } // vpaddq ymm4, ymm4, ymm5
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xdb as u8, 5, 3, 7) { return -2 as isize } // vpand ymm5, ymm3, ymm7
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xd4 as u8, 4, 4, 5) { return -2 as isize } // vpaddq ymm4, ymm4, ymm5
+    if !nqX64Put8(buf, pos, 0xc5 as u8) || !nqX64Put8(buf, pos, 0xfe as u8) || !nqX64Put8(buf, pos, 0x7f as u8) || !nqX64Put8(buf, pos, 0x21 as u8) { return -2 as isize } // vmovdqu %ymm4, (%rcx)
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xd4 as u8, 1, 1, 8) { return -2 as isize } // vpaddq ymm1, ymm1, ymm8
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xd4 as u8, 2, 2, 9) { return -2 as isize } // vpaddq ymm2, ymm2, ymm9
+    if !nqX64EmitVexRRR(buf, pos, 1, 0, 1, 1, 0xd4 as u8, 3, 3, 10) { return -2 as isize } // vpaddq ymm3, ymm3, ymm10
+    if !nqX64EmitAluRegImm32(buf, pos, 0, 1, 32 as i64) { return -2 as isize }
+    if !nqX64EmitAluRegImm32(buf, pos, 0, varReg[ivVi as usize], 4 as i64) { return -2 as isize }
+    if !nqX64EmitAluRR(buf, pos, 0x39 as u8, varReg[ivVi as usize], 9) { return -2 as isize }
+    let jccBack: u8 = 0x8c as u8
+    if cmpOp == nqNirLt() { if isUnsigned { jccBack = 0x82 as u8 } } else { if isUnsigned { jccBack = 0x86 as u8 } else { jccBack = 0x8e as u8 } }
+    if !nqX64Put8(buf, pos, 0x0f as u8) || !nqX64Put8(buf, pos, jccBack) { return -2 as isize }
+    if !nqX64PutI32(buf, pos, (loopOff as i64) - ((pos[0] + 4 as usize) as i64)) { return -2 as isize }
+    if !nqX64Put8(buf, pos, 0xc5 as u8) || !nqX64Put8(buf, pos, 0xf8 as u8) || !nqX64Put8(buf, pos, 0x77 as u8) { return -2 as isize } // vzeroupper
+
+    if !nqX64PatchI32(buf, skip1, (pos[0] as i64) - ((skip1 + 4 as usize) as i64)) { return -2 as isize }
+    if !nqX64PatchI32(buf, skipNegIv, (pos[0] as i64) - ((skipNegIv + 4 as usize) as i64)) { return -2 as isize }
+    if skipNegY != 0 as usize { if !nqX64PatchI32(buf, skipNegY, (pos[0] as i64) - ((skipNegY + 4 as usize) as i64)) { return -2 as isize } }
+    if !nqX64PatchI32(buf, capS1, (pos[0] as i64) - ((capS1 + 4 as usize) as i64)) { return -2 as isize }
+    if !nqX64PatchI32(buf, capS2, (pos[0] as i64) - ((capS2 + 4 as usize) as i64)) { return -2 as isize }
+    if unrollExitP1 != 0 as usize { if !nqX64PatchI32(buf, unrollExitP1, (pos[0] as i64) - ((unrollExitP1 + 4 as usize) as i64)) { return -2 as isize } }
+    if !nqX64PatchI32(buf, unrollExitP2, (pos[0] as i64) - ((unrollExitP2 + 4 as usize) as i64)) { return -2 as isize }
+    if unrollExitP5 != 0 as usize { if !nqX64PatchI32(buf, unrollExitP5, (pos[0] as i64) - ((unrollExitP5 + 4 as usize) as i64)) { return -2 as isize } }
+    if unrollExitP6 != 0 as usize { if !nqX64PatchI32(buf, unrollExitP6, (pos[0] as i64) - ((unrollExitP6 + 4 as usize) as i64)) { return -2 as isize } }
+    outMatched[0] = true
+    return 0 as isize
+}
+
 function nqX64TryFusedSibDisp(buf: []u8, pos: *usize, instructions: []NqNirInstruction, firstPc: usize,
         pc: *usize, countPc: usize, unrollActive: bool, unrollEndPc: usize, isTarget: []usize, fnTargetMark: usize,
         instrOffsets: []usize, regBaseOff: usize, numRegs: usize, raxReg: *isize,
@@ -2797,6 +3102,7 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                                 if !nqX64Put8(slice(textBuf), &textPos, 0xc4 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xe1 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xf9 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x6e as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xe0 as u8) { return -2 as isize } // vmovq %rax, %xmm4
                                 if !nqX64Put8(slice(textBuf), &textPos, 0xc4 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xe2 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x7d as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x59 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xe4 as u8) { return -2 as isize } // vpbroadcastq %xmm4, %ymm4
                                 if !nqX64Put8(slice(textBuf), &textPos, 0xc5 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xd5 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x73 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xd4 as u8) || !nqX64Put8(slice(textBuf), &textPos, 32 as u8) { return -2 as isize } // vpsrlq $32, %ymm4, %ymm5
+                                while (textPos % 16 as usize) != 0 as usize { if !nqX64Put8(slice(textBuf), &textPos, 0x90 as u8) { return -2 as isize } }
                                 let avxLoopOff: usize = textPos
                                 if !nqX64EmitAvx2AxpyVec(slice(textBuf), &textPos, 0 as u8) { return -2 as isize }
                                 if !nqX64EmitAvx2AxpyVec(slice(textBuf), &textPos, 32 as u8) { return -2 as isize }
@@ -2891,6 +3197,14 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                             if vecRes < 0 as isize { return vecRes }
                             if vecMatched {
                                 unrollIvNonNeg = false unrollOuterNonNeg = false
+                                unrollHasScalar = true unrollScalarHeadOff = textPos unrollScalarHeadPc = pc unrollScalarBackPc = uBackPc
+                                raxReg = -1 as isize lastSibValid = false
+                                continue
+                            }
+                            vecRes = nqX64TryVecImageFill(slice(textBuf), &textPos, slice(textRelas), &textRelaCount, dataSymIdx as u32, &avxCapOff, slice(dataBuf), &dataPos, instructions, firstPc, countPc, axBodyStart, axBodyEnd, stMemCnt, ldMemCnt, ivSym, ivVi, numRegs, slice(regIsConst), slice(regConstVal), slice(varSymbols), varCount, slice(varReg), varBaseOff, slice(varIsSlice), slice(varHasAddr), cmpU.opcode, isUnsigned, jcc2, unrollExitP1, unrollExitP2, unrollExitP5, unrollExitP6, &vecMatched)
+                            if vecRes < 0 as isize { return vecRes }
+                            if vecMatched {
+                                unrollIvNonNeg = false unrollOuterNonNeg = false unrollMagicActive = false poolHw[3] = 11
                                 unrollHasScalar = true unrollScalarHeadOff = textPos unrollScalarHeadPc = pc unrollScalarBackPc = uBackPc
                                 raxReg = -1 as isize lastSibValid = false
                                 continue
