@@ -3159,6 +3159,8 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                                 if directHw < 0 {
                                     if !nqX64StoreSsaDest(slice(textBuf), &textPos, pc, regBaseOff, mIns.dest, 0, numRegs, slice(regDefCount), slice(regSingleBlock), slice(regLastUsePc), slice(poolSsa), slice(poolHw)) { return -2 as isize }
                                     raxReg = mIns.dest
+                                } else if baseHw == 0 {
+                                    raxReg = -1 as isize
                                 }
                                 if (baseHw == 3 || baseHw >= 12) && (idxHw == 3 || idxHw >= 12) {
                                     lastSibValid = true

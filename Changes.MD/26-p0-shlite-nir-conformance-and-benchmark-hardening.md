@@ -23,10 +23,10 @@
 - `Compiler/selfhost/swarm.noqeri`: Fail-closed dependence checks (`kernels=0`) on external calls, atomics, volatile memory, multiple writes, or non-`PtrAdd` stores.
 
 ### 3. x86-64 Codegen & Benchmarks
-- `Compiler/selfhost/native_x64.noqeri`: Added `nqX64EmitLoadMem64Reg` and `nqX64ReservePoolHw` (deduplicated with `nqX64StoreSsaDest`) so SIB (`arr[i]`) and 64-bit pointer loads target pooled registers directly without redundant `%rax` moves.
+- `Compiler/selfhost/native_x64.noqeri`: Added `nqX64EmitLoadMem64Reg` and `nqX64ReservePoolHw` (deduplicated with `nqX64StoreSsaDest`) so SIB (`arr[i]`) and 64-bit pointer loads target pooled registers directly without redundant `%rax` moves, and ensured `raxReg` is invalidated whenever `PtrAdd` clobbers `%rax` via `baseHw == 0`.
 - `benchmarks/suite/rebuild_and_benchmark.py`: Added `Noqeri (SH LLVM)` and `Noqeri (SH Lite)` benchmark targets.
 
 ### 4. Qualification, Inventory & Conformance CI
 - Added machine-readable & human migration inventory (`build/reports/nir-migration-inventory.json`, `Doc/NIR_PRODUCTION_MIGRATION.md`, `Doc/CPP_RETIREMENT_STATUS.md`, `Doc/NIR_PRODUCTION_QUALIFICATION.md`).
 - Added `tests/p0_security_and_backend_test.sh`, `tests/nir_cross_backend_conformance.sh`, and `.github/workflows/nir-backend-conformance.yml`.
-- Updated `Compiler/selfhost/trusted-stage2-native.o` and `Compiler/selfhost/trusted-stage2-native.sha256` to `1b8f99c9ed3e55259c7384826412f75e188566211c63e5941c809b78f58eadd0` (Stage-4 == Stage-5 verified).
+- Updated `Compiler/selfhost/trusted-stage2-native.o` and `Compiler/selfhost/trusted-stage2-native.sha256` to `df0c6db6b78d37379aea3548e144e609d76e87535d8566759a650c3e69c6f92b` (Stage-4 == Stage-5 verified).
