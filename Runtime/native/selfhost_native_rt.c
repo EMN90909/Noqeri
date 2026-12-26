@@ -571,11 +571,13 @@ int main(int argc, char** argv) {
     // Parse common options (--unsafe, --profile=shlite, --debug/-O0) for non-manifest single-file commands.
     int allow_unsafe = 0;
     int debug_mode = 0;
+    int json_mode = 0;
     const char* pos[8];
     int npos = 0;
     for (int i = idx + 1; i < argc; ++i) {
         if (strcmp(argv[i], "--unsafe") == 0) allow_unsafe = 1;
         else if (strcmp(argv[i], "--debug") == 0 || strcmp(argv[i], "-O0") == 0) debug_mode = 1;
+        else if (strcmp(argv[i], "--json") == 0) json_mode = 1;
         else if (strcmp(argv[i], "--profile=shlite") == 0) shlite_mode = 1;
         else if (npos < 8) pos[npos++] = argv[i];
     }
@@ -587,15 +589,46 @@ int main(int argc, char** argv) {
             fprintf(stderr, "continuity selftest failed (%lld)\n", (long long)rc);
             return 1;
         }
-        printf("continuity selftest passed (roc+lse+tib+nqct1)\n");
+        if (json_mode) printf("{\"status\":\"ok\",\"roc\":\"ok\",\"lse\":\"ok\",\"tib\":\"ok\",\"manifest\":\"NQCT1\"}\n");
+        else printf("continuity selftest passed (roc+lse+tib+nqct1)\n");
         return 0;
+    }
+
+    if (strcmp(cmd, "continuity") == 0 && npos >= 2 && strcmp(pos[0], "explain") == 0) {
+        const char* code = pos[1];
+        if (strstr(code, "ROC") || strcmp(code, "-975") == 0) {
+            printf("NQR-ROC1002 (-975): Resource & Operational Contract violation.\n"
+                   "  Cause: Program or transitive callee performs an effect or foreign capability not permitted by @roc(caps=...).\n"
+                   "  Fix:   Declare the required capability in // @roc(caps=...) or remove the unauthorized effect call.\n");
+            return 0;
+        }
+        if (strstr(code, "LSE") || strcmp(code, "-976") == 0) {
+            printf("NQR-LSE1003 (-976): Live State Evolution violation.\n"
+                   "  Cause: Versioned record evolution has incompatible type change, narrowing, or new field without default/migration.\n"
+                   "  Fix:   Provide a field default (= val) or an explicit // @lse(migrate=true) migration.\n");
+            return 0;
+        }
+        if (strstr(code, "TIB") || strcmp(code, "-977") == 0) {
+            printf("NQR-TIB1004 (-977): Typed Interoperability Boundary violation.\n"
+                   "  Cause: Foreign extern C ABI declaration uses variadic args (...) or pointer/slice parameter without @tib(own=...) direction.\n"
+                   "  Fix:   Annotate with // @tib(own=borrowed|owned|transferred, caps=...) and avoid variadic C signatures.\n");
+            return 0;
+        }
+        fprintf(stderr, "unknown continuity diagnostic: %s\n", code);
+        return 1;
     }
 
     if (strcmp(cmd, "check") == 0 || strcmp(cmd, "rev") == 0 || strcmp(cmd, "swarm") == 0 || strcmp(cmd, "continuity") == 0) {
         const char* path = NULL;
-        if ((strcmp(cmd, "rev") == 0 && npos >= 2 && strcmp(pos[0], "verify") == 0) ||
-            (strcmp(cmd, "continuity") == 0 && npos >= 2 && strcmp(pos[0], "inspect") == 0)) {
+        int is_cont_inspect = 0;
+        int is_cont_verify = 0;
+        if (strcmp(cmd, "rev") == 0 && npos >= 2 && strcmp(pos[0], "verify") == 0) {
             path = pos[1];
+        } else if (strcmp(cmd, "continuity") == 0 && npos >= 2 &&
+                   (strcmp(pos[0], "inspect") == 0 || strcmp(pos[0], "check") == 0 || strcmp(pos[0], "verify") == 0)) {
+            path = pos[1];
+            is_cont_inspect = strcmp(pos[0], "inspect") == 0;
+            is_cont_verify = strcmp(pos[0], "verify") == 0;
         } else if (npos >= 1) {
             path = pos[0];
         }
@@ -612,13 +645,37 @@ int main(int argc, char** argv) {
         int64_t res = nqNativeMainDispatch(base_mode + flags, src, slen, NULL, 0);
         free(src);
         if (res < 0) {
-            fprintf(stderr, "noqeri %s failed (%lld) on %s\n", cmd, (long long)res, path);
+            if (res == -975) {
+                fprintf(stderr, "error[NQR-ROC1002]: Resource & Operational Contract violation (%lld) in %s\n"
+                                "  hint: observed or transitive call-graph effect exceeds @roc(caps=...); run `continuity explain NQR-ROC1002`\n",
+                        (long long)res, path);
+            } else if (res == -976) {
+                fprintf(stderr, "error[NQR-LSE1003]: Live State Evolution violation (%lld) in %s\n"
+                                "  hint: incompatible schema transition or missing default without // @lse(migrate=true); run `continuity explain NQR-LSE1003`\n",
+                        (long long)res, path);
+            } else if (res == -977) {
+                fprintf(stderr, "error[NQR-TIB1004]: Typed Interoperability Boundary violation (%lld) in %s\n"
+                                "  hint: extern pointer/slice missing // @tib(own=borrowed|owned|transferred) or variadic ABI; run `continuity explain NQR-TIB1004`\n",
+                        (long long)res, path);
+            } else {
+                fprintf(stderr, "noqeri %s failed (%lld) on %s\n", cmd, (long long)res, path);
+            }
             return 1;
         }
         if (base_mode == 8) printf("check succeeded: \"%s\" profile=shlite backend=selfhost-nir\n", path);
         else if (base_mode == 1) printf("check succeeded: \"%s\" backend=selfhost-nir leash=ok loom=ok rev=ok continuity=ok\n", path);
         else if (base_mode == 4) printf("rev verified: \"%s\" effects=%lld\n", path, (long long)res);
-        else if (base_mode == 13) printf("continuity inspect: \"%s\" caps=0x%llx roc=ok lse=ok tib=ok\n", path, (long long)res);
+        else if (base_mode == 13) {
+            if (json_mode) {
+                printf("{\"file\":\"%s\",\"status\":\"ok\",\"caps\":\"0x%llx\",\"roc\":\"ok\",\"lse\":\"ok\",\"tib\":\"ok\",\"strict\":%s}\n",
+                       path, (long long)res, is_cont_verify ? "true" : "false");
+            } else if (is_cont_inspect) {
+                printf("continuity inspect: \"%s\" caps=0x%llx roc=ok lse=ok tib=ok\n", path, (long long)res);
+            } else {
+                printf("continuity %s: \"%s\" caps=0x%llx roc=ok lse=ok tib=ok\n",
+                       is_cont_verify ? "verify" : "check", path, (long long)res);
+            }
+        }
         else printf("swarm plan: \"%s\" kernels=%lld\n", path, (long long)res);
         return 0;
     }

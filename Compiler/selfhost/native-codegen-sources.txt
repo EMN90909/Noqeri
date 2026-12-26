@@ -25,8 +25,8 @@ Compiler/selfhost/etch.noqeri
 Compiler/selfhost/loom.noqeri
 Compiler/selfhost/swarm.noqeri
 Compiler/selfhost/spark.noqeri
-Compiler/selfhost/rev.noqeri
 Compiler/selfhost/continuity.noqeri
+Compiler/selfhost/rev.noqeri
 Compiler/selfhost/roc.noqeri
 Compiler/selfhost/lse.noqeri
 Compiler/selfhost/tib.noqeri

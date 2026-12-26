@@ -1,5 +1,6 @@
 module noqeri.compiler.selfhost.rev
 import "nir.noqeri"
+import "continuity.noqeri"
 
 // Pure-Noqeri Replayable Effect Virtualization (REV) Runtime & Static Analyzer.
 // Implements:
@@ -41,6 +42,18 @@ function nqRevMix(digest: u64, value: u64): u64 {
     return h * (1099511628211 as u64)
 }
 
+function nqRevHas3(source: []u8, start: usize, end: usize, a: int, b: int, c: int): bool {
+    if start >= end || end > len(source) || end - start < 3 as usize { return false }
+    let i: usize = start
+    while i + 3 as usize <= end {
+        if source[i] == a as u8 && source[i + 1 as usize] == b as u8 && source[i + 2 as usize] == c as u8 {
+            return true
+        }
+        i = i + 1 as usize
+    }
+    return false
+}
+
 function nqRevHas4(source: []u8, start: usize, end: usize, a: int, b: int, c: int, d: int): bool {
     if start >= end || end > len(source) || end - start < 4 as usize { return false }
     let i: usize = start
@@ -55,29 +68,30 @@ function nqRevHas4(source: []u8, start: usize, end: usize, a: int, b: int, c: in
 }
 
 export function nqRevClassifyCall(source: []u8, start: usize, end: usize): int {
-    // 1=stdout/print, 2=file/fs, 3=network, 4=clock/rand, 5=hardware/mmio, 6=other/sensitive-by-default
-    if nqRevHas4(source, start, end, 103, 112, 105, 111) || nqRevHas4(source, start, end, 109, 109, 105, 111) ||
-       nqRevHas4(source, start, end, 117, 97, 114, 116) {
-        return 5
-    }
-    if nqRevHas4(source, start, end, 99, 108, 111, 99) || nqRevHas4(source, start, end, 114, 97, 110, 100) {
-        return 4
-    }
-    if nqRevHas4(source, start, end, 104, 116, 116, 112) || nqRevHas4(source, start, end, 115, 111, 99, 107) {
-        return 3
+    if nqRevHas4(source, start, end, 103, 112, 105, 111) { return nqEffectCatGpio() } // gpio
+    if nqRevHas3(source, start, end, 105, 50, 99) { return nqEffectCatI2c() } // i2c
+    if nqRevHas3(source, start, end, 115, 112, 105) { return nqEffectCatSpi() } // spi
+    if nqRevHas4(source, start, end, 117, 97, 114, 116) { return nqEffectCatUart() } // uart
+    if nqRevHas4(source, start, end, 116, 105, 109, 101) { return nqEffectCatTimer() } // time/timer
+    if nqRevHas3(source, start, end, 97, 100, 99) { return nqEffectCatAdc() } // adc
+    if nqRevHas4(source, start, end, 109, 109, 105, 111) { return nqEffectCatMmio() } // mmio
+    if nqRevHas4(source, start, end, 99, 108, 111, 99) { return nqEffectCatClock() } // cloc
+    if nqRevHas4(source, start, end, 114, 97, 110, 100) { return nqEffectCatRandom() } // rand
+    if nqRevHas4(source, start, end, 104, 116, 116, 112) || nqRevHas4(source, start, end, 115, 111, 99, 107) || nqRevHas3(source, start, end, 110, 101, 116) {
+        return nqEffectCatNetwork()
     }
     if nqRevHas4(source, start, end, 102, 105, 108, 101) || nqRevHas4(source, start, end, 114, 101, 97, 100) ||
        nqRevHas4(source, start, end, 119, 114, 105, 116) {
-        return 2
+        return nqEffectCatFileSystem()
     }
     if nqRevHas4(source, start, end, 112, 114, 105, 110) {
-        return 1
+        return nqEffectCatStdout()
     }
-    return 6
+    return nqEffectCatUnknown()
 }
 
 export function nqRevDefaultSensitivity(cat: int): u8 {
-    if cat == 1 || cat == 4 { return 0 as u8 }
+    if cat == nqEffectCatStdout() || cat == nqEffectCatClock() || cat == nqEffectCatTimer() { return 0 as u8 }
     return 1 as u8
 }
 
@@ -99,10 +113,10 @@ export function nqRevAnalyzeProgram(source: []u8, functions: []NqNirFunction, in
             if ins.opcode == nqNirEffectCall() || (ins.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32 {
                 targetRep.effectCount = targetRep.effectCount + 1 as usize
                 let cat: int = nqRevClassifyCall(source, ins.sourceStart, ins.sourceEnd)
-                if cat == 5 { targetRep.hardwareEffectCount = targetRep.hardwareEffectCount + 1 as usize }
-                else if cat == 4 { targetRep.clockRandEffectCount = targetRep.clockRandEffectCount + 1 as usize }
-                else if cat == 3 { targetRep.networkEffectCount = targetRep.networkEffectCount + 1 as usize }
-                else if cat == 2 { targetRep.fileEffectCount = targetRep.fileEffectCount + 1 as usize }
+                if cat >= nqEffectCatGpio() && cat <= nqEffectCatMmio() { targetRep.hardwareEffectCount = targetRep.hardwareEffectCount + 1 as usize }
+                else if cat == nqEffectCatClock() || cat == nqEffectCatRandom() { targetRep.clockRandEffectCount = targetRep.clockRandEffectCount + 1 as usize }
+                else if cat == nqEffectCatNetwork() { targetRep.networkEffectCount = targetRep.networkEffectCount + 1 as usize }
+                else if cat == nqEffectCatFileSystem() { targetRep.fileEffectCount = targetRep.fileEffectCount + 1 as usize }
                 targetRep.digest = nqRevMix(targetRep.digest, (cat as u64) + ins.symbol)
             }
             if (ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {

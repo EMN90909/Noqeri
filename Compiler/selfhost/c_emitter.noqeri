@@ -178,8 +178,14 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
             if !nqCEmitPutU64(out, &pos, (firstPc + pc) as u64) { return -961 as isize }
             if !nqCEmitPutStr(out, &pos, slice([58 as u8, 32 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
 
-            if op == nqNirNop() || op == nqNirLabel() || op == nqNirBoundsCheck() || op == nqNirOverflowCheck() {
-                // no-op in C11
+            if op == nqNirNop() || op == nqNirLabel() || op == nqNirOverflowCheck() {
+                // label or inline overflow marker
+            } else if op == nqNirBoundsCheck() {
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
+                if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 62 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
+                if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
+                if !nqCEmitPutStr(out, &pos, slice([41 as u8, 32 as u8, 123 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirCallArg() {
                 if callArgCount < 16 as usize { callArgs[callArgCount] = ins.left callArgCount = callArgCount + 1 as usize }
             } else if op == nqNirConstI64() {
@@ -316,6 +322,10 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+            } else if op == nqNirEffectCall() || op == nqNirMakeSlice() || op == nqNirSliceData() || op == nqNirSliceLen() || op == nqNirAddr() {
+                // Supported structural/effect markers
+            } else {
+                return -963 as isize
             }
             pc = pc + 1 as usize
         }

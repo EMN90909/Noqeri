@@ -16,6 +16,24 @@ export function nqContCapUart(): u32 { return 128 as u32 }
 export function nqContCapTimer(): u32 { return 256 as u32 }
 export function nqContCapAdc(): u32 { return 512 as u32 }
 export function nqContCapMmio(): u32 { return 1024 as u32 }
+export function nqContCapStdout(): u32 { return 2048 as u32 }
+export function nqContCapUnknown(): u32 { return 4096 as u32 }
+
+// Shared typed effect taxonomy used identically by REV, ROC, NIR, and all backends.
+export function nqEffectCatNone(): int { return 0 }
+export function nqEffectCatStdout(): int { return 1 }
+export function nqEffectCatFileSystem(): int { return 2 }
+export function nqEffectCatNetwork(): int { return 3 }
+export function nqEffectCatClock(): int { return 4 }
+export function nqEffectCatRandom(): int { return 5 }
+export function nqEffectCatGpio(): int { return 6 }
+export function nqEffectCatI2c(): int { return 7 }
+export function nqEffectCatSpi(): int { return 8 }
+export function nqEffectCatUart(): int { return 9 }
+export function nqEffectCatTimer(): int { return 10 }
+export function nqEffectCatAdc(): int { return 11 }
+export function nqEffectCatMmio(): int { return 12 }
+export function nqEffectCatUnknown(): int { return 13 }
 
 // Ownership directions for TIB foreign parameters / returns:
 // 0 = unspecified (rejected fail-closed), 1 = borrowed, 2 = owned, 3 = transferred
