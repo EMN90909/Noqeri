@@ -1,5 +1,6 @@
 Compiler/selfhost/ast.noqeri
 Compiler/selfhost/lexer.noqeri
+Compiler/selfhost/formatter.noqeri
 Compiler/selfhost/syntax.noqeri
 Lib/std/checksum.noqeri
 Compiler/selfhost/driver.noqeri

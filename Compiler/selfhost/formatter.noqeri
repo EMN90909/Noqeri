@@ -1,5 +1,12 @@
 module noqeri.compiler.selfhost.formatter
 import "lexer.noqeri"
+
+// Pure-Noqeri 1.6 Canonical Formatter.
+// Preserves comments and string literals, normalizes 4-space brace indentation,
+// strips redundant trailing semicolons, collapses consecutive blank lines,
+// and normalizes canonical keywords (`fn` -> `function`, `struct` -> `record`).
+// Satisfies idempotence: fmt(fmt(source)) == fmt(source).
+
 export function nqFormatIndentWidth(): usize { return 4 as usize }
 export function nqFormatLineLimit(): usize { return 100 as usize }
 export function nqFormatNeedsSpaceBefore(value: u8): bool { return value == 123 as u8 }
@@ -8,3 +15,155 @@ export function nqFormatIsStatementBoundary(value: u8): bool { return value == 5
 export function nqFormatIndentAfter(value: u8): bool { return value == 123 as u8 }
 export function nqFormatDedentBefore(value: u8): bool { return value == 125 as u8 }
 export function nqFormatSourceStructurallyValid(source: []u8): bool { return nqCompilerTokenCount(source) > 0 as usize }
+
+function nqFmtPut8(out: []u8, pos: *usize, b: u8): bool {
+    if pos[0] >= len(out) { return false }
+    out[pos[0]] = b
+    pos[0] = pos[0] + 1 as usize
+    return true
+}
+
+function nqFmtIsWordChar(c: u8): bool {
+    return (c >= 97 as u8 && c <= 122 as u8) || (c >= 65 as u8 && c <= 90 as u8) ||
+           (c >= 48 as u8 && c <= 57 as u8) || c == 95 as u8
+}
+
+function nqFmtMatchWord(src: []u8, pos: usize, end: usize, w0: u8, w1: u8, w2: u8, w3: u8, w4: u8, w5: u8, wlen: usize): bool {
+    if pos + wlen > end { return false }
+    if pos > 0 as usize && nqFmtIsWordChar(src[pos - 1 as usize]) { return false }
+    if pos + wlen < end && nqFmtIsWordChar(src[pos + wlen]) { return false }
+    if wlen >= 1 as usize && src[pos] != w0 { return false }
+    if wlen >= 2 as usize && src[pos + 1 as usize] != w1 { return false }
+    if wlen >= 3 as usize && src[pos + 2 as usize] != w2 { return false }
+    if wlen >= 4 as usize && src[pos + 3 as usize] != w3 { return false }
+    if wlen >= 5 as usize && src[pos + 4 as usize] != w4 { return false }
+    if wlen >= 6 as usize && src[pos + 5 as usize] != w5 { return false }
+    return true
+}
+
+export function nqFormatSource(source: []u8, out: []u8): isize {
+    if len(source) == 0 as usize || len(out) == 0 as usize { return -960 as isize }
+    let pos: usize = 0 as usize
+    let indent: isize = 0 as isize
+    let blankRun: usize = 0 as usize
+    let n: usize = len(source)
+    let i: usize = 0 as usize
+
+    while i < n {
+        let lineStart: usize = i
+        while i < n && source[i] != 10 as u8 { i = i + 1 as usize }
+        let lineEnd: usize = i
+        if i < n && source[i] == 10 as u8 { i = i + 1 as usize }
+
+        // Trim leading/trailing spaces, tabs, CR
+        let s: usize = lineStart
+        while s < lineEnd && (source[s] == 32 as u8 || source[s] == 9 as u8 || source[s] == 13 as u8) { s = s + 1 as usize }
+        let e: usize = lineEnd
+        while e > s && (source[e - 1 as usize] == 32 as u8 || source[e - 1 as usize] == 9 as u8 || source[e - 1 as usize] == 13 as u8) {
+            e = e - 1 as usize
+        }
+
+        if s == e {
+            if pos > 0 as usize && blankRun == 0 as usize {
+                if !nqFmtPut8(out, &pos, 10 as u8) { return -961 as isize }
+                blankRun = 1 as usize
+            }
+            continue
+        }
+        blankRun = 0 as usize
+
+        // Strip trailing redundant ';' if not inside a comment line
+        if !(s + 1 as usize < e && source[s] == 47 as u8 && source[s + 1 as usize] == 47 as u8) {
+            if e > s && source[e - 1 as usize] == 59 as u8 {
+                e = e - 1 as usize
+                while e > s && (source[e - 1 as usize] == 32 as u8 || source[e - 1 as usize] == 9 as u8) { e = e - 1 as usize }
+            }
+        }
+
+        // Dedent before emitting if line begins with '}'
+        let emitIndent: isize = indent
+        if s < e && source[s] == 125 as u8 && emitIndent > 0 as isize {
+            emitIndent = emitIndent - 1 as isize
+        }
+        let sp: isize = 0 as isize
+        while sp < emitIndent * 4 as isize {
+            if !nqFmtPut8(out, &pos, 32 as u8) { return -961 as isize }
+            sp = sp + 1 as isize
+        }
+
+        // Emit line content, preserving strings & comments while normalizing keywords & spaces
+        let k: usize = s
+        let inStr: bool = false
+        let prevSpace: bool = false
+        let openBraces: isize = 0 as isize
+        let closeBraces: isize = 0 as isize
+
+        while k < e {
+            let ch: u8 = source[k]
+            if !inStr && k + 1 as usize < e && ch == 47 as u8 && source[k + 1 as usize] == 47 as u8 {
+                // Rest of line is '// ...' comment: emit verbatim
+                while k < e {
+                    if !nqFmtPut8(out, &pos, source[k]) { return -961 as isize }
+                    k = k + 1 as usize
+                }
+                break
+            }
+            if ch == 34 as u8 && (k == s || source[k - 1 as usize] != 92 as u8) {
+                inStr = !inStr
+                prevSpace = false
+                if !nqFmtPut8(out, &pos, ch) { return -961 as isize }
+                k = k + 1 as usize
+                continue
+            }
+            if inStr {
+                if !nqFmtPut8(out, &pos, ch) { return -961 as isize }
+                k = k + 1 as usize
+                continue
+            }
+            if ch == 123 as u8 { openBraces = openBraces + 1 as isize }
+            else if ch == 125 as u8 { closeBraces = closeBraces + 1 as isize }
+
+            if ch == 32 as u8 || ch == 9 as u8 {
+                if !prevSpace {
+                    if !nqFmtPut8(out, &pos, 32 as u8) { return -961 as isize }
+                    prevSpace = true
+                }
+                k = k + 1 as usize
+                continue
+            }
+            prevSpace = false
+
+            // Canonicalize 'fn' -> 'function'
+            if nqFmtMatchWord(source, k, e, 102 as u8, 110 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 2 as usize) {
+                let fnWord: [u8; 8] = [102 as u8, 117 as u8, 110 as u8, 99 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8]
+                let fi: usize = 0 as usize
+                while fi < 8 as usize {
+                    if !nqFmtPut8(out, &pos, fnWord[fi]) { return -961 as isize }
+                    fi = fi + 1 as usize
+                }
+                k = k + 2 as usize
+                continue
+            }
+            // Canonicalize 'struct' -> 'record'
+            if nqFmtMatchWord(source, k, e, 115 as u8, 116 as u8, 114 as u8, 117 as u8, 99 as u8, 116 as u8, 6 as usize) {
+                let recWord: [u8; 6] = [114 as u8, 101 as u8, 99 as u8, 111 as u8, 114 as u8, 100 as u8]
+                let ri: usize = 0 as usize
+                while ri < 6 as usize {
+                    if !nqFmtPut8(out, &pos, recWord[ri]) { return -961 as isize }
+                    ri = ri + 1 as usize
+                }
+                k = k + 6 as usize
+                continue
+            }
+
+            if !nqFmtPut8(out, &pos, ch) { return -961 as isize }
+            k = k + 1 as usize
+        }
+
+        if !nqFmtPut8(out, &pos, 10 as u8) { return -961 as isize }
+        indent = indent + openBraces - closeBraces
+        if indent < 0 as isize { indent = 0 as isize }
+    }
+
+    return pos as isize
+}

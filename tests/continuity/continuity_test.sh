@@ -216,8 +216,157 @@ if "$TMP_DIR/c11_oob" >/dev/null 2>&1; then
 fi
 echo "PASS: C11 emit-c runtime bounds trap enforced"
 
+# 7. C11 checked arithmetic overflow & div-by-zero traps
+cat > "$TMP_DIR/c11_ovf.noqeri" <<'EOF'
+export function main(): int {
+    let x: int = 9223372036854775807
+    let y: int = 1
+    return x + y
+}
+EOF
+"$COMPILER" emit-c "$TMP_DIR/c11_ovf.noqeri" "$TMP_DIR/c11_ovf.c"
+cc -std=c11 -O2 "$TMP_DIR/c11_ovf.c" -o "$TMP_DIR/c11_ovf"
+if "$TMP_DIR/c11_ovf" >/dev/null 2>&1; then
+  echo "FAIL: C11 emit-c binary should have aborted on signed integer overflow" >&2
+  exit 1
+fi
+echo "PASS: C11 emit-c signed arithmetic overflow trap enforced"
+
+cat > "$TMP_DIR/c11_div0.noqeri" <<'EOF'
+export function main(): int {
+    let x: int = 42
+    let z: int = 0
+    return x / z
+}
+EOF
+"$COMPILER" emit-c "$TMP_DIR/c11_div0.noqeri" "$TMP_DIR/c11_div0.c"
+cc -std=c11 -O2 "$TMP_DIR/c11_div0.c" -o "$TMP_DIR/c11_div0"
+if "$TMP_DIR/c11_div0" >/dev/null 2>&1; then
+  echo "FAIL: C11 emit-c binary should have aborted on division by zero" >&2
+  exit 1
+fi
+echo "PASS: C11 emit-c division-by-zero trap enforced"
+
+# 8. LSE multi-digit version evolution (V9 -> V12 pass, V12 -> V13 narrow fail)
+cat > "$TMP_DIR/lse_multidigit_ok.noqeri" <<'EOF'
+record LedgerV9 {
+    total: i32
+}
+record LedgerV12 {
+    total: int
+}
+export function main(): int { return 0 }
+EOF
+"$COMPILER" continuity verify "$TMP_DIR/lse_multidigit_ok.noqeri"
+echo "PASS: LSE multi-digit V9 -> V12 widening accepted"
+
+cat > "$TMP_DIR/lse_multidigit_bad.noqeri" <<'EOF'
+record LedgerV12 {
+    total: int
+}
+record LedgerV13 {
+    total: i32
+}
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check "$TMP_DIR/lse_multidigit_bad.noqeri" 2>"$TMP_DIR/lse_multidigit_bad.err"; then
+  echo "FAIL: lse_multidigit_bad should have been rejected" >&2
+  exit 1
+fi
+grep -q "NQR-LSE1003" "$TMP_DIR/lse_multidigit_bad.err"
+echo "PASS: LSE multi-digit V12 -> V13 narrowing rejected (NQR-LSE1003)"
+
+# 9. TIB per-parameter ownership & real C library linking
+cat > "$TMP_DIR/tib_two_bad.noqeri" <<'EOF'
+// @tib(own=borrowed)
+@abi("C") extern function c_copy(dst: *u8, src: *u8): int
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check "$TMP_DIR/tib_two_bad.noqeri" 2>"$TMP_DIR/tib_two_bad.err"; then
+  echo "FAIL: tib_two_bad (1 own token for 2 pointer params) should have been rejected" >&2
+  exit 1
+fi
+grep -q "NQR-TIB1004" "$TMP_DIR/tib_two_bad.err"
+echo "PASS: TIB per-parameter ownership count enforced (NQR-TIB1004)"
+
+cat > "$TMP_DIR/tib_clib.c" <<'EOF'
+#include <stdint.h>
+int64_t tib_sum(const int64_t* a, int64_t n) {
+    int64_t s = 0;
+    for (int64_t i = 0; i < n; ++i) s += a[i];
+    return s;
+}
+EOF
+cat > "$TMP_DIR/tib_clib_caller.noqeri" <<'EOF'
+// @tib(own=borrowed)
+@abi("C") extern function tib_sum(a: *int, n: int): int
+function run_sum(): int {
+    let arr: [int; 4] = [10, 20, 30, 40]
+    unsafe {
+        return tib_sum(&arr[0], 4)
+    }
+}
+print(run_sum())
+EOF
+gcc -O2 -c "$TMP_DIR/tib_clib.c" -o "$TMP_DIR/tib_clib.o"
+"$COMPILER" compile "$TMP_DIR/tib_clib_caller.noqeri" "$TMP_DIR/tib_clib_caller.o"
+gcc -O2 -no-pie -z noexecstack "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/tib_clib.o" "$TMP_DIR/tib_clib_caller.o" -o "$TMP_DIR/tib_clib_bin"
+TIB_RES="$("$TMP_DIR/tib_clib_bin" | tr -d '\r\n')"
+if [ "$TIB_RES" != "100" ]; then
+  echo "FAIL: Expected C library tib_sum result 100, got '$TIB_RES'" >&2
+  exit 1
+fi
+echo "PASS: TIB real compiled C library linked and executed (100)"
+
+# 10. Noqeri 1.6 Formatter: canonicalization, comment/string preservation, idempotence, and semantic preservation
+cat > "$TMP_DIR/fmt_sample.noqeri" <<'EOF'
+// keep comment: fn struct ;
+struct Pair {
+x: int;
+  y: int;
+}
+fn add(a: int,   b: int): int {
+let msg = "fn struct ;"
+    return a + b;
+}
+print(add(19, 23))
+EOF
+"$COMPILER" fmt "$TMP_DIR/fmt_sample.noqeri"
+"$COMPILER" fmt --check "$TMP_DIR/fmt_sample.noqeri"
+grep -q '^record Pair {$' "$TMP_DIR/fmt_sample.noqeri"
+grep -q '^function add(a: int, b: int): int {$' "$TMP_DIR/fmt_sample.noqeri"
+grep -q '^    let msg = "fn struct ;"$' "$TMP_DIR/fmt_sample.noqeri"
+grep -q '^// keep comment: fn struct ;$' "$TMP_DIR/fmt_sample.noqeri"
+
+cp "$TMP_DIR/fmt_sample.noqeri" "$TMP_DIR/fmt_once.noqeri"
+"$COMPILER" fmt "$TMP_DIR/fmt_sample.noqeri"
+cmp -s "$TMP_DIR/fmt_once.noqeri" "$TMP_DIR/fmt_sample.noqeri"
+echo "PASS: Formatter idempotence fmt(fmt(src)) == fmt(src) and comment/string preservation"
+
+cat > "$TMP_DIR/fmt_exec.noqeri" <<'EOF'
+record Pair {
+x: int
+  y: int
+}
+fn add(a: int,   b: int): int {
+    return a + b;
+}
+print(add(19, 23))
+EOF
+cp "$TMP_DIR/fmt_exec.noqeri" "$TMP_DIR/fmt_orig.noqeri"
+"$COMPILER" fmt "$TMP_DIR/fmt_exec.noqeri"
+"$COMPILER" build-exe "$TMP_DIR/fmt_orig.noqeri" -o "$TMP_DIR/fmt_orig_bin"
+"$COMPILER" build-exe "$TMP_DIR/fmt_exec.noqeri" -o "$TMP_DIR/fmt_after_bin"
+OUT_ORIG="$("$TMP_DIR/fmt_orig_bin" | tr -d '\r\n')"
+OUT_AFTER="$("$TMP_DIR/fmt_after_bin" | tr -d '\r\n')"
+if [ "$OUT_ORIG" != "42" ] || [ "$OUT_AFTER" != "42" ]; then
+  echo "FAIL: Formatter semantic preservation failed (orig=$OUT_ORIG after=$OUT_AFTER)" >&2
+  exit 1
+fi
+echo "PASS: Formatter semantic preservation verified ($OUT_ORIG == $OUT_AFTER)"
+
 if [ -f "$ROOT_DIR/tests/irrig.noqeri" ]; then
-  echo "[continuity_test] 7. Running continuity inspect on tests/irrig.noqeri..."
+  echo "[continuity_test] 11. Running continuity inspect on tests/irrig.noqeri..."
   "$COMPILER" continuity inspect "$ROOT_DIR/tests/irrig.noqeri"
 fi
 

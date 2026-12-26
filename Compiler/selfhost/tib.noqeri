@@ -84,22 +84,28 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
             // Look back up to 160 bytes for "// @tib(...)"
             let lookStart: usize = 0 as usize
             if i > 160 as usize { lookStart = i - 160 as usize }
-            let hasTibOwn: bool = false
+            let ownCount: usize = 0 as usize
             let tibCaps: u32 = 0 as u32
             let k: usize = lookStart
             while k + 5 as usize <= lineEnd {
                 if nqTibEqLit(source, k, slice(tibTag, 5 as usize)) {
                     let tEnd: usize = k + 5 as usize
                     while tEnd < lineEnd && source[tEnd] != 41 as u8 && source[tEnd] != 10 as u8 { tEnd = tEnd + 1 as usize }
-                    // Check own=borrowed | own=owned | own=transferred
+                    // Count per-parameter own=borrowed | own=owned | own=transferred tokens
                     let m: usize = k + 5 as usize
                     while m + 5 as usize <= tEnd {
-                        if nqTibEqLit(source, m, slice(pBorr, 8 as usize)) ||
-                           nqTibEqLit(source, m, slice(pOwned, 5 as usize)) ||
-                           nqTibEqLit(source, m, slice(pTrans, 11 as usize)) {
-                            hasTibOwn = true
+                        if nqTibEqLit(source, m, slice(pBorr, 8 as usize)) {
+                            ownCount = ownCount + 1 as usize
+                            m = m + 8 as usize
+                        } else if nqTibEqLit(source, m, slice(pOwned, 5 as usize)) {
+                            ownCount = ownCount + 1 as usize
+                            m = m + 5 as usize
+                        } else if nqTibEqLit(source, m, slice(pTrans, 11 as usize)) {
+                            ownCount = ownCount + 1 as usize
+                            m = m + 11 as usize
+                        } else {
+                            m = m + 1 as usize
                         }
-                        m = m + 1 as usize
                     }
                     tibCaps = nqTibParseCaps(source, k + 5 as usize, tEnd)
                 }
@@ -112,12 +118,12 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
             let pClose: usize = pOpen
             while pClose < lineEnd && source[pClose] != 41 as u8 { pClose = pClose + 1 as usize }
             if pOpen < pClose && pClose < lineEnd {
-                let hasPtrParam: bool = false
+                let ptrParamCount: usize = 0 as usize
                 let isVar: bool = false
                 let p: usize = pOpen + 1 as usize
                 while p < pClose {
                     if source[p] == 42 as u8 || (p + 1 as usize < pClose && source[p] == 91 as u8 && source[p + 1 as usize] == 93 as u8) {
-                        hasPtrParam = true
+                        ptrParamCount = ptrParamCount + 1 as usize
                     }
                     if p + 3 as usize <= pClose && source[p] == 46 as u8 && source[p + 1 as usize] == 46 as u8 && source[p + 2 as usize] == 46 as u8 {
                         isVar = true
@@ -125,18 +131,19 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                     p = p + 1 as usize
                 }
                 if isVar { return nqContErrTib() }
-                if hasPtrParam && !hasTibOwn { return nqContErrTib() }
+                if ptrParamCount > 0 as usize && ownCount < ptrParamCount { return nqContErrTib() }
                 let b: NqTibBoundary
                 b.fnSym = i as u64
-                b.paramCount = 0 as usize
+                b.paramCount = ptrParamCount
                 b.ownershipMask = 0 as u32
                 b.declaredCaps = tibCaps
                 b.isVariadic = false
                 b.isCAbi = true
-                let dirs: [u8; 4]
-                if hasPtrParam {
-                    b.paramCount = 1 as usize
-                    dirs[0] = nqContOwnBorrowed()
+                let dirs: [u8; 16]
+                let pi: usize = 0 as usize
+                while pi < ptrParamCount && pi < 16 as usize {
+                    dirs[pi] = nqContOwnBorrowed()
+                    pi = pi + 1 as usize
                 }
                 let tv: isize = nqTibValidateBoundary(&b, slice(dirs), rocContract)
                 if tv < 0 as isize { return tv }

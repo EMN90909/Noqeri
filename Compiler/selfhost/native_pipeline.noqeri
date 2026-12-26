@@ -17,6 +17,7 @@ import "continuity_verify.noqeri"
 import "llvm_emitter.noqeri"
 import "c_emitter.noqeri"
 import "shlite.noqeri"
+import "formatter.noqeri"
 
 // Noqeri-owned source -> native ELF64 object pipeline.
 export function nqCompileSourceToElf64(source: []u8, output: []u8): isize {
@@ -245,10 +246,11 @@ export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize
         return nqShliteCompileProgram(src, sOut, emitElf, unsafeAllowed)
     }
 
-    let needOut: bool = baseMode == 2 || baseMode == 3 || baseMode == 6 || baseMode == 7 || baseMode == 11
+    let needOut: bool = baseMode == 2 || baseMode == 3 || baseMode == 6 || baseMode == 7 || baseMode == 11 || baseMode == 14
     if needOut && (outPtr == null || outCap == 0 as usize) { return -901 as isize }
     let out: []u8 = slice(outPtr, outCap)
     if !needOut { out = slice(sourcePtr, 1 as usize) }
+    if baseMode == 14 { return nqFormatSource(src, out) }
 
     if sourceLen < 32768 as usize {
         let s: isize = nqNativeMainDispatchSmall(mode, src, out)

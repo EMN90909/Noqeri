@@ -79,6 +79,11 @@ function nqCEmitFnName(out: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFunct
     return nqCEmitPutU64(out, pos, fnInfo.symbol)
 }
 
+function nqCEmitCheckedHelpers(out: []u8, pos: *usize): bool {
+    let h: [u8; 978] = [35 as u8, 105 as u8, 110 as u8, 99 as u8, 108 as u8, 117 as u8, 100 as u8, 101 as u8, 32 as u8, 60 as u8, 108 as u8, 105 as u8, 109 as u8, 105 as u8, 116 as u8, 115 as u8, 46 as u8, 104 as u8, 62 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 97 as u8, 100 as u8, 100 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 97 as u8, 44 as u8, 32 as u8, 117 as u8, 98 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 98 as u8, 44 as u8, 32 as u8, 117 as u8, 114 as u8, 32 as u8, 61 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 43 as u8, 32 as u8, 117 as u8, 98 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 40 as u8, 126 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 98 as u8, 41 as u8, 32 as u8, 38 as u8, 32 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 114 as u8, 41 as u8, 41 as u8, 32 as u8, 62 as u8, 62 as u8, 32 as u8, 54 as u8, 51 as u8, 41 as u8, 32 as u8, 33 as u8, 61 as u8, 32 as u8, 48 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 117 as u8, 114 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 115 as u8, 117 as u8, 98 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 97 as u8, 44 as u8, 32 as u8, 117 as u8, 98 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 98 as u8, 44 as u8, 32 as u8, 117 as u8, 114 as u8, 32 as u8, 61 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 45 as u8, 32 as u8, 117 as u8, 98 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 40 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 98 as u8, 41 as u8, 32 as u8, 38 as u8, 32 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 114 as u8, 41 as u8, 41 as u8, 32 as u8, 62 as u8, 62 as u8, 32 as u8, 54 as u8, 51 as u8, 41 as u8, 32 as u8, 33 as u8, 61 as u8, 32 as u8, 48 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 117 as u8, 114 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 109 as u8, 117 as u8, 108 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 41 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 48 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 114 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 97 as u8, 32 as u8, 42 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 98 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 114 as u8, 32 as u8, 47 as u8, 32 as u8, 98 as u8, 32 as u8, 33 as u8, 61 as u8, 32 as u8, 97 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 114 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 100 as u8, 105 as u8, 118 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 97 as u8, 32 as u8, 47 as u8, 32 as u8, 98 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 109 as u8, 111 as u8, 100 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 97 as u8, 32 as u8, 37 as u8, 32 as u8, 98 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 110 as u8, 101 as u8, 103 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 45 as u8, 97 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8]
+    return nqCEmitPutStr(out, pos, slice(h, 978 as usize))
+}
+
 export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8): isize {
     if len(functions) == 0 as usize || len(out) == 0 as usize { return -960 as isize }
     let pos: usize = 0 as usize
@@ -89,6 +94,7 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
         35 as u8, 105 as u8, 110 as u8, 99 as u8, 108 as u8, 117 as u8, 100 as u8, 101 as u8, 32 as u8, 60 as u8, 115 as u8, 116 as u8, 100 as u8, 108 as u8, 105 as u8, 98 as u8, 46 as u8, 104 as u8, 62 as u8, 10 as u8
     ]
     if !nqCEmitPutStr(out, &pos, slice(hdr, 59 as usize)) { return -961 as isize }
+    if !nqCEmitCheckedHelpers(out, &pos) { return -961 as isize }
 
     let hasEntry: bool = false
     let fi: usize = 0 as usize
@@ -178,8 +184,16 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
             if !nqCEmitPutU64(out, &pos, (firstPc + pc) as u64) { return -961 as isize }
             if !nqCEmitPutStr(out, &pos, slice([58 as u8, 32 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
 
-            if op == nqNirNop() || op == nqNirLabel() || op == nqNirOverflowCheck() {
-                // label or inline overflow marker
+            if op == nqNirNop() || op == nqNirLabel() {
+                // label or no-op
+            } else if op == nqNirOverflowCheck() {
+                if ins.left >= 0 as isize {
+                    let pChk0: [u8; 6] = [32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8]
+                    let pChk1: [u8; 25] = [32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8]
+                    if !nqCEmitPutStr(out, &pos, slice(pChk0, 6 as usize)) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice(pChk1, 24 as usize)) { return -961 as isize }
+                }
             } else if op == nqNirBoundsCheck() {
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
@@ -201,26 +215,74 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirNeg() || op == nqNirNot() {
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                let pSp2: [u8; 2] = [32 as u8, 32 as u8]
+                let pEqSp: [u8; 3] = [32 as u8, 61 as u8, 32 as u8]
+                let pEnd: [u8; 2] = [59 as u8, 10 as u8]
+                if !nqCEmitPutStr(out, &pos, slice(pSp2, 2 as usize)) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
-                if op == nqNirNeg() { if !nqCEmitPut8(out, &pos, 45 as u8) { return -961 as isize } }
-                else { if !nqCEmitPut8(out, &pos, 33 as u8) { return -961 as isize } }
-                if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
-            } else if op >= nqNirAdd() && op <= nqNirGe() {
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                if !nqCEmitPutStr(out, &pos, slice(pEqSp, 3 as usize)) { return -961 as isize }
+                if op == nqNirNeg() {
+                    let pNeg: [u8; 11] = [110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 110 as u8, 101 as u8, 103 as u8, 40 as u8]
+                    if !nqCEmitPutStr(out, &pos, slice(pNeg, 11 as usize)) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPut8(out, &pos, 41 as u8) { return -961 as isize }
+                } else {
+                    if !nqCEmitPut8(out, &pos, 33 as u8) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                }
+                if !nqCEmitPutStr(out, &pos, slice(pEnd, 2 as usize)) { return -961 as isize }
+            } else if op >= nqNirAdd() && op <= nqNirMod() {
+                let isChecked: bool = (ins.flags / nqNirFlagChecked()) % 2 as u32 == 1 as u32 || op == nqNirDiv() || op == nqNirMod()
+                let pSp2: [u8; 2] = [32 as u8, 32 as u8]
+                let pEqSp: [u8; 3] = [32 as u8, 61 as u8, 32 as u8]
+                let pComma: [u8; 2] = [44 as u8, 32 as u8]
+                let pClose: [u8; 3] = [41 as u8, 59 as u8, 10 as u8]
+                if !nqCEmitPutStr(out, &pos, slice(pSp2, 2 as usize)) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
-                if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
-                let opCh: u8 = 43 as u8
-                if op == nqNirSub() { opCh = 45 as u8 }
-                else if op == nqNirMul() { opCh = 42 as u8 }
-                else if op == nqNirDiv() { opCh = 47 as u8 }
-                else if op == nqNirMod() { opCh = 37 as u8 }
-                if op <= nqNirMod() {
+                if !nqCEmitPutStr(out, &pos, slice(pEqSp, 3 as usize)) { return -961 as isize }
+                if isChecked {
+                    let pPre: [u8; 7] = [110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8]
+                    if !nqCEmitPutStr(out, &pos, slice(pPre, 7 as usize)) { return -961 as isize }
+                    if op == nqNirAdd() {
+                        let pAdd: [u8; 4] = [97 as u8, 100 as u8, 100 as u8, 40 as u8]
+                        if !nqCEmitPutStr(out, &pos, slice(pAdd, 4 as usize)) { return -961 as isize }
+                    } else if op == nqNirSub() {
+                        let pSub: [u8; 4] = [115 as u8, 117 as u8, 98 as u8, 40 as u8]
+                        if !nqCEmitPutStr(out, &pos, slice(pSub, 4 as usize)) { return -961 as isize }
+                    } else if op == nqNirMul() {
+                        let pMul: [u8; 4] = [109 as u8, 117 as u8, 108 as u8, 40 as u8]
+                        if !nqCEmitPutStr(out, &pos, slice(pMul, 4 as usize)) { return -961 as isize }
+                    } else if op == nqNirDiv() {
+                        let pDiv: [u8; 4] = [100 as u8, 105 as u8, 118 as u8, 40 as u8]
+                        if !nqCEmitPutStr(out, &pos, slice(pDiv, 4 as usize)) { return -961 as isize }
+                    } else {
+                        let pMod: [u8; 4] = [109 as u8, 111 as u8, 100 as u8, 40 as u8]
+                        if !nqCEmitPutStr(out, &pos, slice(pMod, 4 as usize)) { return -961 as isize }
+                    }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice(pComma, 2 as usize)) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice(pClose, 3 as usize)) { return -961 as isize }
+                } else {
+                    // Explicit wrapping arithmetic using uint64_t (zero signed-overflow UB in C11)
+                    let pCast: [u8; 21] = [40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 32 as u8]
+                    let pU64: [u8; 10] = [40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8]
+                    if !nqCEmitPutStr(out, &pos, slice(pCast, 20 as usize)) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    let opCh: u8 = 43 as u8
+                    if op == nqNirSub() { opCh = 45 as u8 }
+                    else if op == nqNirMul() { opCh = 42 as u8 }
                     if !nqCEmitPut8(out, &pos, 32 as u8) || !nqCEmitPut8(out, &pos, opCh) || !nqCEmitPut8(out, &pos, 32 as u8) { return -961 as isize }
-                } else if op == nqNirEq() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
+                    if !nqCEmitPutStr(out, &pos, slice(pU64, 10 as usize)) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice(pClose, 3 as usize)) { return -961 as isize }
+                }
+            } else if op >= nqNirEq() && op <= nqNirGe() {
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
+                if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                if op == nqNirEq() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
                 else if op == nqNirNe() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 33 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
                 else if op == nqNirLt() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 60 as u8, 32 as u8])) { return -961 as isize } }
                 else if op == nqNirLe() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 60 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }

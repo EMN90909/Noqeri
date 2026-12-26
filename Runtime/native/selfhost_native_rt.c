@@ -572,16 +572,63 @@ int main(int argc, char** argv) {
     int allow_unsafe = 0;
     int debug_mode = 0;
     int json_mode = 0;
+    int check_only = 0;
     const char* pos[8];
     int npos = 0;
     for (int i = idx + 1; i < argc; ++i) {
         if (strcmp(argv[i], "--unsafe") == 0) allow_unsafe = 1;
         else if (strcmp(argv[i], "--debug") == 0 || strcmp(argv[i], "-O0") == 0) debug_mode = 1;
         else if (strcmp(argv[i], "--json") == 0) json_mode = 1;
+        else if (strcmp(argv[i], "--check") == 0) check_only = 1;
         else if (strcmp(argv[i], "--profile=shlite") == 0) shlite_mode = 1;
         else if (npos < 8) pos[npos++] = argv[i];
     }
     int flags = (allow_unsafe ? 256 : 0) | (debug_mode ? 512 : 0);
+
+    if (strcmp(cmd, "fmt") == 0) {
+        if (npos < 1) {
+            fprintf(stderr, "usage: %s fmt [--check] <source.noqeri>\n", argv[0]);
+            return 2;
+        }
+        size_t slen = 0;
+        uint8_t* src = read_single_file(pos[0], &slen);
+        if (!src || slen == 0) {
+            fprintf(stderr, "noqeri fmt: empty or unreadable input %s\n", pos[0]);
+            free(src);
+            return 1;
+        }
+        size_t out_cap = slen * 2u + 4096u;
+        uint8_t* out = (uint8_t*)malloc(out_cap);
+        if (!out) { free(src); return 1; }
+        int64_t written = nqNativeMainDispatch(14, src, slen, out, out_cap);
+        if (written <= 0) {
+            fprintf(stderr, "noqeri fmt failed (%lld) on %s\n", (long long)written, pos[0]);
+            free(src);
+            free(out);
+            return 1;
+        }
+        int same = ((size_t)written == slen && memcmp(src, out, slen) == 0);
+        if (check_only) {
+            free(src);
+            free(out);
+            if (!same) {
+                fprintf(stderr, "fmt check failed: %s is not formatted\n", pos[0]);
+                return 1;
+            }
+            printf("fmt check ok: %s\n", pos[0]);
+            return 0;
+        }
+        if (!same) {
+            FILE* wf = fopen(pos[0], "wb");
+            if (!wf) { free(src); free(out); return 1; }
+            fwrite(out, 1, (size_t)written, wf);
+            fclose(wf);
+        }
+        free(src);
+        free(out);
+        printf("formatted: %s\n", pos[0]);
+        return 0;
+    }
 
     if (strcmp(cmd, "continuity") == 0 && npos >= 1 && strcmp(pos[0], "selftest") == 0) {
         int64_t rc = nqNativeMainDispatch(12, NULL, 0, NULL, 0);
