@@ -30,9 +30,9 @@ record NqCompileResult {
     optimizerChanges: usize
 }
 
-export function nqPipelineWorkspaceAstMinimum(): usize { return 131072 as usize }
-export function nqPipelineWorkspaceNirMinimum(): usize { return 262144 as usize }
-export function nqPipelineWorkspaceFunctionMinimum(): usize { return 8192 as usize }
+export function nqPipelineWorkspaceAstMinimum(): usize { return 16384 as usize }
+export function nqPipelineWorkspaceNirMinimum(): usize { return 32768 as usize }
+export function nqPipelineWorkspaceFunctionMinimum(): usize { return 1024 as usize }
 
 export function nqPipelineSyntaxCheck(source: []u8): isize {
     let policy: NqSecurityPolicy

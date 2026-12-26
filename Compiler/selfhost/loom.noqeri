@@ -1,185 +1,265 @@
 module noqeri.compiler.selfhost.loom
 import "nir.noqeri"
 
-// Pure-Noqeri Loom structured concurrency and synchronization verifier over NIR.
-// Recognizes task spawn/join, channel send/recv, and mutex/lock/unlock primitives,
-// verifying balanced structured concurrency scopes per function.
+// Pure-Noqeri Loom CFG + Loop Fixed-Point Structured Concurrency & Lock Verifier.
+// Verifies across all CFG edges (including loop back-edges) that:
+//  - unlock() never underflows (-935)
+//  - Return/Throw never leaks locks (-933) or unjoined tasks (-936)
+//  - Join points and loop back-edges preserve consistent lock & task balance (-934)
 
 record NqLoomReport {
-    functionsChecked: usize
-    taskSpawns: usize
-    channelOps: usize
-    syncBarriers: usize
-    scopeViolations: usize
+    spawnCount: usize
+    joinCount: usize
+    lockCount: usize
+    unlockCount: usize
+    channelOpCount: usize
+    atomicOpCount: usize
+    maxLockDepth: usize
+    verifiedFunctions: usize
 }
 
-export function nqLoomReportInit(report: *NqLoomReport): void {
-    if report == null { return }
-    report.functionsChecked = 0 as usize
-    report.taskSpawns = 0 as usize
-    report.channelOps = 0 as usize
-    report.syncBarriers = 0 as usize
-    report.scopeViolations = 0 as usize
+export function nqLoomReportInit(summary: *NqLoomReport): void {
+    summary.spawnCount = 0 as usize
+    summary.joinCount = 0 as usize
+    summary.lockCount = 0 as usize
+    summary.unlockCount = 0 as usize
+    summary.channelOpCount = 0 as usize
+    summary.atomicOpCount = 0 as usize
+    summary.maxLockDepth = 0 as usize
+    summary.verifiedFunctions = 0 as usize
 }
 
-function nqLoomMatchBytesPrefix(source: []u8, start: usize, end: usize, pat: []u8): bool {
-    let plen: usize = len(pat)
-    if start >= end || end > len(source) { return false }
-    if end - start < plen { return false }
-    let i: usize = 0 as usize
-    while i < plen {
-        if source[start + i] != pat[i] { return false }
+function nqLoomIsAlnum(c: u8): bool {
+    if c >= 97 as u8 && c <= 122 as u8 { return true }
+    if c >= 65 as u8 && c <= 90 as u8 { return true }
+    if c >= 48 as u8 && c <= 57 as u8 { return true }
+    return false
+}
+
+function nqLoomMatchWord(source: []u8, start: usize, end: usize, word: []u8): bool {
+    if start >= end || end > len(source) || len(word) == 0 as usize { return false }
+    if end - start < len(word) { return false }
+    let i: usize = start
+    while i + len(word) <= end {
+        let leftOk: bool = (i == start) || !nqLoomIsAlnum(source[i - 1 as usize])
+        let rightIdx: usize = i + len(word)
+        let rightOk: bool = (rightIdx == end) || !nqLoomIsAlnum(source[rightIdx])
+        if leftOk && rightOk {
+            let j: usize = 0 as usize
+            let ok: bool = true
+            while j < len(word) {
+                if source[i + j] != word[j] { ok = false break }
+                j = j + 1 as usize
+            }
+            if ok { return true }
+        }
         i = i + 1 as usize
     }
-    return true
+    return false
 }
 
-function nqLoomMatchBytesExact(source: []u8, start: usize, end: usize, pat: []u8): bool {
-    if start >= end || end > len(source) { return false }
-    if end - start != len(pat) { return false }
-    return nqLoomMatchBytesPrefix(source, start, end, pat)
+function nqLoomClassifyCall(source: []u8, s0: usize, s1: usize): int {
+    // 1=spawn, 2=join, 3=lock, 4=unlock, 5=channel
+    let wSpawn: [u8; 5] = [115 as u8, 112 as u8, 97 as u8, 119 as u8, 110 as u8]
+    let wJoin: [u8; 4] = [106 as u8, 111 as u8, 105 as u8, 110 as u8]
+    let wUnlock: [u8; 6] = [117 as u8, 110 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
+    let wLock: [u8; 4] = [108 as u8, 111 as u8, 99 as u8, 107 as u8]
+    let wChan: [u8; 7] = [99 as u8, 104 as u8, 97 as u8, 110 as u8, 110 as u8, 101 as u8, 108 as u8]
+
+    if nqLoomMatchWord(source, s0, s1, slice(wUnlock)) { return 4 }
+    if nqLoomMatchWord(source, s0, s1, slice(wLock)) { return 3 }
+    if nqLoomMatchWord(source, s0, s1, slice(wSpawn)) { return 1 }
+    if nqLoomMatchWord(source, s0, s1, slice(wJoin)) { return 2 }
+    if nqLoomMatchWord(source, s0, s1, slice(wChan)) { return 5 }
+    return 0
 }
 
-function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instructions: []NqNirInstruction, report: *NqLoomReport): isize {
-    if fnInfo == null { return -930 as isize }
+export function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLoomReport): isize {
     let firstPc: usize = fnInfo.firstInstruction
     let countPc: usize = fnInfo.instructionCount
     if firstPc + countPc > len(instructions) { return -930 as isize }
-
-    // ASCII byte patterns: "loom_spawn", "loom_join", "loom_lock", "loom_unlock", "loom_send", "loom_recv"
-    let pSpawn: [u8; 10] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 115 as u8, 112 as u8, 97 as u8, 119 as u8, 110 as u8]
-    let pJoin: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 106 as u8, 111 as u8, 105 as u8, 110 as u8]
-    let pLock: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
-    let pUnlock: [u8; 11] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 117 as u8, 110 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
-    let pSend: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 115 as u8, 101 as u8, 110 as u8, 100 as u8]
-    let pRecv: [u8; 9] = [108 as u8, 111 as u8, 111 as u8, 109 as u8, 95 as u8, 114 as u8, 101 as u8, 99 as u8, 118 as u8]
-
-    let openTasks: isize = 0 as isize
-    let openLocks: isize = 0 as isize
-    let deadPath: bool = false
-    let cfgCap: usize = 4096 as usize
-    let targetSeen: [bool; 4096]
-    let targetTasks: [isize; 4096]
-    let targetLocks: [isize; 4096]
-    let ti: usize = 0 as usize
-    while ti <= countPc && ti < cfgCap {
-        targetSeen[ti] = false
-        targetTasks[ti] = 0 as isize
-        targetLocks[ti] = 0 as isize
-        ti = ti + 1 as usize
+    if countPc == 0 as usize {
+        summary.verifiedFunctions = summary.verifiedFunctions + 1 as usize
+        return 0 as isize
     }
-
-    let pc: usize = 0 as usize
-    while pc < countPc {
-        if pc < cfgCap && targetSeen[pc] {
-            if deadPath {
-                openTasks = targetTasks[pc]
-                openLocks = targetLocks[pc]
-                deadPath = false
-            } else if targetTasks[pc] != openTasks || targetLocks[pc] != openLocks {
-                report.scopeViolations = report.scopeViolations + 1 as usize
-                return -934 as isize
-            }
+    let hasConcurrency: bool = false
+    let prePc: usize = 0 as usize
+    while prePc < countPc {
+        let pins: *NqNirInstruction = &instructions[firstPc + prePc]
+        let pop: int = pins.opcode
+        if pop == nqNirAtomicLoad() || pop == nqNirAtomicStore() || pop == nqNirAtomicExchange() || pop == nqNirCmpXchg() || pop == nqNirFence() {
+            summary.atomicOpCount = summary.atomicOpCount + 1 as usize
+        } else if pop == nqNirCall() || pop == nqNirEffectCall() {
+            let pkind: int = nqLoomClassifyCall(source, pins.sourceStart, pins.sourceEnd)
+            if pkind >= 1 && pkind <= 4 { hasConcurrency = true }
+            else if pkind == 5 { summary.channelOpCount = summary.channelOpCount + 1 as usize }
         }
-        let ins: *NqNirInstruction = &instructions[firstPc + pc]
+        prePc = prePc + 1 as usize
+    }
+    if !hasConcurrency {
+        summary.verifiedFunctions = summary.verifiedFunctions + 1 as usize
+        return 0 as isize
+    }
+    if countPc > 8192 as usize { return -930 as isize }
+
+    // 1. Identify basic block leaders
+    let isLeader: [bool; 8192]
+    let i: usize = 0 as usize
+    while i < countPc { isLeader[i] = false i = i + 1 as usize }
+    isLeader[0] = true
+
+    i = 0 as usize
+    while i < countPc {
+        let ins: *NqNirInstruction = &instructions[firstPc + i]
         let op: int = ins.opcode
-        if !deadPath && (op == nqNirCall() || op == nqNirEffectCall()) {
-            let s: usize = ins.sourceStart
-            let e: usize = ins.sourceEnd
-            if nqLoomMatchBytesExact(source, s, e, slice(pSpawn)) {
-                openTasks = openTasks + 1 as isize
-                report.taskSpawns = report.taskSpawns + 1 as usize
-            } else if nqLoomMatchBytesExact(source, s, e, slice(pJoin)) {
-                if openTasks <= 0 as isize {
-                    report.scopeViolations = report.scopeViolations + 1 as usize
-                    return -931 as isize
-                }
-                openTasks = openTasks - 1 as isize
-                report.syncBarriers = report.syncBarriers + 1 as usize
-            } else if nqLoomMatchBytesPrefix(source, s, e, slice(pLock)) {
-                openLocks = openLocks + 1 as isize
-                report.syncBarriers = report.syncBarriers + 1 as usize
-            } else if nqLoomMatchBytesPrefix(source, s, e, slice(pUnlock)) {
-                if openLocks <= 0 as isize {
-                    report.scopeViolations = report.scopeViolations + 1 as usize
-                    return -932 as isize
-                }
-                openLocks = openLocks - 1 as isize
-                report.syncBarriers = report.syncBarriers + 1 as usize
-            } else if nqLoomMatchBytesPrefix(source, s, e, slice(pSend)) || nqLoomMatchBytesPrefix(source, s, e, slice(pRecv)) {
-                report.channelOps = report.channelOps + 1 as usize
-            }
-        } else if !deadPath && op == nqNirBranch() {
-            if ins.immediate >= firstPc as i64 {
+        if op == nqNirLabel() { isLeader[i] = true }
+        if op == nqNirJump() || op == nqNirBranch() {
+            if ins.immediate >= (firstPc as i64) {
                 let rel: usize = (ins.immediate as usize) - firstPc
-                if rel < cfgCap && rel <= countPc && rel > pc {
-                    if targetSeen[rel] {
-                        if targetTasks[rel] != openTasks || targetLocks[rel] != openLocks {
-                            report.scopeViolations = report.scopeViolations + 1 as usize
-                            return -934 as isize
-                        }
-                    } else {
-                        targetSeen[rel] = true
-                        targetTasks[rel] = openTasks
-                        targetLocks[rel] = openLocks
-                    }
-                }
+                if rel < countPc { isLeader[rel] = true }
             }
-        } else if !deadPath && op == nqNirJump() {
-            if ins.immediate >= firstPc as i64 {
-                let rel: usize = (ins.immediate as usize) - firstPc
-                if rel < cfgCap && rel <= countPc {
-                    if rel > pc {
-                        if targetSeen[rel] {
-                            if targetTasks[rel] != openTasks || targetLocks[rel] != openLocks {
-                                report.scopeViolations = report.scopeViolations + 1 as usize
-                                return -934 as isize
-                            }
-                        } else {
-                            targetSeen[rel] = true
-                            targetTasks[rel] = openTasks
-                            targetLocks[rel] = openLocks
-                        }
-                    }
-                }
-            }
-            deadPath = true
-        } else if !deadPath && (op == nqNirReturn() || op == nqNirThrow()) {
-            if openTasks > 0 as isize || openLocks > 0 as isize {
-                report.scopeViolations = report.scopeViolations + 1 as usize
-                return -933 as isize
-            }
-            deadPath = true
+            if i + 1 as usize < countPc { isLeader[i + 1 as usize] = true }
+        } else if op == nqNirReturn() || op == nqNirThrow() {
+            if i + 1 as usize < countPc { isLeader[i + 1 as usize] = true }
         }
-        pc = pc + 1 as usize
+        i = i + 1 as usize
     }
 
-    if countPc < cfgCap && targetSeen[countPc] {
-        if deadPath {
-            openTasks = targetTasks[countPc]
-            openLocks = targetLocks[countPc]
-        } else if targetTasks[countPc] != openTasks || targetLocks[countPc] != openLocks {
-            report.scopeViolations = report.scopeViolations + 1 as usize
-            return -934 as isize
+    // 2. Map instructions to basic blocks (max 512 blocks)
+    let blockIdOfPc: [usize; 8192]
+    let blkStart: [usize; 512]
+    let blkEnd: [usize; 512]
+    let blkCount: usize = 0 as usize
+    i = 0 as usize
+    while i < countPc {
+        if isLeader[i] {
+            if blkCount >= 512 as usize { return -930 as isize }
+            if blkCount > 0 as usize { blkEnd[blkCount - 1 as usize] = i }
+            blkStart[blkCount] = i
+            blkCount = blkCount + 1 as usize
+        }
+        blockIdOfPc[i] = blkCount - 1 as usize
+        i = i + 1 as usize
+    }
+    blkEnd[blkCount - 1 as usize] = countPc
+
+    // 3. Per-block transfer & CFG edges
+    let blkVisited: [bool; 512]
+    let blkInLocks: [isize; 512]
+    let blkInTasks: [isize; 512]
+    let bi: usize = 0 as usize
+    while bi < blkCount {
+        blkVisited[bi] = false
+        blkInLocks[bi] = 0 as isize
+        blkInTasks[bi] = 0 as isize
+        bi = bi + 1 as usize
+    }
+
+    // Worklist fixed-point propagation across all reachable blocks (including loop back-edges)
+    let workQ: [usize; 2048]
+    let qHead: usize = 0 as usize
+    let qTail: usize = 0 as usize
+    blkVisited[0] = true
+    workQ[0] = 0 as usize
+    qTail = 1 as usize
+
+    while qHead < qTail {
+        let curB: usize = workQ[qHead]
+        qHead = qHead + 1 as usize
+
+        let locks: isize = blkInLocks[curB]
+        let tasks: isize = blkInTasks[curB]
+        let bStart: usize = blkStart[curB]
+        let bEnd: usize = blkEnd[curB]
+        let terminated: bool = false
+
+        let pc: usize = bStart
+        while pc < bEnd {
+            let ins: *NqNirInstruction = &instructions[firstPc + pc]
+            let op: int = ins.opcode
+            if op == nqNirCall() || op == nqNirEffectCall() {
+                let kind: int = nqLoomClassifyCall(source, ins.sourceStart, ins.sourceEnd)
+                if kind == 1 {
+                    tasks = tasks + 1 as isize
+                    summary.spawnCount = summary.spawnCount + 1 as usize
+                } else if kind == 2 {
+                    if tasks <= 0 as isize { return -936 as isize }
+                    tasks = tasks - 1 as isize
+                    summary.joinCount = summary.joinCount + 1 as usize
+                } else if kind == 3 {
+                    locks = locks + 1 as isize
+                    summary.lockCount = summary.lockCount + 1 as usize
+                    if (locks as usize) > summary.maxLockDepth { summary.maxLockDepth = locks as usize }
+                } else if kind == 4 {
+                    if locks <= 0 as isize { return -935 as isize }
+                    locks = locks - 1 as isize
+                    summary.unlockCount = summary.unlockCount + 1 as usize
+                } else if kind == 5 {
+                    summary.channelOpCount = summary.channelOpCount + 1 as usize
+                }
+            } else if op == nqNirReturn() || op == nqNirThrow() {
+                if locks > 0 as isize { return -933 as isize }
+                if tasks > 0 as isize { return -936 as isize }
+                terminated = true
+            }
+            pc = pc + 1 as usize
+        }
+
+        let lastIns: *NqNirInstruction = &instructions[firstPc + bEnd - 1 as usize]
+        let lastOp: int = lastIns.opcode
+        let succA: isize = -1 as isize
+        let succB: isize = -1 as isize
+        if lastOp == nqNirJump() {
+            if lastIns.immediate >= (firstPc as i64) {
+                let relJ: usize = (lastIns.immediate as usize) - firstPc
+                if relJ < countPc { succA = blockIdOfPc[relJ] as isize }
+            }
+        } else if lastOp == nqNirBranch() {
+            if lastIns.immediate >= (firstPc as i64) {
+                let relB: usize = (lastIns.immediate as usize) - firstPc
+                if relB < countPc { succA = blockIdOfPc[relB] as isize }
+            }
+            if curB + 1 as usize < blkCount { succB = (curB + 1 as usize) as isize }
+        } else if !terminated {
+            if curB + 1 as usize < blkCount { succA = (curB + 1 as usize) as isize }
+            else {
+                if locks > 0 as isize { return -933 as isize }
+                if tasks > 0 as isize { return -936 as isize }
+            }
+        }
+
+        let si: usize = 0 as usize
+        while si < 2 as usize {
+            let sBlk: isize = succA
+            if si == 1 as usize { sBlk = succB }
+            if sBlk >= 0 as isize {
+                let sb: usize = sBlk as usize
+                if !blkVisited[sb] {
+                    blkVisited[sb] = true
+                    blkInLocks[sb] = locks
+                    blkInTasks[sb] = tasks
+                    if qTail < 2048 as usize {
+                        workQ[qTail] = sb
+                        qTail = qTail + 1 as usize
+                    }
+                } else if blkInLocks[sb] != locks || blkInTasks[sb] != tasks {
+                    return -934 as isize
+                }
+            }
+            si = si + 1 as usize
         }
     }
-    if !deadPath && (openTasks > 0 as isize || openLocks > 0 as isize) {
-        report.scopeViolations = report.scopeViolations + 1 as usize
-        return -933 as isize
-    }
-    report.functionsChecked = report.functionsChecked + 1 as usize
+
+    summary.verifiedFunctions = summary.verifiedFunctions + 1 as usize
     return 0 as isize
 }
 
-export function nqLoomVerifyProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, report: *NqLoomReport): isize {
-    let localRep: NqLoomReport
-    let targetRep: *NqLoomReport = report
-    if targetRep == null { targetRep = &localRep }
-    nqLoomReportInit(targetRep)
-
+export function nqLoomVerifyProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, summary: *NqLoomReport): isize {
+    if summary == null { return -930 as isize }
+    nqLoomReportInit(summary)
     let fi: usize = 0 as usize
     while fi < len(functions) {
-        let st: isize = nqLoomVerifyFunction(source, &functions[fi], instructions, targetRep)
+        let st: isize = nqLoomVerifyFunction(source, &functions[fi], instructions, summary)
         if st < 0 as isize { return st }
         fi = fi + 1 as usize
     }

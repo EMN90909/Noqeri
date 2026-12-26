@@ -18,7 +18,7 @@ import "shlite.noqeri"
 // Noqeri-owned source -> native ELF64 object pipeline.
 export function nqCompileSourceToElf64(source: []u8, output: []u8): isize {
     if len(source) == 0 as usize { return -901 as isize }
-    let nodes: [NqAstNode; 131072]
+    let nodes: [NqAstNode; 262144]
     let instructions: [NqNirInstruction; 262144]
     let functions: [NqNirFunction; 8192]
     let result: NqCompileResult
@@ -43,7 +43,7 @@ export function nqCompileSourceToElf64(source: []u8, output: []u8): isize {
 // Full multi-function Noqeri source -> native ELF64 object pipeline for native self-hosting.
 export function nqCompileProgramToElf64(source: []u8, output: []u8, unsafeAllowed: bool): isize {
     if len(source) == 0 as usize { return -901 as isize }
-    let nodes: [NqAstNode; 131072]
+    let nodes: [NqAstNode; 262144]
     let instructions: [NqNirInstruction; 262144]
     let functions: [NqNirFunction; 8192]
     let result: NqCompileResult
@@ -64,7 +64,7 @@ export function nqCompileProgramToElf64(source: []u8, output: []u8, unsafeAllowe
 // Full multi-function Noqeri source -> AArch64 ELF64 object pipeline (`EM_AARCH64`, AAPCS64).
 export function nqCompileProgramToArm64Elf64(source: []u8, output: []u8, unsafeAllowed: bool): isize {
     if len(source) == 0 as usize { return -901 as isize }
-    let nodes: [NqAstNode; 131072]
+    let nodes: [NqAstNode; 262144]
     let instructions: [NqNirInstruction; 262144]
     let functions: [NqNirFunction; 8192]
     let result: NqCompileResult
@@ -106,9 +106,10 @@ export function nqNativeMainCompileArm64(sourcePtr: *u8, sourceLen: usize, outPt
 //   +256 = allow unscoped unsafe (used for explicit --unsafe or selfhost bootstrap manifest)
 //   +512 = debug / fast O0 optimization
 export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    let baseMode: int = mode % 16
+    if baseMode == 10 { return nqRevSelfTest() }
     if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
     let src: []u8 = slice(sourcePtr, sourceLen)
-    let baseMode: int = mode % 16
     let unsafeAllowed: bool = (mode / 256) % 2 == 1
     let debugMode: bool = (mode / 512) % 2 == 1
 
@@ -123,7 +124,7 @@ export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize
     let targetId: int = nqTargetLinuxX64()
     if baseMode == 7 { targetId = nqTargetLinuxArm64() }
 
-    let nodes: [NqAstNode; 131072]
+    let nodes: [NqAstNode; 262144]
     let instructions: [NqNirInstruction; 262144]
     let functions: [NqNirFunction; 8192]
     let result: NqCompileResult

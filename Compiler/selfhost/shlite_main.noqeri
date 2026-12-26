@@ -1,0 +1,33 @@
+module noqeri.compiler.selfhost.shlite_main
+import "shlite.noqeri"
+import "targets.noqeri"
+
+// Standalone compact Self-Hosted Lite (SHLite) compiler entry point.
+// Excludes LLVM IR emitter, AArch64 backend, Spark WGSL, Loom, Swarm, and REV
+// to produce a measurably smaller, faster-starting native compiler binary.
+
+export function nqNativeMainCompile(sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    if sourcePtr == null || sourceLen == 0 as usize || outPtr == null || outCap == 0 as usize { return -901 as isize }
+    let src: []u8 = slice(sourcePtr, sourceLen)
+    let out: []u8 = slice(outPtr, outCap)
+    return nqShliteCompileProgram(src, out, true, false)
+}
+
+export function nqNativeMainCompileArm64(sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    return -970 as isize
+}
+
+export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
+    let baseMode: int = mode % 16
+    if baseMode != 1 && baseMode != 8 && baseMode != 9 {
+        return -970 as isize
+    }
+    let src: []u8 = slice(sourcePtr, sourceLen)
+    let unsafeAllowed: bool = (mode / 256) % 2 == 1
+    let emitElf: bool = baseMode == 9
+    if emitElf && (outPtr == null || outCap == 0 as usize) { return -901 as isize }
+    let out: []u8 = slice(sourcePtr, 1 as usize)
+    if emitElf { out = slice(outPtr, outCap) }
+    return nqShliteCompileProgram(src, out, emitElf, unsafeAllowed)
+}

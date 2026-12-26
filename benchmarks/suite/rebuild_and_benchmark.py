@@ -16,6 +16,10 @@ NOQERI_SELFHOST_BIN = os.environ.get(
     "NOQERI_SELFHOST_BIN",
     os.path.join(ROOT_DIR, "build-selfhost-native/noqeri-stage4-native"),
 )
+NOQERI_SHLITE_BIN = os.environ.get(
+    "NOQERI_SHLITE_BIN",
+    os.path.join(ROOT_DIR, "build-selfhost-native/noqeri-shlite"),
+)
 ZIG_BIN = os.environ.get("ZIG_BIN", "/home/antigravity/tools/zig")
 CLANG_BIN = os.environ.get("CLANG_BIN", "clang")
 HARNESS_RSS_SRC = os.path.join(SCRIPT_DIR, "harness_rss.c")
@@ -262,17 +266,17 @@ def build_specs(src_stem, binary_suffix):
         },
         {
             "label": "Noqeri (SH Lite)",
-            "requires": [NOQERI_SELFHOST_BIN],
+            "requires": [NOQERI_SHLITE_BIN if os.path.exists(NOQERI_SHLITE_BIN) else NOQERI_SELFHOST_BIN],
             "binary": os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite"),
             "outputs": [
                 os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o"),
                 os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite"),
             ],
             "compile_steps": (
-                [([NOQERI_SELFHOST_BIN, "shlite", "build-exe", "--freestanding", nq_src, "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite")], None)]
+                [([NOQERI_SHLITE_BIN, "build-exe", "--freestanding", nq_src, "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite")] if os.path.exists(NOQERI_SHLITE_BIN) else [NOQERI_SELFHOST_BIN, "shlite", "build-exe", "--freestanding", nq_src, "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite")], None)]
                 if src_stem == "boot"
                 else [
-                    ([NOQERI_SELFHOST_BIN, "shlite", "compile", nq_src, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o")], None),
+                    ([NOQERI_SHLITE_BIN, "compile", nq_src, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o")] if os.path.exists(NOQERI_SHLITE_BIN) else [NOQERI_SELFHOST_BIN, "shlite", "compile", nq_src, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o")], None),
                     (["gcc", "-O2", "-no-pie", "-z", "noexecstack", "-DNQ_APP_BENCH_TIMED", SELFHOST_APP_RT, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o"), "-lpthread", "-lm", "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite")], None),
                 ]
             ),

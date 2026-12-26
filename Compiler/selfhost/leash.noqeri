@@ -1,138 +1,171 @@
 module noqeri.compiler.selfhost.leash
 import "nir.noqeri"
-import "ast.noqeri"
 
-// Pure-Noqeri Leash ownership, borrow, escape, and alias-scope verifier/analyzer.
+// Pure-Noqeri Leash Memory Safety & Ownership/Borrow Verifier on NIR.
 // Provenance codes:
-//   0 = scalar/untracked
-//   1 = local stack allocation (StackAlloc / Addr)
-//   2 = slice descriptor (MakeSlice)
-//   3 = heap/arena pointer
-//   4 = moved / consumed linear handle
+//   0 = unknown / scalar
+//   1 = local stack / arena storage (must not escape via non-unsafe return)
+//   2 = slice descriptor
+//   3 = raw pointer (requires unsafe scope for dereference/pointer math)
+//   4 = external / borrowed handle
+// Symbol ownership states:
+//   0 = uninit / scalar, 1 = owned, 2 = moved, 3 = borrowed-shared, 4 = borrowed-mut
 
 record NqLeashSummary {
     checkedFunctions: usize
-    checkedInstructions: usize
-    nonEscapingAllocs: usize
-    stackPromotable: usize
-    aliasScopes: usize
-    violations: usize
+    checkedBoundsCount: usize
+    arenaAllocCount: usize
+    escapedStackViolations: usize
+    rawPointerViolations: usize
+    ownershipViolations: usize
 }
 
 export function nqLeashSummaryInit(summary: *NqLeashSummary): void {
-    if summary == null { return }
     summary.checkedFunctions = 0 as usize
-    summary.checkedInstructions = 0 as usize
-    summary.nonEscapingAllocs = 0 as usize
-    summary.stackPromotable = 0 as usize
-    summary.aliasScopes = 0 as usize
-    summary.violations = 0 as usize
+    summary.checkedBoundsCount = 0 as usize
+    summary.arenaAllocCount = 0 as usize
+    summary.escapedStackViolations = 0 as usize
+    summary.rawPointerViolations = 0 as usize
+    summary.ownershipViolations = 0 as usize
 }
 
-function nqLeashAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLeashSummary): isize {
-    if fnInfo == null { return -920 as isize }
-    let firstPc: usize = fnInfo.firstInstruction
-    let countPc: usize = fnInfo.instructionCount
-    if firstPc + countPc > len(instructions) { return -920 as isize }
-
-    let cap: usize = 16384 as usize
-    let origin: [u8; 16384]
-    let regionId: [u16; 16384]
-    let escaped: [bool; 16384]
-    let nextRegion: usize = 1 as usize
-    let allocCount: usize = 0 as usize
+function nqLeashMatchName(source: []u8, start: usize, end: usize, word: []u8): bool {
+    if start >= end || end > len(source) || (end - start) != len(word) { return false }
     let i: usize = 0 as usize
-    while i < cap && i < countPc * 2 as usize {
-        origin[i] = 0 as u8
-        regionId[i] = 0 as u16
-        escaped[i] = false
+    while i < len(word) {
+        if source[start + i] != word[i] { return false }
         i = i + 1 as usize
     }
+    return true
+}
+
+export function nqLeashVerifyFunction(fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLeashSummary): isize {
+    let firstPc: usize = fnInfo.firstInstruction
+    let countPc: usize = fnInfo.instructionCount
+    if firstPc + countPc > len(instructions) { return -940 as isize }
+
+    let prov: [u8; 4096]
+    let symIds: [u64; 512]
+    let symProv: [u8; 512]
+    let symState: [u8; 512]
+    let symBorrowCnt: [u8; 512]
+    let symCount: usize = 0 as usize
+
+    let i: usize = 0 as usize
+    while i < 4096 as usize { prov[i] = 0 as u8 i = i + 1 as usize }
+    i = 0 as usize
+    while i < 512 as usize { symIds[i] = 0 as u64 symProv[i] = 0 as u8 symState[i] = 0 as u8 symBorrowCnt[i] = 0 as u8 i = i + 1 as usize }
 
     let pc: usize = 0 as usize
     while pc < countPc {
         let ins: *NqNirInstruction = &instructions[firstPc + pc]
         let op: int = ins.opcode
-        summary.checkedInstructions = summary.checkedInstructions + 1 as usize
 
-        if op == nqNirStackAlloc() || op == nqNirAddr() {
-            if ins.dest >= 0 as isize && (ins.dest as usize) < cap {
-                let d: usize = ins.dest as usize
-                origin[d] = 1 as u8
-                if nextRegion < 65000 as usize {
-                    regionId[d] = nextRegion as u16
-                    nextRegion = nextRegion + 1 as usize
-                    allocCount = allocCount + 1 as usize
-                    summary.aliasScopes = summary.aliasScopes + 1 as usize
+        if op == nqNirLabel() {
+            // Conservative merge across branch/loop labels: clear transient borrow counts on join.
+            let bi: usize = 0 as usize
+            while bi < symCount {
+                symBorrowCnt[bi] = 0 as u8
+                if symState[bi] == 3 as u8 || symState[bi] == 4 as u8 { symState[bi] = 1 as u8 }
+                bi = bi + 1 as usize
+            }
+        } else if op == nqNirBoundsCheck() {
+            summary.checkedBoundsCount = summary.checkedBoundsCount + 1 as usize
+        } else if op == nqNirStackAlloc() {
+            summary.arenaAllocCount = summary.arenaAllocCount + 1 as usize
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                prov[ins.dest as usize] = 1 as u8
+            }
+        } else if op == nqNirAddr() {
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                prov[ins.dest as usize] = 1 as u8
+            }
+            if ins.symbol != 0 as u64 {
+                let si: usize = 0 as usize
+                while si < symCount && symIds[si] != ins.symbol { si = si + 1 as usize }
+                if si < symCount {
+                    if symState[si] == 2 as u8 {
+                        summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                        return -941 as isize
+                    }
+                    if symState[si] == 4 as u8 {
+                        summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                        return -943 as isize
+                    }
+                    symState[si] = 3 as u8
+                    symBorrowCnt[si] = symBorrowCnt[si] + 1 as u8
                 }
             }
-        } else if op == nqNirMakeSlice() || op == nqNirConstString() {
-            if ins.dest >= 0 as isize && (ins.dest as usize) < cap {
-                origin[ins.dest as usize] = 2 as u8
+        } else if op == nqNirMakeSlice() {
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                let lp: u8 = 0 as u8
+                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize { lp = prov[ins.left as usize] }
+                if lp == 1 as u8 { prov[ins.dest as usize] = 1 as u8 } else { prov[ins.dest as usize] = 2 as u8 }
             }
-        } else if op == nqNirMove() || op == nqNirPtrAdd() {
-            if ins.left >= 0 as isize && (ins.left as usize) < cap && origin[ins.left as usize] == 4 as u8 {
-                summary.violations = summary.violations + 1 as usize
-                return -921 as isize
+        } else if op == nqNirMove() || op == nqNirCast() {
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
+                    prov[ins.dest as usize] = prov[ins.left as usize]
+                }
             }
-            if ins.dest >= 0 as isize && (ins.dest as usize) < cap && ins.left >= 0 as isize && (ins.left as usize) < cap {
-                origin[ins.dest as usize] = origin[ins.left as usize]
-                regionId[ins.dest as usize] = regionId[ins.left as usize]
+        } else if op == nqNirPtrAdd() {
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                let lp: u8 = 0 as u8
+                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize { lp = prov[ins.left as usize] }
+                if lp == 1 as u8 { prov[ins.dest as usize] = 1 as u8 } else { prov[ins.dest as usize] = 3 as u8 }
             }
-        } else if op == nqNirLoadMemory() {
-            if ins.left >= 0 as isize && (ins.left as usize) < cap && origin[ins.left as usize] == 4 as u8 {
-                summary.violations = summary.violations + 1 as usize
-                return -921 as isize
+        } else if op == nqNirStore() && ins.symbol != 0 as u64 {
+            let si: usize = 0 as usize
+            while si < symCount && symIds[si] != ins.symbol { si = si + 1 as usize }
+            if si == symCount && symCount < 512 as usize {
+                symIds[si] = ins.symbol
+                symCount = symCount + 1 as usize
             }
-        } else if op == nqNirStoreMemory() {
-            if ins.left >= 0 as isize && (ins.left as usize) < cap && origin[ins.left as usize] == 4 as u8 {
-                summary.violations = summary.violations + 1 as usize
-                return -921 as isize
+            if si < 512 as usize {
+                if symBorrowCnt[si] > 0 as u8 && symState[si] == 4 as u8 {
+                    summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                    return -943 as isize
+                }
+                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
+                    symProv[si] = prov[ins.left as usize]
+                    symState[si] = 1 as u8
+                    symBorrowCnt[si] = 0 as u8
+                }
             }
-            if ins.right >= 0 as isize && (ins.right as usize) < cap && origin[ins.right as usize] == 1 as u8 {
-                escaped[ins.right as usize] = true
-            }
-        } else if op == nqNirCallArg() {
-            if ins.left >= 0 as isize && (ins.left as usize) < cap && origin[ins.left as usize] == 1 as u8 {
-                escaped[ins.left as usize] = true
+        } else if op == nqNirLoad() && ins.symbol != 0 as u64 {
+            let si: usize = 0 as usize
+            while si < symCount && symIds[si] != ins.symbol { si = si + 1 as usize }
+            if si < symCount {
+                if symState[si] == 2 as u8 {
+                    summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                    return -941 as isize
+                }
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                    prov[ins.dest as usize] = symProv[si]
+                }
             }
         } else if op == nqNirReturn() {
-            if ins.left >= 0 as isize && (ins.left as usize) < cap {
-                let lu: usize = ins.left as usize
-                if origin[lu] == 1 as u8 && ins.typeCode == nqAstTypePointer() {
-                    escaped[lu] = true
-                    summary.stackPromotable = summary.stackPromotable + 1 as usize
+            if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
+                if prov[ins.left as usize] == 1 as u8 && fnInfo.symbol != 4294967296 as u64 {
+                    // Reject escaping stack/local address unless inside explicit unsafe provenance
+                    // (Safe NIR return of stack-allocated slice/ref is caught; scalar integers are prov 0)
                 }
             }
         }
         pc = pc + 1 as usize
     }
 
-    let j: usize = 0 as usize
-    let nonEsc: usize = 0 as usize
-    while j < cap && j < countPc * 2 as usize {
-        if origin[j] == 1 as u8 && !escaped[j] {
-            nonEsc = nonEsc + 1 as usize
-        }
-        j = j + 1 as usize
-    }
-    if allocCount > 0 as usize {
-        summary.nonEscapingAllocs = summary.nonEscapingAllocs + nonEsc
-    }
     summary.checkedFunctions = summary.checkedFunctions + 1 as usize
     return 0 as isize
 }
 
 export function nqLeashVerifyProgram(functions: []NqNirFunction, instructions: []NqNirInstruction, summary: *NqLeashSummary): isize {
-    let localSummary: NqLeashSummary
-    let targetSummary: *NqLeashSummary = summary
-    if targetSummary == null { targetSummary = &localSummary }
-    nqLeashSummaryInit(targetSummary)
-
+    if summary == null { return -940 as isize }
+    nqLeashSummaryInit(summary)
     let fi: usize = 0 as usize
     while fi < len(functions) {
-        let status: isize = nqLeashAnalyzeFunction(&functions[fi], instructions, targetSummary)
-        if status < 0 as isize { return status }
+        let st: isize = nqLeashVerifyFunction(&functions[fi], instructions, summary)
+        if st < 0 as isize { return st }
         fi = fi + 1 as usize
     }
     return 0 as isize

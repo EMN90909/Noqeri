@@ -12,6 +12,7 @@ on:
       - 'tests/p0_security_and_backend_test.sh'
       - 'tests/nir_cross_backend_conformance.sh'
       - 'tests/selfhost_rev_arm64_test.sh'
+      - 'tests/shlite_conformance_test.sh'
       - '.github/workflows/nir-backend-conformance.yml'
   pull_request:
     branches: [main]
@@ -23,6 +24,7 @@ on:
       - 'tests/p0_security_and_backend_test.sh'
       - 'tests/nir_cross_backend_conformance.sh'
       - 'tests/selfhost_rev_arm64_test.sh'
+      - 'tests/shlite_conformance_test.sh'
       - '.github/workflows/nir-backend-conformance.yml'
 
 permissions:
@@ -61,7 +63,12 @@ jobs:
           NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
           NOQERI_BIN: ${{ github.workspace }}/build/noqeri
         run: bash tests/nir_cross_backend_conformance.sh
-      - name: Run Selfhost REV & ARM64 QEMU gate
+      - name: Run Selfhost REV, Crypto KATs & ARM64 QEMU gate
         env:
           NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
         run: bash tests/selfhost_rev_arm64_test.sh
+      - name: Run Standalone SHLite Conformance & Size gate
+        env:
+          NOQERI_SHLITE_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-shlite
+          NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
+        run: bash tests/shlite_conformance_test.sh

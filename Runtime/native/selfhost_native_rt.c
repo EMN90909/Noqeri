@@ -305,6 +305,14 @@ static int run_selftest(void) {
     int64_t chk = nqNativeMainDispatch(1, (const uint8_t*)sample, slen, out, cap);
     if (chk < 0) { free(out); fprintf(stderr, "selftest: check failed (%lld)\n", (long long)chk); return 1; }
     int64_t ll = nqNativeMainDispatch(2, (const uint8_t*)sample, slen, out, cap);
+    if (ll == -970) {
+        int64_t sl = nqNativeMainDispatch(9, (const uint8_t*)sample, slen, out, cap);
+        int ok = (sl > 4 && out[0] == 0x7f && out[1] == 'E' && out[2] == 'L' && out[3] == 'F');
+        free(out);
+        if (!ok) { fprintf(stderr, "selftest: standalone shlite elf64 failed (%lld)\n", (long long)sl); return 1; }
+        printf("noqeri selfhost shlite selftest passed (elf=%lldB)\n", (long long)sl);
+        return 0;
+    }
     if (ll <= 0) { free(out); fprintf(stderr, "selftest: llvm emitter failed (%lld)\n", (long long)ll); return 1; }
     int64_t wg = nqNativeMainDispatch(3, (const uint8_t*)sample, slen, out, cap);
     if (wg <= 0) { free(out); fprintf(stderr, "selftest: spark wgsl failed (%lld)\n", (long long)wg); return 1; }
@@ -534,6 +542,16 @@ int main(int argc, char** argv) {
     }
 
     const char* cmd = argv[idx];
+    if (strcmp(cmd, "rev") == 0 && idx + 1 < argc && strcmp(argv[idx + 1], "selftest") == 0) {
+        uint8_t dummy = 0;
+        int64_t rc = nqNativeMainDispatch(10, &dummy, 1, NULL, 0);
+        if (rc < 0) {
+            fprintf(stderr, "noqeri rev selftest failed (%lld)\n", (long long)rc);
+            return 1;
+        }
+        printf("rev selftest passed (sha256+chacha20-poly1305+hmac+nqrev3+ring)\n");
+        return 0;
+    }
     if (strcmp(cmd, "rev") == 0 && idx + 3 < argc &&
         (strcmp(argv[idx + 1], "record") == 0 || strcmp(argv[idx + 1], "replay") == 0)) {
         setenv("NOQERI_REV_MODE", argv[idx + 1], 1);

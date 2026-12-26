@@ -1,0 +1,1591 @@
+{
+  "version": "0.1.6",
+  "baseline_commit": "99112bcb8c776971c4f764d5d86225ba41d9ac95",
+  "shlite_found_on_baseline": false,
+  "selfhost_modules": [
+    "abi.noqeri",
+    "ast.noqeri",
+    "backend.noqeri",
+    "bootstrap.noqeri",
+    "coff_writer.noqeri",
+    "driver.noqeri",
+    "elf_writer.noqeri",
+    "etch.noqeri",
+    "formatter.noqeri",
+    "generic_metadata.noqeri",
+    "generics.noqeri",
+    "imports.noqeri",
+    "leash.noqeri",
+    "lexer.noqeri",
+    "linker.noqeri",
+    "llvm_emitter.noqeri",
+    "loom.noqeri",
+    "lower.noqeri",
+    "lsp.noqeri",
+    "macho_writer.noqeri",
+    "main.noqeri",
+    "native_arm64.noqeri",
+    "native_pipeline.noqeri",
+    "native_x64.noqeri",
+    "nir.noqeri",
+    "nqri_writer.noqeri",
+    "object_formats.noqeri",
+    "optimizer.noqeri",
+    "package_policy.noqeri",
+    "parser.noqeri",
+    "parser_expr.noqeri",
+    "parser_stmt.noqeri",
+    "pipeline.noqeri",
+    "profiles.noqeri",
+    "race.noqeri",
+    "record_layout.noqeri",
+    "rev.noqeri",
+    "security.noqeri",
+    "semantic_program.noqeri",
+    "semantics.noqeri",
+    "spark.noqeri",
+    "stage2.noqeri",
+    "swarm.noqeri",
+    "symbols.noqeri",
+    "syntax.noqeri",
+    "targets.noqeri",
+    "type_ref.noqeri",
+    "types.noqeri",
+    "zero_init.noqeri"
+  ],
+  "stage2_closure_count": 31,
+  "native_closure_count": 43,
+  "total_cpp_files": 170,
+  "entries": [
+    {
+      "path": "Compiler/bootstrap/abi_runtime_host.cpp",
+      "category": "compiler",
+      "lines": 656,
+      "noqeri_counterpart": "Runtime/native/selfhost_app_rt.c",
+      "status": "shim",
+      "notes": "runtime ABI helpers",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/cli_host.cpp",
+      "category": "compiler",
+      "lines": 2671,
+      "noqeri_counterpart": "Compiler/selfhost/native_pipeline.noqeri",
+      "status": "partial",
+      "notes": "native CLI driver + C runtime dispatcher",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/formatter_host.cpp",
+      "category": "compiler",
+      "lines": 118,
+      "noqeri_counterpart": "Compiler/selfhost/formatter.noqeri",
+      "status": "migrated",
+      "notes": "formatting policy",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/interpreter_host.cpp",
+      "category": "compiler",
+      "lines": 615,
+      "noqeri_counterpart": null,
+      "status": "cpp-oracle",
+      "notes": "C++ AST interpreter fallback",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/lexer_host.cpp",
+      "category": "compiler",
+      "lines": 22,
+      "noqeri_counterpart": "Compiler/selfhost/lexer.noqeri",
+      "status": "migrated",
+      "notes": "canonical lexer in selfhost",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/lsp_host.cpp",
+      "category": "compiler",
+      "lines": 33,
+      "noqeri_counterpart": "Compiler/selfhost/syntax.noqeri",
+      "status": "partial",
+      "notes": "LSP JSON-RPC host still in C++",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/noe.hpp",
+      "category": "compiler",
+      "lines": 14,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (14 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/noqeridb_host.cpp",
+      "category": "compiler",
+      "lines": 120,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "embedded NoeSQL/NoqeriDB adapter",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/package_host.cpp",
+      "category": "compiler",
+      "lines": 745,
+      "noqeri_counterpart": "Compiler/selfhost/package_policy.noqeri",
+      "status": "partial",
+      "notes": "pkg CLI in C++/MJS",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/parser_host.cpp",
+      "category": "compiler",
+      "lines": 1055,
+      "noqeri_counterpart": "Compiler/selfhost/parser.noqeri",
+      "status": "migrated",
+      "notes": "canonical parser + parser_expr + parser_stmt",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/production_doctor_host.cpp",
+      "category": "compiler",
+      "lines": 68,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "doctor CLI command",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/security_audit_host.cpp",
+      "category": "compiler",
+      "lines": 54,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "audit CLI command",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/sql_host.cpp",
+      "category": "compiler",
+      "lines": 238,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "SQL CLI host",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/test_runner_host.cpp",
+      "category": "compiler",
+      "lines": 75,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "noqeri test command",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native.cpp",
+      "category": "compiler",
+      "lines": 1584,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "native JS-free web server",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_app.hpp",
+      "category": "compiler",
+      "lines": 2284,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (2284 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_authz.hpp",
+      "category": "compiler",
+      "lines": 112,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (112 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_bundle.hpp",
+      "category": "compiler",
+      "lines": 124,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (124 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_client.hpp",
+      "category": "compiler",
+      "lines": 369,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (369 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_cloud.hpp",
+      "category": "compiler",
+      "lines": 116,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (116 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_db.hpp",
+      "category": "compiler",
+      "lines": 543,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (543 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_noesql_v2.hpp",
+      "category": "compiler",
+      "lines": 25,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (25 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/bootstrap/web_native_sessions.hpp",
+      "category": "compiler",
+      "lines": 148,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "compiler module (148 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Compiler/compute_ir.cpp",
+      "category": "compiler",
+      "lines": 236,
+      "noqeri_counterpart": "Compiler/selfhost/swarm.noqeri",
+      "status": "partial",
+      "notes": "Swarm kernel planning & reduction analysis",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/core.cpp",
+      "category": "compiler",
+      "lines": 307,
+      "noqeri_counterpart": "Compiler/selfhost/pipeline.noqeri",
+      "status": "partial",
+      "notes": "driver orchestration; CLI/incremental migrated partially",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/generics.cpp",
+      "category": "compiler",
+      "lines": 363,
+      "noqeri_counterpart": "Compiler/selfhost/generic_metadata.noqeri",
+      "status": "partial",
+      "notes": "generic AST metadata & specialization",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/gpu_backend.cpp",
+      "category": "compiler",
+      "lines": 36,
+      "noqeri_counterpart": "Compiler/selfhost/spark.noqeri",
+      "status": "partial",
+      "notes": "compute kernel selection",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/lifetime.cpp",
+      "category": "compiler",
+      "lines": 324,
+      "noqeri_counterpart": "Compiler/selfhost/leash.noqeri",
+      "status": "partial",
+      "notes": "Leash NIR ownership/escape verifier exists; non-lexical lifetimes partial",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/linker.cpp",
+      "category": "compiler",
+      "lines": 31,
+      "noqeri_counterpart": "Compiler/selfhost/linker.noqeri",
+      "status": "partial",
+      "notes": "linker plan & ELF writer in elf_writer.noqeri",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/modules.cpp",
+      "category": "compiler",
+      "lines": 610,
+      "noqeri_counterpart": "Compiler/selfhost/imports.noqeri",
+      "status": "partial",
+      "notes": "import parsing present; multi-file transitive graph loader partial",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/native_backend.cpp",
+      "category": "compiler",
+      "lines": 3041,
+      "noqeri_counterpart": "Compiler/selfhost/native_x64.noqeri",
+      "status": "partial",
+      "notes": "x64 & arm64 ELF64 direct emission in selfhost; Win/Mach-O missing",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/nir.cpp",
+      "category": "compiler",
+      "lines": 914,
+      "noqeri_counterpart": "Compiler/selfhost/nir.noqeri",
+      "status": "migrated",
+      "notes": "typed SSA NIR instruction set & verifier",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/nir_analysis.cpp",
+      "category": "compiler",
+      "lines": 149,
+      "noqeri_counterpart": "Compiler/selfhost/nir.noqeri",
+      "status": "partial",
+      "notes": "CFG/liveness/dominance passes being expanded",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/nqri_backend.cpp",
+      "category": "compiler",
+      "lines": 545,
+      "noqeri_counterpart": "Compiler/selfhost/nqri_writer.noqeri",
+      "status": "migrated",
+      "notes": "NQRI2 bytecode serializer",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/optimizer.cpp",
+      "category": "compiler",
+      "lines": 3780,
+      "noqeri_counterpart": "Compiler/selfhost/optimizer.noqeri",
+      "status": "partial",
+      "notes": "copyprop, fold, DCE, GVN/SCCP/LICM/BCE",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/portable_c_backend.cpp",
+      "category": "compiler",
+      "lines": 2748,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "C11 compatibility backend still hosted in C++",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/register_alloc.cpp",
+      "category": "compiler",
+      "lines": 253,
+      "noqeri_counterpart": "Compiler/selfhost/native_x64.noqeri",
+      "status": "partial",
+      "notes": "x64/arm64 local pool/linear register assignment",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/safety.cpp",
+      "category": "compiler",
+      "lines": 110,
+      "noqeri_counterpart": "Compiler/selfhost/security.noqeri",
+      "status": "partial",
+      "notes": "lexical unsafe scope in semantic_program.noqeri",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/shader_backend.cpp",
+      "category": "compiler",
+      "lines": 545,
+      "noqeri_counterpart": "Compiler/selfhost/spark.noqeri",
+      "status": "partial",
+      "notes": "Spark WGSL compute shader emission in selfhost; full SPIR-V/GLSL in C++",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/toolchain.cpp",
+      "category": "compiler",
+      "lines": 1230,
+      "noqeri_counterpart": "Compiler/selfhost/targets.noqeri",
+      "status": "partial",
+      "notes": "target/ABI specs in targets.noqeri + abi.noqeri; SendSync partial",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/type_checker.cpp",
+      "category": "compiler",
+      "lines": 1505,
+      "noqeri_counterpart": "Compiler/selfhost/semantic_program.noqeri",
+      "status": "partial",
+      "notes": "type/record/generic checking in selfhost; lambdas/f-strings partial",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/wasm_backend.cpp",
+      "category": "compiler",
+      "lines": 302,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "WASM32 backend still hosted in C++",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/web_backend.cpp",
+      "category": "compiler",
+      "lines": 95,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "web JS/HTML bootstrap backend in C++",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Compiler/workspace.cpp",
+      "category": "compiler",
+      "lines": 10,
+      "noqeri_counterpart": "Compiler/selfhost/package_policy.noqeri",
+      "status": "partial",
+      "notes": "project manifest policy",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Include/noqeri/abi.h",
+      "category": "header",
+      "lines": 51,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (51 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/ai.hpp",
+      "category": "header",
+      "lines": 62,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (62 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/ai_framework.hpp",
+      "category": "header",
+      "lines": 194,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (194 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/ai_framework_c.h",
+      "category": "header",
+      "lines": 165,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (165 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/ai_matrix_c.h",
+      "category": "header",
+      "lines": 48,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (48 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/ast.hpp",
+      "category": "header",
+      "lines": 155,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (155 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/async_runtime.h",
+      "category": "header",
+      "lines": 34,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (34 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/async_socket.h",
+      "category": "header",
+      "lines": 28,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (28 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/checked_regions.hpp",
+      "category": "header",
+      "lines": 71,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (71 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/compiler.hpp",
+      "category": "header",
+      "lines": 76,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (76 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/compute.hpp",
+      "category": "header",
+      "lines": 72,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (72 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/compute_features.hpp",
+      "category": "header",
+      "lines": 59,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (59 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/compute_lowering.hpp",
+      "category": "header",
+      "lines": 78,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (78 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/compute_runtime.h",
+      "category": "header",
+      "lines": 98,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (98 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/database.hpp",
+      "category": "header",
+      "lines": 19,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (19 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/database_pool.hpp",
+      "category": "header",
+      "lines": 58,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (58 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/diagnostics.hpp",
+      "category": "header",
+      "lines": 52,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (52 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/direct_llvm.hpp",
+      "category": "header",
+      "lines": 262,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (262 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/embedded_assets.h",
+      "category": "header",
+      "lines": 18,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (18 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/generics.hpp",
+      "category": "header",
+      "lines": 19,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (19 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/gpu_backend.hpp",
+      "category": "header",
+      "lines": 7,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (7 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/graphics_fastpath.h",
+      "category": "header",
+      "lines": 36,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (36 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/http_runtime.hpp",
+      "category": "header",
+      "lines": 163,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (163 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/jwt.hpp",
+      "category": "header",
+      "lines": 70,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (70 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/kernel_families.h",
+      "category": "header",
+      "lines": 88,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (88 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/leash_runtime.h",
+      "category": "header",
+      "lines": 55,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (55 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/lm.hpp",
+      "category": "header",
+      "lines": 51,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (51 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/loan_checker.hpp",
+      "category": "header",
+      "lines": 388,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (388 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/loan_flow.hpp",
+      "category": "header",
+      "lines": 134,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (134 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/mailbox_extended.h",
+      "category": "header",
+      "lines": 46,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (46 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/mailbox_runtime.h",
+      "category": "header",
+      "lines": 41,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (41 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/matrix.hpp",
+      "category": "header",
+      "lines": 60,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (60 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/modules.hpp",
+      "category": "header",
+      "lines": 52,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (52 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/nir.hpp",
+      "category": "header",
+      "lines": 61,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (61 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/noqeri.hpp",
+      "category": "header",
+      "lines": 19,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (19 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/nqnx.hpp",
+      "category": "header",
+      "lines": 536,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (536 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/nqri.hpp",
+      "category": "header",
+      "lines": 21,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (21 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/observability.hpp",
+      "category": "header",
+      "lines": 103,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (103 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/optimizer_cost.hpp",
+      "category": "header",
+      "lines": 109,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (109 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/os_renderer_sdl.h",
+      "category": "header",
+      "lines": 37,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (37 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/owned_collections.h",
+      "category": "header",
+      "lines": 35,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (35 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/owned_value_list.h",
+      "category": "header",
+      "lines": 33,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (33 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/owned_value_map.h",
+      "category": "header",
+      "lines": 29,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (29 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/packages.hpp",
+      "category": "header",
+      "lines": 18,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (18 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/pgas_rdma.h",
+      "category": "header",
+      "lines": 46,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (46 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/pgas_replication.h",
+      "category": "header",
+      "lines": 27,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (27 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/pgas_runtime.h",
+      "category": "header",
+      "lines": 73,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (73 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/pgas_tls_gateway.h",
+      "category": "header",
+      "lines": 47,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (47 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/postgrest.h",
+      "category": "header",
+      "lines": 19,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (19 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/redis_streams.h",
+      "category": "header",
+      "lines": 51,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (51 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/register_alloc.hpp",
+      "category": "header",
+      "lines": 15,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (15 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/rev.hpp",
+      "category": "header",
+      "lines": 267,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (267 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/rev_embedded.h",
+      "category": "header",
+      "lines": 364,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (364 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/runtime.hpp",
+      "category": "header",
+      "lines": 14,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (14 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/shader_backend.hpp",
+      "category": "header",
+      "lines": 18,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (18 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/simd_isa.hpp",
+      "category": "header",
+      "lines": 49,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (49 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/sql.hpp",
+      "category": "header",
+      "lines": 12,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (12 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/stash_archive.hpp",
+      "category": "header",
+      "lines": 47,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (47 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/systems_primitives.hpp",
+      "category": "header",
+      "lines": 88,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (88 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/targets.hpp",
+      "category": "header",
+      "lines": 30,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (30 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/thread_traits.hpp",
+      "category": "header",
+      "lines": 53,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (53 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/tls_client.h",
+      "category": "header",
+      "lines": 20,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (20 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/toolchain.hpp",
+      "category": "header",
+      "lines": 137,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (137 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/tools.hpp",
+      "category": "header",
+      "lines": 13,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (13 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/types.hpp",
+      "category": "header",
+      "lines": 45,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (45 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/version.hpp",
+      "category": "header",
+      "lines": 13,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (13 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/vulkan_render.h",
+      "category": "header",
+      "lines": 16,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (16 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/wasm_backend.hpp",
+      "category": "header",
+      "lines": 22,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (22 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/web.hpp",
+      "category": "header",
+      "lines": 13,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (13 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/websocket_frame.hpp",
+      "category": "header",
+      "lines": 186,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (186 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/websocket_server.hpp",
+      "category": "header",
+      "lines": 19,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (19 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Include/noqeri/workspace.hpp",
+      "category": "header",
+      "lines": 10,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "header module (10 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_adamw_c.cpp",
+      "category": "runtime",
+      "lines": 91,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (91 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_framework_c.cpp",
+      "category": "runtime",
+      "lines": 294,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (294 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_framework_tensor.cpp",
+      "category": "runtime",
+      "lines": 933,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (933 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_framework_transformer.cpp",
+      "category": "runtime",
+      "lines": 606,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (606 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_gpu_opencl.cpp",
+      "category": "runtime",
+      "lines": 208,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (208 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_matrix_c.cpp",
+      "category": "runtime",
+      "lines": 80,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (80 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_optimizer.cpp",
+      "category": "runtime",
+      "lines": 206,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (206 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_optimizer_c.cpp",
+      "category": "runtime",
+      "lines": 85,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (85 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/ai_runtime.cpp",
+      "category": "runtime",
+      "lines": 311,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (311 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/aot_runner.cpp",
+      "category": "runtime",
+      "lines": 106,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (106 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/async_runtime.cpp",
+      "category": "runtime",
+      "lines": 111,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (111 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/async_socket.cpp",
+      "category": "runtime",
+      "lines": 142,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (142 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/async_socket_portable.cpp",
+      "category": "runtime",
+      "lines": 74,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (74 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/compute_runtime.cpp",
+      "category": "runtime",
+      "lines": 702,
+      "noqeri_counterpart": null,
+      "status": "abi-lib",
+      "notes": "CPU GEMM/SIMD compute library",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/database_pool.cpp",
+      "category": "runtime",
+      "lines": 36,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (36 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/graphics_fastpath.cpp",
+      "category": "runtime",
+      "lines": 134,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (134 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/http_runtime.cpp",
+      "category": "runtime",
+      "lines": 152,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (152 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/jwt.cpp",
+      "category": "runtime",
+      "lines": 151,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (151 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/kernel_families.c",
+      "category": "runtime",
+      "lines": 313,
+      "noqeri_counterpart": null,
+      "status": "abi-lib",
+      "notes": "microkernel family dispatch",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/leash_runtime.cpp",
+      "category": "runtime",
+      "lines": 268,
+      "noqeri_counterpart": "Compiler/selfhost/leash.noqeri",
+      "status": "partial",
+      "notes": "arena/lane runtime in C++; static check in leash.noqeri",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Runtime/native/lm_runtime.cpp",
+      "category": "runtime",
+      "lines": 354,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (354 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/mailbox_extended.cpp",
+      "category": "runtime",
+      "lines": 156,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (156 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/mailbox_runtime.cpp",
+      "category": "runtime",
+      "lines": 187,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (187 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/matrix.cpp",
+      "category": "runtime",
+      "lines": 168,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (168 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/matrix_advanced.cpp",
+      "category": "runtime",
+      "lines": 306,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (306 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/mcp_server.cpp",
+      "category": "runtime",
+      "lines": 376,
+      "noqeri_counterpart": null,
+      "status": "cpp-only",
+      "notes": "MCP stdio daemon",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Runtime/native/nqri_vm.cpp",
+      "category": "runtime",
+      "lines": 8,
+      "noqeri_counterpart": null,
+      "status": "cpp-bootstrap",
+      "notes": "C++ NQRI2 bytecode verifier VM",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/nqri_vm_part1.inc",
+      "category": "runtime",
+      "lines": 226,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (226 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/nqri_vm_part2.inc",
+      "category": "runtime",
+      "lines": 126,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (126 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/nqri_vm_part3.inc",
+      "category": "runtime",
+      "lines": 98,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (98 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/nqri_vm_part4.inc",
+      "category": "runtime",
+      "lines": 93,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (93 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/nqri_vm_part5.inc",
+      "category": "runtime",
+      "lines": 53,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (53 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/observability.cpp",
+      "category": "runtime",
+      "lines": 144,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (144 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/os_renderer_sdl.cpp",
+      "category": "runtime",
+      "lines": 144,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (144 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/owned_collections.cpp",
+      "category": "runtime",
+      "lines": 200,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (200 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/owned_value_list.cpp",
+      "category": "runtime",
+      "lines": 182,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (182 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/owned_value_map.cpp",
+      "category": "runtime",
+      "lines": 127,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (127 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/pgas_rdma.cpp",
+      "category": "runtime",
+      "lines": 252,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (252 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/pgas_replication.cpp",
+      "category": "runtime",
+      "lines": 58,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (58 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/pgas_runtime.cpp",
+      "category": "runtime",
+      "lines": 659,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (659 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/pgas_tls_gateway.cpp",
+      "category": "runtime",
+      "lines": 332,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (332 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/postgrest.cpp",
+      "category": "runtime",
+      "lines": 61,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (61 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/redis_streams.cpp",
+      "category": "runtime",
+      "lines": 214,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (214 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/rev_runtime.cpp",
+      "category": "runtime",
+      "lines": 1608,
+      "noqeri_counterpart": "Compiler/selfhost/rev.noqeri",
+      "status": "partial",
+      "notes": "selfhost REV analysis/trace header + selfhost_app_rt.c hooks; full crypto journal in C++",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Runtime/native/sdk_registry.cpp",
+      "category": "runtime",
+      "lines": 413,
+      "noqeri_counterpart": "Runtime/package-manager.mjs",
+      "status": "cpp-only",
+      "notes": "native SDK package manager",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Runtime/native/selfhost_app_rt.c",
+      "category": "runtime",
+      "lines": 194,
+      "noqeri_counterpart": "Compiler/selfhost/runtime_rt.noqeri",
+      "status": "partial",
+      "notes": "thin C libc/pthread/REV shim",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Runtime/native/selfhost_native_rt.c",
+      "category": "runtime",
+      "lines": 474,
+      "noqeri_counterpart": "Compiler/selfhost/native_pipeline.noqeri",
+      "status": "shim",
+      "notes": "thin C process/IO/linker launcher for Stage-2..5",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/simd_isa.c",
+      "category": "runtime",
+      "lines": 177,
+      "noqeri_counterpart": null,
+      "status": "abi-lib",
+      "notes": "CPUID runtime ISA detection",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/stash_pack.cpp",
+      "category": "runtime",
+      "lines": 1342,
+      "noqeri_counterpart": "Runtime/stash.mjs",
+      "status": "cpp-only",
+      "notes": "Stash archive CLI/library",
+      "retirement_gate": "parity-suite + stage4-selfhost + no-default-dep"
+    },
+    {
+      "path": "Runtime/native/stash_pack.hpp",
+      "category": "runtime",
+      "lines": 23,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (23 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/systems_primitives.c",
+      "category": "runtime",
+      "lines": 285,
+      "noqeri_counterpart": null,
+      "status": "abi-lib",
+      "notes": "OS volatile/time/atomic primitives",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/tls_client.cpp",
+      "category": "runtime",
+      "lines": 87,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (87 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/vulkan_render.cpp",
+      "category": "runtime",
+      "lines": 216,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (216 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    },
+    {
+      "path": "Runtime/native/websocket_server.cpp",
+      "category": "runtime",
+      "lines": 14,
+      "noqeri_counterpart": null,
+      "status": "inventory-tracked",
+      "notes": "runtime module (14 lines)",
+      "retirement_gate": "minimal-abi-shim-permitted"
+    }
+  ]
+}

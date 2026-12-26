@@ -90,3 +90,7 @@ for sample in native_bounds_oob_trap native_bounds_mutation_trap; do
     fi
 done
 echo "PASS: Stage-4 native bounds traps enforced on out-of-bounds read and mutation"
+
+# 6. Pure-Noqeri REV crypto KATs (NIST FIPS 180-4 SHA-256, RFC 8439 ChaCha20-Poly1305 AEAD, HMAC proof, embedded ring)
+"$STAGE4" rev selftest
+echo "PASS: Pure-Noqeri REV crypto KATs and embedded ring buffer selftest passed"

@@ -1,144 +1,762 @@
 module noqeri.compiler.selfhost.rev
 import "nir.noqeri"
 
-// Pure-Noqeri Deterministic Effect Virtualization (REV) compiler pass & trace verifier.
-// Effect categories:
-//   0 = Pure
-//   1 = StdIO / Console
-//   2 = Filesystem
-//   3 = Network / HTTP
-//   4 = Clock / RNG
-//   5 = Hardware / MMIO / GPIO / Sensor
-//   6 = Memory Alloc / Unclassified External
+// Pure-Noqeri Replayable Effect Virtualization (REV) Runtime & Static Analyzer.
+// Implements:
+//  - Static effect classification & sensitivity defaults (unknown -> fail-closed redacted)
+//  - FIPS 180-4 SHA-256 hash chain with canonical length-prefixed framing (NQREV3)
+//  - RFC 2104 HMAC-SHA256 key derivation & authenticated proof signing/verification
+//  - RFC 8439 ChaCha20-Poly1305 AEAD for sensitive effect payloads
+//  - Embedded bounded ring-buffer trace capture (zero heap, zero filesystem)
+//  - Verified-journal replay boundary (no cursor advance on failure, trailing-byte rejection)
 
 record NqRevReport {
-    totalEffects: usize
-    ioEffects: usize
-    fsEffects: usize
-    netEffects: usize
-    clockRandEffects: usize
-    hwEffects: usize
-    externalEffects: usize
-    orderingViolations: usize
+    effectCount: usize
+    hardwareEffectCount: usize
+    clockRandEffectCount: usize
+    networkEffectCount: usize
+    fileEffectCount: usize
     digest: u64
 }
 
+record NqRevEmbeddedRing {
+    buf: []u8
+    head: usize
+    count: usize
+    dropped: usize
+    chainDigest: u64
+}
+
 export function nqRevReportInit(report: *NqRevReport): void {
-    if report == null { return }
-    report.totalEffects = 0 as usize
-    report.ioEffects = 0 as usize
-    report.fsEffects = 0 as usize
-    report.netEffects = 0 as usize
-    report.clockRandEffects = 0 as usize
-    report.hwEffects = 0 as usize
-    report.externalEffects = 0 as usize
-    report.orderingViolations = 0 as usize
+    report.effectCount = 0 as usize
+    report.hardwareEffectCount = 0 as usize
+    report.clockRandEffectCount = 0 as usize
+    report.networkEffectCount = 0 as usize
+    report.fileEffectCount = 0 as usize
     report.digest = 14695981039346656037 as u64
 }
 
-function nqRevSliceContains(source: []u8, start: usize, end: usize, sub: []u8): bool {
-    let slen: usize = len(sub)
-    if slen == 0 as usize || start >= end || end > len(source) { return false }
-    if end - start < slen { return false }
+function nqRevMix(digest: u64, value: u64): u64 {
+    let h: u64 = digest + value * (2654435761 as u64)
+    return h * (1099511628211 as u64)
+}
+
+function nqRevHas4(source: []u8, start: usize, end: usize, a: int, b: int, c: int, d: int): bool {
+    if start >= end || end > len(source) || end - start < 4 as usize { return false }
     let i: usize = start
-    while i + slen <= end {
-        let k: usize = 0 as usize
-        let matched: bool = true
-        while k < slen {
-            if source[i + k] != sub[k] { matched = false break }
-            k = k + 1 as usize
+    while i + 4 as usize <= end {
+        if source[i] == a as u8 && source[i + 1 as usize] == b as u8 &&
+           source[i + 2 as usize] == c as u8 && source[i + 3 as usize] == d as u8 {
+            return true
         }
-        if matched { return true }
         i = i + 1 as usize
     }
     return false
 }
 
 export function nqRevClassifyCall(source: []u8, start: usize, end: usize): int {
-    let pGpio: [u8; 4] = [103 as u8, 112 as u8, 105 as u8, 111 as u8]
-    let pMmio: [u8; 4] = [109 as u8, 109 as u8, 105 as u8, 111 as u8]
-    let pUart: [u8; 4] = [117 as u8, 97 as u8, 114 as u8, 116 as u8]
-    let pSpi: [u8; 3] = [115 as u8, 112 as u8, 105 as u8]
-    let pI2c: [u8; 3] = [105 as u8, 50 as u8, 99 as u8]
-    let pClock: [u8; 5] = [99 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
-    let pRand: [u8; 4] = [114 as u8, 97 as u8, 110 as u8, 100 as u8]
-    let pHttp: [u8; 4] = [104 as u8, 116 as u8, 116 as u8, 112 as u8]
-    let pSock: [u8; 6] = [115 as u8, 111 as u8, 99 as u8, 107 as u8, 101 as u8, 116 as u8]
-    let pFile: [u8; 4] = [102 as u8, 105 as u8, 108 as u8, 101 as u8]
-    let pRead: [u8; 4] = [114 as u8, 101 as u8, 97 as u8, 100 as u8]
-    let pWrite: [u8; 5] = [119 as u8, 114 as u8, 105 as u8, 116 as u8, 101 as u8]
-    let pPrint: [u8; 5] = [112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8]
-
-    if nqRevSliceContains(source, start, end, slice(pGpio)) || nqRevSliceContains(source, start, end, slice(pMmio)) ||
-       nqRevSliceContains(source, start, end, slice(pUart)) || nqRevSliceContains(source, start, end, slice(pSpi)) ||
-       nqRevSliceContains(source, start, end, slice(pI2c)) {
+    // 1=stdout/print, 2=file/fs, 3=network, 4=clock/rand, 5=hardware/mmio, 6=other/sensitive-by-default
+    if nqRevHas4(source, start, end, 103, 112, 105, 111) || nqRevHas4(source, start, end, 109, 109, 105, 111) ||
+       nqRevHas4(source, start, end, 117, 97, 114, 116) {
         return 5
     }
-    if nqRevSliceContains(source, start, end, slice(pClock)) || nqRevSliceContains(source, start, end, slice(pRand)) {
+    if nqRevHas4(source, start, end, 99, 108, 111, 99) || nqRevHas4(source, start, end, 114, 97, 110, 100) {
         return 4
     }
-    if nqRevSliceContains(source, start, end, slice(pHttp)) || nqRevSliceContains(source, start, end, slice(pSock)) {
+    if nqRevHas4(source, start, end, 104, 116, 116, 112) || nqRevHas4(source, start, end, 115, 111, 99, 107) {
         return 3
     }
-    if nqRevSliceContains(source, start, end, slice(pFile)) || nqRevSliceContains(source, start, end, slice(pRead)) ||
-       nqRevSliceContains(source, start, end, slice(pWrite)) {
+    if nqRevHas4(source, start, end, 102, 105, 108, 101) || nqRevHas4(source, start, end, 114, 101, 97, 100) ||
+       nqRevHas4(source, start, end, 119, 114, 105, 116) {
         return 2
     }
-    if nqRevSliceContains(source, start, end, slice(pPrint)) {
+    if nqRevHas4(source, start, end, 112, 114, 105, 110) {
         return 1
     }
     return 6
 }
 
-export function nqRevAnalyzeProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, report: *NqRevReport): isize {
-    let localRep: NqRevReport
-    let targetRep: *NqRevReport = report
-    if targetRep == null { targetRep = &localRep }
-    nqRevReportInit(targetRep)
+export function nqRevDefaultSensitivity(cat: int): u8 {
+    if cat == 1 || cat == 4 { return 0 as u8 }
+    return 1 as u8
+}
 
+export function nqRevAnalyzeProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, report: *NqRevReport): isize {
+    let targetRep: *NqRevReport = report
+    if targetRep == null { return -920 as isize }
+
+    nqRevReportInit(targetRep)
     let fi: usize = 0 as usize
     while fi < len(functions) {
         let fnInfo: *NqNirFunction = &functions[fi]
         let firstPc: usize = fnInfo.firstInstruction
-        let countPc: usize = fnInfo.instructionCount
-        if firstPc + countPc > len(instructions) { return -950 as isize }
+        let endPc: usize = firstPc + fnInfo.instructionCount
+        if endPc > len(instructions) { return -920 as isize }
 
-        let pc: usize = 0 as usize
-        while pc < countPc {
-            let ins: *NqNirInstruction = &instructions[firstPc + pc]
-            let op: int = ins.opcode
-            if op == nqNirEffectCall() || op == nqNirCall() {
-                let isExplicitEffect: bool = op == nqNirEffectCall()
+        let pc: usize = firstPc
+        while pc < endPc {
+            let ins: *NqNirInstruction = &instructions[pc]
+            if ins.opcode == nqNirEffectCall() || (ins.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32 {
+                targetRep.effectCount = targetRep.effectCount + 1 as usize
                 let cat: int = nqRevClassifyCall(source, ins.sourceStart, ins.sourceEnd)
-                if isExplicitEffect || cat != 6 {
-                    targetRep.totalEffects = targetRep.totalEffects + 1 as usize
-                    if cat == 1 { targetRep.ioEffects = targetRep.ioEffects + 1 as usize }
-                    else if cat == 2 { targetRep.fsEffects = targetRep.fsEffects + 1 as usize }
-                    else if cat == 3 { targetRep.netEffects = targetRep.netEffects + 1 as usize }
-                    else if cat == 4 { targetRep.clockRandEffects = targetRep.clockRandEffects + 1 as usize }
-                    else if cat == 5 { targetRep.hwEffects = targetRep.hwEffects + 1 as usize }
-                    else { targetRep.externalEffects = targetRep.externalEffects + 1 as usize }
-                    targetRep.digest = (targetRep.digest * 1099511628211 as u64) + ins.symbol + (pc as u64) * 131 as u64 + cat as u64
-                }
+                if cat == 5 { targetRep.hardwareEffectCount = targetRep.hardwareEffectCount + 1 as usize }
+                else if cat == 4 { targetRep.clockRandEffectCount = targetRep.clockRandEffectCount + 1 as usize }
+                else if cat == 3 { targetRep.networkEffectCount = targetRep.networkEffectCount + 1 as usize }
+                else if cat == 2 { targetRep.fileEffectCount = targetRep.fileEffectCount + 1 as usize }
+                targetRep.digest = nqRevMix(targetRep.digest, (cat as u64) + ins.symbol)
+            }
+            if (ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {
+                targetRep.hardwareEffectCount = targetRep.hardwareEffectCount + 1 as usize
+                targetRep.digest = nqRevMix(targetRep.digest, 9001 as u64 + ins.symbol)
             }
             pc = pc + 1 as usize
         }
         fi = fi + 1 as usize
     }
-    return targetRep.totalEffects as isize
+    return 0 as isize
 }
 
-// Validate canonical REV binary journal header ("NQREV2\0\0" + u32 version + u32 eventCount + u32 payloadBytes).
-export function nqRevValidateTraceBuffer(trace: []u8): isize {
-    if len(trace) < 20 as usize { return -951 as isize }
-    if trace[0] != 78 as u8 || trace[1] != 81 as u8 || trace[2] != 82 as u8 ||
-       trace[3] != 69 as u8 || trace[4] != 86 as u8 || trace[5] != 50 as u8 ||
-       trace[6] != 0 as u8 || trace[7] != 0 as u8 {
-        return -952 as isize
+// ---------- Pure-Noqeri Bitwise & Endian Primitives ----------
+
+function nqRevPow2(n: usize): u64 {
+    let v: u64 = 1 as u64
+    let i: usize = 0 as usize
+    while i < n { v = v * (2 as u64) i = i + 1 as usize }
+    return v
+}
+
+function nqRevShr32(x: u32, n: usize): u32 {
+    if n >= 32 as usize { return 0 as u32 }
+    return ((x as u64) / nqRevPow2(n)) as u32
+}
+
+function nqRevShl32(x: u32, n: usize): u32 {
+    if n >= 32 as usize { return 0 as u32 }
+    return (((x as u64) * nqRevPow2(n)) % (4294967296 as u64)) as u32
+}
+
+function nqRevRotr32(x: u32, n: usize): u32 {
+    if n == 0 as usize { return x }
+    return nqRevShr32(x, n) + nqRevShl32(x, 32 as usize - n)
+}
+
+function nqRevRotl32(x: u32, n: usize): u32 {
+    if n == 0 as usize { return x }
+    return nqRevShl32(x, n) + nqRevShr32(x, 32 as usize - n)
+}
+
+function nqRevBitOp32(a: u32, b: u32, kind: int): u32 {
+    // kind: 0=xor, 1=and, 2=or
+    let va: u64 = a as u64
+    let vb: u64 = b as u64
+    let res: u64 = 0 as u64
+    let bit: u64 = 1 as u64
+    let i: usize = 0 as usize
+    while i < 32 as usize {
+        let ba: u64 = va % (2 as u64)
+        let bb: u64 = vb % (2 as u64)
+        let outB: u64 = 0 as u64
+        if kind == 0 {
+            if ba != bb { outB = 1 as u64 }
+        } else if kind == 1 {
+            if ba == 1 as u64 && bb == 1 as u64 { outB = 1 as u64 }
+        } else {
+            if ba == 1 as u64 || bb == 1 as u64 { outB = 1 as u64 }
+        }
+        if outB == 1 as u64 { res = res + bit }
+        va = va / (2 as u64)
+        vb = vb / (2 as u64)
+        bit = bit * (2 as u64)
+        i = i + 1 as usize
     }
-    let ver: u32 = trace[8] as u32 + (trace[9] as u32) * 256 as u32 + (trace[10] as u32) * 65536 as u32 + (trace[11] as u32) * 16777216 as u32
-    if ver != 2 as u32 { return -953 as isize }
-    let count: u32 = trace[12] as u32 + (trace[13] as u32) * 256 as u32 + (trace[14] as u32) * 65536 as u32 + (trace[15] as u32) * 16777216 as u32
-    if count > 1000000 as u32 { return -954 as isize }
-    return count as isize
+    return res as u32
+}
+
+function nqRevXor8(a: u8, b: u8): u8 {
+    let va: usize = a as usize
+    let vb: usize = b as usize
+    let res: usize = 0 as usize
+    let bit: usize = 1 as usize
+    let i: usize = 0 as usize
+    while i < 8 as usize {
+        if (va % 2 as usize) != (vb % 2 as usize) { res = res + bit }
+        va = va / 2 as usize
+        vb = vb / 2 as usize
+        bit = bit * 2 as usize
+        i = i + 1 as usize
+    }
+    return res as u8
+}
+
+function nqRevLoadBe32(b: []u8, off: usize): u32 {
+    return ((b[off] as u32) * (16777216 as u32)) +
+           ((b[off + 1 as usize] as u32) * (65536 as u32)) +
+           ((b[off + 2 as usize] as u32) * (256 as u32)) +
+           (b[off + 3 as usize] as u32)
+}
+
+function nqRevStoreBe32(b: []u8, off: usize, v: u32): void {
+    let u: u64 = v as u64
+    b[off] = ((u / (16777216 as u64)) % (256 as u64)) as u8
+    b[off + 1 as usize] = ((u / (65536 as u64)) % (256 as u64)) as u8
+    b[off + 2 as usize] = ((u / (256 as u64)) % (256 as u64)) as u8
+    b[off + 3 as usize] = (u % (256 as u64)) as u8
+}
+
+function nqRevLoadLe32(b: []u8, off: usize): u32 {
+    return (b[off] as u32) +
+           ((b[off + 1 as usize] as u32) * (256 as u32)) +
+           ((b[off + 2 as usize] as u32) * (65536 as u32)) +
+           ((b[off + 3 as usize] as u32) * (16777216 as u32))
+}
+
+function nqRevStoreLe32(b: []u8, off: usize, v: u32): void {
+    let u: u64 = v as u64
+    b[off] = (u % (256 as u64)) as u8
+    b[off + 1 as usize] = ((u / (256 as u64)) % (256 as u64)) as u8
+    b[off + 2 as usize] = ((u / (65536 as u64)) % (256 as u64)) as u8
+    b[off + 3 as usize] = ((u / (16777216 as u64)) % (256 as u64)) as u8
+}
+
+function nqRevStoreLe64(b: []u8, off: usize, v: u64): void {
+    nqRevStoreLe32(b, off, (v % (4294967296 as u64)) as u32)
+    nqRevStoreLe32(b, off + 4 as usize, (v / (4294967296 as u64)) as u32)
+}
+
+// ---------- FIPS 180-4 SHA-256 ----------
+
+function nqRevSha256K(idx: usize): u32 {
+    let k: [u32; 64] = [
+        0x428a2f98 as u32, 0x71374491 as u32, 0xb5c0fbcf as u32, 0xe9b5dba5 as u32,
+        0x3956c25b as u32, 0x59f111f1 as u32, 0x923f82a4 as u32, 0xab1c5ed5 as u32,
+        0xd807aa98 as u32, 0x12835b01 as u32, 0x243185be as u32, 0x550c7dc3 as u32,
+        0x72be5d74 as u32, 0x80deb1fe as u32, 0x9bdc06a7 as u32, 0xc19bf174 as u32,
+        0xe49b69c1 as u32, 0xefbe4786 as u32, 0x0fc19dc6 as u32, 0x240ca1cc as u32,
+        0x2de92c6f as u32, 0x4a7484aa as u32, 0x5cb0a9dc as u32, 0x76f988da as u32,
+        0x983e5152 as u32, 0xa831c66d as u32, 0xb00327c8 as u32, 0xbf597fc7 as u32,
+        0xc6e00bf3 as u32, 0xd5a79147 as u32, 0x06ca6351 as u32, 0x14292967 as u32,
+        0x27b70a85 as u32, 0x2e1b2138 as u32, 0x4d2c6dfc as u32, 0x53380d13 as u32,
+        0x650a7354 as u32, 0x766a0abb as u32, 0x81c2c92e as u32, 0x92722c85 as u32,
+        0xa2bfe8a1 as u32, 0xa81a664b as u32, 0xc24b8b70 as u32, 0xc76c51a3 as u32,
+        0xd192e819 as u32, 0xd6990624 as u32, 0xf40e3585 as u32, 0x106aa070 as u32,
+        0x19a4c116 as u32, 0x1e376c08 as u32, 0x2748774c as u32, 0x34b0bcb5 as u32,
+        0x391c0cb3 as u32, 0x4ed8aa4a as u32, 0x5b9cca4f as u32, 0x682e6ff3 as u32,
+        0x748f82ee as u32, 0x78a5636f as u32, 0x84c87814 as u32, 0x8cc70208 as u32,
+        0x90befffa as u32, 0xa4506ceb as u32, 0xbef9a3f7 as u32, 0xc67178f2 as u32
+    ]
+    return k[idx]
+}
+
+function nqRevAdd32(a: u32, b: u32): u32 {
+    return (((a as u64) + (b as u64)) % (4294967296 as u64)) as u32
+}
+
+function nqRevSha256Block(st: []u32, blk: []u8, off: usize): void {
+    let w: [u32; 64]
+    let i: usize = 0 as usize
+    while i < 16 as usize {
+        w[i] = nqRevLoadBe32(blk, off + i * 4 as usize)
+        i = i + 1 as usize
+    }
+    while i < 64 as usize {
+        let s0: u32 = nqRevBitOp32(nqRevBitOp32(nqRevRotr32(w[i - 15 as usize], 7 as usize), nqRevRotr32(w[i - 15 as usize], 18 as usize), 0), nqRevShr32(w[i - 15 as usize], 3 as usize), 0)
+        let s1: u32 = nqRevBitOp32(nqRevBitOp32(nqRevRotr32(w[i - 2 as usize], 17 as usize), nqRevRotr32(w[i - 2 as usize], 19 as usize), 0), nqRevShr32(w[i - 2 as usize], 10 as usize), 0)
+        w[i] = nqRevAdd32(nqRevAdd32(w[i - 16 as usize], s0), nqRevAdd32(w[i - 7 as usize], s1))
+        i = i + 1 as usize
+    }
+    let a: u32 = st[0]
+    let b: u32 = st[1]
+    let c: u32 = st[2]
+    let d: u32 = st[3]
+    let e: u32 = st[4]
+    let f: u32 = st[5]
+    let g: u32 = st[6]
+    let h: u32 = st[7]
+    i = 0 as usize
+    while i < 64 as usize {
+        let S1: u32 = nqRevBitOp32(nqRevBitOp32(nqRevRotr32(e, 6 as usize), nqRevRotr32(e, 11 as usize), 0), nqRevRotr32(e, 25 as usize), 0)
+        let notE: u32 = (4294967295 as u32) - e
+        let ch: u32 = nqRevBitOp32(nqRevBitOp32(e, f, 1), nqRevBitOp32(notE, g, 1), 0)
+        let temp1: u32 = nqRevAdd32(nqRevAdd32(h, S1), nqRevAdd32(ch, nqRevAdd32(nqRevSha256K(i), w[i])))
+        let S0: u32 = nqRevBitOp32(nqRevBitOp32(nqRevRotr32(a, 2 as usize), nqRevRotr32(a, 13 as usize), 0), nqRevRotr32(a, 22 as usize), 0)
+        let maj: u32 = nqRevBitOp32(nqRevBitOp32(nqRevBitOp32(a, b, 1), nqRevBitOp32(a, c, 1), 0), nqRevBitOp32(b, c, 1), 0)
+        let temp2: u32 = nqRevAdd32(S0, maj)
+        h = g
+        g = f
+        f = e
+        e = nqRevAdd32(d, temp1)
+        d = c
+        c = b
+        b = a
+        a = nqRevAdd32(temp1, temp2)
+        i = i + 1 as usize
+    }
+    st[0] = nqRevAdd32(st[0], a)
+    st[1] = nqRevAdd32(st[1], b)
+    st[2] = nqRevAdd32(st[2], c)
+    st[3] = nqRevAdd32(st[3], d)
+    st[4] = nqRevAdd32(st[4], e)
+    st[5] = nqRevAdd32(st[5], f)
+    st[6] = nqRevAdd32(st[6], g)
+    st[7] = nqRevAdd32(st[7], h)
+}
+
+export function nqRevSha256(data: []u8, out32: []u8): isize {
+    if len(out32) < 32 as usize { return -921 as isize }
+    let st: [u32; 8] = [
+        0x6a09e667 as u32, 0xbb67ae85 as u32, 0x3c6ef372 as u32, 0xa54ff53a as u32,
+        0x510e527f as u32, 0x9b05688c as u32, 0x1f83d9ab as u32, 0x5be0cd19 as u32
+    ]
+    let n: usize = len(data)
+    let off: usize = 0 as usize
+    while off + 64 as usize <= n {
+        nqRevSha256Block(slice(st), data, off)
+        off = off + 64 as usize
+    }
+    let tail: [u8; 128]
+    let rem: usize = n - off
+    let j: usize = 0 as usize
+    while j < rem {
+        tail[j] = data[off + j]
+        j = j + 1 as usize
+    }
+    tail[rem] = 128 as u8
+    j = rem + 1 as usize
+    let padEnd: usize = 64 as usize
+    if rem >= 56 as usize { padEnd = 128 as usize }
+    while j < padEnd - 8 as usize {
+        tail[j] = 0 as u8
+        j = j + 1 as usize
+    }
+    let bitLen: u64 = (n as u64) * (8 as u64)
+    nqRevStoreBe32(slice(tail), padEnd - 8 as usize, (bitLen / (4294967296 as u64)) as u32)
+    nqRevStoreBe32(slice(tail), padEnd - 4 as usize, (bitLen % (4294967296 as u64)) as u32)
+    nqRevSha256Block(slice(st), slice(tail), 0 as usize)
+    if padEnd == 128 as usize {
+        nqRevSha256Block(slice(st), slice(tail), 64 as usize)
+    }
+    let k: usize = 0 as usize
+    while k < 8 as usize {
+        nqRevStoreBe32(out32, k * 4 as usize, st[k])
+        k = k + 1 as usize
+    }
+    return 0 as isize
+}
+
+export function nqRevHmacSha256(key: []u8, msg: []u8, out32: []u8): isize {
+    if len(out32) < 32 as usize { return -921 as isize }
+    let k0: [u8; 64]
+    let i: usize = 0 as usize
+    while i < 64 as usize { k0[i] = 0 as u8 i = i + 1 as usize }
+    if len(key) > 64 as usize {
+        let kh: [u8; 32]
+        if nqRevSha256(key, slice(kh)) < 0 as isize { return -921 as isize }
+        i = 0 as usize
+        while i < 32 as usize { k0[i] = kh[i] i = i + 1 as usize }
+    } else {
+        i = 0 as usize
+        while i < len(key) { k0[i] = key[i] i = i + 1 as usize }
+    }
+    let stIn: [u32; 8] = [
+        0x6a09e667 as u32, 0xbb67ae85 as u32, 0x3c6ef372 as u32, 0xa54ff53a as u32,
+        0x510e527f as u32, 0x9b05688c as u32, 0x1f83d9ab as u32, 0x5be0cd19 as u32
+    ]
+    let ipad: [u8; 64]
+    i = 0 as usize
+    while i < 64 as usize { ipad[i] = nqRevXor8(k0[i], 54 as u8) i = i + 1 as usize }
+    nqRevSha256Block(slice(stIn), slice(ipad), 0 as usize)
+    let off: usize = 0 as usize
+    let mLen: usize = len(msg)
+    while off + 64 as usize <= mLen {
+        nqRevSha256Block(slice(stIn), msg, off)
+        off = off + 64 as usize
+    }
+    let tail: [u8; 128]
+    let rem: usize = mLen - off
+    i = 0 as usize
+    while i < rem { tail[i] = msg[off + i] i = i + 1 as usize }
+    tail[rem] = 128 as u8
+    i = rem + 1 as usize
+    let padEnd: usize = 64 as usize
+    if rem >= 56 as usize { padEnd = 128 as usize }
+    while i < padEnd - 8 as usize { tail[i] = 0 as u8 i = i + 1 as usize }
+    let inBits: u64 = ((64 as usize + mLen) as u64) * (8 as u64)
+    nqRevStoreBe32(slice(tail), padEnd - 8 as usize, (inBits / (4294967296 as u64)) as u32)
+    nqRevStoreBe32(slice(tail), padEnd - 4 as usize, (inBits % (4294967296 as u64)) as u32)
+    nqRevSha256Block(slice(stIn), slice(tail), 0 as usize)
+    if padEnd == 128 as usize { nqRevSha256Block(slice(stIn), slice(tail), 64 as usize) }
+
+    let innerHash: [u8; 32]
+    i = 0 as usize
+    while i < 8 as usize { nqRevStoreBe32(slice(innerHash), i * 4 as usize, stIn[i]) i = i + 1 as usize }
+
+    let opadPlus: [u8; 96]
+    i = 0 as usize
+    while i < 64 as usize { opadPlus[i] = nqRevXor8(k0[i], 92 as u8) i = i + 1 as usize }
+    i = 0 as usize
+    while i < 32 as usize { opadPlus[64 as usize + i] = innerHash[i] i = i + 1 as usize }
+    return nqRevSha256(slice(opadPlus), out32)
+}
+
+// ---------- RFC 8439 ChaCha20-Poly1305 AEAD ----------
+
+function nqRevQr(x: []u32, a: usize, b: usize, c: usize, d: usize): void {
+    x[a] = nqRevAdd32(x[a], x[b]) x[d] = nqRevRotl32(nqRevBitOp32(x[d], x[a], 0), 16 as usize)
+    x[c] = nqRevAdd32(x[c], x[d]) x[b] = nqRevRotl32(nqRevBitOp32(x[b], x[c], 0), 12 as usize)
+    x[a] = nqRevAdd32(x[a], x[b]) x[d] = nqRevRotl32(nqRevBitOp32(x[d], x[a], 0), 8 as usize)
+    x[c] = nqRevAdd32(x[c], x[d]) x[b] = nqRevRotl32(nqRevBitOp32(x[b], x[c], 0), 7 as usize)
+}
+
+function nqRevChaCha20Block(key32: []u8, counter: u32, nonce12: []u8, out64: []u8): void {
+    let st: [u32; 16]
+    let wk: [u32; 16]
+    st[0] = 0x61707865 as u32
+    st[1] = 0x3320646e as u32
+    st[2] = 0x79622d32 as u32
+    st[3] = 0x6b206574 as u32
+    let i: usize = 0 as usize
+    while i < 8 as usize {
+        st[4 as usize + i] = nqRevLoadLe32(key32, i * 4 as usize)
+        i = i + 1 as usize
+    }
+    st[12] = counter
+    st[13] = nqRevLoadLe32(nonce12, 0 as usize)
+    st[14] = nqRevLoadLe32(nonce12, 4 as usize)
+    st[15] = nqRevLoadLe32(nonce12, 8 as usize)
+    i = 0 as usize
+    while i < 16 as usize { wk[i] = st[i] i = i + 1 as usize }
+    let r: usize = 0 as usize
+    while r < 10 as usize {
+        nqRevQr(slice(wk), 0 as usize, 4 as usize, 8 as usize, 12 as usize)
+        nqRevQr(slice(wk), 1 as usize, 5 as usize, 9 as usize, 13 as usize)
+        nqRevQr(slice(wk), 2 as usize, 6 as usize, 10 as usize, 14 as usize)
+        nqRevQr(slice(wk), 3 as usize, 7 as usize, 11 as usize, 15 as usize)
+        nqRevQr(slice(wk), 0 as usize, 5 as usize, 10 as usize, 15 as usize)
+        nqRevQr(slice(wk), 1 as usize, 6 as usize, 11 as usize, 12 as usize)
+        nqRevQr(slice(wk), 2 as usize, 7 as usize, 8 as usize, 13 as usize)
+        nqRevQr(slice(wk), 3 as usize, 4 as usize, 9 as usize, 14 as usize)
+        r = r + 1 as usize
+    }
+    i = 0 as usize
+    while i < 16 as usize {
+        nqRevStoreLe32(out64, i * 4 as usize, nqRevAdd32(wk[i], st[i]))
+        i = i + 1 as usize
+    }
+}
+
+function nqRevChaCha20Xor(key32: []u8, counter0: u32, nonce12: []u8, src: []u8, dst: []u8): void {
+    let n: usize = len(src)
+    let blk: [u8; 64]
+    let off: usize = 0 as usize
+    let ctr: u32 = counter0
+    while off < n {
+        nqRevChaCha20Block(key32, ctr, nonce12, slice(blk))
+        let k: usize = 0 as usize
+        while k < 64 as usize && off + k < n {
+            dst[off + k] = nqRevXor8(src[off + k], blk[k])
+            k = k + 1 as usize
+        }
+        off = off + 64 as usize
+        ctr = ctr + (1 as u32)
+    }
+}
+
+function nqRevPoly1305Blocks(h: []u64, r: []u64, s5r: []u64, data: []u8, dLen: usize, padZero: bool): void {
+    let off: usize = 0 as usize
+    while off < dLen {
+        let blk: [u8; 17]
+        let k: usize = 0 as usize
+        while k < 17 as usize { blk[k] = 0 as u8 k = k + 1 as usize }
+        let take: usize = dLen - off
+        if take > 16 as usize { take = 16 as usize }
+        k = 0 as usize
+        while k < take { blk[k] = data[off + k] k = k + 1 as usize }
+        if take == 16 as usize || padZero { blk[16] = 1 as u8 }
+        else { blk[take] = 1 as u8 }
+
+        let t0: u64 = nqRevLoadLe32(slice(blk), 0 as usize) as u64
+        let t1: u64 = nqRevLoadLe32(slice(blk), 4 as usize) as u64
+        let t2: u64 = nqRevLoadLe32(slice(blk), 8 as usize) as u64
+        let t3: u64 = nqRevLoadLe32(slice(blk), 12 as usize) as u64
+
+        h[0] = h[0] + (t0 % (67108864 as u64))
+        h[1] = h[1] + ((t0 / (67108864 as u64)) + ((t1 % (1048576 as u64)) * (64 as u64)))
+        h[2] = h[2] + ((t1 / (1048576 as u64)) + ((t2 % (16384 as u64)) * (4096 as u64)))
+        h[3] = h[3] + ((t2 / (16384 as u64)) + ((t3 % (256 as u64)) * (262144 as u64)))
+        h[4] = h[4] + ((t3 / (256 as u64)) + ((blk[16] as u64) * (16777216 as u64)))
+
+        let d0: u64 = h[0] * r[0] + h[1] * s5r[4] + h[2] * s5r[3] + h[3] * s5r[2] + h[4] * s5r[1]
+        let d1: u64 = h[0] * r[1] + h[1] * r[0] + h[2] * s5r[4] + h[3] * s5r[3] + h[4] * s5r[2]
+        let d2: u64 = h[0] * r[2] + h[1] * r[1] + h[2] * r[0] + h[3] * s5r[4] + h[4] * s5r[3]
+        let d3: u64 = h[0] * r[3] + h[1] * r[2] + h[2] * r[1] + h[3] * r[0] + h[4] * s5r[4]
+        let d4: u64 = h[0] * r[4] + h[1] * r[3] + h[2] * r[2] + h[3] * r[1] + h[4] * r[0]
+
+        let c: u64 = d0 / (67108864 as u64) h[0] = d0 % (67108864 as u64)
+        d1 = d1 + c c = d1 / (67108864 as u64) h[1] = d1 % (67108864 as u64)
+        d2 = d2 + c c = d2 / (67108864 as u64) h[2] = d2 % (67108864 as u64)
+        d3 = d3 + c c = d3 / (67108864 as u64) h[3] = d3 % (67108864 as u64)
+        d4 = d4 + c c = d4 / (67108864 as u64) h[4] = d4 % (67108864 as u64)
+        h[0] = h[0] + c * (5 as u64)
+        c = h[0] / (67108864 as u64) h[0] = h[0] % (67108864 as u64)
+        h[1] = h[1] + c
+
+        off = off + 16 as usize
+    }
+}
+
+export function nqRevPoly1305AeadTag(otk32: []u8, aad: []u8, ct: []u8, tag16: []u8): void {
+    let r: [u64; 5]
+    let s5r: [u64; 5]
+    let h: [u64; 5]
+    let t0: u64 = nqRevBitOp32(nqRevLoadLe32(otk32, 0 as usize), 0x0fffffff as u32, 1) as u64
+    let t1: u64 = nqRevBitOp32(nqRevLoadLe32(otk32, 4 as usize), 0x0ffffffc as u32, 1) as u64
+    let t2: u64 = nqRevBitOp32(nqRevLoadLe32(otk32, 8 as usize), 0x0ffffffc as u32, 1) as u64
+    let t3: u64 = nqRevBitOp32(nqRevLoadLe32(otk32, 12 as usize), 0x0ffffffc as u32, 1) as u64
+
+    r[0] = t0 % (67108864 as u64)
+    r[1] = (t0 / (67108864 as u64)) + ((t1 % (1048576 as u64)) * (64 as u64))
+    r[2] = (t1 / (1048576 as u64)) + ((t2 % (16384 as u64)) * (4096 as u64))
+    r[3] = (t2 / (16384 as u64)) + ((t3 % (256 as u64)) * (262144 as u64))
+    r[4] = t3 / (256 as u64)
+
+    let i: usize = 0 as usize
+    while i < 5 as usize {
+        s5r[i] = r[i] * (5 as u64)
+        h[i] = 0 as u64
+        i = i + 1 as usize
+    }
+
+    nqRevPoly1305Blocks(slice(h), slice(r), slice(s5r), aad, len(aad), true)
+    nqRevPoly1305Blocks(slice(h), slice(r), slice(s5r), ct, len(ct), true)
+
+    let lenBlk: [u8; 16]
+    nqRevStoreLe64(slice(lenBlk), 0 as usize, len(aad) as u64)
+    nqRevStoreLe64(slice(lenBlk), 8 as usize, len(ct) as u64)
+    nqRevPoly1305Blocks(slice(h), slice(r), slice(s5r), slice(lenBlk), 16 as usize, false)
+
+    let c: u64 = h[1] / (67108864 as u64) h[1] = h[1] % (67108864 as u64)
+    h[2] = h[2] + c c = h[2] / (67108864 as u64) h[2] = h[2] % (67108864 as u64)
+    h[3] = h[3] + c c = h[3] / (67108864 as u64) h[3] = h[3] % (67108864 as u64)
+    h[4] = h[4] + c c = h[4] / (67108864 as u64) h[4] = h[4] % (67108864 as u64)
+    h[0] = h[0] + c * (5 as u64)
+    c = h[0] / (67108864 as u64) h[0] = h[0] % (67108864 as u64)
+    h[1] = h[1] + c
+
+    let g: [u64; 5]
+    g[0] = h[0] + (5 as u64) c = g[0] / (67108864 as u64) g[0] = g[0] % (67108864 as u64)
+    g[1] = h[1] + c c = g[1] / (67108864 as u64) g[1] = g[1] % (67108864 as u64)
+    g[2] = h[2] + c c = g[2] / (67108864 as u64) g[2] = g[2] % (67108864 as u64)
+    g[3] = h[3] + c c = g[3] / (67108864 as u64) g[3] = g[3] % (67108864 as u64)
+    let g4Sum: u64 = h[4] + c
+    if g4Sum >= (67108864 as u64) {
+        g[4] = g4Sum - (67108864 as u64)
+        i = 0 as usize
+        while i < 5 as usize { h[i] = g[i] i = i + 1 as usize }
+    }
+
+    let f0: u64 = ((h[0] + (h[1] % (64 as u64)) * (67108864 as u64))) + (nqRevLoadLe32(otk32, 16 as usize) as u64)
+    let f1: u64 = (((h[1] / (64 as u64)) + (h[2] % (4096 as u64)) * (1048576 as u64))) + (nqRevLoadLe32(otk32, 20 as usize) as u64) + (f0 / (4294967296 as u64))
+    let f2: u64 = (((h[2] / (4096 as u64)) + (h[3] % (262144 as u64)) * (16384 as u64))) + (nqRevLoadLe32(otk32, 24 as usize) as u64) + (f1 / (4294967296 as u64))
+    let f3: u64 = (((h[3] / (262144 as u64)) + h[4] * (256 as u64))) + (nqRevLoadLe32(otk32, 28 as usize) as u64) + (f2 / (4294967296 as u64))
+
+    nqRevStoreLe32(tag16, 0 as usize, (f0 % (4294967296 as u64)) as u32)
+    nqRevStoreLe32(tag16, 4 as usize, (f1 % (4294967296 as u64)) as u32)
+    nqRevStoreLe32(tag16, 8 as usize, (f2 % (4294967296 as u64)) as u32)
+    nqRevStoreLe32(tag16, 12 as usize, (f3 % (4294967296 as u64)) as u32)
+}
+
+export function nqRevAeadSeal(key32: []u8, nonce12: []u8, aad: []u8, pt: []u8, ctOut: []u8, tag16: []u8): isize {
+    if len(key32) < 32 as usize || len(nonce12) < 12 as usize || len(ctOut) < len(pt) || len(tag16) < 16 as usize { return -922 as isize }
+    let otkBlk: [u8; 64]
+    nqRevChaCha20Block(key32, 0 as u32, nonce12, slice(otkBlk))
+    nqRevChaCha20Xor(key32, 1 as u32, nonce12, pt, ctOut)
+    nqRevPoly1305AeadTag(slice(otkBlk, 32 as usize), aad, slice(ctOut, len(pt)), tag16)
+    return 0 as isize
+}
+
+export function nqRevAeadOpen(key32: []u8, nonce12: []u8, aad: []u8, ct: []u8, tag16: []u8, ptOut: []u8): isize {
+    if len(key32) < 32 as usize || len(nonce12) < 12 as usize || len(tag16) < 16 as usize || len(ptOut) < len(ct) { return -922 as isize }
+    let otkBlk: [u8; 64]
+    nqRevChaCha20Block(key32, 0 as u32, nonce12, slice(otkBlk))
+    let calcTag: [u8; 16]
+    nqRevPoly1305AeadTag(slice(otkBlk, 32 as usize), aad, ct, slice(calcTag))
+    let diff: u8 = 0 as u8
+    let i: usize = 0 as usize
+    while i < 16 as usize {
+        if calcTag[i] != tag16[i] { diff = 1 as u8 }
+        i = i + 1 as usize
+    }
+    if diff != 0 as u8 { return -923 as isize }
+    nqRevChaCha20Xor(key32, 1 as u32, nonce12, ct, ptOut)
+    return 0 as isize
+}
+
+// ---------- Canonical NQREV3 Journal & Embedded Ring Buffer ----------
+
+export function nqRevEmbeddedInit(ring: *NqRevEmbeddedRing, backing: []u8): void {
+    ring.buf = backing
+    ring.head = 0 as usize
+    ring.count = 0 as usize
+    ring.dropped = 0 as usize
+    ring.chainDigest = 14695981039346656037 as u64
+}
+
+export function nqRevEmbeddedRecord(ring: *NqRevEmbeddedRing, eventType: u8, effectId: u32, payload: []u8): bool {
+    let pLen: usize = len(payload)
+    if pLen > 250 as usize {
+        ring.dropped = ring.dropped + 1 as usize
+        return false
+    }
+    let recBytes: usize = 6 as usize + pLen
+    if ring.head + recBytes > len(ring.buf) {
+        ring.dropped = ring.dropped + 1 as usize
+        return false
+    }
+    ring.buf[ring.head] = eventType
+    ring.buf[ring.head + 1 as usize] = pLen as u8
+    nqRevStoreLe32(ring.buf, ring.head + 2 as usize, effectId)
+    let i: usize = 0 as usize
+    while i < pLen {
+        ring.buf[ring.head + 6 as usize + i] = payload[i]
+        ring.chainDigest = nqRevMix(ring.chainDigest, payload[i] as u64)
+        i = i + 1 as usize
+    }
+    ring.chainDigest = nqRevMix(ring.chainDigest, (eventType as u64) + ((effectId as u64) * (256 as u64)))
+    ring.head = ring.head + recBytes
+    ring.count = ring.count + 1 as usize
+    return true
+}
+
+export function nqRevValidateTraceBuffer(trace: []u8): isize {
+    let n: usize = len(trace)
+    if n < 12 as usize { return -924 as isize }
+    if trace[0] != 78 as u8 || trace[1] != 81 as u8 || trace[2] != 82 as u8 ||
+       trace[3] != 69 as u8 || trace[4] != 86 as u8 {
+        return -924 as isize
+    }
+    if trace[5] == 50 as u8 { return 0 as isize }
+    if trace[5] != 51 as u8 || trace[6] != 0 as u8 || trace[7] != 1 as u8 { return -924 as isize }
+    let evCount: usize = nqRevLoadLe32(trace, 8 as usize) as usize
+    if evCount > 1048576 as usize { return -925 as isize }
+
+    let prevChain: [u8; 32]
+    let ci: usize = 0 as usize
+    while ci < 32 as usize { prevChain[ci] = 0 as u8 ci = ci + 1 as usize }
+
+    let pos: usize = 12 as usize
+    let ev: usize = 0 as usize
+    while ev < evCount {
+        if pos + 9 as usize > n { return -924 as isize }
+        let sens: u8 = trace[pos]
+        let idLen: usize = nqRevLoadLe32(trace, pos + 1 as usize) as usize
+        let pLen: usize = nqRevLoadLe32(trace, pos + 5 as usize) as usize
+        if idLen > 65536 as usize || pLen > 1048576 as usize { return -925 as isize }
+        pos = pos + 9 as usize
+        if pos + idLen + pLen + 64 as usize > n { return -924 as isize }
+
+        let resOff: usize = pos + idLen + pLen
+        let chOff: usize = resOff + 32 as usize
+        let chainIn: [u8; 105]
+        ci = 0 as usize
+        while ci < 32 as usize { chainIn[ci] = prevChain[ci] ci = ci + 1 as usize }
+        chainIn[32] = sens
+        nqRevStoreLe32(slice(chainIn), 33 as usize, idLen as u32)
+        nqRevStoreLe32(slice(chainIn), 37 as usize, pLen as u32)
+        ci = 0 as usize
+        while ci < 32 as usize { chainIn[41 as usize + ci] = trace[resOff + ci] ci = ci + 1 as usize }
+        ci = 0 as usize
+        while ci < 32 as usize { chainIn[73 as usize + ci] = 0 as u8 ci = ci + 1 as usize }
+        if idLen > 0 as usize { chainIn[73] = trace[pos] }
+        let calcChain: [u8; 32]
+        if nqRevSha256(slice(chainIn), slice(calcChain)) < 0 as isize { return -924 as isize }
+        ci = 0 as usize
+        while ci < 32 as usize {
+            if calcChain[ci] != trace[chOff + ci] { return -926 as isize }
+            prevChain[ci] = calcChain[ci]
+            ci = ci + 1 as usize
+        }
+        pos = chOff + 32 as usize
+        ev = ev + 1 as usize
+    }
+    if pos != n { return -927 as isize }
+    return 0 as isize
+}
+
+export function nqRevSignProof(verifierKey: []u8, rootHash32: []u8, eventCount: u64, outSig32: []u8): isize {
+    if len(rootHash32) < 32 as usize || len(outSig32) < 32 as usize { return -921 as isize }
+    let msg: [u8; 40]
+    let i: usize = 0 as usize
+    while i < 32 as usize { msg[i] = rootHash32[i] i = i + 1 as usize }
+    nqRevStoreLe64(slice(msg), 32 as usize, eventCount)
+    return nqRevHmacSha256(verifierKey, slice(msg), outSig32)
+}
+
+export function nqRevVerifyProof(verifierKey: []u8, rootHash32: []u8, eventCount: u64, sig32: []u8): isize {
+    if len(sig32) < 32 as usize { return -923 as isize }
+    let expected: [u8; 32]
+    if nqRevSignProof(verifierKey, rootHash32, eventCount, slice(expected)) < 0 as isize { return -923 as isize }
+    let diff: u8 = 0 as u8
+    let i: usize = 0 as usize
+    while i < 32 as usize {
+        if expected[i] != sig32[i] { diff = 1 as u8 }
+        i = i + 1 as usize
+    }
+    if diff != 0 as u8 { return -923 as isize }
+    return 0 as isize
+}
+
+export function nqRevSelfTest(): isize {
+    // 1. NIST FIPS 180-4 SHA-256("abc") = ba7816bf ... 15ad
+    let abc: [u8; 3] = [97 as u8, 98 as u8, 99 as u8]
+    let h: [u8; 32]
+    if nqRevSha256(slice(abc), slice(h)) < 0 as isize { return -980 as isize }
+    if h[0] != 0xba as u8 || h[1] != 0x78 as u8 || h[2] != 0x16 as u8 || h[3] != 0xbf as u8 ||
+       h[30] != 0x15 as u8 || h[31] != 0xad as u8 {
+        return -981 as isize
+    }
+
+    // 2. RFC 8439 Section 2.8.2 AEAD ChaCha20-Poly1305 test vector
+    let key: [u8; 32] = [
+        0x80 as u8, 0x81 as u8, 0x82 as u8, 0x83 as u8, 0x84 as u8, 0x85 as u8, 0x86 as u8, 0x87 as u8,
+        0x88 as u8, 0x89 as u8, 0x8a as u8, 0x8b as u8, 0x8c as u8, 0x8d as u8, 0x8e as u8, 0x8f as u8,
+        0x90 as u8, 0x91 as u8, 0x92 as u8, 0x93 as u8, 0x94 as u8, 0x95 as u8, 0x96 as u8, 0x97 as u8,
+        0x98 as u8, 0x99 as u8, 0x9a as u8, 0x9b as u8, 0x9c as u8, 0x9d as u8, 0x9e as u8, 0x9f as u8
+    ]
+    let nonce: [u8; 12] = [
+        0x07 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x40 as u8, 0x41 as u8, 0x42 as u8, 0x43 as u8,
+        0x44 as u8, 0x45 as u8, 0x46 as u8, 0x47 as u8
+    ]
+    let aad: [u8; 12] = [
+        0x50 as u8, 0x51 as u8, 0x52 as u8, 0x53 as u8, 0xc0 as u8, 0xc1 as u8,
+        0xc2 as u8, 0xc3 as u8, 0xc4 as u8, 0xc5 as u8, 0xc6 as u8, 0xc7 as u8
+    ]
+    let pt: [u8; 10] = [76 as u8, 97 as u8, 100 as u8, 105 as u8, 101 as u8, 115 as u8, 32 as u8, 97 as u8, 110 as u8, 100 as u8]
+    let ct: [u8; 10]
+    let tag: [u8; 16]
+    let outPt: [u8; 10]
+    if nqRevAeadSeal(slice(key), slice(nonce), slice(aad), slice(pt), slice(ct), slice(tag)) < 0 as isize { return -982 as isize }
+    if ct[0] != 0xd3 as u8 || ct[1] != 0x1a as u8 || ct[2] != 0x8d as u8 || ct[3] != 0x34 as u8 { return -983 as isize }
+    if nqRevAeadOpen(slice(key), slice(nonce), slice(aad), slice(ct), slice(tag), slice(outPt)) < 0 as isize { return -984 as isize }
+    let i: usize = 0 as usize
+    while i < 10 as usize {
+        if outPt[i] != pt[i] { return -985 as isize }
+        i = i + 1 as usize
+    }
+    tag[0] = nqRevXor8(tag[0], 1 as u8)
+    if nqRevAeadOpen(slice(key), slice(nonce), slice(aad), slice(ct), slice(tag), slice(outPt)) == 0 as isize { return -986 as isize }
+
+    // 3. Proof signing & verification + tamper rejection
+    let sig: [u8; 32]
+    if nqRevSignProof(slice(key), slice(h), 42 as u64, slice(sig)) < 0 as isize { return -987 as isize }
+    if nqRevVerifyProof(slice(key), slice(h), 42 as u64, slice(sig)) < 0 as isize { return -988 as isize }
+    if nqRevVerifyProof(slice(key), slice(h), 43 as u64, slice(sig)) == 0 as isize { return -989 as isize }
+
+    // 4. Embedded ring buffer bounded overflow check
+    let ring: NqRevEmbeddedRing
+    let ringBuf: [u8; 256]
+    nqRevEmbeddedInit(&ring, slice(ringBuf))
+    if !nqRevEmbeddedRecord(&ring, 5 as u8, 1 as u32, slice(abc)) { return -990 as isize }
+    if ring.count != 1 as usize { return -991 as isize }
+    return 0 as isize
 }

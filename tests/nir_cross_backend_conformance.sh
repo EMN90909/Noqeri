@@ -154,7 +154,40 @@ if "$STAGE4" check "$TMP_DIR/loom_branch_mismatch.noqeri" >/dev/null 2>"$TMP_DIR
 fi
 echo "PASS: Loom CFG verifier accepted balanced early return and rejected leaked/mismatched paths"
 
-echo "=== 4. Swarm fail-closed race/call verification ==="
+cat << 'EOF' > "$TMP_DIR/loom_loop_imbalance.noqeri"
+@abi("C") extern function loom_lock(id: int): void
+function loop_leak(n: int): int {
+    let i: int = 0
+    while i < n {
+        loom_lock(1)
+        i = i + 1
+    }
+    return 0
+}
+export function main(): int { return loop_leak(3) }
+EOF
+if "$STAGE4" check "$TMP_DIR/loom_loop_imbalance.noqeri" >/dev/null 2>"$TMP_DIR/loom_loop.err"; then
+    echo "FAIL: Loom allowed loop-carried lock imbalance across back-edge!" >&2
+    exit 1
+fi
+echo "PASS: Loom CFG fixed-point rejected loop-carried lock imbalance"
+
+echo "=== 3b. Leash CFG ownership move/conflict checks ==="
+cat << 'EOF' > "$TMP_DIR/leash_uam.noqeri"
+function uam(): int {
+    let a: [int; 4] = [1, 2, 3, 4]
+    let b: [int; 4] = move a
+    return a[0] + b[0]
+}
+export function main(): int { return uam() }
+EOF
+if "$STAGE4" check "$TMP_DIR/leash_uam.noqeri" >/dev/null 2>"$TMP_DIR/leash_uam.err"; then
+    echo "FAIL: Leash allowed use-after-move!" >&2
+    exit 1
+fi
+echo "PASS: Leash rejected use-after-move"
+
+echo "=== 4. Swarm fail-closed race/call & affine proof verification ==="
 cat << 'EOF' > "$TMP_DIR/swarm_unsafe_call.noqeri"
 @abi("C") extern function helper_side(x: int): int
 function run_loop(p: *int): int {
@@ -175,7 +208,28 @@ if ! echo "$sw_out" | grep -q 'kernels=0'; then
     echo "FAIL: Swarm marked loop calling helper_side() as parallel kernel: $sw_out" >&2
     exit 1
 fi
-echo "PASS: Swarm fail-closed rejected loop with external call (kernels=0)"
+
+cat << 'EOF' > "$TMP_DIR/swarm_non_affine.noqeri"
+function bad_idx(p: *int, idxArr: *int): int {
+    let i: int = 0
+    unsafe {
+        while i < 8 {
+            let k: int = idxArr[i]
+            p[k] = i
+            i = i + 1
+        }
+    }
+    return 0
+}
+export function main(): int { return 0 }
+EOF
+sw_na=$("$STAGE4" swarm "$TMP_DIR/swarm_non_affine.noqeri")
+echo "$sw_na"
+if ! echo "$sw_na" | grep -q 'kernels=0'; then
+    echo "FAIL: Swarm marked indirect/non-affine p[idxArr[i]] write as parallel kernel: $sw_na" >&2
+    exit 1
+fi
+echo "PASS: Swarm fail-closed rejected external call and indirect/non-affine store (kernels=0)"
 
 echo "=== 5. C-ABI FFI interoperability (Selfhost x64 & ARM64 linking real C object) ==="
 cat << 'EOF' > "$TMP_DIR/c_ffi_host.c"

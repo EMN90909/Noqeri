@@ -54,12 +54,12 @@ function nqShliteCheckAstBuf(source: []u8, nodes: []NqAstNode): isize {
 
 export function nqShliteCompileProgram(source: []u8, output: []u8, emitElf: bool, unsafeAllowed: bool): isize {
     if len(source) == 0 as usize { return -901 as isize }
-    let fullNodes: [NqAstNode; 131072]
+    let fullNodes: [NqAstNode; 16384]
     let subSt: isize = nqShliteCheckAstBuf(source, slice(fullNodes))
     if subSt < 0 as isize { return subSt }
 
-    let fullInsts: [NqNirInstruction; 262144]
-    let fullFns: [NqNirFunction; 8192]
+    let fullInsts: [NqNirInstruction; 32768]
+    let fullFns: [NqNirFunction; 1024]
     let result: NqCompileResult
     let status: isize = nqPipelineCompileToNir(source, nqTargetLinuxX64(), false, unsafeAllowed,
         slice(fullNodes), slice(fullInsts), slice(fullFns), &result)
