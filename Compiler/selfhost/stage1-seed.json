@@ -2,7 +2,7 @@
   "schema": 1,
   "pin_algorithm": "sha256",
   "pin_file": "Compiler/selfhost/stage1-seed.sha256",
-  "seed_sha256": "af650fb05d19672ea10766877126f436fd4e385e0beda3065b1924aced7b8b9f",
+  "seed_sha256": "884bf7363852532bf073fb4057b7f6a94cd3477828fd94a7ecd1165ec36ce01e",
   "seed_bytes": 6133007,
   "source_commit": "b835606160b30ad9ac727c97e83f8af49d6908c8",
   "workflow_run_id": 51983582213,
