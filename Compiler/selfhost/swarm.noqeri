@@ -37,9 +37,13 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
             let storePtrAddOk: bool = false
             let storeBaseReg: isize = -1 as isize
             let storeIdxReg: isize = -1 as isize
+            let storeBaseSym: u64 = 0 as u64
             let hasCallOrUnsafe: bool = false
+            let hasBoundedExit: bool = false
             let scalarWriteSyms: [u64; 16]
+            let scalarWriteCounts: [usize; 16]
             let scalarWriteCount: usize = 0 as usize
+            let scalarOverflow: bool = false
             let lpc: usize = hdrPc
             while lpc < pc {
                 let lIns: *NqNirInstruction = &instructions[firstPc + lpc]
@@ -49,12 +53,24 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                    (lIns.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {
                     hasCallOrUnsafe = true
                 }
+                if lop == nqNirBranch() {
+                    if lIns.immediate >= ((firstPc + pc) as i64) || lIns.immediate < (firstPc as i64) {
+                        hasBoundedExit = true
+                    }
+                }
                 if lop == nqNirStore() && lIns.symbol != 0 as u64 {
                     let si: usize = 0 as usize
                     while si < scalarWriteCount && scalarWriteSyms[si] != lIns.symbol { si = si + 1 as usize }
-                    if si == scalarWriteCount && scalarWriteCount < 16 as usize {
-                        scalarWriteSyms[scalarWriteCount] = lIns.symbol
-                        scalarWriteCount = scalarWriteCount + 1 as usize
+                    if si == scalarWriteCount {
+                        if scalarWriteCount >= 16 as usize {
+                            scalarOverflow = true
+                        } else {
+                            scalarWriteSyms[scalarWriteCount] = lIns.symbol
+                            scalarWriteCounts[scalarWriteCount] = 1 as usize
+                            scalarWriteCount = scalarWriteCount + 1 as usize
+                        }
+                    } else {
+                        scalarWriteCounts[si] = scalarWriteCounts[si] + 1 as usize
                     }
                 }
                 if lop == nqNirStoreMemory() {
@@ -69,16 +85,21 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                 lpc = lpc + 1 as usize
             }
 
-            // Verify base register is loop-invariant (not defined inside [hdrPc..pc]) and idx traces to a loop-written scalar IV.
+            // Verify base register is loop-invariant (resolve symbol if loaded) and idx traces to an IV
+            // with single update, non-zero constant affine stride, and no aliasing LoadMemory dependence.
             let baseLoopInvariant: bool = storeBaseReg >= 0 as isize
-            let idxDependsOnIv: bool = false
-            if storePtrAddOk {
+            let ivSym: u64 = 0 as u64
+            let ivStrideNonZero: bool = false
+            let ivAffineUnique: bool = false
+            let aliasSafe: bool = true
+
+            if storePtrAddOk && !scalarOverflow && hasBoundedExit {
                 let kpc: usize = hdrPc
                 while kpc < pc {
                     let kIns: *NqNirInstruction = &instructions[firstPc + kpc]
                     if kIns.dest == storeBaseReg {
                         if kIns.opcode == nqNirLoad() && kIns.symbol != 0 as u64 {
-                            // Allowed if symbol is never written inside the loop
+                            storeBaseSym = kIns.symbol
                             let wi: usize = 0 as usize
                             while wi < scalarWriteCount {
                                 if scalarWriteSyms[wi] == kIns.symbol { baseLoopInvariant = false break }
@@ -92,32 +113,99 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                         if kIns.opcode == nqNirLoad() && kIns.symbol != 0 as u64 {
                             let wi2: usize = 0 as usize
                             while wi2 < scalarWriteCount {
-                                if scalarWriteSyms[wi2] == kIns.symbol { idxDependsOnIv = true break }
+                                if scalarWriteSyms[wi2] == kIns.symbol && scalarWriteCounts[wi2] == 1 as usize {
+                                    ivSym = kIns.symbol
+                                    ivAffineUnique = true
+                                    break
+                                }
                                 wi2 = wi2 + 1 as usize
                             }
-                        } else if (kIns.opcode == nqNirAdd() || kIns.opcode == nqNirMul()) {
-                            // Affine index (iv * c + d) where at least one operand comes from loop-written IV load
+                        } else if kIns.opcode == nqNirAdd() || kIns.opcode == nqNirMul() {
+                            // Affine index: check non-zero constant multiplier if Mul, and trace operand to single-write IV
+                            let mulNonZero: bool = true
                             let mpc: usize = hdrPc
                             while mpc < kpc {
                                 let mIns: *NqNirInstruction = &instructions[firstPc + mpc]
-                                if (mIns.dest == kIns.left || mIns.dest == kIns.right) && mIns.opcode == nqNirLoad() {
+                                if kIns.opcode == nqNirMul() && (mIns.dest == kIns.left || mIns.dest == kIns.right) &&
+                                   mIns.opcode == nqNirConstI64() && mIns.immediate == 0 as i64 {
+                                    mulNonZero = false
+                                }
+                                if (mIns.dest == kIns.left || mIns.dest == kIns.right) && mIns.opcode == nqNirLoad() && mIns.symbol != 0 as u64 {
                                     let wi3: usize = 0 as usize
                                     while wi3 < scalarWriteCount {
-                                        if scalarWriteSyms[wi3] == mIns.symbol { idxDependsOnIv = true break }
+                                        if scalarWriteSyms[wi3] == mIns.symbol && scalarWriteCounts[wi3] == 1 as usize {
+                                            ivSym = mIns.symbol
+                                            break
+                                        }
                                         wi3 = wi3 + 1 as usize
                                     }
                                 }
                                 mpc = mpc + 1 as usize
                             }
+                            if mulNonZero && ivSym != 0 as u64 { ivAffineUnique = true }
                         }
                     }
                     kpc = kpc + 1 as usize
                 }
+
+                // Prove IV update inside loop has non-zero constant step (iv = iv + step, step != 0)
+                if ivSym != 0 as u64 {
+                    let upc: usize = hdrPc
+                    while upc < pc {
+                        let uIns: *NqNirInstruction = &instructions[firstPc + upc]
+                        if uIns.opcode == nqNirStore() && uIns.symbol == ivSym && uIns.left >= 0 as isize {
+                            let apc: usize = hdrPc
+                            while apc < upc {
+                                let aIns: *NqNirInstruction = &instructions[firstPc + apc]
+                                if aIns.dest == uIns.left && (aIns.opcode == nqNirAdd() || aIns.opcode == nqNirSub()) {
+                                    let cpc: usize = hdrPc
+                                    while cpc < apc {
+                                        let cIns: *NqNirInstruction = &instructions[firstPc + cpc]
+                                        if (cIns.dest == aIns.left || cIns.dest == aIns.right) &&
+                                           cIns.opcode == nqNirConstI64() && cIns.immediate != 0 as i64 {
+                                            ivStrideNonZero = true
+                                        }
+                                        cpc = cpc + 1 as usize
+                                    }
+                                }
+                                apc = apc + 1 as usize
+                            }
+                        }
+                        upc = upc + 1 as usize
+                    }
+                }
+
+                // Alias check: any LoadMemory in loop must use a distinct base symbol or exact same idx register
+                let lmp: usize = hdrPc
+                while lmp < pc {
+                    let lmIns: *NqNirInstruction = &instructions[firstPc + lmp]
+                    if lmIns.opcode == nqNirLoadMemory() {
+                        if lmp == hdrPc || instructions[firstPc + lmp - 1 as usize].opcode != nqNirPtrAdd() ||
+                           instructions[firstPc + lmp - 1 as usize].dest != lmIns.left {
+                            aliasSafe = false
+                        } else {
+                            let lbReg: isize = instructions[firstPc + lmp - 1 as usize].left
+                            let liReg: isize = instructions[firstPc + lmp - 1 as usize].right
+                            let lbSym: u64 = 0 as u64
+                            let bpc: usize = hdrPc
+                            while bpc < lmp {
+                                let bIns: *NqNirInstruction = &instructions[firstPc + bpc]
+                                if bIns.dest == lbReg && bIns.opcode == nqNirLoad() { lbSym = bIns.symbol }
+                                bpc = bpc + 1 as usize
+                            }
+                            if lbSym == 0 as u64 || storeBaseSym == 0 as u64 || lbSym == storeBaseSym {
+                                if liReg != storeIdxReg { aliasSafe = false }
+                            }
+                        }
+                    }
+                    lmp = lmp + 1 as usize
+                }
             }
 
-            if !hasCallOrUnsafe && storeMemCount == 1 as usize && storePtrAddOk && baseLoopInvariant && idxDependsOnIv {
+            if !hasCallOrUnsafe && !scalarOverflow && hasBoundedExit && storeMemCount == 1 as usize &&
+               storePtrAddOk && baseLoopInvariant && ivAffineUnique && ivStrideNonZero && aliasSafe {
                 plan.parallelKernels = plan.parallelKernels + 1 as usize
-            } else if hasCallOrUnsafe || storeMemCount > 1 as usize || (storeMemCount == 1 as usize && (!storePtrAddOk || !baseLoopInvariant || !idxDependsOnIv)) {
+            } else if hasCallOrUnsafe || storeMemCount > 1 as usize || (storeMemCount == 1 as usize && (!storePtrAddOk || !baseLoopInvariant || !ivAffineUnique || !ivStrideNonZero || !aliasSafe || !hasBoundedExit || scalarOverflow)) {
                 plan.unsafeRaceRejects = plan.unsafeRaceRejects + 1 as usize
             }
         }

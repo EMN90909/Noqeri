@@ -197,4 +197,60 @@ if "$TMP_DIR/noqeri-shlite" check "$TMP_DIR/shlite_bad_effect.noqeri" >/dev/null
 fi
 echo "PASS: SHLite compiled valid subset (55) and failed closed on unsupported syntax ($(tr -d '\n' < "$TMP_DIR/shlite_bad.err"))"
 
+echo "=== 5. REV canonical NQREV3 integrity & crypto selftest ==="
+"$STAGE4" rev selftest
+
+echo "=== 6. Leash stack-escape, Loom nested-loop, and Swarm race-rejection gates ==="
+cat << 'EOF' > "$TMP_DIR/leash_escape.noqeri"
+function badEscape(): *int {
+    let x: int = 7
+    return &x
+}
+export function main(): int { return 0 }
+EOF
+if "$STAGE4" check "$TMP_DIR/leash_escape.noqeri" >/dev/null 2>&1; then
+    echo "FAIL: Leash accepted escaping stack pointer!" >&2
+    exit 1
+fi
+echo "PASS: Leash rejected stack-pointer escape"
+
+cat << 'EOF' > "$TMP_DIR/loom_nested.noqeri"
+function lock(): void { }
+function unlock(): void { }
+export function nested(n: int): int {
+    let i: int = 0
+    while i < n {
+        lock()
+        let j: int = 0
+        while j < 3 {
+            if j == 1 { j = j + 1 continue }
+            j = j + 1
+        }
+        unlock()
+        i = i + 1
+    }
+    return 0
+}
+EOF
+"$STAGE4" check "$TMP_DIR/loom_nested.noqeri" >/dev/null
+echo "PASS: Loom verified nested-loop + branch lock balance"
+
+cat << 'EOF' > "$TMP_DIR/swarm_alias.noqeri"
+export function shifted(buf: *int, n: int): int {
+    unsafe {
+        let i: int = 1
+        while i < n {
+            buf[i] = buf[i - 1] + 1
+            i = i + 1
+        }
+    }
+    return 0
+}
+EOF
+sw_out=$("$STAGE4" swarm --unsafe "$TMP_DIR/swarm_alias.noqeri" | tr -d '\r\n')
+case "$sw_out" in
+    *"kernels=0"*) echo "PASS: Swarm rejected loop-carried alias dependence ($sw_out)" ;;
+    *) echo "FAIL: Swarm unexpectedly parallelized loop-carried dependence: $sw_out" >&2; exit 1 ;;
+esac
+
 echo "ALL P0 SECURITY AND BACKEND GATES PASSED."

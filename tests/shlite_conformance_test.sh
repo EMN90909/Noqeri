@@ -95,4 +95,38 @@ if "$TMP_DIR/shlite_oob" >/dev/null 2>&1; then
     exit 1
 fi
 echo "PASS: SHLite bounds trap enforced"
+
+echo "=== 6. Pure-Noqeri C11 emit-c differential parity ==="
+cat << 'EOF' > "$TMP_DIR/emit_c_prog.noqeri"
+function tri(n: int): int {
+    let s: int = 0
+    let i: int = 1
+    while i <= n {
+        s = s + i
+        i = i + 1
+    }
+    return s
+}
+print(tri(10) + 100)
+EOF
+"$STAGE4" emit-c "$TMP_DIR/emit_c_prog.noqeri" "$TMP_DIR/emit_c_prog.c"
+cc -std=c11 -O2 "$TMP_DIR/emit_c_prog.c" -o "$TMP_DIR/bin_c11"
+out_c11=$("$TMP_DIR/bin_c11" | tr -d '\r\n')
+"$SHLITE" build-exe "$TMP_DIR/emit_c_prog.noqeri" -o "$TMP_DIR/bin_c11_shlite"
+out_c11_shlite=$("$TMP_DIR/bin_c11_shlite" | tr -d '\r\n')
+if [ "$out_c11" != "155" ] || [ "$out_c11" != "$out_c11_shlite" ]; then
+    echo "FAIL: emit-c parity mismatch: c11=$out_c11 shlite=$out_c11_shlite" >&2
+    exit 1
+fi
+echo "PASS: Pure-Noqeri emit-c C11 parity verified ($out_c11)"
+
+echo "=== 7. Low compile Peak RSS gate (< 35 MB) ==="
+python3 - "$SHLITE" "$STAGE4" "$TMP_DIR/emit_c_prog.noqeri" "$TMP_DIR/rss.o" << 'PY'
+import resource, subprocess, sys
+for label, binp in [("shlite", sys.argv[1]), ("stage4", sys.argv[2])]:
+    code = f"import resource, subprocess; subprocess.run([{binp!r}, 'compile', {sys.argv[3]!r}, {sys.argv[4]!r}], check=True); print(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)"
+    rss = int(subprocess.check_output([sys.executable, "-c", code]).decode().strip())
+    print(f"{label}_compile_maxrss_kb={rss}")
+    assert rss < 35000, f"{label} peak RSS {rss} KB exceeded 35000 KB"
+PY
 echo "ALL SHLITE CONFORMANCE GATES PASSED."

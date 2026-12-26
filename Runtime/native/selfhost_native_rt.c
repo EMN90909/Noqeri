@@ -607,7 +607,7 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    if (strcmp(cmd, "compile-llvm") == 0 || strcmp(cmd, "compute-wgsl") == 0) {
+    if (strcmp(cmd, "compile-llvm") == 0 || strcmp(cmd, "compute-wgsl") == 0 || strcmp(cmd, "emit-c") == 0) {
         if (npos < 2) return 2;
         size_t slen = 0;
         uint8_t* src = read_single_file(pos[0], &slen);
@@ -615,7 +615,7 @@ int main(int argc, char** argv) {
         size_t out_cap = 8u * 1024u * 1024u;
         uint8_t* out = (uint8_t*)malloc(out_cap);
         if (!out) { free(src); return 1; }
-        int base_mode = strcmp(cmd, "compile-llvm") == 0 ? 2 : 3;
+        int base_mode = strcmp(cmd, "compile-llvm") == 0 ? 2 : (strcmp(cmd, "compute-wgsl") == 0 ? 3 : 11);
         int64_t written = nqNativeMainDispatch(base_mode + flags, src, slen, out, out_cap);
         free(src);
         if (written <= 0) {

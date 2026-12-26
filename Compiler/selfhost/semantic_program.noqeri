@@ -971,25 +971,21 @@ function nqSemanticStatement(source: []u8, nodes: []NqAstNode, nodeIndex: isize,
     return nqSemanticOk()
 }
 
-function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCount: *usize, first: isize, unsafeAllowed: bool, outErrorStart: *usize): isize {
+function nqSemanticAnalyzeProgramWithBufs(source: []u8, nodes: []NqAstNode, nodeCount: *usize, first: isize, unsafeAllowed: bool, outErrorStart: *usize,
+        records: []NqRecordInfo, fields: []NqFieldInfo, functions: []NqFunctionInfo, parameters: []NqFunctionParameterInfo, symbols: []NqSymbol): isize {
     if nodeCount == null { return nqSemanticProgramCapacity() }
     let genericStatus: isize = nqGenericMetadataAttach(source, nodes, nodeCount, first)
     if genericStatus < 0 as isize { return genericStatus }
-    let records: [NqRecordInfo; 4096]
-    let fields: [NqFieldInfo; 32768]
     let recordCount: usize = 0 as usize
     let fieldCount: usize = 0 as usize
-    let layoutStatus: isize = nqRecordBuild(source, nodes, first, slice(records), &recordCount, slice(fields), &fieldCount, 8 as usize)
+    let layoutStatus: isize = nqRecordBuild(source, nodes, first, records, &recordCount, fields, &fieldCount, 8 as usize)
     if layoutStatus < 0 as isize { return nqSemanticBadRecord() }
-    let functions: [NqFunctionInfo; 8192]
-    let parameters: [NqFunctionParameterInfo; 65536]
     let functionCount: usize = 0 as usize
     let parameterCount: usize = 0 as usize
-    let functionStatus: isize = nqSemanticBuildFunctions(source, nodes, first, slice(functions), &functionCount, slice(parameters), &parameterCount)
+    let functionStatus: isize = nqSemanticBuildFunctions(source, nodes, first, functions, &functionCount, parameters, &parameterCount)
     if functionStatus < 0 as isize { return functionStatus }
-    let inferenceStatus: isize = nqSemanticInferPrivateParameters(source,nodes,nodeCount[0],slice(functions),functionCount,slice(parameters),parameterCount,outErrorStart)
+    let inferenceStatus: isize = nqSemanticInferPrivateParameters(source,nodes,nodeCount[0],functions,functionCount,parameters,parameterCount,outErrorStart)
     if inferenceStatus < 0 as isize { return inferenceStatus }
-    let symbols: [NqSymbol; 131072]
     let context: NqSemanticContext
     context.symbolCount = 0 as usize
     context.functionCount = functionCount
@@ -1005,38 +1001,38 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
     context.activeEffectCount = 0 as usize
 
     let effClock: u64 = nqSemanticSliceSym(slice([67 as u8,108 as u8,111 as u8,99 as u8,107 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effClock)
-    nqSemanticAddEffectOp(&context, slice(functions), effClock, nqSemanticSliceSym(slice([110 as u8,111 as u8,119 as u8])), 0 as usize, nqAstTypeInt())
-    nqSemanticAddEffectOp(&context, slice(functions), effClock, nqSemanticSliceSym(slice([99 as u8,108 as u8,111 as u8,99 as u8,107 as u8,77 as u8,105 as u8,108 as u8,108 as u8,105 as u8,115 as u8])), 0 as usize, nqAstTypeInt())
+    nqSemanticAddEffect(&context, functions, effClock)
+    nqSemanticAddEffectOp(&context, functions, effClock, nqSemanticSliceSym(slice([110 as u8,111 as u8,119 as u8])), 0 as usize, nqAstTypeInt())
+    nqSemanticAddEffectOp(&context, functions, effClock, nqSemanticSliceSym(slice([99 as u8,108 as u8,111 as u8,99 as u8,107 as u8,77 as u8,105 as u8,108 as u8,108 as u8,105 as u8,115 as u8])), 0 as usize, nqAstTypeInt())
     let effRand: u64 = nqSemanticSliceSym(slice([82 as u8,97 as u8,110 as u8,100 as u8,111 as u8,109 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effRand)
-    nqSemanticAddEffectOp(&context, slice(functions), effRand, nqSemanticSliceSym(slice([114 as u8,97 as u8,110 as u8,100 as u8,73 as u8,110 as u8,116 as u8])), 2 as usize, nqAstTypeInt())
+    nqSemanticAddEffect(&context, functions, effRand)
+    nqSemanticAddEffectOp(&context, functions, effRand, nqSemanticSliceSym(slice([114 as u8,97 as u8,110 as u8,100 as u8,73 as u8,110 as u8,116 as u8])), 2 as usize, nqAstTypeInt())
     let effGpio: u64 = nqSemanticSliceSym(slice([71 as u8,80 as u8,73 as u8,79 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effGpio)
-    nqSemanticAddEffectOp(&context, slice(functions), effGpio, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8])), 1 as usize, nqAstTypeInt())
-    nqSemanticAddEffectOp(&context, slice(functions), effGpio, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8])), 2 as usize, nqAstTypeVoid())
+    nqSemanticAddEffect(&context, functions, effGpio)
+    nqSemanticAddEffectOp(&context, functions, effGpio, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8])), 1 as usize, nqAstTypeInt())
+    nqSemanticAddEffectOp(&context, functions, effGpio, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8])), 2 as usize, nqAstTypeVoid())
     let effI2c: u64 = nqSemanticSliceSym(slice([73 as u8,50 as u8,67 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effI2c)
-    nqSemanticAddEffectOp(&context, slice(functions), effI2c, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8])), 2 as usize, nqAstTypeInt())
-    nqSemanticAddEffectOp(&context, slice(functions), effI2c, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8])), 3 as usize, nqAstTypeInt())
+    nqSemanticAddEffect(&context, functions, effI2c)
+    nqSemanticAddEffectOp(&context, functions, effI2c, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8])), 2 as usize, nqAstTypeInt())
+    nqSemanticAddEffectOp(&context, functions, effI2c, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8])), 3 as usize, nqAstTypeInt())
     let effSpi: u64 = nqSemanticSliceSym(slice([83 as u8,80 as u8,73 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effSpi)
-    nqSemanticAddEffectOp(&context, slice(functions), effSpi, nqSemanticSliceSym(slice([116 as u8,114 as u8,97 as u8,110 as u8,115 as u8,102 as u8,101 as u8,114 as u8])), 2 as usize, nqAstTypeInt())
+    nqSemanticAddEffect(&context, functions, effSpi)
+    nqSemanticAddEffectOp(&context, functions, effSpi, nqSemanticSliceSym(slice([116 as u8,114 as u8,97 as u8,110 as u8,115 as u8,102 as u8,101 as u8,114 as u8])), 2 as usize, nqAstTypeInt())
     let effUart: u64 = nqSemanticSliceSym(slice([85 as u8,65 as u8,82 as u8,84 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effUart)
-    nqSemanticAddEffectOp(&context, slice(functions), effUart, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8,66 as u8,121 as u8,116 as u8,101 as u8])), 2 as usize, nqAstTypeVoid())
-    nqSemanticAddEffectOp(&context, slice(functions), effUart, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8,66 as u8,121 as u8,116 as u8,101 as u8])), 1 as usize, nqAstTypeInt())
+    nqSemanticAddEffect(&context, functions, effUart)
+    nqSemanticAddEffectOp(&context, functions, effUart, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8,66 as u8,121 as u8,116 as u8,101 as u8])), 2 as usize, nqAstTypeVoid())
+    nqSemanticAddEffectOp(&context, functions, effUart, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8,66 as u8,121 as u8,116 as u8,101 as u8])), 1 as usize, nqAstTypeInt())
     let effTimer: u64 = nqSemanticSliceSym(slice([84 as u8,105 as u8,109 as u8,101 as u8,114 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effTimer)
-    nqSemanticAddEffectOp(&context, slice(functions), effTimer, nqSemanticSliceSym(slice([109 as u8,105 as u8,99 as u8,114 as u8,111 as u8,115 as u8])), 0 as usize, nqAstTypeInt())
-    nqSemanticAddEffectOp(&context, slice(functions), effTimer, nqSemanticSliceSym(slice([100 as u8,101 as u8,108 as u8,97 as u8,121 as u8,77 as u8,115 as u8])), 1 as usize, nqAstTypeVoid())
+    nqSemanticAddEffect(&context, functions, effTimer)
+    nqSemanticAddEffectOp(&context, functions, effTimer, nqSemanticSliceSym(slice([109 as u8,105 as u8,99 as u8,114 as u8,111 as u8,115 as u8])), 0 as usize, nqAstTypeInt())
+    nqSemanticAddEffectOp(&context, functions, effTimer, nqSemanticSliceSym(slice([100 as u8,101 as u8,108 as u8,97 as u8,121 as u8,77 as u8,115 as u8])), 1 as usize, nqAstTypeVoid())
     let effAdc: u64 = nqSemanticSliceSym(slice([65 as u8,68 as u8,67 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effAdc)
-    nqSemanticAddEffectOp(&context, slice(functions), effAdc, nqSemanticSliceSym(slice([115 as u8,97 as u8,109 as u8,112 as u8,108 as u8,101 as u8])), 1 as usize, nqAstTypeInt())
+    nqSemanticAddEffect(&context, functions, effAdc)
+    nqSemanticAddEffectOp(&context, functions, effAdc, nqSemanticSliceSym(slice([115 as u8,97 as u8,109 as u8,112 as u8,108 as u8,101 as u8])), 1 as usize, nqAstTypeInt())
     let effMmio: u64 = nqSemanticSliceSym(slice([77 as u8,77 as u8,73 as u8,79 as u8]))
-    nqSemanticAddEffect(&context, slice(functions), effMmio)
-    nqSemanticAddEffectOp(&context, slice(functions), effMmio, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8,51 as u8,50 as u8])), 1 as usize, nqAstTypeU32())
-    nqSemanticAddEffectOp(&context, slice(functions), effMmio, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8,51 as u8,50 as u8])), 2 as usize, nqAstTypeVoid())
+    nqSemanticAddEffect(&context, functions, effMmio)
+    nqSemanticAddEffectOp(&context, functions, effMmio, nqSemanticSliceSym(slice([114 as u8,101 as u8,97 as u8,100 as u8,51 as u8,50 as u8])), 1 as usize, nqAstTypeU32())
+    nqSemanticAddEffectOp(&context, functions, effMmio, nqSemanticSliceSym(slice([119 as u8,114 as u8,105 as u8,116 as u8,101 as u8,51 as u8,50 as u8])), 2 as usize, nqAstTypeVoid())
 
     let effScan: isize = first
     while effScan >= 0 as isize {
@@ -1044,7 +1040,7 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
         if effNode.tag == nqAstEffect() && effNode.left >= 0 as isize {
             let effName: *NqAstNode = &nodes[effNode.left as usize]
             let effSym: u64 = nqTypeNameSymbol(source, effName.start, effName.end)
-            nqSemanticAddEffect(&context, slice(functions), effSym)
+            nqSemanticAddEffect(&context, functions, effSym)
             let opCur: isize = effNode.right
             while opCur >= 0 as isize {
                 let opNode: *NqAstNode = &nodes[opCur as usize]
@@ -1057,7 +1053,7 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
                         retCode = retRef.code
                     }
                     let arity: usize = nqAstChainCount(nodes, opNode.right)
-                    nqSemanticAddEffectOp(&context, slice(functions), effSym, opSym, arity, retCode)
+                    nqSemanticAddEffectOp(&context, functions, effSym, opSym, arity, retCode)
                 }
                 opCur = opNode.next
             }
@@ -1072,7 +1068,7 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
         let node: *NqAstNode = &nodes[cursor as usize]
         if node.tag == nqAstFunction() && (node.flags / nqAstFlagExtern()) % 2 as u32 == 0 as u32 {
             let fnSymbol: u64 = nqTypeNameSymbol(source, nodes[node.left as usize].start, nodes[node.left as usize].end)
-            let infoIndex: isize = nqSemanticFunctionFind(slice(functions), functionCount, fnSymbol)
+            let infoIndex: isize = nqSemanticFunctionFind(functions, functionCount, fnSymbol)
             if infoIndex < 0 as isize { return nqSemanticBadFunction() }
             let info: *NqFunctionInfo = &functions[infoIndex as usize]
             context.currentFunction = cursor
@@ -1089,7 +1085,7 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
                     if uTok.kind == nqTokenEof() || uTok.start >= node.storageBytes { break }
                     if uTok.kind == nqTokenIdentifier() {
                         let uSym: u64 = nqTypeNameSymbol(source, uTok.start, uTok.end)
-                        if !nqSemanticHasEffect(&context, slice(functions), uSym) {
+                        if !nqSemanticHasEffect(&context, functions, uSym) {
                             if outErrorStart != null { outErrorStart[0] = uTok.start }
                             return nqSemanticUnknownName()
                         }
@@ -1104,7 +1100,7 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
                 let param: *NqAstNode = &nodes[parameterNode as usize]
                 let name: *NqAstNode = &nodes[param.left as usize]
                 let pinfo: *NqFunctionParameterInfo = &parameters[info.firstParameter + parameterIndex]
-                let defined: isize = nqSymbolsDefineTyped(source, slice(symbols), &context.symbolCount, name.start, name.end, pinfo.typeCode, pinfo.typeSymbol, pinfo.elementTypeCode, pinfo.elementTypeSymbol, pinfo.arrayLength, context.scopeDepth, nqSymbolFlagParameter())
+                let defined: isize = nqSymbolsDefineTyped(source, symbols, &context.symbolCount, name.start, name.end, pinfo.typeCode, pinfo.typeSymbol, pinfo.elementTypeCode, pinfo.elementTypeSymbol, pinfo.arrayLength, context.scopeDepth, nqSymbolFlagParameter())
                 if defined < 0 as isize { return nqSemanticDuplicateName() }
                 nqSemanticCopySymbolType(param, &symbols[defined as usize])
                 nqSemanticCopySymbolType(name, &symbols[defined as usize])
@@ -1112,7 +1108,7 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
                 parameterIndex = parameterIndex + 1 as usize
             }
             if node.extra >= 0 as isize {
-                let status: isize = nqSemanticStatement(source, nodes, node.extra, slice(symbols), &context, slice(functions), slice(parameters), slice(records), recordCount, slice(fields))
+                let status: isize = nqSemanticStatement(source, nodes, node.extra, symbols, &context, functions, parameters, records, recordCount, fields)
                 if status < 0 as isize {
                     context.activeEffectCount = 0 as usize
                     if context.errorStart == 0 as usize { context.errorStart = nodes[node.extra as usize].start }
@@ -1121,12 +1117,12 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
                 }
             }
             context.activeEffectCount = 0 as usize
-            nqSymbolsPopScope(slice(symbols), &context.symbolCount, 1 as usize)
+            nqSymbolsPopScope(symbols, &context.symbolCount, 1 as usize)
             context.currentFunction = nqAstNoNode()
             context.currentReturnCode = nqAstTypeVoid()
             context.scopeDepth = 0 as usize
         } else if node.tag == nqAstBinding() || nqAstIsStatement(node.tag) {
-            let status: isize = nqSemanticStatement(source, nodes, cursor, slice(symbols), &context, slice(functions), slice(parameters), slice(records), recordCount, slice(fields))
+            let status: isize = nqSemanticStatement(source, nodes, cursor, symbols, &context, functions, parameters, records, recordCount, fields)
             if status < 0 as isize {
                 if context.errorStart == 0 as usize { context.errorStart = node.start }
                 if outErrorStart != null { outErrorStart[0] = context.errorStart }
@@ -1136,6 +1132,36 @@ function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCoun
         cursor = node.next
     }
     return nqSemanticOk()
+}
+
+
+function nqSemanticAnalyzeProgramSmall(source: []u8, nodes: []NqAstNode, nodeCount: *usize, first: isize, unsafeAllowed: bool, outErrorStart: *usize): isize {
+    let records: [NqRecordInfo; 256]
+    let fields: [NqFieldInfo; 2048]
+    let functions: [NqFunctionInfo; 1024]
+    let parameters: [NqFunctionParameterInfo; 4096]
+    let symbols: [NqSymbol; 4096]
+    return nqSemanticAnalyzeProgramWithBufs(source, nodes, nodeCount, first, unsafeAllowed, outErrorStart,
+        slice(records), slice(fields), slice(functions), slice(parameters), slice(symbols))
+}
+
+function nqSemanticAnalyzeProgramLarge(source: []u8, nodes: []NqAstNode, nodeCount: *usize, first: isize, unsafeAllowed: bool, outErrorStart: *usize): isize {
+    let records: [NqRecordInfo; 4096]
+    let fields: [NqFieldInfo; 32768]
+    let functions: [NqFunctionInfo; 8192]
+    let parameters: [NqFunctionParameterInfo; 65536]
+    let symbols: [NqSymbol; 131072]
+    return nqSemanticAnalyzeProgramWithBufs(source, nodes, nodeCount, first, unsafeAllowed, outErrorStart,
+        slice(records), slice(fields), slice(functions), slice(parameters), slice(symbols))
+}
+
+function nqSemanticAnalyzeProgramCore(source: []u8, nodes: []NqAstNode, nodeCount: *usize, first: isize, unsafeAllowed: bool, outErrorStart: *usize): isize {
+    if nodeCount == null { return nqSemanticProgramCapacity() }
+    if len(nodes) <= 16384 as usize {
+        let s: isize = nqSemanticAnalyzeProgramSmall(source, nodes, nodeCount, first, unsafeAllowed, outErrorStart)
+        if s != nqSemanticProgramCapacity() && s != nqSemanticBadRecord() && s != -3 as isize { return s }
+    }
+    return nqSemanticAnalyzeProgramLarge(source, nodes, nodeCount, first, unsafeAllowed, outErrorStart)
 }
 
 export function nqSemanticAnalyzeProgram(source: []u8, nodes: []NqAstNode, nodeCount: *usize, first: isize, unsafeAllowed: bool): isize {

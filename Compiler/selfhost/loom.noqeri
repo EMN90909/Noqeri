@@ -238,10 +238,9 @@ export function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instr
                     blkVisited[sb] = true
                     blkInLocks[sb] = locks
                     blkInTasks[sb] = tasks
-                    if qTail < 2048 as usize {
-                        workQ[qTail] = sb
-                        qTail = qTail + 1 as usize
-                    }
+                    if qTail >= 2048 as usize { return -930 as isize }
+                    workQ[qTail] = sb
+                    qTail = qTail + 1 as usize
                 } else if blkInLocks[sb] != locks || blkInTasks[sb] != tasks {
                     return -934 as isize
                 }

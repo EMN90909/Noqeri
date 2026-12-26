@@ -27,6 +27,7 @@ Compiler/selfhost/swarm.noqeri
 Compiler/selfhost/spark.noqeri
 Compiler/selfhost/rev.noqeri
 Compiler/selfhost/llvm_emitter.noqeri
+Compiler/selfhost/c_emitter.noqeri
 Compiler/selfhost/object_formats.noqeri
 Compiler/selfhost/abi.noqeri
 Compiler/selfhost/backend.noqeri

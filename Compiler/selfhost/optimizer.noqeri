@@ -85,7 +85,7 @@ export function nqOptimizerCanEliminateInstruction(item: *NqNirInstruction, resu
 
 function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
         constEpoch: []usize, constValue: []i64, copyEpoch: []usize, copyTarget: []isize,
-        epochPtr: *usize): usize {
+        isTarget: []usize, epochPtr: *usize): usize {
     let cseOp: [int; 32]
     let cseType: [int; 32]
     let cseFlags: [u32; 32]
@@ -103,14 +103,13 @@ function nqOptimizerCopyPropAndFoldWithScratch(instructions: []NqNirInstruction,
     let cImmLen: usize = 0 as usize
     let epoch: usize = epochPtr[0] + 1 as usize
     let targetMark: usize = epoch
-    let isTarget: [usize; 262144]
     let tScan: usize = 0 as usize
     let insCount: usize = len(instructions)
     while tScan < insCount {
         let top: int = instructions[tScan].opcode
         if top == nqNirJump() || top == nqNirBranch() {
             let tgt: i64 = instructions[tScan].immediate
-            if tgt >= 0 as i64 && (tgt as usize) < insCount && (tgt as usize) < 262144 as usize {
+            if tgt >= 0 as i64 && (tgt as usize) < insCount && (tgt as usize) < len(isTarget) {
                 isTarget[tgt as usize] = targetMark
             }
         }
@@ -482,8 +481,9 @@ export function nqOptimizerConstantFold(instructions: []NqNirInstruction): usize
     let constValue: [i64; 262144]
     let copyEpoch: [usize; 262144]
     let copyTarget: [isize; 262144]
+    let isTarget: [usize; 262144]
     let epoch: usize = 0 as usize
-    return nqOptimizerCopyPropAndFoldWithScratch(instructions, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), &epoch)
+    return nqOptimizerCopyPropAndFoldWithScratch(instructions, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), slice(isTarget), &epoch)
 }
 
 export function nqOptimizerAlgebraicSimplify(instructions: []NqNirInstruction): usize {
@@ -1308,30 +1308,53 @@ function nqOptimizerHoistLoopInvariantsWithScratch(instructions: []NqNirInstruct
     return changes
 }
 
-export function nqOptimizerRun(instructions: []NqNirInstruction, level: int): usize {
-    if !nqOptimizerLevelValid(level) || level == nqOptLevelNone() { return 0 as usize }
-    let constEpoch: [usize; 262144]
-    let constValue: [i64; 262144]
-    let copyEpoch: [usize; 262144]
-    let copyTarget: [isize; 262144]
-    let live: [u8; 262144]
+function nqOptimizerRunWithScratch(instructions: []NqNirInstruction, level: int,
+        constEpoch: []usize, constValue: []i64, copyEpoch: []usize, copyTarget: []isize,
+        isTarget: []usize, live: []u8): usize {
     let epoch: usize = 0 as usize
     let total: usize = 0 as usize
     let round: int = 0
     let budget: int = nqOptimizerPassBudget(level)
     if level >= nqOptLevelSpeed() {
-        total = total + nqOptimizerEliminateProvenBoundsChecksWithScratch(instructions, slice(live), slice(constEpoch), slice(constValue), slice(copyTarget))
+        total = total + nqOptimizerEliminateProvenBoundsChecksWithScratch(instructions, live, constEpoch, constValue, copyTarget)
         total = total + nqOptimizerThreadBranches(instructions)
-        // total = total + nqOptimizerHoistLoopInvariantsWithScratch(instructions, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), slice(live))
-        total = total + nqOptimizerForwardDominatedLoadsWithScratch(instructions, slice(live), slice(constEpoch), slice(constValue), slice(copyTarget))
+        total = total + nqOptimizerForwardDominatedLoadsWithScratch(instructions, live, constEpoch, constValue, copyTarget)
     }
     while round < budget {
-        let changed: usize = nqOptimizerCopyPropAndFoldWithScratch(instructions, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), &epoch)
+        let changed: usize = nqOptimizerCopyPropAndFoldWithScratch(instructions, constEpoch, constValue, copyEpoch, copyTarget, isTarget, &epoch)
         changed = changed + nqOptimizerAlgebraicSimplify(instructions)
-        changed = changed + nqOptimizerDeadCodeEliminateWithLive(instructions, slice(live), (round + 1) as u8)
+        changed = changed + nqOptimizerDeadCodeEliminateWithLive(instructions, live, (round + 1) as u8)
         total = total + changed
         if changed == 0 as usize { return total }
         round = round + 1
     }
     return total
+}
+
+function nqOptimizerRunSmall(instructions: []NqNirInstruction, level: int): usize {
+    let constEpoch: [usize; 32768]
+    let constValue: [i64; 32768]
+    let copyEpoch: [usize; 32768]
+    let copyTarget: [isize; 32768]
+    let isTarget: [usize; 16384]
+    let live: [u8; 32768]
+    return nqOptimizerRunWithScratch(instructions, level, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), slice(isTarget), slice(live))
+}
+
+function nqOptimizerRunLarge(instructions: []NqNirInstruction, level: int): usize {
+    let constEpoch: [usize; 262144]
+    let constValue: [i64; 262144]
+    let copyEpoch: [usize; 262144]
+    let copyTarget: [isize; 262144]
+    let isTarget: [usize; 262144]
+    let live: [u8; 262144]
+    return nqOptimizerRunWithScratch(instructions, level, slice(constEpoch), slice(constValue), slice(copyEpoch), slice(copyTarget), slice(isTarget), slice(live))
+}
+
+export function nqOptimizerRun(instructions: []NqNirInstruction, level: int): usize {
+    if !nqOptimizerLevelValid(level) || level == nqOptLevelNone() { return 0 as usize }
+    if len(instructions) <= 16384 as usize {
+        return nqOptimizerRunSmall(instructions, level)
+    }
+    return nqOptimizerRunLarge(instructions, level)
 }
