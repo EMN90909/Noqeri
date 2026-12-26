@@ -26,6 +26,11 @@ Compiler/selfhost/loom.noqeri
 Compiler/selfhost/swarm.noqeri
 Compiler/selfhost/spark.noqeri
 Compiler/selfhost/rev.noqeri
+Compiler/selfhost/continuity.noqeri
+Compiler/selfhost/roc.noqeri
+Compiler/selfhost/lse.noqeri
+Compiler/selfhost/tib.noqeri
+Compiler/selfhost/continuity_verify.noqeri
 Compiler/selfhost/llvm_emitter.noqeri
 Compiler/selfhost/c_emitter.noqeri
 Compiler/selfhost/object_formats.noqeri

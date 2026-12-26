@@ -1,0 +1,38 @@
+module noqeri.compiler.selfhost.tib
+import "continuity.noqeri"
+
+// TIB — Typed Interoperability Boundaries Verifier.
+// Validates foreign C ABI signatures, parameter ownership directions
+// (rejecting unspecified ownership NQR-TIB1004 = -977), and propagates
+// declared foreign effects into ROC capability masks.
+
+export function nqTibValidateBoundary(boundary: *NqTibBoundary, paramOwnership: []u8, rocContract: *NqRocContract): isize {
+    if boundary == null { return nqContErrTib() }
+    if !boundary.isCAbi { return nqContErrTib() }
+    if boundary.isVariadic { return nqContErrTib() }
+    if boundary.paramCount > len(paramOwnership) || boundary.paramCount > 16 as usize {
+        return nqContErrTib()
+    }
+
+    let pi: usize = 0 as usize
+    while pi < boundary.paramCount {
+        let dir: u8 = paramOwnership[pi]
+        if dir != nqContOwnBorrowed() && dir != nqContOwnOwned() && dir != nqContOwnTransferred() {
+            return nqContErrTib()
+        }
+        pi = pi + 1 as usize
+    }
+
+    if rocContract != null {
+        let b: u32 = 1 as u32
+        let i: usize = 0 as usize
+        while i < 16 as usize {
+            if nqContinuityBitPresent(boundary.declaredCaps, b) {
+                rocContract.observedCaps = nqContinuityBitSet(rocContract.observedCaps, b)
+            }
+            b = b * 2 as u32
+            i = i + 1 as usize
+        }
+    }
+    return 0 as isize
+}

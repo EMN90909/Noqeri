@@ -121,14 +121,15 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                                 wi2 = wi2 + 1 as usize
                             }
                         } else if kIns.opcode == nqNirAdd() || kIns.opcode == nqNirMul() {
-                            // Affine index: check non-zero constant multiplier if Mul, and trace operand to single-write IV
-                            let mulNonZero: bool = true
+                            // Affine index: require non-zero bounded constant multiplier (<= 65536) if Mul, and single-write IV
+                            let mulBounded: bool = kIns.opcode != nqNirMul()
                             let mpc: usize = hdrPc
                             while mpc < kpc {
                                 let mIns: *NqNirInstruction = &instructions[firstPc + mpc]
                                 if kIns.opcode == nqNirMul() && (mIns.dest == kIns.left || mIns.dest == kIns.right) &&
-                                   mIns.opcode == nqNirConstI64() && mIns.immediate == 0 as i64 {
-                                    mulNonZero = false
+                                   mIns.opcode == nqNirConstI64() && mIns.immediate != 0 as i64 &&
+                                   mIns.immediate >= -65536 as i64 && mIns.immediate <= 65536 as i64 {
+                                    mulBounded = true
                                 }
                                 if (mIns.dest == kIns.left || mIns.dest == kIns.right) && mIns.opcode == nqNirLoad() && mIns.symbol != 0 as u64 {
                                     let wi3: usize = 0 as usize
@@ -142,13 +143,13 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                                 }
                                 mpc = mpc + 1 as usize
                             }
-                            if mulNonZero && ivSym != 0 as u64 { ivAffineUnique = true }
+                            if mulBounded && ivSym != 0 as u64 { ivAffineUnique = true }
                         }
                     }
                     kpc = kpc + 1 as usize
                 }
 
-                // Prove IV update inside loop has non-zero constant step (iv = iv + step, step != 0)
+                // Prove IV update inside loop has bounded non-zero constant step (1 <= |step| <= 65536)
                 if ivSym != 0 as u64 {
                     let upc: usize = hdrPc
                     while upc < pc {
@@ -162,7 +163,8 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                                     while cpc < apc {
                                         let cIns: *NqNirInstruction = &instructions[firstPc + cpc]
                                         if (cIns.dest == aIns.left || cIns.dest == aIns.right) &&
-                                           cIns.opcode == nqNirConstI64() && cIns.immediate != 0 as i64 {
+                                           cIns.opcode == nqNirConstI64() && cIns.immediate != 0 as i64 &&
+                                           cIns.immediate >= -65536 as i64 && cIns.immediate <= 65536 as i64 {
                                             ivStrideNonZero = true
                                         }
                                         cpc = cpc + 1 as usize
@@ -175,7 +177,24 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                     }
                 }
 
-                // Alias check: any LoadMemory in loop must use a distinct base symbol or exact same idx register
+                // Determine if storeBaseSym is a distinct local StackAlloc before the loop
+                let storeIsStackAlloc: bool = false
+                if storeBaseSym != 0 as u64 {
+                    let spc: usize = 0 as usize
+                    while spc < hdrPc {
+                        let sIns: *NqNirInstruction = &instructions[firstPc + spc]
+                        if sIns.opcode == nqNirStore() && sIns.symbol == storeBaseSym && sIns.left >= 0 as isize {
+                            if spc > 0 as usize && instructions[firstPc + spc - 1 as usize].opcode == nqNirStackAlloc() &&
+                               instructions[firstPc + spc - 1 as usize].dest == sIns.left {
+                                storeIsStackAlloc = true
+                            }
+                        }
+                        spc = spc + 1 as usize
+                    }
+                }
+
+                // Multi-alias check: LoadMemory is safe only if (a) lbSym != storeBaseSym AND at least one is StackAlloc,
+                // or (b) exact same index register (disjoint per-iteration read-modify-write).
                 let lmp: usize = hdrPc
                 while lmp < pc {
                     let lmIns: *NqNirInstruction = &instructions[firstPc + lmp]
@@ -193,8 +212,23 @@ export function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []N
                                 if bIns.dest == lbReg && bIns.opcode == nqNirLoad() { lbSym = bIns.symbol }
                                 bpc = bpc + 1 as usize
                             }
-                            if lbSym == 0 as u64 || storeBaseSym == 0 as u64 || lbSym == storeBaseSym {
-                                if liReg != storeIdxReg { aliasSafe = false }
+                            let lbIsStackAlloc: bool = false
+                            if lbSym != 0 as u64 && lbSym != storeBaseSym {
+                                let spc2: usize = 0 as usize
+                                while spc2 < hdrPc {
+                                    let s2: *NqNirInstruction = &instructions[firstPc + spc2]
+                                    if s2.opcode == nqNirStore() && s2.symbol == lbSym && s2.left >= 0 as isize &&
+                                       spc2 > 0 as usize && instructions[firstPc + spc2 - 1 as usize].opcode == nqNirStackAlloc() &&
+                                       instructions[firstPc + spc2 - 1 as usize].dest == s2.left {
+                                        lbIsStackAlloc = true
+                                    }
+                                    spc2 = spc2 + 1 as usize
+                                }
+                            }
+                            let provablyDisjointBase: bool = lbSym != 0 as u64 && storeBaseSym != 0 as u64 &&
+                                lbSym != storeBaseSym && (storeIsStackAlloc || lbIsStackAlloc)
+                            if !provablyDisjointBase && liReg != storeIdxReg {
+                                aliasSafe = false
                             }
                         }
                     }

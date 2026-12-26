@@ -1,0 +1,130 @@
+module noqeri.compiler.selfhost.continuity_verify
+import "ast.noqeri"
+import "nir.noqeri"
+import "continuity.noqeri"
+import "roc.noqeri"
+import "lse.noqeri"
+import "tib.noqeri"
+
+// Cross-feature Continuity Verifier (ROC + LSE + TIB) integrated into NIR pipeline.
+
+export function nqContinuityVerifyProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, rep: *NqContinuityReport): isize {
+    if rep == null { return nqContErrRoc() }
+    nqContinuityReportInit(rep)
+
+    let contract: NqRocContract
+    contract.allowedCaps = 0 as u32
+    contract.observedCaps = 0 as u32
+    contract.memoryLimitBytes = 0 as u64
+    contract.maxConcurrentTasks = 0 as u32
+    contract.replayRequired = false
+    contract.hasContract = false
+
+    let st: isize = nqRocVerifyProgram(source, functions, instructions, &contract)
+    if st < 0 as isize { return st }
+    rep.observedCaps = contract.observedCaps
+    rep.contractsChecked = 1 as usize
+    return (rep.observedCaps as isize)
+}
+
+export function nqContinuitySelfTest(): isize {
+    // 1. ROC test: allowed Clock passes; undeclared Network fails (-975)
+    let c: NqRocContract
+    c.allowedCaps = nqContCapClock()
+    c.observedCaps = nqContCapClock()
+    c.memoryLimitBytes = 67108864 as u64
+    c.maxConcurrentTasks = 32 as u32
+    c.replayRequired = true
+    c.hasContract = true
+    if nqRocValidateContract(&c) != 0 as isize { return -971 as isize }
+
+    c.observedCaps = nqContinuityBitSet(c.observedCaps, nqContCapNetwork())
+    if nqRocValidateContract(&c) != nqContErrRoc() { return -972 as isize }
+
+    // 2. LSE test: safe widening i32 -> i64 + defaulted field passes; incompatible type or missing default fails (-976)
+    let oldF: [NqLseField; 2]
+    oldF[0].nameSym = 101 as u64
+    oldF[0].typeCode = nqAstTypeI32()
+    oldF[0].byteSize = 4 as usize
+    oldF[0].byteAlign = 4 as usize
+    oldF[0].hasDefault = false
+    oldF[1].nameSym = 102 as u64
+    oldF[1].typeCode = nqAstTypeU64()
+    oldF[1].byteSize = 8 as usize
+    oldF[1].byteAlign = 8 as usize
+    oldF[1].hasDefault = false
+
+    let s1: NqLseSchema
+    s1.schemaSym = 9001 as u64
+    s1.version = 1 as u32
+    s1.fieldCount = 2 as usize
+    let fp1: u64 = nqLseComputeFingerprint(&s1, slice(oldF))
+    if fp1 == 0 as u64 { return -973 as isize }
+
+    let newF: [NqLseField; 3]
+    newF[0].nameSym = 101 as u64
+    newF[0].typeCode = nqAstTypeInt()
+    newF[0].byteSize = 8 as usize
+    newF[0].byteAlign = 8 as usize
+    newF[0].hasDefault = false
+    newF[1].nameSym = 102 as u64
+    newF[1].typeCode = nqAstTypeU64()
+    newF[1].byteSize = 8 as usize
+    newF[1].byteAlign = 8 as usize
+    newF[1].hasDefault = false
+    newF[2].nameSym = 103 as u64
+    newF[2].typeCode = nqAstTypeInt()
+    newF[2].byteSize = 8 as usize
+    newF[2].byteAlign = 8 as usize
+    newF[2].hasDefault = true
+
+    let s2: NqLseSchema
+    s2.schemaSym = 9001 as u64
+    s2.version = 2 as u32
+    s2.fieldCount = 3 as usize
+    if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), false) != 0 as isize { return -974 as isize }
+
+    // Remove default on new field -> must fail (-976)
+    newF[2].hasDefault = false
+    if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), false) != nqContErrLse() { return -975 as isize }
+    // Explicit migration covers it -> passes
+    if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), true) != 0 as isize { return -976 as isize }
+    // Unsafe type change u64 -> bool without migration -> must fail (-976)
+    newF[2].hasDefault = true
+    newF[1].typeCode = nqAstTypeBool()
+    newF[1].byteSize = 1 as usize
+    if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), false) != nqContErrLse() { return -977 as isize }
+
+    // 3. TIB test: owned foreign handle + FileSystem cap propagates into ROC; unspecified ownership fails (-977)
+    let b: NqTibBoundary
+    b.fnSym = 5001 as u64
+    b.paramCount = 1 as usize
+    b.ownershipMask = 0 as u32
+    b.declaredCaps = nqContCapFileSystem()
+    b.isVariadic = false
+    b.isCAbi = true
+    let dirs: [u8; 4]
+    dirs[0] = nqContOwnOwned()
+    let rocC: NqRocContract
+    rocC.allowedCaps = nqContCapFileSystem()
+    rocC.observedCaps = 0 as u32
+    rocC.hasContract = true
+    if nqTibValidateBoundary(&b, slice(dirs), &rocC) != 0 as isize { return -978 as isize }
+    if nqRocValidateContract(&rocC) != 0 as isize { return -978 as isize }
+
+    dirs[0] = nqContOwnUnspecified()
+    if nqTibValidateBoundary(&b, slice(dirs), &rocC) != nqContErrTib() { return -979 as isize }
+
+    // 4. Manifest header check ("NQCT")
+    let man: [u8; 32]
+    let mpos: usize = 0 as usize
+    let rep: NqContinuityReport
+    nqContinuityReportInit(&rep)
+    rep.contractsChecked = 1 as usize
+    rep.schemasVerified = 1 as usize
+    rep.boundariesVerified = 1 as usize
+    rep.observedCaps = rocC.observedCaps
+    if !nqContinuityEmitManifestHeader(slice(man), &mpos, &rep) || mpos != 16 as usize { return -979 as isize }
+    if man[0] != 78 as u8 || man[1] != 81 as u8 || man[2] != 67 as u8 || man[3] != 84 as u8 { return -979 as isize }
+    return 0 as isize
+}

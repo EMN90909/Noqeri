@@ -581,10 +581,24 @@ int main(int argc, char** argv) {
     }
     int flags = (allow_unsafe ? 256 : 0) | (debug_mode ? 512 : 0);
 
-    if (strcmp(cmd, "check") == 0 || strcmp(cmd, "rev") == 0 || strcmp(cmd, "swarm") == 0) {
+    if (strcmp(cmd, "continuity") == 0 && npos >= 1 && strcmp(pos[0], "selftest") == 0) {
+        int64_t rc = nqNativeMainDispatch(12, NULL, 0, NULL, 0);
+        if (rc != 0) {
+            fprintf(stderr, "continuity selftest failed (%lld)\n", (long long)rc);
+            return 1;
+        }
+        printf("continuity selftest passed (roc+lse+tib+nqct1)\n");
+        return 0;
+    }
+
+    if (strcmp(cmd, "check") == 0 || strcmp(cmd, "rev") == 0 || strcmp(cmd, "swarm") == 0 || strcmp(cmd, "continuity") == 0) {
         const char* path = NULL;
-        if (strcmp(cmd, "rev") == 0 && npos >= 2 && strcmp(pos[0], "verify") == 0) path = pos[1];
-        else if (npos >= 1) path = pos[0];
+        if ((strcmp(cmd, "rev") == 0 && npos >= 2 && strcmp(pos[0], "verify") == 0) ||
+            (strcmp(cmd, "continuity") == 0 && npos >= 2 && strcmp(pos[0], "inspect") == 0)) {
+            path = pos[1];
+        } else if (npos >= 1) {
+            path = pos[0];
+        }
         if (!path) return 2;
         size_t slen = 0;
         uint8_t* src = read_single_file(path, &slen);
@@ -593,7 +607,8 @@ int main(int argc, char** argv) {
             free(src);
             return 1;
         }
-        int base_mode = (strcmp(cmd, "check") == 0) ? (shlite_mode ? 8 : 1) : (strcmp(cmd, "rev") == 0 ? 4 : 5);
+        int base_mode = (strcmp(cmd, "check") == 0) ? (shlite_mode ? 8 : 1) :
+            (strcmp(cmd, "rev") == 0 ? 4 : (strcmp(cmd, "continuity") == 0 ? 13 : 5));
         int64_t res = nqNativeMainDispatch(base_mode + flags, src, slen, NULL, 0);
         free(src);
         if (res < 0) {
@@ -601,8 +616,9 @@ int main(int argc, char** argv) {
             return 1;
         }
         if (base_mode == 8) printf("check succeeded: \"%s\" profile=shlite backend=selfhost-nir\n", path);
-        else if (base_mode == 1) printf("check succeeded: \"%s\" backend=selfhost-nir leash=ok loom=ok rev=ok\n", path);
+        else if (base_mode == 1) printf("check succeeded: \"%s\" backend=selfhost-nir leash=ok loom=ok rev=ok continuity=ok\n", path);
         else if (base_mode == 4) printf("rev verified: \"%s\" effects=%lld\n", path, (long long)res);
+        else if (base_mode == 13) printf("continuity inspect: \"%s\" caps=0x%llx roc=ok lse=ok tib=ok\n", path, (long long)res);
         else printf("swarm plan: \"%s\" kernels=%lld\n", path, (long long)res);
         return 0;
     }

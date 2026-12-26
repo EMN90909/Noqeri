@@ -1,0 +1,68 @@
+module noqeri.compiler.selfhost.roc
+import "nir.noqeri"
+import "continuity.noqeri"
+import "rev.noqeri"
+
+// ROC — Resource & Operational Contracts Verifier.
+// Computes call-graph capability closure from NIR EffectCalls and validates
+// against declared ROC contracts (fail-closed NQR-ROC1002 = -975).
+
+export function nqRocCapForEffectCategory(cat: int): u32 {
+    if cat == 1 { return nqContCapClock() }
+    if cat == 2 { return nqContCapRandom() }
+    if cat == 3 { return nqContCapGpio() }
+    if cat == 4 { return nqContCapI2c() }
+    if cat == 5 { return nqContCapSpi() }
+    if cat == 6 { return nqContCapUart() }
+    if cat == 7 { return nqContCapTimer() }
+    if cat == 8 { return nqContCapAdc() }
+    if cat == 9 { return nqContCapMmio() }
+    return 0 as u32
+}
+
+export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, contract: *NqRocContract): isize {
+    if contract == null { return nqContErrRoc() }
+    let observed: u32 = 0 as u32
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        let fnInfo: *NqNirFunction = &functions[fi]
+        let firstPc: usize = fnInfo.firstInstruction
+        let countPc: usize = fnInfo.instructionCount
+        if firstPc + countPc > len(instructions) { return nqContErrRoc() }
+        let pc: usize = 0 as usize
+        while pc < countPc {
+            let ins: *NqNirInstruction = &instructions[firstPc + pc]
+            if ins.opcode == nqNirEffectCall() || (ins.opcode == nqNirCall() && (ins.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32) {
+                let cat: int = nqRevClassifyCall(source, ins.sourceStart, ins.sourceEnd)
+                let bit: u32 = nqRocCapForEffectCategory(cat)
+                if bit != 0 as u32 { observed = nqContinuityBitSet(observed, bit) }
+            }
+            pc = pc + 1 as usize
+        }
+        fi = fi + 1 as usize
+    }
+    contract.observedCaps = observed
+    return 0 as isize
+}
+
+export function nqRocValidateContract(contract: *NqRocContract): isize {
+    if contract == null { return nqContErrRoc() }
+    if !contract.hasContract { return 0 as isize }
+    // Verify every observed capability bit is permitted in contract.allowedCaps
+    let b: u32 = 1 as u32
+    let i: usize = 0 as usize
+    while i < 16 as usize {
+        if nqContinuityBitPresent(contract.observedCaps, b) && !nqContinuityBitPresent(contract.allowedCaps, b) {
+            return nqContErrRoc()
+        }
+        b = b * 2 as u32
+        i = i + 1 as usize
+    }
+    return 0 as isize
+}
+
+export function nqRocVerifyProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, contract: *NqRocContract): isize {
+    let st: isize = nqRocObserveProgramCaps(source, functions, instructions, contract)
+    if st < 0 as isize { return st }
+    return nqRocValidateContract(contract)
+}

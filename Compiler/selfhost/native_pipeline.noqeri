@@ -12,6 +12,8 @@ import "loom.noqeri"
 import "swarm.noqeri"
 import "spark.noqeri"
 import "rev.noqeri"
+import "continuity.noqeri"
+import "continuity_verify.noqeri"
 import "llvm_emitter.noqeri"
 import "c_emitter.noqeri"
 import "shlite.noqeri"
@@ -148,6 +150,11 @@ function nqNativeFinishPipeline(baseMode: int, src: []u8, out: []u8,
 
     if baseMode == 4 { return rv }
 
+    let contRep: NqContinuityReport
+    let cv: isize = nqContinuityVerifyProgram(src, fnSlice, inSlice, &contRep)
+    if cv < 0 as isize { return cv }
+    if baseMode == 13 { return cv }
+
     let etchStats: NqEtchStats
     nqEtchOptimizeProgram(fnSlice, inSlice, &etchStats)
 
@@ -225,6 +232,7 @@ function nqNativeMainDispatchLarge(mode: int, src: []u8, out: []u8): isize {
 export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
     let baseMode: int = mode % 16
     if baseMode == 10 { return nqRevSelfTest() }
+    if baseMode == 12 { return nqContinuitySelfTest() }
     if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
     let src: []u8 = slice(sourcePtr, sourceLen)
     let unsafeAllowed: bool = (mode / 256) % 2 == 1

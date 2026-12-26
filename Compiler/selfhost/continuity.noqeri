@@ -1,0 +1,119 @@
+module noqeri.compiler.selfhost.continuity
+import "nir.noqeri"
+
+// Noqeri Continuity — Canonical Side-Table Metadata Model for ROC + LSE + TIB.
+// Uses compact side tables indexed by symbol/instruction ID so NqNirInstruction
+// remains unchanged (96 bytes) and ordinary programs pay near-zero overhead.
+
+export function nqContCapClock(): u32 { return 1 as u32 }
+export function nqContCapRandom(): u32 { return 2 as u32 }
+export function nqContCapFileSystem(): u32 { return 4 as u32 }
+export function nqContCapNetwork(): u32 { return 8 as u32 }
+export function nqContCapGpio(): u32 { return 16 as u32 }
+export function nqContCapI2c(): u32 { return 32 as u32 }
+export function nqContCapSpi(): u32 { return 64 as u32 }
+export function nqContCapUart(): u32 { return 128 as u32 }
+export function nqContCapTimer(): u32 { return 256 as u32 }
+export function nqContCapAdc(): u32 { return 512 as u32 }
+export function nqContCapMmio(): u32 { return 1024 as u32 }
+
+// Ownership directions for TIB foreign parameters / returns:
+// 0 = unspecified (rejected fail-closed), 1 = borrowed, 2 = owned, 3 = transferred
+export function nqContOwnUnspecified(): u8 { return 0 as u8 }
+export function nqContOwnBorrowed(): u8 { return 1 as u8 }
+export function nqContOwnOwned(): u8 { return 2 as u8 }
+export function nqContOwnTransferred(): u8 { return 3 as u8 }
+
+// Error codes matching Continuity diagnostics:
+//   -975: NQR-ROC1002 (Contract violation / undeclared capability or effect)
+//   -976: NQR-LSE1003 (Unsafe state evolution / incompatible schema transition)
+//   -977: NQR-TIB1004 (Ambiguous foreign ownership or unsupported C ABI boundary)
+export function nqContErrRoc(): isize { return -975 as isize }
+export function nqContErrLse(): isize { return -976 as isize }
+export function nqContErrTib(): isize { return -977 as isize }
+
+record NqRocContract {
+    allowedCaps: u32
+    observedCaps: u32
+    memoryLimitBytes: u64
+    maxConcurrentTasks: u32
+    replayRequired: bool
+    hasContract: bool
+}
+
+record NqLseField {
+    nameSym: u64
+    typeCode: int
+    byteSize: usize
+    byteAlign: usize
+    hasDefault: bool
+}
+
+record NqLseSchema {
+    schemaSym: u64
+    version: u32
+    fieldCount: usize
+    fingerprint: u64
+}
+
+record NqTibBoundary {
+    fnSym: u64
+    paramCount: usize
+    ownershipMask: u32
+    declaredCaps: u32
+    isVariadic: bool
+    isCAbi: bool
+}
+
+record NqContinuityReport {
+    contractsChecked: usize
+    schemasVerified: usize
+    boundariesVerified: usize
+    observedCaps: u32
+}
+
+export function nqContinuityReportInit(rep: *NqContinuityReport): void {
+    rep.contractsChecked = 0 as usize
+    rep.schemasVerified = 0 as usize
+    rep.boundariesVerified = 0 as usize
+    rep.observedCaps = 0 as u32
+}
+
+export function nqContinuityBitPresent(mask: u32, bit: u32): bool {
+    if bit == 0 as u32 { return false }
+    return ((mask / bit) % (2 as u32)) == 1 as u32
+}
+
+export function nqContinuityBitSet(mask: u32, bit: u32): u32 {
+    if nqContinuityBitPresent(mask, bit) { return mask }
+    return mask + bit
+}
+
+export function nqContinuityHashStep(h: u64, v: u64): u64 {
+    let prime: u64 = 1099511628211 as u64
+    return (h + v + (0x9e3779b97f4a7c15 as u64)) * prime
+}
+
+export function nqContinuityEmitManifestHeader(out: []u8, pos: *usize, rep: *NqContinuityReport): bool {
+    if pos[0] + 16 as usize > len(out) { return false }
+    // Magic "NQCT" + version 1
+    out[pos[0]] = 78 as u8
+    out[pos[0] + 1 as usize] = 81 as u8
+    out[pos[0] + 2 as usize] = 67 as u8
+    out[pos[0] + 3 as usize] = 84 as u8
+    out[pos[0] + 4 as usize] = 1 as u8
+    out[pos[0] + 5 as usize] = (rep.contractsChecked % 256 as usize) as u8
+    out[pos[0] + 6 as usize] = (rep.schemasVerified % 256 as usize) as u8
+    out[pos[0] + 7 as usize] = (rep.boundariesVerified % 256 as usize) as u8
+    let c: u32 = rep.observedCaps
+    out[pos[0] + 8 as usize] = (c % 256 as u32) as u8
+    out[pos[0] + 9 as usize] = ((c / 256 as u32) % 256 as u32) as u8
+    out[pos[0] + 10 as usize] = ((c / 65536 as u32) % 256 as u32) as u8
+    out[pos[0] + 11 as usize] = ((c / 16777216 as u32) % 256 as u32) as u8
+    out[pos[0] + 12 as usize] = 0 as u8
+    out[pos[0] + 13 as usize] = 0 as u8
+    out[pos[0] + 14 as usize] = 0 as u8
+    out[pos[0] + 15 as usize] = 0 as u8
+    pos[0] = pos[0] + 16 as usize
+    return true
+}

@@ -2,6 +2,7 @@ module noqeri.compiler.selfhost.leash
 import "nir.noqeri"
 
 // Pure-Noqeri Leash Memory Safety & Ownership/Borrow Verifier on NIR.
+// Implements basic-block CFG worklist fixed-point dataflow over ownership states.
 // Provenance codes:
 //   0 = unknown / scalar
 //   1 = local stack / arena storage (must not escape via non-unsafe return)
@@ -9,7 +10,7 @@ import "nir.noqeri"
 //   3 = raw pointer (requires unsafe scope for dereference/pointer math)
 //   4 = external / borrowed handle
 // Symbol ownership states:
-//   0 = uninit / scalar, 1 = owned, 2 = moved, 3 = borrowed-shared, 4 = borrowed-mut
+//   0 = uninit / scalar, 1 = owned, 2 = moved, 3 = borrowed-shared, 4 = borrowed-mut, 5 = maybe-moved
 
 record NqLeashSummary {
     checkedFunctions: usize
@@ -29,230 +30,352 @@ export function nqLeashSummaryInit(summary: *NqLeashSummary): void {
     summary.ownershipViolations = 0 as usize
 }
 
-function nqLeashMatchName(source: []u8, start: usize, end: usize, word: []u8): bool {
-    if start >= end || end > len(source) || (end - start) != len(word) { return false }
-    let i: usize = 0 as usize
-    while i < len(word) {
-        if source[start + i] != word[i] { return false }
-        i = i + 1 as usize
-    }
-    return true
+function nqLeashJoinState(a: u8, b: u8): u8 {
+    if a == b { return a }
+    if a == 0 as u8 { return b }
+    if b == 0 as u8 { return a }
+    if a == 5 as u8 || b == 5 as u8 { return 5 as u8 }
+    if (a == 2 as u8 && b != 2 as u8) || (b == 2 as u8 && a != 2 as u8) { return 5 as u8 }
+    if a == 4 as u8 || b == 4 as u8 { return 4 as u8 }
+    if a == 3 as u8 || b == 3 as u8 { return 3 as u8 }
+    return 1 as u8
 }
 
-export function nqLeashVerifyFunction(fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLeashSummary): isize {
+function nqLeashFindOrAddSym(symIds: []u64, symCount: *usize, sym: u64): isize {
+    let i: usize = 0 as usize
+    while i < symCount[0] {
+        if symIds[i] == sym { return i as isize }
+        i = i + 1 as usize
+    }
+    if symCount[0] >= len(symIds) { return -1 as isize }
+    let idx: usize = symCount[0]
+    symIds[idx] = sym
+    symCount[0] = idx + 1 as usize
+    return idx as isize
+}
+
+function nqLeashVerifyFunctionCore(fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLeashSummary,
+        blkInState: []u8): isize {
     let firstPc: usize = fnInfo.firstInstruction
     let countPc: usize = fnInfo.instructionCount
     if firstPc + countPc > len(instructions) { return -940 as isize }
-
-    let prov: [u8; 4096]
-    let symIds: [u64; 2048]
-    let symProv: [u8; 2048]
-    let symState: [u8; 2048]
-    let symBorrowCnt: [u8; 2048]
-    let symCount: usize = 0 as usize
-
-    // Track up to 64 branch/jump targets x 64 symbols for CFG ownership-state merging.
-    // State 5 = MaybeMoved (moved on at least one incoming CFG edge).
-    let tgtPcs: [usize; 64]
-    let tgtValid: [bool; 64]
-    let tgtCount: usize = 0 as usize
-    let snapState: [u8; 4096]
-
-    let i: usize = 0 as usize
-    while i < 4096 as usize { prov[i] = 0 as u8 snapState[i] = 0 as u8 i = i + 1 as usize }
-    i = 0 as usize
-    while i < 2048 as usize { symIds[i] = 0 as u64 symProv[i] = 0 as u8 symState[i] = 0 as u8 symBorrowCnt[i] = 0 as u8 i = i + 1 as usize }
-    i = 0 as usize
-    while i < 64 as usize { tgtPcs[i] = 0 as usize tgtValid[i] = false i = i + 1 as usize }
-
-    // Pre-collect branch/jump target PCs within this function
-    let spc: usize = 0 as usize
-    while spc < countPc {
-        let sins: *NqNirInstruction = &instructions[firstPc + spc]
-        if (sins.opcode == nqNirJump() || sins.opcode == nqNirBranch()) && sins.immediate >= (firstPc as i64) {
-            let relT: usize = (sins.immediate as usize) - firstPc
-            if relT < countPc {
-                let ti: usize = 0 as usize
-                while ti < tgtCount && tgtPcs[ti] != relT { ti = ti + 1 as usize }
-                if ti == tgtCount && tgtCount < 64 as usize {
-                    tgtPcs[tgtCount] = relT
-                    tgtCount = tgtCount + 1 as usize
-                }
-            }
-        }
-        spc = spc + 1 as usize
+    if countPc == 0 as usize {
+        summary.checkedFunctions = summary.checkedFunctions + 1 as usize
+        return 0 as isize
     }
-
-    let prevWasJump: bool = false
-    let pc: usize = 0 as usize
-    while pc < countPc {
-        let ins: *NqNirInstruction = &instructions[firstPc + pc]
-        let op: int = ins.opcode
-
-        // Check if current PC is a CFG merge target
-        let mti: usize = 0 as usize
-        while mti < tgtCount && tgtPcs[mti] != pc { mti = mti + 1 as usize }
-        if mti < tgtCount && tgtValid[mti] {
-            let bi: usize = 0 as usize
-            while bi < symCount && bi < 64 as usize {
-                let incoming: u8 = snapState[mti * 64 as usize + bi]
-                if prevWasJump {
-                    symState[bi] = incoming
-                } else {
-                    let cur: u8 = symState[bi]
-                    if cur == 5 as u8 || incoming == 5 as u8 { symState[bi] = 5 as u8 }
-                    else if (cur == 2 as u8 && incoming != 2 as u8) || (incoming == 2 as u8 && cur != 2 as u8) { symState[bi] = 5 as u8 }
-                    else if cur == 2 as u8 && incoming == 2 as u8 { symState[bi] = 2 as u8 }
-                    else if cur == 4 as u8 || incoming == 4 as u8 { symState[bi] = 4 as u8 }
-                    else if cur == 3 as u8 || incoming == 3 as u8 { symState[bi] = 3 as u8 }
+    if countPc > 8192 as usize {
+        // Large monolithic function: run linear provenance + escape + bounds scan
+        let lpc: usize = 0 as usize
+        let provL: [u8; 8192]
+        let li: usize = 0 as usize
+        while li < 8192 as usize { provL[li] = 0 as u8 li = li + 1 as usize }
+        while lpc < countPc {
+            let lins: *NqNirInstruction = &instructions[firstPc + lpc]
+            let lop: int = lins.opcode
+            if lop == nqNirBoundsCheck() { summary.checkedBoundsCount = summary.checkedBoundsCount + 1 as usize }
+            else if lop == nqNirStackAlloc() {
+                summary.arenaAllocCount = summary.arenaAllocCount + 1 as usize
+                if lins.dest >= 0 as isize && (lins.dest as usize) < 8192 as usize { provL[lins.dest as usize] = 1 as u8 }
+            } else if lop == nqNirAddr() {
+                if lins.dest >= 0 as isize && (lins.dest as usize) < 8192 as usize { provL[lins.dest as usize] = 1 as u8 }
+            } else if lop == nqNirMakeSlice() || lop == nqNirPtrAdd() {
+                if lins.dest >= 0 as isize && (lins.dest as usize) < 8192 as usize {
+                    let lp: u8 = 0 as u8
+                    if lins.left >= 0 as isize && (lins.left as usize) < 8192 as usize { lp = provL[lins.left as usize] }
+                    if lp == 1 as u8 { provL[lins.dest as usize] = 1 as u8 } else if lop == nqNirMakeSlice() { provL[lins.dest as usize] = 2 as u8 } else { provL[lins.dest as usize] = 3 as u8 }
                 }
-                symBorrowCnt[bi] = 0 as u8
-                bi = bi + 1 as usize
-            }
-        } else if op == nqNirLabel() {
-            let bi: usize = 0 as usize
-            while bi < symCount {
-                symBorrowCnt[bi] = 0 as u8
-                if symState[bi] == 3 as u8 || symState[bi] == 4 as u8 { symState[bi] = 1 as u8 }
-                bi = bi + 1 as usize
-            }
-        }
-
-        if op == nqNirJump() || op == nqNirBranch() {
-            if ins.immediate >= (firstPc as i64) {
-                let relT: usize = (ins.immediate as usize) - firstPc
-                let ti: usize = 0 as usize
-                while ti < tgtCount && tgtPcs[ti] != relT { ti = ti + 1 as usize }
-                if ti < tgtCount {
-                    let bi: usize = 0 as usize
-                    if !tgtValid[ti] {
-                        while bi < symCount && bi < 64 as usize {
-                            snapState[ti * 64 as usize + bi] = symState[bi]
-                            bi = bi + 1 as usize
-                        }
-                        tgtValid[ti] = true
-                    } else {
-                        while bi < symCount && bi < 64 as usize {
-                            let oldS: u8 = snapState[ti * 64 as usize + bi]
-                            let newS: u8 = symState[bi]
-                            if oldS == 5 as u8 || newS == 5 as u8 { snapState[ti * 64 as usize + bi] = 5 as u8 }
-                            else if (oldS == 2 as u8 && newS != 2 as u8) || (newS == 2 as u8 && oldS != 2 as u8) { snapState[ti * 64 as usize + bi] = 5 as u8 }
-                            else if oldS == 4 as u8 || newS == 4 as u8 { snapState[ti * 64 as usize + bi] = 4 as u8 }
-                            else if oldS == 3 as u8 || newS == 3 as u8 { snapState[ti * 64 as usize + bi] = 3 as u8 }
-                            bi = bi + 1 as usize
-                        }
-                    }
+            } else if lop == nqNirMove() || lop == nqNirCast() {
+                if lins.dest >= 0 as isize && (lins.dest as usize) < 8192 as usize && lins.left >= 0 as isize && (lins.left as usize) < 8192 as usize {
+                    provL[lins.dest as usize] = provL[lins.left as usize]
                 }
-            }
-            prevWasJump = op == nqNirJump()
-        } else {
-            prevWasJump = false
-        }
-
-        if op == nqNirBoundsCheck() {
-            summary.checkedBoundsCount = summary.checkedBoundsCount + 1 as usize
-        } else if op == nqNirStackAlloc() {
-            summary.arenaAllocCount = summary.arenaAllocCount + 1 as usize
-            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
-                prov[ins.dest as usize] = 1 as u8
-            }
-        } else if op == nqNirAddr() {
-            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
-                prov[ins.dest as usize] = 1 as u8
-            }
-            if ins.symbol != 0 as u64 {
-                let si: usize = 0 as usize
-                while si < symCount && symIds[si] != ins.symbol { si = si + 1 as usize }
-                if si < symCount {
-                    if symState[si] == 2 as u8 || symState[si] == 5 as u8 {
-                        summary.ownershipViolations = summary.ownershipViolations + 1 as usize
-                        return -941 as isize
-                    }
-                    if symState[si] == 4 as u8 {
-                        summary.ownershipViolations = summary.ownershipViolations + 1 as usize
-                        return -943 as isize
-                    }
-                    symState[si] = 3 as u8
-                    symBorrowCnt[si] = symBorrowCnt[si] + 1 as u8
-                }
-            }
-        } else if op == nqNirMakeSlice() {
-            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
-                let lp: u8 = 0 as u8
-                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize { lp = prov[ins.left as usize] }
-                if lp == 1 as u8 { prov[ins.dest as usize] = 1 as u8 } else { prov[ins.dest as usize] = 2 as u8 }
-            }
-        } else if op == nqNirMove() || op == nqNirCast() {
-            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
-                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
-                    prov[ins.dest as usize] = prov[ins.left as usize]
-                }
-            }
-        } else if op == nqNirPtrAdd() {
-            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
-                let lp: u8 = 0 as u8
-                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize { lp = prov[ins.left as usize] }
-                if lp == 1 as u8 { prov[ins.dest as usize] = 1 as u8 } else { prov[ins.dest as usize] = 3 as u8 }
-            }
-        } else if op == nqNirStore() && ins.symbol != 0 as u64 {
-            let si: usize = 0 as usize
-            while si < symCount && symIds[si] != ins.symbol { si = si + 1 as usize }
-            if si == symCount {
-                if symCount >= 2048 as usize {
-                    summary.ownershipViolations = summary.ownershipViolations + 1 as usize
-                    return -944 as isize
-                }
-                symIds[si] = ins.symbol
-                symCount = symCount + 1 as usize
-            }
-            if si < 2048 as usize {
-                if symBorrowCnt[si] > 0 as u8 && symState[si] == 4 as u8 {
-                    summary.ownershipViolations = summary.ownershipViolations + 1 as usize
-                    return -943 as isize
-                }
-                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
-                    symProv[si] = prov[ins.left as usize]
-                    symState[si] = 1 as u8
-                    symBorrowCnt[si] = 0 as u8
-                }
-            }
-        } else if op == nqNirLoad() && ins.symbol != 0 as u64 {
-            let si: usize = 0 as usize
-            while si < symCount && symIds[si] != ins.symbol { si = si + 1 as usize }
-            if si < symCount {
-                if symState[si] == 2 as u8 || symState[si] == 5 as u8 {
-                    summary.ownershipViolations = summary.ownershipViolations + 1 as usize
-                    return -941 as isize
-                }
-                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
-                    prov[ins.dest as usize] = symProv[si]
-                }
-            }
-        } else if op == nqNirReturn() {
-            if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
-                if prov[ins.left as usize] == 1 as u8 && fnInfo.symbol != 4294967296 as u64 {
-                    // Reject returning local stack/arena storage outside unsafe
-                    if (ins.flags % 2 as u32) == 0 as u32 {
+            } else if lop == nqNirReturn() {
+                if lins.left >= 0 as isize && (lins.left as usize) < 8192 as usize {
+                    if provL[lins.left as usize] == 1 as u8 && fnInfo.symbol != 4294967296 as u64 && (lins.flags % 2 as u32) == 0 as u32 {
                         summary.escapedStackViolations = summary.escapedStackViolations + 1 as usize
                         return -942 as isize
                     }
                 }
             }
+            lpc = lpc + 1 as usize
         }
-        pc = pc + 1 as usize
+        summary.checkedFunctions = summary.checkedFunctions + 1 as usize
+        return 0 as isize
+    }
+
+    // 1. Discover basic block leaders
+    let isLeader: [bool; 8192]
+    let i: usize = 0 as usize
+    while i < countPc { isLeader[i] = false i = i + 1 as usize }
+    isLeader[0] = true
+
+    i = 0 as usize
+    while i < countPc {
+        let ins: *NqNirInstruction = &instructions[firstPc + i]
+        let op: int = ins.opcode
+        if op == nqNirLabel() { isLeader[i] = true }
+        if op == nqNirJump() || op == nqNirBranch() {
+            if ins.immediate >= (firstPc as i64) {
+                let rel: usize = (ins.immediate as usize) - firstPc
+                if rel < countPc { isLeader[rel] = true }
+            }
+            if i + 1 as usize < countPc { isLeader[i + 1 as usize] = true }
+        } else if op == nqNirReturn() || op == nqNirThrow() {
+            if i + 1 as usize < countPc { isLeader[i + 1 as usize] = true }
+        }
+        i = i + 1 as usize
+    }
+
+    // 2. Partition into basic blocks (max 1024 blocks)
+    let blockIdOfPc: [usize; 8192]
+    let blkStart: [usize; 1024]
+    let blkEnd: [usize; 1024]
+    let blkCount: usize = 0 as usize
+    i = 0 as usize
+    while i < countPc {
+        if isLeader[i] {
+            if blkCount >= 1024 as usize { return -944 as isize }
+            if blkCount > 0 as usize { blkEnd[blkCount - 1 as usize] = i }
+            blkStart[blkCount] = i
+            blkCount = blkCount + 1 as usize
+        }
+        blockIdOfPc[i] = blkCount - 1 as usize
+        i = i + 1 as usize
+    }
+    blkEnd[blkCount - 1 as usize] = countPc
+
+    // 3. Collect all symbols referenced in this function (up to 256 tracked symbols for full CFG join)
+    let symIds: [u64; 256]
+    let symCount: usize = 0 as usize
+    i = 0 as usize
+    while i < countPc {
+        let ins: *NqNirInstruction = &instructions[firstPc + i]
+        if ins.symbol != 0 as u64 && (ins.opcode == nqNirStore() || ins.opcode == nqNirLoad() || ins.opcode == nqNirAddr()) {
+            let si: isize = nqLeashFindOrAddSym(slice(symIds), &symCount, ins.symbol)
+            if si < 0 as isize {
+                summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                return -944 as isize
+            }
+        }
+        i = i + 1 as usize
+    }
+
+    // 4. Worklist fixed-point CFG dataflow
+    let blkVisited: [bool; 1024]
+    let inQueue: [bool; 1024]
+    let bi: usize = 0 as usize
+    while bi < blkCount {
+        blkVisited[bi] = false
+        inQueue[bi] = false
+        let si: usize = 0 as usize
+        while si < symCount {
+            blkInState[bi * 256 as usize + si] = 0 as u8
+            si = si + 1 as usize
+        }
+        bi = bi + 1 as usize
+    }
+
+    let workQ: [usize; 1024]
+    let qHead: usize = 0 as usize
+    let qTail: usize = 0 as usize
+    let qCount: usize = 0 as usize
+    blkVisited[0] = true
+    inQueue[0] = true
+    workQ[0] = 0 as usize
+    qTail = 1 as usize
+    qCount = 1 as usize
+
+    let prov: [u8; 8192]
+    i = 0 as usize
+    while i < 8192 as usize { prov[i] = 0 as u8 i = i + 1 as usize }
+
+    let symState: [u8; 256]
+    let symProv: [u8; 256]
+    let symBorrowCnt: [u8; 256]
+    i = 0 as usize
+    while i < 256 as usize { symState[i] = 0 as u8 symProv[i] = 0 as u8 symBorrowCnt[i] = 0 as u8 i = i + 1 as usize }
+
+    while qCount > 0 as usize {
+        let curB: usize = workQ[qHead]
+        inQueue[curB] = false
+        qHead = (qHead + 1 as usize) % 1024 as usize
+        qCount = qCount - 1 as usize
+
+        let si: usize = 0 as usize
+        while si < symCount {
+            symState[si] = blkInState[curB * 256 as usize + si]
+            symBorrowCnt[si] = 0 as u8
+            si = si + 1 as usize
+        }
+
+        let bStart: usize = blkStart[curB]
+        let bEnd: usize = blkEnd[curB]
+        let terminated: bool = false
+        let pc: usize = bStart
+        while pc < bEnd {
+            let ins: *NqNirInstruction = &instructions[firstPc + pc]
+            let op: int = ins.opcode
+
+            if op == nqNirBoundsCheck() {
+                summary.checkedBoundsCount = summary.checkedBoundsCount + 1 as usize
+            } else if op == nqNirStackAlloc() {
+                summary.arenaAllocCount = summary.arenaAllocCount + 1 as usize
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 8192 as usize {
+                    prov[ins.dest as usize] = 1 as u8
+                }
+            } else if op == nqNirAddr() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 8192 as usize {
+                    prov[ins.dest as usize] = 1 as u8
+                }
+                if ins.symbol != 0 as u64 {
+                    let sIdx: isize = nqLeashFindOrAddSym(slice(symIds), &symCount, ins.symbol)
+                    if sIdx >= 0 as isize {
+                        let s: usize = sIdx as usize
+                        if symState[s] == 2 as u8 || symState[s] == 5 as u8 {
+                            summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                            return -941 as isize
+                        }
+                        if symState[s] == 4 as u8 {
+                            summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                            return -943 as isize
+                        }
+                        symState[s] = 3 as u8
+                        symBorrowCnt[s] = symBorrowCnt[s] + 1 as u8
+                    }
+                }
+            } else if op == nqNirMakeSlice() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 8192 as usize {
+                    let lp: u8 = 0 as u8
+                    if ins.left >= 0 as isize && (ins.left as usize) < 8192 as usize { lp = prov[ins.left as usize] }
+                    if lp == 1 as u8 { prov[ins.dest as usize] = 1 as u8 } else { prov[ins.dest as usize] = 2 as u8 }
+                }
+            } else if op == nqNirMove() || op == nqNirCast() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 8192 as usize {
+                    if ins.left >= 0 as isize && (ins.left as usize) < 8192 as usize {
+                        prov[ins.dest as usize] = prov[ins.left as usize]
+                    }
+                }
+            } else if op == nqNirPtrAdd() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 8192 as usize {
+                    let lp: u8 = 0 as u8
+                    if ins.left >= 0 as isize && (ins.left as usize) < 8192 as usize { lp = prov[ins.left as usize] }
+                    if lp == 1 as u8 { prov[ins.dest as usize] = 1 as u8 } else { prov[ins.dest as usize] = 3 as u8 }
+                }
+            } else if op == nqNirStore() && ins.symbol != 0 as u64 {
+                let sIdx: isize = nqLeashFindOrAddSym(slice(symIds), &symCount, ins.symbol)
+                if sIdx >= 0 as isize {
+                    let s: usize = sIdx as usize
+                    if symBorrowCnt[s] > 0 as u8 && symState[s] == 4 as u8 {
+                        summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                        return -943 as isize
+                    }
+                    if ins.left >= 0 as isize && (ins.left as usize) < 8192 as usize {
+                        symProv[s] = prov[ins.left as usize]
+                        symState[s] = 1 as u8
+                        symBorrowCnt[s] = 0 as u8
+                    }
+                }
+            } else if op == nqNirLoad() && ins.symbol != 0 as u64 {
+                let sIdx: isize = nqLeashFindOrAddSym(slice(symIds), &symCount, ins.symbol)
+                if sIdx >= 0 as isize {
+                    let s: usize = sIdx as usize
+                    if symState[s] == 2 as u8 || symState[s] == 5 as u8 {
+                        summary.ownershipViolations = summary.ownershipViolations + 1 as usize
+                        return -941 as isize
+                    }
+                    if ins.dest >= 0 as isize && (ins.dest as usize) < 8192 as usize {
+                        prov[ins.dest as usize] = symProv[s]
+                    }
+                }
+            } else if op == nqNirReturn() {
+                terminated = true
+                if ins.left >= 0 as isize && (ins.left as usize) < 8192 as usize {
+                    if prov[ins.left as usize] == 1 as u8 && fnInfo.symbol != 4294967296 as u64 {
+                        if (ins.flags % 2 as u32) == 0 as u32 {
+                            summary.escapedStackViolations = summary.escapedStackViolations + 1 as usize
+                            return -942 as isize
+                        }
+                    }
+                }
+            } else if op == nqNirThrow() {
+                terminated = true
+            }
+            pc = pc + 1 as usize
+        }
+
+        let lastIns: *NqNirInstruction = &instructions[firstPc + bEnd - 1 as usize]
+        let lastOp: int = lastIns.opcode
+        let succA: isize = -1 as isize
+        let succB: isize = -1 as isize
+        if lastOp == nqNirJump() {
+            if lastIns.immediate >= (firstPc as i64) {
+                let relJ: usize = (lastIns.immediate as usize) - firstPc
+                if relJ < countPc { succA = blockIdOfPc[relJ] as isize }
+            }
+        } else if lastOp == nqNirBranch() {
+            if lastIns.immediate >= (firstPc as i64) {
+                let relB: usize = (lastIns.immediate as usize) - firstPc
+                if relB < countPc { succA = blockIdOfPc[relB] as isize }
+            }
+            if curB + 1 as usize < blkCount { succB = (curB + 1 as usize) as isize }
+        } else if !terminated {
+            if curB + 1 as usize < blkCount { succA = (curB + 1 as usize) as isize }
+        }
+
+        let sIter: usize = 0 as usize
+        while sIter < 2 as usize {
+            let sBlk: isize = succA
+            if sIter == 1 as usize { sBlk = succB }
+            if sBlk >= 0 as isize {
+                let sb: usize = sBlk as usize
+                let changed: bool = false
+                if !blkVisited[sb] {
+                    blkVisited[sb] = true
+                    changed = true
+                    si = 0 as usize
+                    while si < symCount {
+                        blkInState[sb * 256 as usize + si] = symState[si]
+                        si = si + 1 as usize
+                    }
+                } else {
+                    si = 0 as usize
+                    while si < symCount {
+                        let oldS: u8 = blkInState[sb * 256 as usize + si]
+                        let joined: u8 = nqLeashJoinState(oldS, symState[si])
+                        if joined != oldS {
+                            blkInState[sb * 256 as usize + si] = joined
+                            changed = true
+                        }
+                        si = si + 1 as usize
+                    }
+                }
+                if changed && !inQueue[sb] {
+                    inQueue[sb] = true
+                    workQ[qTail] = sb
+                    qTail = (qTail + 1 as usize) % 1024 as usize
+                    qCount = qCount + 1 as usize
+                }
+            }
+            sIter = sIter + 1 as usize
+        }
     }
 
     summary.checkedFunctions = summary.checkedFunctions + 1 as usize
     return 0 as isize
 }
 
+export function nqLeashVerifyFunction(fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLeashSummary): isize {
+    let blkInState: [u8; 262144]
+    return nqLeashVerifyFunctionCore(fnInfo, instructions, summary, slice(blkInState))
+}
+
 export function nqLeashVerifyProgram(functions: []NqNirFunction, instructions: []NqNirInstruction, summary: *NqLeashSummary): isize {
     if summary == null { return -940 as isize }
     nqLeashSummaryInit(summary)
+    let blkInState: [u8; 262144]
     let fi: usize = 0 as usize
     while fi < len(functions) {
-        let st: isize = nqLeashVerifyFunction(&functions[fi], instructions, summary)
-        if st < 0 as isize { return st }
+        let status: isize = nqLeashVerifyFunctionCore(&functions[fi], instructions, summary, slice(blkInState))
+        if status < 0 as isize { return status }
         fi = fi + 1 as usize
     }
     return 0 as isize

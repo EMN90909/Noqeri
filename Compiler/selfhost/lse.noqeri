@@ -1,0 +1,75 @@
+module noqeri.compiler.selfhost.lse
+import "ast.noqeri"
+import "continuity.noqeri"
+
+// LSE — Live State Evolution Schema Fingerprinter & Compatibility Verifier.
+// Verifies persisted record transitions (v1 -> v2) at explicit safe points,
+// rejecting unsafe narrowing, incompatible type changes, or missing required fields
+// without defaults (NQR-LSE1003 = -976).
+
+export function nqLseComputeFingerprint(schema: *NqLseSchema, fields: []NqLseField): u64 {
+    if schema == null { return 0 as u64 }
+    let h: u64 = 14695981039346656037 as u64
+    h = nqContinuityHashStep(h, schema.schemaSym)
+    h = nqContinuityHashStep(h, schema.version as u64)
+    let i: usize = 0 as usize
+    while i < schema.fieldCount && i < len(fields) {
+        h = nqContinuityHashStep(h, fields[i].nameSym)
+        h = nqContinuityHashStep(h, fields[i].typeCode as u64)
+        h = nqContinuityHashStep(h, fields[i].byteSize as u64)
+        h = nqContinuityHashStep(h, fields[i].byteAlign as u64)
+        i = i + 1 as usize
+    }
+    schema.fingerprint = h
+    return h
+}
+
+export function nqLseTypesCompatible(oldType: int, oldSize: usize, newType: int, newSize: usize): bool {
+    if oldType == newType && newSize >= oldSize { return true }
+    // Safe signed/unsigned widening within integer family
+    if (oldType == nqAstTypeI8() || oldType == nqAstTypeI16() || oldType == nqAstTypeI32() || oldType == nqAstTypeInt()) &&
+       (newType == nqAstTypeI16() || newType == nqAstTypeI32() || newType == nqAstTypeInt()) &&
+       newSize >= oldSize {
+        return true
+    }
+    if (oldType == nqAstTypeU8() || oldType == nqAstTypeU16() || oldType == nqAstTypeU32() || oldType == nqAstTypeU64()) &&
+       (newType == nqAstTypeU16() || newType == nqAstTypeU32() || newType == nqAstTypeU64()) &&
+       newSize >= oldSize {
+        return true
+    }
+    return false
+}
+
+export function nqLseVerifyEvolution(oldSchema: *NqLseSchema, oldFields: []NqLseField,
+        newSchema: *NqLseSchema, newFields: []NqLseField, hasExplicitMigration: bool): isize {
+    if oldSchema == null || newSchema == null { return nqContErrLse() }
+    if newSchema.version < oldSchema.version { return nqContErrLse() }
+
+    // Every field in newSchema must either exist compatibly in oldSchema, have a default, or be covered by an explicit migration.
+    let ni: usize = 0 as usize
+    while ni < newSchema.fieldCount && ni < len(newFields) {
+        let nf: *NqLseField = &newFields[ni]
+        let found: bool = false
+        let compatible: bool = false
+        let oi: usize = 0 as usize
+        while oi < oldSchema.fieldCount && oi < len(oldFields) {
+            let of: *NqLseField = &oldFields[oi]
+            if of.nameSym == nf.nameSym {
+                found = true
+                if nqLseTypesCompatible(of.typeCode, of.byteSize, nf.typeCode, nf.byteSize) {
+                    compatible = true
+                }
+                break
+            }
+            oi = oi + 1 as usize
+        }
+        if found && !compatible && !hasExplicitMigration {
+            return nqContErrLse()
+        }
+        if !found && !nf.hasDefault && !hasExplicitMigration {
+            return nqContErrLse()
+        }
+        ni = ni + 1 as usize
+    }
+    return 0 as isize
+}
