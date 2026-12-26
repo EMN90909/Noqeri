@@ -1,6 +1,7 @@
 @abi("C")
 extern fn malloc(bytes: usize): *u8
 
+// @tib(own=transferred)
 @abi("C")
 extern fn free(ptr: *u8): void
 
