@@ -1,0 +1,67 @@
+name: Cross-Backend NIR Differential & Security Conformance
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Compiler/**'
+      - 'Runtime/native/**'
+      - 'Include/noqeri/**'
+      - 'scripts/bootstrap-native.sh'
+      - 'tests/p0_security_and_backend_test.sh'
+      - 'tests/nir_cross_backend_conformance.sh'
+      - 'tests/selfhost_rev_arm64_test.sh'
+      - '.github/workflows/nir-backend-conformance.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Compiler/**'
+      - 'Runtime/native/**'
+      - 'Include/noqeri/**'
+      - 'scripts/bootstrap-native.sh'
+      - 'tests/p0_security_and_backend_test.sh'
+      - 'tests/nir_cross_backend_conformance.sh'
+      - 'tests/selfhost_rev_arm64_test.sh'
+      - '.github/workflows/nir-backend-conformance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  differential-conformance:
+    name: Selfhost NIR (x64, ARM64, LLVM, SHLite) & Security Gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: nir-conformance
+      - name: Install cross-backend verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang gcc-aarch64-linux-gnu qemu-user
+      - name: Bootstrap Selfhost NIR compiler (Stage-4 == Stage-5)
+        run: |
+          bash scripts/bootstrap-native.sh
+          ./scripts/verify_no_gc_symbols.sh build-selfhost-native/noqeri-stage4-native
+      - name: Build C++ reference oracle
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF
+          cmake --build build --target noqeri noqeri-nqri --parallel "${NOQERI_BUILD_JOBS}"
+      - name: Run P0 Security, Lexical Unsafe, LLVM IR, Linker & SHLite gates
+        env:
+          NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
+          NOQERI_BIN: ${{ github.workspace }}/build/noqeri
+        run: bash tests/p0_security_and_backend_test.sh
+      - name: Run 7-Target Differential Conformance, Etch, Loom, Swarm & C-ABI FFI gates
+        env:
+          NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
+          NOQERI_BIN: ${{ github.workspace }}/build/noqeri
+        run: bash tests/nir_cross_backend_conformance.sh
+      - name: Run Selfhost REV & ARM64 QEMU gate
+        env:
+          NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
+        run: bash tests/selfhost_rev_arm64_test.sh

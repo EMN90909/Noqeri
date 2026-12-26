@@ -24,20 +24,31 @@ export function nqCompilerIsIdentifierStart(value: u8): bool { return nqCompiler
 export function nqCompilerIsIdentifierContinue(value: u8): bool { return nqCompilerIsIdentifierStart(value) || nqCompilerIsDigit(value) }
 
 export function nqCompilerSkipTrivia(source: []u8, start: usize): usize {
+    let slen: usize = len(source)
     let index: usize = start
+    if index < slen {
+        let fast: u8 = source[index]
+        if fast > 32 as u8 && fast != 47 as u8 { return index }
+    }
     let moving: bool = true
     while moving {
         moving = false
-        while index < len(source) && nqCompilerIsSpace(source[index]) { index = index + 1 moving = true }
-        if index + 1 < len(source) && source[index] == 47 as u8 && source[index + 1] == 47 as u8 {
+        while index < slen {
+            let c: u8 = source[index]
+            if c == 32 as u8 || c == 9 as u8 || c == 10 as u8 || c == 13 as u8 {
+                index = index + 1
+                moving = true
+            } else { break }
+        }
+        if index + 1 < slen && source[index] == 47 as u8 && source[index + 1] == 47 as u8 {
             index = index + 2
-            while index < len(source) && source[index] != 10 as u8 { index = index + 1 }
+            while index < slen && source[index] != 10 as u8 { index = index + 1 }
             moving = true
         }
-        if index + 1 < len(source) && source[index] == 47 as u8 && source[index + 1] == 42 as u8 {
+        if index + 1 < slen && source[index] == 47 as u8 && source[index + 1] == 42 as u8 {
             index = index + 2
-            while index + 1 < len(source) && !(source[index] == 42 as u8 && source[index + 1] == 47 as u8) { index = index + 1 }
-            if index + 1 < len(source) { index = index + 2 }
+            while index + 1 < slen && !(source[index] == 42 as u8 && source[index + 1] == 47 as u8) { index = index + 1 }
+            if index + 1 < slen { index = index + 2 }
             moving = true
         }
     }
@@ -45,51 +56,70 @@ export function nqCompilerSkipTrivia(source: []u8, start: usize): usize {
 }
 
 export function nqCompilerScanIdentifier(source: []u8, start: usize): usize {
-    if start >= len(source) || !nqCompilerIsIdentifierStart(source[start]) { return start }
+    let slen: usize = len(source)
+    if start >= slen { return start }
+    let first: u8 = source[start]
+    if !((first >= 65 as u8 && first <= 90 as u8) || (first >= 97 as u8 && first <= 122 as u8) || first == 95 as u8) { return start }
     let index: usize = start + 1
-    while index < len(source) && nqCompilerIsIdentifierContinue(source[index]) { index = index + 1 }
+    while index < slen {
+        let c: u8 = source[index]
+        if (c >= 65 as u8 && c <= 90 as u8) || (c >= 97 as u8 && c <= 122 as u8) || (c >= 48 as u8 && c <= 57 as u8) || c == 95 as u8 {
+            index = index + 1
+        } else { break }
+    }
     return index
 }
 
 export function nqCompilerScanNumber(source: []u8, start: usize): usize {
+    let slen: usize = len(source)
     let index: usize = start
-    if index + 1 as usize < len(source) && source[index] == 48 as u8 && (source[index + 1 as usize] == 120 as u8 || source[index + 1 as usize] == 88 as u8) {
+    if index + 1 as usize < slen && source[index] == 48 as u8 && (source[index + 1 as usize] == 120 as u8 || source[index + 1 as usize] == 88 as u8) {
         index = index + 2 as usize
-        while index < len(source) {
+        while index < slen {
             let c: u8 = source[index]
-            if !(nqCompilerIsDigit(c) || (c >= 65 as u8 && c <= 70 as u8) || (c >= 97 as u8 && c <= 102 as u8)) { return index }
+            if !((c >= 48 as u8 && c <= 57 as u8) || (c >= 65 as u8 && c <= 70 as u8) || (c >= 97 as u8 && c <= 102 as u8)) { return index }
             index = index + 1 as usize
         }
         return index
     }
-    while index < len(source) && nqCompilerIsDigit(source[index]) { index = index + 1 }
-    if index < len(source) && source[index] == 46 as u8 {
+    while index < slen {
+        let d: u8 = source[index]
+        if d >= 48 as u8 && d <= 57 as u8 { index = index + 1 } else { break }
+    }
+    if index < slen && source[index] == 46 as u8 {
         index = index + 1
-        while index < len(source) && nqCompilerIsDigit(source[index]) { index = index + 1 }
+        while index < slen {
+            let d2: u8 = source[index]
+            if d2 >= 48 as u8 && d2 <= 57 as u8 { index = index + 1 } else { break }
+        }
     }
     return index
 }
 
 export function nqCompilerScanString(source: []u8, start: usize): usize {
-    if start >= len(source) || source[start] != 34 as u8 { return start }
+    let slen: usize = len(source)
+    if start >= slen || source[start] != 34 as u8 { return start }
     let index: usize = start + 1
-    while index < len(source) {
-        if source[index] == 92 as u8 { if index + 1 as usize >= len(source) { return len(source) } index = index + 2 }
-        else { if source[index] == 34 as u8 { return index + 1 } index = index + 1 }
+    while index < slen {
+        let ch: u8 = source[index]
+        if ch == 92 as u8 { if index + 1 as usize >= slen { return slen } index = index + 2 }
+        else if ch == 34 as u8 { return index + 1 }
+        else { index = index + 1 }
     }
-    return len(source)
+    return slen
 }
 
 export function nqCompilerTokenEnd(source: []u8, start: usize): usize {
     let index: usize = nqCompilerSkipTrivia(source, start)
-    if index >= len(source) { return index }
-    if nqCompilerIsIdentifierStart(source[index]) { return nqCompilerScanIdentifier(source, index) }
-    if nqCompilerIsDigit(source[index]) { return nqCompilerScanNumber(source, index) }
-    if source[index] == 34 as u8 { return nqCompilerScanString(source, index) }
-    if index + 1 < len(source) {
-        let a: u8 = source[index]
+    let slen: usize = len(source)
+    if index >= slen { return index }
+    let ch: u8 = source[index]
+    if (ch >= 65 as u8 && ch <= 90 as u8) || (ch >= 97 as u8 && ch <= 122 as u8) || ch == 95 as u8 { return nqCompilerScanIdentifier(source, index) }
+    if ch >= 48 as u8 && ch <= 57 as u8 { return nqCompilerScanNumber(source, index) }
+    if ch == 34 as u8 { return nqCompilerScanString(source, index) }
+    if index + 1 < slen {
         let b: u8 = source[index + 1]
-        if (a == 61 as u8 && b == 61 as u8) || (a == 33 as u8 && b == 61 as u8) || (a == 60 as u8 && b == 61 as u8) || (a == 62 as u8 && b == 61 as u8) || (a == 38 as u8 && b == 38 as u8) || (a == 124 as u8 && b == 124 as u8) || (a == 45 as u8 && b == 62 as u8) || (a == 63 as u8 && b == 63 as u8) {
+        if (ch == 61 as u8 && b == 61 as u8) || (ch == 33 as u8 && b == 61 as u8) || (ch == 60 as u8 && b == 61 as u8) || (ch == 62 as u8 && b == 61 as u8) || (ch == 38 as u8 && b == 38 as u8) || (ch == 124 as u8 && b == 124 as u8) || (ch == 45 as u8 && b == 62 as u8) || (ch == 63 as u8 && b == 63 as u8) {
             return index + 2
         }
     }
@@ -115,35 +145,71 @@ function nqCompilerOperator(value: u8): bool { return value == 43 as u8 || value
 export function nqCompilerNextToken(source: []u8, start: usize, out: *NqToken): usize {
     let index: usize = nqCompilerSkipTrivia(source, start)
     if out == null { return index }
+    let slen: usize = len(source)
     out.start = index
     out.end = index
     out.first = 0 as u8
     out.second = 0 as u8
-    if index >= len(source) { out.kind = nqTokenEof() return index }
-    out.first = source[index]
-    let end: usize = nqCompilerTokenEnd(source, index)
-    out.end = end
-    if end > index + 1 as usize { out.second = source[index + 1 as usize] }
-    if nqCompilerIsIdentifierStart(source[index]) { out.kind = nqTokenIdentifier() return end }
-    if nqCompilerIsDigit(source[index]) {
-        if source[index] == 48 as u8 && index + 1 as usize < len(source) && (source[index + 1 as usize] == 120 as u8 || source[index + 1 as usize] == 88 as u8) && end == index + 2 as usize { out.kind = nqTokenInvalid() return end }
+    if index >= slen { out.kind = nqTokenEof() return index }
+    let ch: u8 = source[index]
+    out.first = ch
+    if (ch >= 65 as u8 && ch <= 90 as u8) || (ch >= 97 as u8 && ch <= 122 as u8) || ch == 95 as u8 {
+        let endId: usize = index + 1
+        while endId < slen {
+            let c: u8 = source[endId]
+            if (c >= 65 as u8 && c <= 90 as u8) || (c >= 97 as u8 && c <= 122 as u8) || (c >= 48 as u8 && c <= 57 as u8) || c == 95 as u8 {
+                endId = endId + 1
+            } else { break }
+        }
+        out.end = endId
+        if endId > index + 1 as usize { out.second = source[index + 1 as usize] }
+        out.kind = nqTokenIdentifier()
+        return endId
+    }
+    if ch >= 48 as u8 && ch <= 57 as u8 {
+        let endNum: usize = nqCompilerScanNumber(source, index)
+        out.end = endNum
+        if endNum > index + 1 as usize { out.second = source[index + 1 as usize] }
+        if ch == 48 as u8 && index + 1 as usize < slen && (source[index + 1 as usize] == 120 as u8 || source[index + 1 as usize] == 88 as u8) && endNum == index + 2 as usize {
+            out.kind = nqTokenInvalid()
+            return endNum
+        }
         out.kind = nqTokenInteger()
         let cursor: usize = index
         let dot: bool = false
-        while cursor < end { if source[cursor] == 46 as u8 { dot = true } cursor = cursor + 1 as usize }
+        while cursor < endNum { if source[cursor] == 46 as u8 { dot = true break } cursor = cursor + 1 as usize }
         if dot {
-            if end == index + 1 as usize || source[end - 1 as usize] == 46 as u8 { out.kind = nqTokenInvalid() } else { out.kind = nqTokenFloat() }
+            if endNum == index + 1 as usize || source[endNum - 1 as usize] == 46 as u8 { out.kind = nqTokenInvalid() } else { out.kind = nqTokenFloat() }
         }
-        return end
+        return endNum
     }
-    if source[index] == 34 as u8 {
-        if end <= index + 1 as usize || end > len(source) || source[end - 1 as usize] != 34 as u8 { out.kind = nqTokenInvalid() } else { out.kind = nqTokenString() }
-        return end
+    if ch == 34 as u8 {
+        let endStr: usize = nqCompilerScanString(source, index)
+        out.end = endStr
+        if endStr > index + 1 as usize { out.second = source[index + 1 as usize] }
+        if endStr <= index + 1 as usize || endStr > slen || source[endStr - 1 as usize] != 34 as u8 { out.kind = nqTokenInvalid() } else { out.kind = nqTokenString() }
+        return endStr
     }
-    if nqCompilerPunctuation(source[index]) { out.kind = nqTokenPunctuation() return end }
-    if nqCompilerOperator(source[index]) { out.kind = nqTokenOperator() return end }
+    if ch == 40 as u8 || ch == 41 as u8 || ch == 91 as u8 || ch == 93 as u8 || ch == 123 as u8 || ch == 125 as u8 || ch == 44 as u8 || ch == 46 as u8 || ch == 58 as u8 || ch == 59 as u8 || ch == 64 as u8 {
+        out.end = index + 1
+        out.kind = nqTokenPunctuation()
+        return index + 1
+    }
+    let endOp: usize = index + 1
+    if index + 1 < slen {
+        let b: u8 = source[index + 1]
+        if (ch == 61 as u8 && b == 61 as u8) || (ch == 33 as u8 && b == 61 as u8) || (ch == 60 as u8 && b == 61 as u8) || (ch == 62 as u8 && b == 61 as u8) || (ch == 38 as u8 && b == 38 as u8) || (ch == 124 as u8 && b == 124 as u8) || (ch == 45 as u8 && b == 62 as u8) || (ch == 63 as u8 && b == 63 as u8) {
+            endOp = index + 2
+            out.second = b
+        }
+    }
+    out.end = endOp
+    if ch == 43 as u8 || ch == 45 as u8 || ch == 42 as u8 || ch == 47 as u8 || ch == 37 as u8 || ch == 61 as u8 || ch == 33 as u8 || ch == 60 as u8 || ch == 62 as u8 || ch == 38 as u8 || ch == 124 as u8 || ch == 63 as u8 {
+        out.kind = nqTokenOperator()
+        return endOp
+    }
     out.kind = nqTokenInvalid()
-    return end
+    return endOp
 }
 
 export function nqTokenTextEqual(source: []u8, token: *NqToken, text: []u8): bool {

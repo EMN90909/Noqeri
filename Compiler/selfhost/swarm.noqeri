@@ -31,31 +31,63 @@ function nqSwarmAnalyzeFunction(fnInfo: *NqNirFunction, instructions: []NqNirIns
     let countPc: usize = fnInfo.instructionCount
     if firstPc + countPc > len(instructions) { return 0 as isize }
 
+    let loopStart: usize = 0 as usize
+    let loopEnd: usize = 0 as usize
     let hasLoop: bool = false
     let hasMemWrite: bool = false
     let hasMemRead: bool = false
-    let hasCall: bool = false
-    let indexedWrites: usize = 0 as usize
+    let hasUnsafeCallOrAtomic: bool = false
+    let writeCount: usize = 0 as usize
+    let nonPtrAddWrite: bool = false
 
     let pc: usize = 0 as usize
     while pc < countPc {
         let ins: *NqNirInstruction = &instructions[firstPc + pc]
         let op: int = ins.opcode
-        if op == nqNirJump() && ins.immediate >= 0 as i64 && (ins.immediate as usize) < firstPc + pc {
+        if op == nqNirJump() && ins.immediate >= firstPc as i64 && (ins.immediate as usize) < firstPc + pc {
             hasLoop = true
-        } else if op == nqNirStoreMemory() {
-            hasMemWrite = true
-            indexedWrites = indexedWrites + 1 as usize
-        } else if op == nqNirLoadMemory() {
-            hasMemRead = true
-        } else if op == nqNirEffectCall() {
-            hasCall = true
+            loopStart = (ins.immediate as usize) - firstPc
+            loopEnd = pc
         }
         pc = pc + 1 as usize
     }
 
-    if hasLoop && !hasCall {
-        if hasMemWrite {
+    if hasLoop {
+        let lpc: usize = loopStart
+        while lpc <= loopEnd && lpc < countPc {
+            let lins: *NqNirInstruction = &instructions[firstPc + lpc]
+            let lop: int = lins.opcode
+            if lop == nqNirEffectCall() || lop == nqNirCall() || lop == nqNirAsm() ||
+               (lop >= nqNirAtomicLoad() && lop <= nqNirIntrinsic()) ||
+               ((lins.flags % 2 as u32) == 1 as u32 && (lop == nqNirLoadMemory() || lop == nqNirStoreMemory())) {
+                hasUnsafeCallOrAtomic = true
+            } else if lop == nqNirStoreMemory() {
+                hasMemWrite = true
+                writeCount = writeCount + 1 as usize
+                let derivedFromPtrAdd: bool = false
+                if lins.left >= 0 as isize {
+                    let k: usize = loopStart
+                    while k < lpc {
+                        let defI: *NqNirInstruction = &instructions[firstPc + k]
+                        if defI.dest == lins.left && defI.opcode == nqNirPtrAdd() && defI.symbol == 0 as u64 && defI.right >= 0 as isize {
+                            derivedFromPtrAdd = true
+                            break
+                        }
+                        k = k + 1 as usize
+                    }
+                }
+                if !derivedFromPtrAdd { nonPtrAddWrite = true }
+            } else if lop == nqNirLoadMemory() {
+                hasMemRead = true
+            }
+            lpc = lpc + 1 as usize
+        }
+
+        if hasUnsafeCallOrAtomic || (hasMemWrite && (writeCount != 1 as usize || nonPtrAddWrite)) {
+            if hasMemWrite || hasMemRead {
+                plan.unsafeRaceRejects = plan.unsafeRaceRejects + 1 as usize
+            }
+        } else if hasMemWrite {
             plan.totalKernels = plan.totalKernels + 1 as usize
             plan.workgroupsPlanned = plan.workgroupsPlanned + plan.recommendedWorkers
         } else if hasMemRead {

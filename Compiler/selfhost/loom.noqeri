@@ -56,10 +56,34 @@ function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instructions
 
     let openTasks: isize = 0 as isize
     let openLocks: isize = 0 as isize
+    let deadPath: bool = false
+    let cfgCap: usize = 4096 as usize
+    let targetSeen: [bool; 4096]
+    let targetTasks: [isize; 4096]
+    let targetLocks: [isize; 4096]
+    let ti: usize = 0 as usize
+    while ti <= countPc && ti < cfgCap {
+        targetSeen[ti] = false
+        targetTasks[ti] = 0 as isize
+        targetLocks[ti] = 0 as isize
+        ti = ti + 1 as usize
+    }
+
     let pc: usize = 0 as usize
     while pc < countPc {
+        if pc < cfgCap && targetSeen[pc] {
+            if deadPath {
+                openTasks = targetTasks[pc]
+                openLocks = targetLocks[pc]
+                deadPath = false
+            } else if targetTasks[pc] != openTasks || targetLocks[pc] != openLocks {
+                report.scopeViolations = report.scopeViolations + 1 as usize
+                return -934 as isize
+            }
+        }
         let ins: *NqNirInstruction = &instructions[firstPc + pc]
-        if ins.opcode == nqNirCall() || ins.opcode == nqNirEffectCall() {
+        let op: int = ins.opcode
+        if !deadPath && (op == nqNirCall() || op == nqNirEffectCall()) {
             let s: usize = ins.sourceStart
             let e: usize = ins.sourceEnd
             if nqLoomMatchBytesExact(source, s, e, slice(pSpawn)) {
@@ -85,11 +109,61 @@ function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instructions
             } else if nqLoomMatchBytesPrefix(source, s, e, slice(pSend)) || nqLoomMatchBytesPrefix(source, s, e, slice(pRecv)) {
                 report.channelOps = report.channelOps + 1 as usize
             }
+        } else if !deadPath && op == nqNirBranch() {
+            if ins.immediate >= firstPc as i64 {
+                let rel: usize = (ins.immediate as usize) - firstPc
+                if rel < cfgCap && rel <= countPc && rel > pc {
+                    if targetSeen[rel] {
+                        if targetTasks[rel] != openTasks || targetLocks[rel] != openLocks {
+                            report.scopeViolations = report.scopeViolations + 1 as usize
+                            return -934 as isize
+                        }
+                    } else {
+                        targetSeen[rel] = true
+                        targetTasks[rel] = openTasks
+                        targetLocks[rel] = openLocks
+                    }
+                }
+            }
+        } else if !deadPath && op == nqNirJump() {
+            if ins.immediate >= firstPc as i64 {
+                let rel: usize = (ins.immediate as usize) - firstPc
+                if rel < cfgCap && rel <= countPc {
+                    if rel > pc {
+                        if targetSeen[rel] {
+                            if targetTasks[rel] != openTasks || targetLocks[rel] != openLocks {
+                                report.scopeViolations = report.scopeViolations + 1 as usize
+                                return -934 as isize
+                            }
+                        } else {
+                            targetSeen[rel] = true
+                            targetTasks[rel] = openTasks
+                            targetLocks[rel] = openLocks
+                        }
+                    }
+                }
+            }
+            deadPath = true
+        } else if !deadPath && (op == nqNirReturn() || op == nqNirThrow()) {
+            if openTasks > 0 as isize || openLocks > 0 as isize {
+                report.scopeViolations = report.scopeViolations + 1 as usize
+                return -933 as isize
+            }
+            deadPath = true
         }
         pc = pc + 1 as usize
     }
 
-    if openTasks > 0 as isize || openLocks > 0 as isize {
+    if countPc < cfgCap && targetSeen[countPc] {
+        if deadPath {
+            openTasks = targetTasks[countPc]
+            openLocks = targetLocks[countPc]
+        } else if targetTasks[countPc] != openTasks || targetLocks[countPc] != openLocks {
+            report.scopeViolations = report.scopeViolations + 1 as usize
+            return -934 as isize
+        }
+    }
+    if !deadPath && (openTasks > 0 as isize || openLocks > 0 as isize) {
         report.scopeViolations = report.scopeViolations + 1 as usize
         return -933 as isize
     }

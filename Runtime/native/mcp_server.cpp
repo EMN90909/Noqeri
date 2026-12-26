@@ -18,6 +18,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #else
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
 #include <fcntl.h>
 #include <io.h>
 #endif
@@ -234,11 +238,91 @@ std::string run_compiler(const std::string &relative, const char *command) {
   return run_compiler_args({command, source->string()});
 }
 #else
-std::string run_compiler_args(const std::vector<std::string> &, int *out_code = nullptr) {
-  if (out_code) *out_code = 1;
-  return R"({"error":"compiler execution adapter is not yet available on Windows"})";
+std::string quote_win_arg(const std::string &arg) {
+  if (!arg.empty() && arg.find_first_of(" \t\n\v\"") == std::string::npos) return arg;
+  std::string out = "\"";
+  for (size_t i = 0; i < arg.size(); ++i) {
+    size_t backslashes = 0;
+    while (i < arg.size() && arg[i] == '\\') { ++backslashes; ++i; }
+    if (i == arg.size()) {
+      out.append(backslashes * 2, '\\');
+      break;
+    } else if (arg[i] == '"') {
+      out.append(backslashes * 2 + 1, '\\');
+      out.push_back('"');
+    } else {
+      out.append(backslashes, '\\');
+      out.push_back(arg[i]);
+    }
+  }
+  out.push_back('"');
+  return out;
 }
-std::string run_compiler(const std::string &, const char *) { return R"({"error":"compiler execution adapter is not yet available on Windows"})"; }
+std::string run_compiler_args(const std::vector<std::string> &args, int *out_code = nullptr) {
+  fs::path compiler = env("NOQERI_COMPILER");
+  if (compiler.empty()) {
+    const auto root = env("NOQERI_ROOT");
+    const fs::path base = root.empty() ? fs::current_path() : fs::path(root);
+    compiler = base / "build" / "Release" / "noqeri.exe";
+    if (!fs::exists(compiler)) compiler = base / "build" / "noqeri.exe";
+  }
+  if (!fs::exists(compiler)) {
+    if (out_code) *out_code = 127;
+    return R"({"error":"Noqeri compiler not found; set NOQERI_COMPILER"})";
+  }
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  HANDLE hRead = nullptr, hWrite = nullptr;
+  if (!CreatePipe(&hRead, &hWrite, &sa, 0)) return R"({"error":"cannot create compiler pipe"})";
+  SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
+  STARTUPINFOA si{};
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdOutput = hWrite;
+  si.hStdError = hWrite;
+  si.hStdInput = INVALID_HANDLE_VALUE;
+  PROCESS_INFORMATION pi{};
+  std::string cmd = quote_win_arg(compiler.string());
+  for (const auto &a : args) { cmd.push_back(' '); cmd += quote_win_arg(a); }
+  std::vector<char> cmdBuf(cmd.begin(), cmd.end());
+  cmdBuf.push_back('\0');
+  BOOL ok = CreateProcessA(nullptr, cmdBuf.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
+  CloseHandle(hWrite);
+  if (!ok) {
+    CloseHandle(hRead);
+    if (out_code) *out_code = 127;
+    return R"({"error":"failed to launch Noqeri compiler process"})";
+  }
+  std::string output;
+  char buffer[4096];
+  DWORD nRead = 0;
+  while (ReadFile(hRead, buffer, sizeof(buffer), &nRead, nullptr) && nRead > 0) {
+    if (output.size() < max_file) {
+      const size_t take = std::min<size_t>(static_cast<size_t>(nRead), max_file - output.size());
+      output.append(buffer, take);
+    }
+  }
+  CloseHandle(hRead);
+  DWORD waitRes = WaitForSingleObject(pi.hProcess, 6000);
+  int code = 124;
+  if (waitRes == WAIT_TIMEOUT) {
+    TerminateProcess(pi.hProcess, 124);
+    WaitForSingleObject(pi.hProcess, 1000);
+  } else {
+    DWORD exitCode = 1;
+    if (GetExitCodeProcess(pi.hProcess, &exitCode)) code = static_cast<int>(exitCode);
+  }
+  CloseHandle(pi.hThread);
+  CloseHandle(pi.hProcess);
+  if (out_code) *out_code = code;
+  return "{\"exit_code\":" + std::to_string(code) + ",\"output\":" + json_string(output) + "}";
+}
+std::string run_compiler(const std::string &relative, const char *command) {
+  auto source = safe_path(relative, false);
+  if (!source || source->extension() != ".noqeri") return R"({"error":"source must be a safe existing .noqeri file"})";
+  return run_compiler_args({command, source->string()});
+}
 #endif
 
 std::string call_tool(std::string_view request) {

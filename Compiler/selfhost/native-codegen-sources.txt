@@ -39,5 +39,6 @@ Compiler/selfhost/main.noqeri
 Compiler/selfhost/elf_writer.noqeri
 Compiler/selfhost/native_x64.noqeri
 Compiler/selfhost/native_arm64.noqeri
+Compiler/selfhost/shlite.noqeri
 Compiler/selfhost/native_pipeline.noqeri
 tests/selfhost_native_source_smoke.noqeri

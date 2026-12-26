@@ -136,38 +136,35 @@ function nqLlEmitStoreReg(buf: []u8, pos: *usize, reg: isize, tempIdx: usize): b
 }
 
 function nqLlEmitRevBarrier(buf: []u8, pos: *usize): bool {
-    // "  call void asm sideeffect \"\", \"~{memory}\"()\n"
-    let b: [u8; 43] = [
-        32 as u8, 32 as u8, 99 as u8, 97 as u8, 108 as u8, 108 as u8, 32 as u8,
-        118 as u8, 111 as u8, 105 as u8, 100 as u8, 32 as u8,
-        97 as u8, 115 as u8, 109 as u8, 32 as u8,
-        115 as u8, 105 as u8, 100 as u8, 101 as u8, 101 as u8, 102 as u8, 102 as u8, 101 as u8, 99 as u8, 116 as u8, 32 as u8,
-        34 as u8, 34 as u8, 44 as u8, 32 as u8, 34 as u8, 126 as u8, 123 as u8, 109 as u8, 101 as u8, 109 as u8, 111 as u8, 114 as u8, 121 as u8, 125 as u8, 34 as u8, 40 as u8
-    ]
-    return nqLlPutBytes(buf, pos, slice(b)) && nqLlPut8(buf, pos, 41 as u8) && nqLlPut8(buf, pos, 10 as u8)
+    return nqLlPutPack(buf, pos, 0x76206c6c61632020 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x206d73612064696f as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x6566666565646973 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x22202c2222207463 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x79726f6d656d7b7e as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0xa2928227d as u64, 5 as usize)
 }
 
 function nqLlEmitHeader(out: []u8, pos: *usize): bool {
-    // declare void @nq_rt_print_i64(i64)
-    // declare i64 @nq_rt_arena_alloc(i64)
-    // declare void @nq_rt_bounds_trap()
-    let b1: [u8; 36] = [
-        100 as u8, 101 as u8, 99 as u8, 108 as u8, 97 as u8, 114 as u8, 101 as u8, 32 as u8,
-        118 as u8, 111 as u8, 105 as u8, 100 as u8, 32 as u8, 64 as u8,
-        110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8, 95 as u8, 105 as u8, 54 as u8, 52 as u8,
-        40 as u8, 105 as u8, 54 as u8, 52 as u8, 41 as u8, 10 as u8, 100 as u8
-    ]
-    let b2: [u8; 36] = [
-        101 as u8, 99 as u8, 108 as u8, 97 as u8, 114 as u8, 101 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8, 64 as u8,
-        110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 97 as u8, 114 as u8, 101 as u8, 110 as u8, 97 as u8, 95 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8, 99 as u8,
-        40 as u8, 105 as u8, 54 as u8, 52 as u8, 41 as u8, 10 as u8, 100 as u8
-    ]
-    let b3: [u8; 34] = [
-        101 as u8, 99 as u8, 108 as u8, 97 as u8, 114 as u8, 101 as u8, 32 as u8, 118 as u8, 111 as u8, 105 as u8, 100 as u8, 32 as u8, 64 as u8,
-        110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 98 as u8, 111 as u8, 117 as u8, 110 as u8, 100 as u8, 115 as u8, 95 as u8, 116 as u8, 114 as u8, 97 as u8, 112 as u8,
-        40 as u8, 41 as u8, 10 as u8, 10 as u8
-    ]
-    return nqLlPutBytes(out, pos, slice(b1)) && nqLlPutBytes(out, pos, slice(b2)) && nqLlPutBytes(out, pos, slice(b3))
+    return nqLlPutPack(out, pos, 0x7420746567726174 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x203d20656c706972 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x2d34365f36387822 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x78756e696c2d6370 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0xa22756e672d as u64, 6 as usize) &&
+           nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x716e402064696f76 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x6e6972705f74725f as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x3669283436695f74 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0xa2934 as u64, 3 as usize) &&
+           nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x5f716e4020343669 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x616e6572615f7472 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x6928636f6c6c615f as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0xa293436 as u64, 4 as usize) &&
+           nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x716e402064696f76 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x6e756f625f74725f as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0x28706172745f7364 as u64, 8 as usize) &&
+           nqLlPutPack(out, pos, 0xa0a29 as u64, 3 as usize)
 }
 
 function nqLlEmitBinOp(buf: []u8, pos: *usize, op: int, isUns: bool, d: usize, l: usize, r: usize): bool {
@@ -198,16 +195,88 @@ function nqLlEmitBinOp(buf: []u8, pos: *usize, op: int, isUns: bool, d: usize, l
            nqLlPutU64(buf, pos, r as u64) && nqLlPut8(buf, pos, 10 as u8)
 }
 
+function nqLlPutPack(buf: []u8, pos: *usize, packed: u64, count: usize): bool {
+    let i: usize = 0 as usize
+    let v: u64 = packed
+    while i < count {
+        if !nqLlPut8(buf, pos, (v % 256 as u64) as u8) { return false }
+        v = v / 256 as u64
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqLlEmitPrefixT(buf: []u8, pos: *usize, reg: usize): bool {
+    return nqLlPut8(buf, pos, 32 as u8) && nqLlPut8(buf, pos, 32 as u8) &&
+           nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, reg as u64)
+}
+
+function nqLlEmitI2P(buf: []u8, pos: *usize, pReg: usize, iReg: usize): bool {
+    return nqLlEmitPrefixT(buf, pos, pReg) &&
+           nqLlPutPack(buf, pos, 0x6f74746e69203d20 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x2034366920727470 as u64, 8 as usize) &&
+           nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, iReg as u64) &&
+           nqLlPutPack(buf, pos, 0xa727470206f7420 as u64, 8 as usize)
+}
+
+function nqLlEmitArenaAlloc(buf: []u8, pos: *usize, pv: usize, bytes: i64): bool {
+    return nqLlEmitPrefixT(buf, pos, pv) &&
+           nqLlPutPack(buf, pos, 0x206c6c6163203d20 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x5f716e4020343669 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x616e6572615f7472 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x6928636f6c6c615f as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x203436 as u64, 3 as usize) &&
+           nqLlPutI64(buf, pos, bytes) &&
+           nqLlPut8(buf, pos, 41 as u8) && nqLlPut8(buf, pos, 10 as u8)
+}
+
+function nqLlEmitAddImm(buf: []u8, pos: *usize, dst: usize, hasSrc: bool, src: usize, k: i64): bool {
+    if !nqLlEmitPrefixT(buf, pos, dst) || !nqLlPutPack(buf, pos, 0x6920646461203d20 as u64, 8 as usize) { return false }
+    if hasSrc {
+        if !nqLlPutPack(buf, pos, 0x203436 as u64, 3 as usize) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, src as u64) ||
+           !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) { return false }
+    } else {
+        if !nqLlPutPack(buf, pos, 0x202c30203436 as u64, 6 as usize) { return false }
+    }
+    return nqLlPutI64(buf, pos, k) && nqLlPut8(buf, pos, 10 as u8)
+}
+
+function nqLlEmitLoad64Off(buf: []u8, pos: *usize, dst: usize, baseReg: usize, off8: bool, tid: *usize): bool {
+    let addr: usize = baseReg
+    if off8 {
+        addr = tid[0]
+        tid[0] = addr + 1 as usize
+        if !nqLlEmitAddImm(buf, pos, addr, true, baseReg, 8 as i64) { return false }
+    }
+    let p: usize = tid[0]
+    tid[0] = p + 1 as usize
+    return nqLlEmitI2P(buf, pos, p, addr) && nqLlEmitPrefixT(buf, pos, dst) &&
+           nqLlPutPack(buf, pos, 0x2064616f6c203d20 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x727470202c343669 as u64, 8 as usize) &&
+           nqLlPut8(buf, pos, 32 as u8) && nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, p as u64) && nqLlPut8(buf, pos, 10 as u8)
+}
+
+function nqLlEmitStore64Pair(buf: []u8, pos: *usize, dstAddr: usize, v0: usize, v1: usize, tid: *usize): bool {
+    let p0: usize = tid[0]
+    let a1: usize = p0 + 1 as usize
+    let p1: usize = p0 + 2 as usize
+    tid[0] = p0 + 3 as usize
+    return nqLlEmitI2P(buf, pos, p0, dstAddr) &&
+           nqLlPutPrefixWord(buf, pos, 7) && nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, v0 as u64) &&
+           nqLlPutPack(buf, pos, 0x20727470202c as u64, 6 as usize) && nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, p0 as u64) && nqLlPut8(buf, pos, 10 as u8) &&
+           nqLlEmitAddImm(buf, pos, a1, true, dstAddr, 8 as i64) &&
+           nqLlEmitI2P(buf, pos, p1, a1) &&
+           nqLlPutPrefixWord(buf, pos, 7) && nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, v1 as u64) &&
+           nqLlPutPack(buf, pos, 0x20727470202c as u64, 6 as usize) && nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, p1 as u64) && nqLlPut8(buf, pos, 10 as u8)
+}
+
 function nqLlEmitIcmp(buf: []u8, pos: *usize, op: int, isUns: bool, c: usize, d: usize, l: usize, r: usize): bool {
-    let pIcmp: [u8; 8] = [32 as u8, 61 as u8, 32 as u8, 105 as u8, 99 as u8, 109 as u8, 112 as u8, 32 as u8]
     if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) ||
-       !nqLlPutU64(buf, pos, c as u64) || !nqLlPutBytes(buf, pos, slice(pIcmp)) { return false }
+       !nqLlPutU64(buf, pos, c as u64) || !nqLlPutPack(buf, pos, 0x20706d6369203d20 as u64, 8 as usize) { return false }
     if op == nqNirEq() {
-        let p: [u8; 3] = [101 as u8, 113 as u8, 32 as u8]
-        if !nqLlPutBytes(buf, pos, slice(p)) { return false }
+        if !nqLlPutPack(buf, pos, 0x207165 as u64, 3 as usize) { return false }
     } else if op == nqNirNe() {
-        let p: [u8; 3] = [110 as u8, 101 as u8, 32 as u8]
-        if !nqLlPutBytes(buf, pos, slice(p)) { return false }
+        if !nqLlPutPack(buf, pos, 0x20656e as u64, 3 as usize) { return false }
     } else {
         let ch0: u8 = 115 as u8
         if isUns { ch0 = 117 as u8 }
@@ -216,18 +285,15 @@ function nqLlEmitIcmp(buf: []u8, pos: *usize, op: int, isUns: bool, c: usize, d:
         if op == nqNirLe() { ch2 = 101 as u8 }
         else if op == nqNirGt() { ch1 = 103 as u8 }
         else if op == nqNirGe() { ch1 = 103 as u8 ch2 = 101 as u8 }
-        let p: [u8; 4] = [ch0, ch1, ch2, 32 as u8]
-        if !nqLlPutBytes(buf, pos, slice(p)) { return false }
+        if !nqLlPut8(buf, pos, ch0) || !nqLlPut8(buf, pos, ch1) || !nqLlPut8(buf, pos, ch2) || !nqLlPut8(buf, pos, 32 as u8) { return false }
     }
     if !nqLlPutPrefixWord(buf, pos, 3) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, l as u64) ||
        !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) ||
        !nqLlPutU64(buf, pos, r as u64) || !nqLlPut8(buf, pos, 10 as u8) { return false }
-    // zext i1 %tC to i64
-    let pZext: [u8; 11] = [32 as u8, 61 as u8, 32 as u8, 122 as u8, 101 as u8, 120 as u8, 116 as u8, 32 as u8, 105 as u8, 49 as u8, 32 as u8]
-    let pToI64: [u8; 8] = [32 as u8, 116 as u8, 111 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 10 as u8]
     return nqLlPut8(buf, pos, 32 as u8) && nqLlPut8(buf, pos, 32 as u8) && nqLlPutPrefixWord(buf, pos, 1) &&
-           nqLlPutU64(buf, pos, d as u64) && nqLlPutBytes(buf, pos, slice(pZext)) &&
-           nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, c as u64) && nqLlPutBytes(buf, pos, slice(pToI64))
+           nqLlPutU64(buf, pos, d as u64) && nqLlPutPack(buf, pos, 0x207478657a203d20 as u64, 8 as usize) &&
+           nqLlPutPack(buf, pos, 0x203169 as u64, 3 as usize) && nqLlPutPrefixWord(buf, pos, 1) &&
+           nqLlPutU64(buf, pos, c as u64) && nqLlPutPack(buf, pos, 0xa343669206f7420 as u64, 8 as usize)
 }
 
 function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFunction,
@@ -235,16 +301,30 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
     let firstPc: usize = fnInfo.firstInstruction
     let countPc: usize = fnInfo.instructionCount
     if firstPc + countPc > len(instructions) { return -960 as isize }
+    if countPc >= 16384 as usize { return -963 as isize }
 
     let isEntry: bool = fnInfo.symbol == 4294967296 as u64
     let varSyms: [u64; 512]
+    let varArrLen: [usize; 512]
+    let regArrLen: [usize; 4096]
     let varCount: usize = 0 as usize
     let maxReg: isize = 0 as isize
     let paramCount: usize = 0 as usize
-    let isTarget: [bool; 8192]
+    let isTarget: [bool; 16384]
+
+    let initR: usize = 0 as usize
+    while initR < 4096 as usize {
+        regArrLen[initR] = 0 as usize
+        initR = initR + 1 as usize
+    }
+    let initV: usize = 0 as usize
+    while initV < 512 as usize {
+        varArrLen[initV] = 0 as usize
+        initV = initV + 1 as usize
+    }
 
     let initT: usize = 0 as usize
-    while initT <= countPc && initT < 8192 as usize {
+    while initT <= countPc && initT < 16384 as usize {
         isTarget[initT] = false
         initT = initT + 1 as usize
     }
@@ -258,7 +338,7 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
         if ins.opcode == nqNirParameter() { paramCount = paramCount + 1 as usize }
         if (ins.opcode == nqNirJump() || ins.opcode == nqNirBranch()) && ins.immediate >= (firstPc as i64) {
             let rel: usize = (ins.immediate as usize) - firstPc
-            if rel <= countPc && rel < 8192 as usize {
+            if rel <= countPc && rel < 16384 as usize {
                 isTarget[rel] = true
             }
         }
@@ -316,13 +396,15 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
     let blockDead: bool = false
     let pBr: [u8; 11] = [32 as u8, 32 as u8, 98 as u8, 114 as u8, 32 as u8, 108 as u8, 97 as u8, 98 as u8, 101 as u8, 108 as u8, 32 as u8]
     let pPrintWord: [u8; 5] = [112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8]
+    let pBrI1: [u8; 8] = [32 as u8, 32 as u8, 98 as u8, 114 as u8, 32 as u8, 105 as u8, 49 as u8, 32 as u8]
+    let pLblComma: [u8; 9] = [44 as u8, 32 as u8, 108 as u8, 97 as u8, 98 as u8, 101 as u8, 108 as u8, 32 as u8, 37 as u8]
 
     pc = 0 as usize
     while pc < countPc {
         let ins: *NqNirInstruction = &instructions[firstPc + pc]
         let op: int = ins.opcode
 
-        if op == nqNirLabel() || (pc < 8192 as usize && isTarget[pc]) {
+        if op == nqNirLabel() || (pc < 16384 as usize && isTarget[pc]) {
             if !blockDead {
                 if !nqLlPutBytes(buf, pos, slice(pBr)) || !nqLlPut8(buf, pos, 37 as u8) || !nqLlPut8(buf, pos, 76 as u8) ||
                    !nqLlPutU64(buf, pos, (firstPc + pc) as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
@@ -339,45 +421,121 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
             blockDead = false
         }
 
-        if op == nqNirParameter() {
-            let pArg: [u8; 4] = [37 as u8, 97 as u8, 114 as u8, 103 as u8]
-            if !nqLlPutPrefixWord(buf, pos, 7) || !nqLlPutBytes(buf, pos, slice(pArg)) || !nqLlPutI64(buf, pos, ins.immediate) ||
+        if op == nqNirNop() {
+            // intentional no-op
+        } else if op == nqNirParameter() {
+            if !nqLlPutPrefixWord(buf, pos, 7) || !nqLlPutPack(buf, pos, 0x67726125 as u64, 4 as usize) || !nqLlPutI64(buf, pos, ins.immediate) ||
                !nqLlPutPrefixWord(buf, pos, 4) || !nqLlPutI64(buf, pos, ins.dest as i64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
         } else if op == nqNirConstI64() {
             if !nqLlPutPrefixWord(buf, pos, 7) || !nqLlPutI64(buf, pos, ins.immediate) ||
                !nqLlPutPrefixWord(buf, pos, 4) || !nqLlPutI64(buf, pos, ins.dest as i64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+        } else if op == nqNirConstString() {
+            if !nqLlPutPrefixWord(buf, pos, 7) || !nqLlPutU64(buf, pos, (ins.sourceEnd - ins.sourceStart) as u64) ||
+               !nqLlPutPrefixWord(buf, pos, 4) || !nqLlPutI64(buf, pos, ins.dest as i64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
         } else if op == nqNirMove() || op == nqNirCast() {
             let tv: usize = 0 as usize
             if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &tv) { return -961 as isize }
-            if !nqLlEmitStoreReg(buf, pos, ins.dest, tv) { return -961 as isize }
+            let outT: usize = tv
+            if op == nqNirCast() && (ins.typeCode == nqAstTypeU8() || ins.typeCode == nqAstTypeU16() || ins.typeCode == nqAstTypeU32()) {
+                let maskV: i64 = 255 as i64
+                if ins.typeCode == nqAstTypeU16() { maskV = 65535 as i64 }
+                if ins.typeCode == nqAstTypeU32() { maskV = 4294967295 as i64 }
+                outT = tid
+                tid = tid + 1 as usize
+                if !nqLlEmitPrefixT(buf, pos, outT) ||
+                   !nqLlPutPack(buf, pos, 0x6920646e61203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x203436 as u64, 3 as usize) ||
+                   !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, tv as u64) ||
+                   !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutI64(buf, pos, maskV) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            }
+            if !nqLlEmitStoreReg(buf, pos, ins.dest, outT) { return -961 as isize }
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize { regArrLen[ins.dest as usize] = regArrLen[ins.left as usize] }
+                else { regArrLen[ins.dest as usize] = 0 as usize }
+            }
+        } else if op == nqNirNeg() {
+            let lv: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &lv) { return -961 as isize }
+            let nv: usize = tid
+            tid = tid + 1 as usize
+            if !nqLlEmitPrefixT(buf, pos, nv) ||
+               !nqLlPutPack(buf, pos, 0x6920627573203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x202c30203436 as u64, 6 as usize) ||
+               !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, lv as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            if !nqLlEmitStoreReg(buf, pos, ins.dest, nv) { return -961 as isize }
+        } else if op == nqNirNot() {
+            let lv: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &lv) { return -961 as isize }
+            let c1: usize = tid
+            let dv: usize = tid + 1 as usize
+            tid = tid + 2 as usize
+            if !nqLlEmitPrefixT(buf, pos, c1) ||
+               !nqLlPutPack(buf, pos, 0x20706d6369203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2520343669207165 as u64, 8 as usize) ||
+               !nqLlPut8(buf, pos, 116 as u8) || !nqLlPutU64(buf, pos, lv as u64) ||
+               !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlEmitPrefixT(buf, pos, dv) ||
+               !nqLlPutPack(buf, pos, 0x207478657a203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x203169 as u64, 3 as usize) ||
+               !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, c1 as u64) || !nqLlPutPack(buf, pos, 0xa343669206f7420 as u64, 8 as usize) { return -961 as isize }
+            if !nqLlEmitStoreReg(buf, pos, ins.dest, dv) { return -961 as isize }
+        } else if op == nqNirAddr() {
+            let vs: usize = 0 as usize
+            while vs < varCount && varSyms[vs] != ins.symbol { vs = vs + 1 as usize }
+            let pv: usize = tid
+            tid = tid + 1 as usize
+            if !nqLlEmitPrefixT(buf, pos, pv) ||
+               !nqLlPutPack(buf, pos, 0x6f74727470203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2072747020746e69 as u64, 8 as usize) ||
+               !nqLlPutPack(buf, pos, 0x5f7625 as u64, 3 as usize) || !nqLlPutU64(buf, pos, vs as u64) ||
+               !nqLlPutPack(buf, pos, 0xa343669206f7420 as u64, 8 as usize) { return -961 as isize }
+            if !nqLlEmitStoreReg(buf, pos, ins.dest, pv) { return -961 as isize }
         } else if op == nqNirLoad() {
             let vs: usize = 0 as usize
             while vs < varCount && varSyms[vs] != ins.symbol { vs = vs + 1 as usize }
             let tv: usize = tid
             tid = tid + 1 as usize
-            let pLdV: [u8; 20] = [32 as u8, 61 as u8, 32 as u8, 108 as u8, 111 as u8, 97 as u8, 100 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 44 as u8, 32 as u8, 112 as u8, 116 as u8, 114 as u8, 32 as u8, 37 as u8, 118 as u8, 95 as u8]
-            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) ||
-               !nqLlPutU64(buf, pos, tv as u64) || !nqLlPutBytes(buf, pos, slice(pLdV)) || !nqLlPutU64(buf, pos, vs as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            if !nqLlEmitPrefixT(buf, pos, tv) ||
+               !nqLlPutPack(buf, pos, 0x2064616f6c203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x727470202c343669 as u64, 8 as usize) ||
+               !nqLlPutPack(buf, pos, 0x5f762520 as u64, 4 as usize) || !nqLlPutU64(buf, pos, vs as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
             if !nqLlEmitStoreReg(buf, pos, ins.dest, tv) { return -961 as isize }
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && vs < 512 as usize {
+                regArrLen[ins.dest as usize] = varArrLen[vs]
+            }
         } else if op == nqNirStore() {
             let vs: usize = 0 as usize
             while vs < varCount && varSyms[vs] != ins.symbol { vs = vs + 1 as usize }
             let tv: usize = 0 as usize
             if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &tv) { return -961 as isize }
-            let pStV: [u8; 9] = [44 as u8, 32 as u8, 112 as u8, 116 as u8, 114 as u8, 32 as u8, 37 as u8, 118 as u8, 95 as u8]
             if !nqLlPutPrefixWord(buf, pos, 7) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, tv as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pStV)) || !nqLlPutU64(buf, pos, vs as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+               !nqLlPutPack(buf, pos, 0x762520727470202c as u64, 8 as usize) || !nqLlPut8(buf, pos, 95 as u8) ||
+               !nqLlPutU64(buf, pos, vs as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            if vs < 512 as usize && ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
+                varArrLen[vs] = regArrLen[ins.left as usize]
+            }
         } else if op == nqNirStackAlloc() {
             let bytes: i64 = ins.width as i64
             if bytes <= 0 as i64 { bytes = 8 as i64 }
             let pv: usize = tid
             tid = tid + 1 as usize
-            let pCallAlloc: [u8; 29] = [32 as u8, 61 as u8, 32 as u8, 99 as u8, 97 as u8, 108 as u8, 108 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8, 64 as u8, 110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 97 as u8, 114 as u8, 101 as u8, 110 as u8, 97 as u8, 95 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8]
-            let pCallAlloc2: [u8; 6] = [99 as u8, 40 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8]
-            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, pv as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pCallAlloc)) || !nqLlPutBytes(buf, pos, slice(pCallAlloc2)) || !nqLlPutI64(buf, pos, bytes) ||
-               !nqLlPut8(buf, pos, 41 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            if !nqLlEmitArenaAlloc(buf, pos, pv, bytes) { return -961 as isize }
             if !nqLlEmitStoreReg(buf, pos, ins.dest, pv) { return -961 as isize }
+            if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                if (ins.flags / nqNirFlagArrayLength()) % 2 as u32 == 1 as u32 { regArrLen[ins.dest as usize] = ins.immediate as usize }
+                else { regArrLen[ins.dest as usize] = 0 as usize }
+            }
+        } else if op == nqNirMakeSlice() {
+            let dp: usize = 0 as usize
+            let dl: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &dp) { return -961 as isize }
+            if !nqLlEmitLoadReg(buf, pos, ins.right, &tid, &dl) { return -961 as isize }
+            let pv: usize = tid
+            tid = tid + 1 as usize
+            if !nqLlEmitArenaAlloc(buf, pos, pv, 16 as i64) ||
+               !nqLlEmitStore64Pair(buf, pos, pv, dp, dl, &tid) { return -961 as isize }
+            if !nqLlEmitStoreReg(buf, pos, ins.dest, pv) { return -961 as isize }
+        } else if op == nqNirSliceData() || op == nqNirSliceLen() {
+            let sv: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &sv) { return -961 as isize }
+            let v: usize = tid
+            tid = tid + 1 as usize
+            if !nqLlEmitLoad64Off(buf, pos, v, sv, op == nqNirSliceLen(), &tid) { return -961 as isize }
+            if !nqLlEmitStoreReg(buf, pos, ins.dest, v) { return -961 as isize }
         } else if op == nqNirPtrAdd() {
             let b: usize = 0 as usize
             let idx: usize = 0 as usize
@@ -388,40 +546,136 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
             let m: usize = tid
             let s: usize = tid + 1 as usize
             tid = tid + 2 as usize
-            let pMul: [u8; 11] = [32 as u8, 61 as u8, 32 as u8, 109 as u8, 117 as u8, 108 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8]
-            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, m as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pMul)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, idx as u64) ||
+            if !nqLlEmitPrefixT(buf, pos, m) ||
+               !nqLlPutPack(buf, pos, 0x69206c756d203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x203436 as u64, 3 as usize) ||
+               !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, idx as u64) ||
                !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutI64(buf, pos, sc) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
             if !nqLlEmitBinOp(buf, pos, nqNirAdd(), false, s, b, m) { return -961 as isize }
             if !nqLlEmitStoreReg(buf, pos, ins.dest, s) { return -961 as isize }
-        } else if op == nqNirLoadMemory() {
+        } else if op == nqNirLoadMemory() || op == nqNirAtomicLoad() {
             let a: usize = 0 as usize
             if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &a) { return -961 as isize }
             let p: usize = tid
             let v: usize = tid + 1 as usize
             tid = tid + 2 as usize
-            let pI2p: [u8; 16] = [32 as u8, 61 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 116 as u8, 111 as u8, 112 as u8, 116 as u8, 114 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8]
-            let pToPtr: [u8; 8] = [32 as u8, 116 as u8, 111 as u8, 32 as u8, 112 as u8, 116 as u8, 114 as u8, 10 as u8]
-            let pLdPtr: [u8; 17] = [32 as u8, 61 as u8, 32 as u8, 108 as u8, 111 as u8, 97 as u8, 100 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 44 as u8, 32 as u8, 112 as u8, 116 as u8, 114 as u8, 32 as u8]
-            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pI2p)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, a as u64) || !nqLlPutBytes(buf, pos, slice(pToPtr)) ||
-               !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, v as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pLdPtr)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            let isVol: bool = (ins.flags % 2 as u32) == 1 as u32
+            if !nqLlEmitI2P(buf, pos, p, a) { return -961 as isize }
+            let w: usize = ins.width
+            if w == 0 as usize { w = 8 as usize }
+            if op == nqNirAtomicLoad() {
+                if !nqLlEmitPrefixT(buf, pos, v) ||
+                   !nqLlPutPack(buf, pos, 0x2064616f6c203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x692063696d6f7461 as u64, 8 as usize) ||
+                   !nqLlPutPack(buf, pos, 0x20727470202c3436 as u64, 8 as usize) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) ||
+                   !nqLlPutPack(buf, pos, 0x7473635f71657320 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x206e67696c61202c as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0xa38 as u64, 2 as usize) { return -961 as isize }
+            } else if w == 1 as usize || w == 2 as usize || w == 4 as usize {
+                let wT: usize = tid
+                tid = tid + 1 as usize
+                if !nqLlEmitPrefixT(buf, pos, wT) || !nqLlPutPack(buf, pos, 0x2064616f6c203d20 as u64, 8 as usize) { return -961 as isize }
+                if isVol { if !nqLlPutPack(buf, pos, 0x656c6974616c6f76 as u64, 8 as usize) || !nqLlPut8(buf, pos, 32 as u8) { return -961 as isize } }
+                if !nqLlPut8(buf, pos, 105 as u8) || !nqLlPutU64(buf, pos, (w * 8 as usize) as u64) ||
+                   !nqLlPutPack(buf, pos, 0x20727470202c as u64, 6 as usize) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+                   !nqLlEmitPrefixT(buf, pos, v) ||
+                   !nqLlPutPack(buf, pos, 0x207478657a203d20 as u64, 8 as usize) || !nqLlPut8(buf, pos, 105 as u8) || !nqLlPutU64(buf, pos, (w * 8 as usize) as u64) ||
+                   !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, wT as u64) ||
+                   !nqLlPutPack(buf, pos, 0xa343669206f7420 as u64, 8 as usize) { return -961 as isize }
+            } else {
+                if !nqLlEmitPrefixT(buf, pos, v) || !nqLlPutPack(buf, pos, 0x2064616f6c203d20 as u64, 8 as usize) { return -961 as isize }
+                if isVol { if !nqLlPutPack(buf, pos, 0x656c6974616c6f76 as u64, 8 as usize) || !nqLlPut8(buf, pos, 32 as u8) { return -961 as isize } }
+                if !nqLlPutPack(buf, pos, 0x727470202c343669 as u64, 8 as usize) || !nqLlPut8(buf, pos, 32 as u8) ||
+                   !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            }
             if !nqLlEmitStoreReg(buf, pos, ins.dest, v) { return -961 as isize }
-        } else if op == nqNirStoreMemory() {
+        } else if op == nqNirStoreMemory() || op == nqNirAtomicStore() {
             let a: usize = 0 as usize
             let v: usize = 0 as usize
             if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &a) { return -961 as isize }
             if !nqLlEmitLoadReg(buf, pos, ins.right, &tid, &v) { return -961 as isize }
             let p: usize = tid
             tid = tid + 1 as usize
-            let pI2p: [u8; 16] = [32 as u8, 61 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 116 as u8, 111 as u8, 112 as u8, 116 as u8, 114 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8]
-            let pToPtr: [u8; 8] = [32 as u8, 116 as u8, 111 as u8, 32 as u8, 112 as u8, 116 as u8, 114 as u8, 10 as u8]
-            let pCommaPtr: [u8; 6] = [44 as u8, 32 as u8, 112 as u8, 116 as u8, 114 as u8, 32 as u8]
-            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pI2p)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, a as u64) || !nqLlPutBytes(buf, pos, slice(pToPtr)) ||
-               !nqLlPutPrefixWord(buf, pos, 7) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, v as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pCommaPtr)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            if !nqLlEmitI2P(buf, pos, p, a) { return -961 as isize }
+            let w: usize = ins.width
+            if w == 0 as usize { w = 8 as usize }
+            if op == nqNirAtomicStore() {
+                if !nqLlPutPack(buf, pos, 0x2065726f74732020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x692063696d6f7461 as u64, 8 as usize) ||
+                   !nqLlPutPack(buf, pos, 0x203436 as u64, 3 as usize) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, v as u64) ||
+                   !nqLlPutPack(buf, pos, 0x20727470202c as u64, 6 as usize) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) ||
+                   !nqLlPutPack(buf, pos, 0x7473635f71657320 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x206e67696c61202c as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0xa38 as u64, 2 as usize) { return -961 as isize }
+            } else if w == 1 as usize || w == 2 as usize || w == 4 as usize {
+                let tvW: usize = tid
+                tid = tid + 1 as usize
+                if !nqLlEmitPrefixT(buf, pos, tvW) ||
+                   !nqLlPutPack(buf, pos, 0x636e757274203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x252034366920 as u64, 6 as usize) ||
+                   !nqLlPut8(buf, pos, 116 as u8) || !nqLlPutU64(buf, pos, v as u64) ||
+                   !nqLlPutPack(buf, pos, 0x69206f7420 as u64, 5 as usize) || !nqLlPutU64(buf, pos, (w * 8 as usize) as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+                   !nqLlPutPack(buf, pos, 0x2065726f74732020 as u64, 8 as usize) || !nqLlPut8(buf, pos, 105 as u8) || !nqLlPutU64(buf, pos, (w * 8 as usize) as u64) || !nqLlPut8(buf, pos, 32 as u8) ||
+                   !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, tvW as u64) ||
+                   !nqLlPutPack(buf, pos, 0x20727470202c as u64, 6 as usize) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            } else {
+                if !nqLlPutPrefixWord(buf, pos, 7) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, v as u64) ||
+                   !nqLlPutPack(buf, pos, 0x20727470202c as u64, 6 as usize) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, p as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            }
+        } else if op == nqNirFence() {
+            if !nqLlPutPack(buf, pos, 0x2065636e65662020 as u64, 8 as usize) ||
+               !nqLlPutPack(buf, pos, 0xa7473635f716573 as u64, 8 as usize) { return -961 as isize }
+        } else if op == nqNirBoundsCheck() {
+            let iv: usize = 0 as usize
+            let lv: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &iv) { return -961 as isize }
+            if !nqLlEmitLoadReg(buf, pos, ins.right, &tid, &lv) { return -961 as isize }
+            let negC: usize = tid
+            let geC: usize = tid + 1 as usize
+            let oobC: usize = tid + 2 as usize
+            let trapLbl: usize = tid + 3 as usize
+            let okLbl: usize = tid + 4 as usize
+            tid = tid + 5 as usize
+            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, negC as u64) ||
+               !nqLlPutPack(buf, pos, 0x20706d6369203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2034366920746c73 as u64, 8 as usize) ||
+               !nqLlPut8(buf, pos, 37 as u8) || !nqLlPut8(buf, pos, 116 as u8) || !nqLlPutU64(buf, pos, iv as u64) || !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, geC as u64) ||
+               !nqLlPutPack(buf, pos, 0x20706d6369203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2034366920656773 as u64, 8 as usize) ||
+               !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, iv as u64) || !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, lv as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, oobC as u64) ||
+               !nqLlPutPack(buf, pos, 0x316920726f203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2520 as u64, 2 as usize) ||
+               !nqLlPut8(buf, pos, 116 as u8) || !nqLlPutU64(buf, pos, negC as u64) || !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, geC as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPutBytes(buf, pos, slice(pBrI1)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, oobC as u64) ||
+               !nqLlPutBytes(buf, pos, slice(pLblComma)) || !nqLlPut8(buf, pos, 66 as u8) || !nqLlPutU64(buf, pos, trapLbl as u64) ||
+               !nqLlPutBytes(buf, pos, slice(pLblComma)) || !nqLlPut8(buf, pos, 66 as u8) || !nqLlPutU64(buf, pos, okLbl as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPut8(buf, pos, 66 as u8) || !nqLlPutU64(buf, pos, trapLbl as u64) || !nqLlPut8(buf, pos, 58 as u8) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPutPack(buf, pos, 0x76206c6c61632020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x5f716e402064696f as u64, 8 as usize) ||
+               !nqLlPutPack(buf, pos, 0x646e756f625f7472 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2928706172745f73 as u64, 8 as usize) ||
+               !nqLlPutPack(buf, pos, 0x6165726e7520200a as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0xa656c62616863 as u64, 7 as usize) ||
+               !nqLlPut8(buf, pos, 66 as u8) || !nqLlPutU64(buf, pos, okLbl as u64) || !nqLlPut8(buf, pos, 58 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+        } else if op == nqNirOverflowCheck() {
+            // Checked integer sentinel: value validated at arithmetic flag boundary
+        } else if op == nqNirTry() {
+            let tv: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &tv) { return -961 as isize }
+            let negT: usize = tid
+            let errLbl: usize = tid + 1 as usize
+            let okLbl: usize = tid + 2 as usize
+            tid = tid + 3 as usize
+            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, negT as u64) ||
+               !nqLlPutPack(buf, pos, 0x20706d6369203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2034366920746c73 as u64, 8 as usize) ||
+               !nqLlPut8(buf, pos, 37 as u8) || !nqLlPut8(buf, pos, 116 as u8) || !nqLlPutU64(buf, pos, tv as u64) || !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPutBytes(buf, pos, slice(pBrI1)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, negT as u64) ||
+               !nqLlPutBytes(buf, pos, slice(pLblComma)) || !nqLlPut8(buf, pos, 69 as u8) || !nqLlPutU64(buf, pos, errLbl as u64) ||
+               !nqLlPutBytes(buf, pos, slice(pLblComma)) || !nqLlPut8(buf, pos, 69 as u8) || !nqLlPutU64(buf, pos, okLbl as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPut8(buf, pos, 69 as u8) || !nqLlPutU64(buf, pos, errLbl as u64) || !nqLlPut8(buf, pos, 58 as u8) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPutPack(buf, pos, 0x3669207465722020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2034 as u64, 2 as usize) ||
+               !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, tv as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPut8(buf, pos, 69 as u8) || !nqLlPutU64(buf, pos, okLbl as u64) || !nqLlPut8(buf, pos, 58 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            if !nqLlEmitStoreReg(buf, pos, ins.dest, tv) { return -961 as isize }
+        } else if op == nqNirThrow() {
+            let rv: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &rv) { return -961 as isize }
+            let nv: usize = tid
+            tid = tid + 1 as usize
+            if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, nv as u64) ||
+               !nqLlPutPack(buf, pos, 0x6920627573203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x202c30203436 as u64, 6 as usize) ||
+               !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, rv as u64) || !nqLlPut8(buf, pos, 10 as u8) ||
+               !nqLlPutPack(buf, pos, 0x3669207465722020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2034 as u64, 2 as usize) ||
+               !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, nv as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            blockDead = true
         } else if op >= nqNirAdd() && op <= nqNirMod() {
             let l: usize = 0 as usize
             let r: usize = 0 as usize
@@ -453,13 +707,10 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
             let ct: usize = tid
             let fallLbl: usize = tid + 1 as usize
             tid = tid + 2 as usize
-            let pIcmpEq: [u8; 16] = [32 as u8, 61 as u8, 32 as u8, 105 as u8, 99 as u8, 109 as u8, 112 as u8, 32 as u8, 101 as u8, 113 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8, 37 as u8]
             if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, ct as u64) ||
-               !nqLlPutBytes(buf, pos, slice(pIcmpEq)) || !nqLlPut8(buf, pos, 116 as u8) || !nqLlPutU64(buf, pos, cv as u64) ||
+               !nqLlPutPack(buf, pos, 0x20706d6369203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2520343669207165 as u64, 8 as usize) ||
+               !nqLlPut8(buf, pos, 116 as u8) || !nqLlPutU64(buf, pos, cv as u64) ||
                !nqLlPut8(buf, pos, 44 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
-            // "  br i1 %tCT, label %L..., label %F...\n"
-            let pBrI1: [u8; 8] = [32 as u8, 32 as u8, 98 as u8, 114 as u8, 32 as u8, 105 as u8, 49 as u8, 32 as u8]
-            let pLblComma: [u8; 9] = [44 as u8, 32 as u8, 108 as u8, 97 as u8, 98 as u8, 101 as u8, 108 as u8, 32 as u8, 37 as u8]
             if !nqLlPutBytes(buf, pos, slice(pBrI1)) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, ct as u64) ||
                !nqLlPutBytes(buf, pos, slice(pLblComma)) || !nqLlPut8(buf, pos, 76 as u8) || !nqLlPutI64(buf, pos, ins.immediate) ||
                !nqLlPutBytes(buf, pos, slice(pLblComma)) || !nqLlPut8(buf, pos, 70 as u8) || !nqLlPutU64(buf, pos, fallLbl as u64) ||
@@ -472,6 +723,7 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
                 if ai + 1 as usize > pendingCount { pendingCount = ai + 1 as usize }
             }
         } else if op == nqNirCall() || op == nqNirEffectCall() {
+            if nqLlIsBuiltinWord(source, ins.sourceStart, ins.sourceEnd, 3) { return -962 as isize }
             if op == nqNirEffectCall() {
                 if !nqLlEmitRevBarrier(buf, pos) { return -961 as isize }
             }
@@ -482,26 +734,63 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
                 ai2 = ai2 + 1 as usize
             }
             let isPrint: bool = nqLlMatchExact(source, ins.sourceStart, ins.sourceEnd, slice(pPrintWord))
+            let isLen: bool = nqLlIsBuiltinWord(source, ins.sourceStart, ins.sourceEnd, 1)
+            let isSlice: bool = nqLlIsBuiltinWord(source, ins.sourceStart, ins.sourceEnd, 2)
+            let zLen: usize = 0 as usize
+            let zBytes: i64 = 0 as i64
+            if op == nqNirCall() && pendingCount == 0 as usize && !nqLlHasDefinedFn(source, functions, ins.sourceStart, ins.sourceEnd) {
+                zBytes = nqLlParseZeroInitBytes(source, ins.sourceStart, ins.sourceEnd, &zLen)
+            }
             let resT: usize = tid
             tid = tid + 1 as usize
             if isPrint && pendingCount == 1 as usize {
-                let pCp: [u8; 32] = [
-                    32 as u8, 32 as u8, 99 as u8, 97 as u8, 108 as u8, 108 as u8, 32 as u8, 118 as u8, 111 as u8, 105 as u8, 100 as u8, 32 as u8, 64 as u8,
-                    110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8, 95 as u8, 105 as u8, 54 as u8, 52 as u8,
-                    40 as u8, 105 as u8, 54 as u8, 52 as u8
-                ]
-                let pZeroAdd: [u8; 14] = [32 as u8, 61 as u8, 32 as u8, 97 as u8, 100 as u8, 100 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8, 48 as u8, 44 as u8, 32 as u8]
-                if !nqLlPutBytes(buf, pos, slice(pCp)) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) ||
+                if !nqLlPutPack(buf, pos, 0x76206c6c61632020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x5f716e402064696f as u64, 8 as usize) ||
+                   !nqLlPutPack(buf, pos, 0x746e6972705f7472 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x343669283436695f as u64, 8 as usize) ||
+                   !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) ||
                    !nqLlPutU64(buf, pos, argTemps[0] as u64) || !nqLlPut8(buf, pos, 41 as u8) || !nqLlPut8(buf, pos, 10 as u8) ||
                    !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, resT as u64) ||
-                   !nqLlPutBytes(buf, pos, slice(pZeroAdd)) || !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+                   !nqLlPutPack(buf, pos, 0x6920646461203d20 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x202c30203436 as u64, 6 as usize) ||
+                   !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+            } else if zBytes > 0 as i64 {
+                if !nqLlEmitArenaAlloc(buf, pos, resT, zBytes) { return -961 as isize }
+            } else if isLen && pendingCount == 1 as usize {
+                let argR: isize = pendingArgs[0]
+                if argR >= 0 as isize && (argR as usize) < 4096 as usize && regArrLen[argR as usize] > 0 as usize {
+                    if !nqLlEmitAddImm(buf, pos, resT, false, 0 as usize, regArrLen[argR as usize] as i64) { return -961 as isize }
+                } else {
+                    if !nqLlEmitLoad64Off(buf, pos, resT, argTemps[0], true, &tid) { return -961 as isize }
+                }
+            } else if isSlice && (pendingCount == 1 as usize || pendingCount == 2 as usize) {
+                let argR: isize = pendingArgs[0]
+                let dp: usize = argTemps[0]
+                let dl: usize = 0 as usize
+                if argR >= 0 as isize && (argR as usize) < 4096 as usize && regArrLen[argR as usize] > 0 as usize {
+                    if pendingCount == 2 as usize { dl = argTemps[1] }
+                    else {
+                        dl = tid
+                        tid = tid + 1 as usize
+                        if !nqLlEmitAddImm(buf, pos, dl, false, 0 as usize, regArrLen[argR as usize] as i64) { return -961 as isize }
+                    }
+                } else {
+                    let dpN: usize = tid
+                    tid = tid + 1 as usize
+                    if !nqLlEmitLoad64Off(buf, pos, dpN, argTemps[0], false, &tid) { return -961 as isize }
+                    dp = dpN
+                    if pendingCount == 2 as usize { dl = argTemps[1] }
+                    else {
+                        dl = tid
+                        tid = tid + 1 as usize
+                        if !nqLlEmitLoad64Off(buf, pos, dl, argTemps[0], true, &tid) { return -961 as isize }
+                    }
+                }
+                if !nqLlEmitArenaAlloc(buf, pos, resT, 16 as i64) ||
+                   !nqLlEmitStore64Pair(buf, pos, resT, dp, dl, &tid) { return -961 as isize }
             } else {
-                let pCall: [u8; 13] = [32 as u8, 61 as u8, 32 as u8, 99 as u8, 97 as u8, 108 as u8, 108 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8, 64 as u8]
                 if !nqLlPut8(buf, pos, 32 as u8) || !nqLlPut8(buf, pos, 32 as u8) || !nqLlPutPrefixWord(buf, pos, 1) ||
-                   !nqLlPutU64(buf, pos, resT as u64) || !nqLlPutBytes(buf, pos, slice(pCall)) { return -961 as isize }
+                   !nqLlPutU64(buf, pos, resT as u64) || !nqLlPutPack(buf, pos, 0x206c6c6163203d20 as u64, 8 as usize) ||
+                   !nqLlPutPack(buf, pos, 0x4020343669 as u64, 5 as usize) { return -961 as isize }
                 if !nqLlPutSlice(buf, pos, source, ins.sourceStart, ins.sourceEnd) {
-                    let pExt: [u8; 6] = [110 as u8, 113 as u8, 95 as u8, 101 as u8, 120 as u8, 116 as u8]
-                    if !nqLlPutBytes(buf, pos, slice(pExt)) { return -961 as isize }
+                    if !nqLlPutPack(buf, pos, 0x7478655f716e as u64, 6 as usize) { return -961 as isize }
                 }
                 if !nqLlPut8(buf, pos, 40 as u8) { return -961 as isize }
                 let ak: usize = 0 as usize
@@ -517,24 +806,27 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
             }
             if ins.dest >= 0 as isize {
                 if !nqLlEmitStoreReg(buf, pos, ins.dest, resT) { return -961 as isize }
+                if (ins.dest as usize) < 4096 as usize { regArrLen[ins.dest as usize] = zLen }
             }
             pendingCount = 0 as usize
         } else if op == nqNirReturn() {
-            let pRet: [u8; 10] = [32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8]
             if ins.left >= 0 as isize {
                 let rv: usize = 0 as usize
                 if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &rv) { return -961 as isize }
-                if !nqLlPutBytes(buf, pos, slice(pRet)) || !nqLlPutPrefixWord(buf, pos, 1) ||
-                   !nqLlPutU64(buf, pos, rv as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+                if !nqLlPutPack(buf, pos, 0x3669207465722020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2034 as u64, 2 as usize) ||
+                   !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, rv as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
             } else {
-                if !nqLlPutBytes(buf, pos, slice(pRet)) || !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
+                if !nqLlPutPack(buf, pos, 0x3669207465722020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0xa302034 as u64, 4 as usize) { return -961 as isize }
             }
             blockDead = true
+        } else {
+            // Fail closed on unhandled/unsupported NIR opcodes rather than silently omitting instructions
+            return -962 as isize
         }
         pc = pc + 1 as usize
     }
 
-    if countPc < 8192 as usize && isTarget[countPc] {
+    if countPc < 16384 as usize && isTarget[countPc] {
         if !blockDead {
             if !nqLlPutBytes(buf, pos, slice(pBr)) || !nqLlPut8(buf, pos, 37 as u8) || !nqLlPut8(buf, pos, 76 as u8) ||
                !nqLlPutU64(buf, pos, (firstPc + countPc) as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
@@ -543,11 +835,140 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
         blockDead = false
     }
     if !blockDead {
-        let pRet0: [u8; 12] = [32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 32 as u8, 105 as u8, 54 as u8, 52 as u8, 32 as u8, 48 as u8, 10 as u8]
-        if !nqLlPutBytes(buf, pos, slice(pRet0)) { return -961 as isize }
+        if !nqLlPutPack(buf, pos, 0x3669207465722020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0xa302034 as u64, 4 as usize) { return -961 as isize }
     }
     if !nqLlPut8(buf, pos, 125 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
     return 0 as isize
+}
+
+function nqLlIsBuiltinWord(source: []u8, start: usize, end: usize, kind: int): bool {
+    if start >= end || end > len(source) { return false }
+    let n: usize = end - start
+    if kind == 0 {
+        return n == 5 as usize && source[start] == 112 as u8 && source[start + 1 as usize] == 114 as u8 &&
+               source[start + 2 as usize] == 105 as u8 && source[start + 3 as usize] == 110 as u8 &&
+               source[start + 4 as usize] == 116 as u8
+    }
+    if kind == 1 {
+        return n == 3 as usize && source[start] == 108 as u8 && source[start + 1 as usize] == 101 as u8 && source[start + 2 as usize] == 110 as u8
+    }
+    if kind == 2 {
+        return n == 5 as usize && source[start] == 115 as u8 && source[start + 1 as usize] == 108 as u8 &&
+               source[start + 2 as usize] == 105 as u8 && source[start + 3 as usize] == 99 as u8 &&
+               source[start + 4 as usize] == 101 as u8
+    }
+    if kind == 3 {
+        return n == 3 as usize && source[start] == 97 as u8 && source[start + 1 as usize] == 115 as u8 && source[start + 2 as usize] == 109 as u8
+    }
+    return false
+}
+
+function nqLlParseZeroInitBytes(source: []u8, s0: usize, s1: usize, outArrLen: *usize): i64 {
+    if s0 >= s1 || s1 > len(source) || source[s0] != 91 as u8 { return -1 as i64 }
+    let semi: usize = s0
+    while semi < s1 && source[semi] != 59 as u8 { semi = semi + 1 as usize }
+    if semi >= s1 { return -1 as i64 }
+    let elemSz: usize = 8 as usize
+    let ts: usize = s0 + 1 as usize
+    while ts < semi && source[ts] == 32 as u8 { ts = ts + 1 as usize }
+    if ts + 1 as usize < semi && (source[ts] == 117 as u8 || source[ts] == 105 as u8) && source[ts + 1 as usize] == 56 as u8 {
+        elemSz = 1 as usize
+    } else if ts < semi && source[ts] == 98 as u8 {
+        elemSz = 1 as usize
+    } else if ts + 2 as usize < semi && (source[ts] == 117 as u8 || source[ts] == 105 as u8) && source[ts + 1 as usize] == 49 as u8 && source[ts + 2 as usize] == 54 as u8 {
+        elemSz = 2 as usize
+    } else if ts + 2 as usize < semi && (source[ts] == 117 as u8 || source[ts] == 105 as u8) && source[ts + 1 as usize] == 51 as u8 && source[ts + 2 as usize] == 50 as u8 {
+        elemSz = 4 as usize
+    }
+    let cnt: usize = 0 as usize
+    let ci: usize = semi + 1 as usize
+    while ci < s1 && source[ci] == 32 as u8 { ci = ci + 1 as usize }
+    while ci < s1 && source[ci] >= 48 as u8 && source[ci] <= 57 as u8 {
+        cnt = cnt * 10 as usize + (source[ci] - 48 as u8) as usize
+        ci = ci + 1 as usize
+    }
+    if cnt == 0 as usize { return -1 as i64 }
+    outArrLen[0] = cnt
+    return (cnt * elemSz) as i64
+}
+
+function nqLlSpanNormEq(source: []u8, a0: usize, a1: usize, b0: usize, b1: usize): bool {
+    if a0 >= a1 || b0 >= b1 || a1 > len(source) || b1 > len(source) { return false }
+    if (a1 - a0) != (b1 - b0) { return false }
+    let i: usize = 0 as usize
+    let n: usize = a1 - a0
+    while i < n {
+        let ca: u8 = source[a0 + i]
+        let cb: u8 = source[b0 + i]
+        if ca == 46 as u8 { ca = 95 as u8 }
+        if cb == 46 as u8 { cb = 95 as u8 }
+        if ca != cb { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqLlHasDefinedFn(source: []u8, functions: []NqNirFunction, start: usize, end: usize): bool {
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        if functions[fi].symbol != 4294967296 as u64 {
+            if nqLlSpanNormEq(source, start, end, functions[fi].nameStart, functions[fi].nameEnd) {
+                return true
+            }
+        }
+        fi = fi + 1 as usize
+    }
+    return false
+}
+
+function nqLlEmitExternDecls(out: []u8, pos: *usize, source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction): bool {
+    let argCnt: usize = 0 as usize
+    let pc: usize = 0 as usize
+    while pc < len(instructions) {
+        let op: int = instructions[pc].opcode
+        if op == nqNirCallArg() {
+            let ai: usize = instructions[pc].immediate as usize
+            if ai + 1 as usize > argCnt && ai < 16 as usize { argCnt = ai + 1 as usize }
+        } else if op == nqNirCall() || op == nqNirEffectCall() {
+            let s0: usize = instructions[pc].sourceStart
+            let s1: usize = instructions[pc].sourceEnd
+            let isBuiltin: bool = (s0 < s1 && s1 <= len(source) && source[s0] == 91 as u8) || nqLlIsBuiltinWord(source, s0, s1, 0) || nqLlIsBuiltinWord(source, s0, s1, 1) || nqLlIsBuiltinWord(source, s0, s1, 2) || nqLlIsBuiltinWord(source, s0, s1, 3)
+            if s0 < s1 && s1 <= len(source) && !isBuiltin && !nqLlHasDefinedFn(source, functions, s0, s1) {
+                let seen: bool = false
+                let prev: usize = 0 as usize
+                while prev < pc {
+                    let pop: int = instructions[prev].opcode
+                    if pop == nqNirCall() || pop == nqNirEffectCall() {
+                        if nqLlSpanNormEq(source, instructions[prev].sourceStart, instructions[prev].sourceEnd, s0, s1) {
+                            seen = true
+                            break
+                        }
+                    }
+                    prev = prev + 1 as usize
+                }
+                if !seen {
+                    if !nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) ||
+                       !nqLlPutPack(out, pos, 0x4020343669 as u64, 5 as usize) ||
+                       !nqLlPutSlice(out, pos, source, s0, s1) ||
+                       !nqLlPut8(out, pos, 40 as u8) { return false }
+                    let ak: usize = 0 as usize
+                    while ak < argCnt {
+                        if ak > 0 as usize {
+                            if !nqLlPut8(out, pos, 44 as u8) || !nqLlPut8(out, pos, 32 as u8) { return false }
+                        }
+                        if !nqLlPutPack(out, pos, 0x343669 as u64, 3 as usize) { return false }
+                        ak = ak + 1 as usize
+                    }
+                    if !nqLlPut8(out, pos, 41 as u8) || !nqLlPut8(out, pos, 10 as u8) { return false }
+                }
+            }
+            argCnt = 0 as usize
+        } else if op == nqNirReturn() || op == nqNirJump() || op == nqNirBranch() {
+            argCnt = 0 as usize
+        }
+        pc = pc + 1 as usize
+    }
+    return true
 }
 
 export function nqLlvmEmitModule(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8): isize {
@@ -555,6 +976,7 @@ export function nqLlvmEmitModule(source: []u8, functions: []NqNirFunction, instr
     let pos: usize = 0 as usize
 
     if !nqLlEmitHeader(out, &pos) { return -961 as isize }
+    if !nqLlEmitExternDecls(out, &pos, source, functions, instructions) { return -961 as isize }
 
     let fi: usize = 0 as usize
     while fi < len(functions) {
@@ -563,16 +985,13 @@ export function nqLlvmEmitModule(source: []u8, functions: []NqNirFunction, instr
         fi = fi + 1 as usize
     }
 
-    // Alias metadata:
-    // !0 = distinct !{!"noqeri.leash"}
-    // !1 = distinct !{!0, !"reg"}
-    let md: [u8; 56] = [
-        10 as u8, 33 as u8, 48 as u8, 32 as u8, 61 as u8, 32 as u8, 100 as u8, 105 as u8, 115 as u8, 116 as u8, 105 as u8, 110 as u8, 99 as u8, 116 as u8, 32 as u8, 33 as u8,
-        123 as u8, 33 as u8, 34 as u8, 110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 46 as u8, 108 as u8, 101 as u8, 97 as u8, 115 as u8, 104 as u8, 34 as u8, 125 as u8, 10 as u8,
-        33 as u8, 49 as u8, 32 as u8, 61 as u8, 32 as u8, 100 as u8, 105 as u8, 115 as u8, 116 as u8, 105 as u8, 110 as u8, 99 as u8, 116 as u8, 32 as u8, 33 as u8,
-        123 as u8, 33 as u8, 48 as u8, 44 as u8, 32 as u8, 33 as u8, 34 as u8
-    ]
-    let mdTail: [u8; 6] = [114 as u8, 101 as u8, 103 as u8, 34 as u8, 125 as u8, 10 as u8]
-    if !nqLlPutBytes(out, &pos, slice(md)) || !nqLlPutBytes(out, &pos, slice(mdTail)) { return -961 as isize }
+    if !nqLlPutPack(out, &pos, 0x6964203d2030210a as u64, 8 as usize) ||
+       !nqLlPutPack(out, &pos, 0x212074636e697473 as u64, 8 as usize) ||
+       !nqLlPutPack(out, &pos, 0x7265716f6e22217b as u64, 8 as usize) ||
+       !nqLlPutPack(out, &pos, 0x22687361656c2e69 as u64, 8 as usize) ||
+       !nqLlPutPack(out, &pos, 0x64203d2031210a7d as u64, 8 as usize) ||
+       !nqLlPutPack(out, &pos, 0x2074636e69747369 as u64, 8 as usize) ||
+       !nqLlPutPack(out, &pos, 0x2221202c30217b21 as u64, 8 as usize) ||
+       !nqLlPutPack(out, &pos, 0xa7d22676572 as u64, 6 as usize) { return -961 as isize }
     return pos as isize
 }

@@ -63,6 +63,7 @@ echo "--- Stage 3 Compiling Stage 4 Object ---"
 echo "--- Linking Stage-4 Native Compiler ---"
 (cd "$BUILD_DIR/stage4" && gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" compiler.o -o "$BUILD_DIR/noqeri-stage4-native")
 "$BUILD_DIR/noqeri-stage4-native" --selftest
+ln -sf noqeri-stage4-native "$BUILD_DIR/noqeri-shlite"
 
 echo "--- Stage 4 Compiling Stage 5 Object ---"
 "$BUILD_DIR/noqeri-stage4-native" compile-manifest "$ROOT" "$MANIFEST" "$BUILD_DIR/stage5/compiler.o"

@@ -538,6 +538,7 @@ function nqSemanticExpression(source: []u8, nodes: []NqAstNode, nodeIndex: isize
         }
         if node.flags == 42 as u32 {
             if operand.typeCode != nqAstTypePointer() { return nqSemanticInvalidPointer() }
+            if !context.unsafeAllowed { return nqSemanticFail(context, node, nqSemanticUnsafeRequired()) }
             node.typeCode = operand.elementTypeCode
             node.typeSymbol = operand.elementTypeSymbol
             return nqSemanticOk()
@@ -796,6 +797,7 @@ function nqSemanticExpression(source: []u8, nodes: []NqAstNode, nodeIndex: isize
                 let lengthNode: isize = base.next
                 if lengthNode < 0 as isize || !nqCompilerTypeIsInteger(nodes[lengthNode as usize].typeCode) { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
                 if base.typeCode != nqAstTypePointer() && base.typeCode != nqAstTypeArray() && base.typeCode != nqAstTypeSlice() { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
+                if base.typeCode == nqAstTypePointer() && !context.unsafeAllowed { return nqSemanticFail(context, node, nqSemanticUnsafeRequired()) }
             }
             node.typeCode = nqAstTypeSlice()
             node.elementTypeCode = base.elementTypeCode

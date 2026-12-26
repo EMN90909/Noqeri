@@ -1,0 +1,81 @@
+module noqeri.compiler.selfhost.shlite
+import "ast.noqeri"
+import "nir.noqeri"
+import "parser_stmt.noqeri"
+import "pipeline.noqeri"
+import "targets.noqeri"
+import "leash.noqeri"
+import "native_x64.noqeri"
+import "optimizer.noqeri"
+
+// Provisional Self-Hosted Lite (SHLite) compiler profile.
+// Shares Noqeri's canonical lexer, parser, semantic analyzer, and NIR contracts.
+// Uses a single pre-allocated workspace and fast single-pass lowering, failing
+// closed (-970 / -971) on unsupported AST or NIR constructs.
+
+export function nqShliteOk(): isize { return 0 as isize }
+export function nqShliteUnsupportedSyntax(): isize { return -970 as isize }
+export function nqShliteUnsupportedNir(): isize { return -971 as isize }
+
+export function nqShliteCheckAstSubset(nodes: []NqAstNode, astCount: usize): isize {
+    let i: usize = 0 as usize
+    while i < astCount && i < len(nodes) {
+        let tag: int = nodes[i].tag
+        if tag == nqAstEffect() || tag == nqAstImport() { return nqShliteUnsupportedSyntax() }
+        if tag == nqAstFunction() || tag == nqAstParameter() || tag == nqAstRecord() {
+            if (nodes[i].flags / nqAstFlagGeneric()) % 2 as u32 == 1 as u32 { return nqShliteUnsupportedSyntax() }
+            if (nodes[i].flags / nqAstFlagEffect()) % 2 as u32 == 1 as u32 { return nqShliteUnsupportedSyntax() }
+        }
+        i = i + 1 as usize
+    }
+    return nqShliteOk()
+}
+
+export function nqShliteCheckNirSubset(instructions: []NqNirInstruction): isize {
+    let i: usize = 0 as usize
+    let n: usize = len(instructions)
+    while i < n {
+        let op: int = instructions[i].opcode
+        if op == nqNirPhi() || op == nqNirAsm() || op == nqNirIntrinsic() || op == nqNirEffectCall() || op == nqNirAtomicExchange() || op == nqNirCmpXchg() {
+            return nqShliteUnsupportedNir()
+        }
+        i = i + 1 as usize
+    }
+    return nqShliteOk()
+}
+
+function nqShliteCheckAstBuf(source: []u8, nodes: []NqAstNode): isize {
+    let astCount: usize = 0 as usize
+    let first: isize = nqAstNoNode()
+    let parseSt: isize = nqParserParseProgram(source, nodes, &astCount, &first)
+    if parseSt < 0 as isize { return parseSt }
+    return nqShliteCheckAstSubset(nodes, astCount)
+}
+
+export function nqShliteCompileProgram(source: []u8, output: []u8, emitElf: bool, unsafeAllowed: bool): isize {
+    if len(source) == 0 as usize { return -901 as isize }
+    let fullNodes: [NqAstNode; 131072]
+    let subSt: isize = nqShliteCheckAstBuf(source, slice(fullNodes))
+    if subSt < 0 as isize { return subSt }
+
+    let fullInsts: [NqNirInstruction; 262144]
+    let fullFns: [NqNirFunction; 8192]
+    let result: NqCompileResult
+    let status: isize = nqPipelineCompileToNir(source, nqTargetLinuxX64(), false, unsafeAllowed,
+        slice(fullNodes), slice(fullInsts), slice(fullFns), &result)
+    if status < 0 as isize { return status }
+
+    let fnSlice: []NqNirFunction = slice(fullFns, result.functionCount)
+    let inSlice: []NqNirInstruction = slice(fullInsts, result.instructionCount)
+    let nirSub: isize = nqShliteCheckNirSubset(inSlice)
+    if nirSub < 0 as isize { return nirSub }
+
+    let leashSummary: NqLeashSummary
+    let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
+    if ls < 0 as isize { return ls }
+
+    nqOptimizerConstantFold(inSlice)
+
+    if !emitElf { return 0 as isize }
+    return nqElfWriteModule64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, true)
+}

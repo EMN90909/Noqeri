@@ -240,6 +240,45 @@ def build_specs(src_stem, binary_suffix):
             "run_cmd": [nq_sh_bin],
         },
         {
+            "label": "Noqeri (SH LLVM)",
+            "requires": [NOQERI_SELFHOST_BIN, CLANG_BIN],
+            "binary": os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm"),
+            "outputs": [
+                os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm.ll"),
+                os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm"),
+            ],
+            "compile_steps": (
+                [
+                    ([NOQERI_SELFHOST_BIN, "compile-llvm", nq_src, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm.ll")], None),
+                    ([CLANG_BIN, "-O3", "-march=native", "-Wno-override-module", SELFHOST_APP_RT, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm.ll"), "-lpthread", "-lm", "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm")], None),
+                ]
+                if src_stem == "boot"
+                else [
+                    ([NOQERI_SELFHOST_BIN, "compile-llvm", nq_src, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm.ll")], None),
+                    ([CLANG_BIN, "-O3", "-march=native", "-Wno-override-module", "-DNQ_APP_BENCH_TIMED", SELFHOST_APP_RT, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm.ll"), "-lpthread", "-lm", "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm")], None),
+                ]
+            ),
+            "run_cmd": [os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shllvm")],
+        },
+        {
+            "label": "Noqeri (SH Lite)",
+            "requires": [NOQERI_SELFHOST_BIN],
+            "binary": os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite"),
+            "outputs": [
+                os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o"),
+                os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite"),
+            ],
+            "compile_steps": (
+                [([NOQERI_SELFHOST_BIN, "shlite", "build-exe", "--freestanding", nq_src, "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite")], None)]
+                if src_stem == "boot"
+                else [
+                    ([NOQERI_SELFHOST_BIN, "shlite", "compile", nq_src, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o")], None),
+                    (["gcc", "-O2", "-no-pie", "-z", "noexecstack", "-DNQ_APP_BENCH_TIMED", SELFHOST_APP_RT, os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite.o"), "-lpthread", "-lm", "-o", os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite")], None),
+                ]
+            ),
+            "run_cmd": [os.path.join(SCRIPT_DIR, f"noqeri_{binary_suffix}_shlite")],
+        },
+        {
             "label": "JS (Number)",
             "requires": ["node"],
             "binary": None,

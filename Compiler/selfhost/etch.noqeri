@@ -59,6 +59,20 @@ function nqEtchOptimizeFunction(fnInfo: *NqNirFunction, instructions: []NqNirIns
             checkHistCount = 0 as usize
         }
 
+        if op != nqNirBoundsCheck() && op != nqNirNop() && ins.dest >= 0 as isize && (ins.dest as usize) < cap {
+            let dd: usize = ins.dest as usize
+            isConst[dd] = false
+            regArrLen[dd] = 0 as i64
+            let hk: usize = 0 as usize
+            while hk < checkHistCount {
+                if checkedReg[hk] == ins.dest || checkedBound[hk] == ins.dest {
+                    checkedReg[hk] = -1 as isize
+                    checkedBound[hk] = -1 as isize
+                }
+                hk = hk + 1 as usize
+            }
+        }
+
         if op == nqNirConstI64() && ins.dest >= 0 as isize && (ins.dest as usize) < cap {
             isConst[ins.dest as usize] = true
             constVal[ins.dest as usize] = ins.immediate

@@ -161,10 +161,13 @@ function nqExprParseCast(source: []u8, start: usize, nodes: []NqAstNode, count: 
     let cursor: usize = start
     let value: isize = nqExprParsePostfix(source, cursor, nodes, count, &cursor)
     if value < 0 as isize { return value }
+    let slen: usize = len(source)
     while true {
+        let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+        if peekIdx >= slen || source[peekIdx] != 97 as u8 { outEnd[0] = cursor return value }
         let token: NqToken
-        nqCompilerNextToken(source, cursor, &token)
-        if token.kind != nqTokenIdentifier() || !nqTokenTextEqual(source, &token, slice([97 as u8,115 as u8])) { outEnd[0] = cursor return value }
+        nqCompilerNextToken(source, peekIdx, &token)
+        if token.kind != nqTokenIdentifier() || token.end - token.start != 2 as usize || source[token.start + 1 as usize] != 115 as u8 { outEnd[0] = cursor return value }
         let typeStart: usize = nqCompilerSkipTrivia(source, token.end)
         let typeEnd: usize = nqParserScanType(source, typeStart)
         if typeEnd <= typeStart { return nqAstNoNode() }
@@ -182,7 +185,7 @@ function nqExprParseUnary(source: []u8, start: usize, nodes: []NqAstNode, count:
     let token: NqToken
     nqCompilerNextToken(source, start, &token)
     let unary: bool = token.kind == nqTokenOperator() && (token.first == 33 as u8 || token.first == 45 as u8 || token.first == 43 as u8 || token.first == 42 as u8 || token.first == 38 as u8)
-    let propagate: bool = token.kind == nqTokenIdentifier() && nqTokenTextEqual(source, &token, slice([116 as u8,114 as u8,121 as u8]))
+    let propagate: bool = token.kind == nqTokenIdentifier() && token.first == 116 as u8 && nqTokenTextEqual(source, &token, slice([116 as u8,114 as u8,121 as u8]))
     if unary || propagate {
         let operandEnd: usize = token.end
         let operand: isize = nqExprParseUnary(source, token.end, nodes, count, &operandEnd)
@@ -201,9 +204,14 @@ function nqExprParseFactor(source: []u8, start: usize, nodes: []NqAstNode, count
     let cursor: usize = start
     let left: isize = nqExprParseUnary(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
+    let slen: usize = len(source)
     while true {
+        let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+        if peekIdx >= slen { outEnd[0] = cursor return left }
+        let b: u8 = source[peekIdx]
+        if b != 42 as u8 && b != 47 as u8 && b != 37 as u8 { outEnd[0] = cursor return left }
         let op: NqToken
-        nqCompilerNextToken(source, cursor, &op)
+        nqCompilerNextToken(source, peekIdx, &op)
         if op.kind != nqTokenOperator() || (op.first != 42 as u8 && op.first != 47 as u8 && op.first != 37 as u8) { outEnd[0] = cursor return left }
         let rightEnd: usize = op.end
         let right: isize = nqExprParseUnary(source, op.end, nodes, count, &rightEnd)
@@ -219,9 +227,14 @@ function nqExprParseTerm(source: []u8, start: usize, nodes: []NqAstNode, count: 
     let cursor: usize = start
     let left: isize = nqExprParseFactor(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
+    let slen: usize = len(source)
     while true {
+        let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+        if peekIdx >= slen { outEnd[0] = cursor return left }
+        let b: u8 = source[peekIdx]
+        if b != 43 as u8 && b != 45 as u8 { outEnd[0] = cursor return left }
         let op: NqToken
-        nqCompilerNextToken(source, cursor, &op)
+        nqCompilerNextToken(source, peekIdx, &op)
         if op.kind != nqTokenOperator() || (op.first != 43 as u8 && op.first != 45 as u8) { outEnd[0] = cursor return left }
         let rightEnd: usize = op.end
         let right: isize = nqExprParseFactor(source, op.end, nodes, count, &rightEnd)
@@ -237,9 +250,14 @@ function nqExprParseComparison(source: []u8, start: usize, nodes: []NqAstNode, c
     let cursor: usize = start
     let left: isize = nqExprParseTerm(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
+    let slen: usize = len(source)
     while true {
+        let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+        if peekIdx >= slen { outEnd[0] = cursor return left }
+        let b: u8 = source[peekIdx]
+        if b != 60 as u8 && b != 62 as u8 { outEnd[0] = cursor return left }
         let op: NqToken
-        nqCompilerNextToken(source, cursor, &op)
+        nqCompilerNextToken(source, peekIdx, &op)
         if op.kind != nqTokenOperator() || (op.first != 60 as u8 && op.first != 62 as u8) { outEnd[0] = cursor return left }
         let rightEnd: usize = op.end
         let right: isize = nqExprParseTerm(source, op.end, nodes, count, &rightEnd)
@@ -255,9 +273,14 @@ function nqExprParseEquality(source: []u8, start: usize, nodes: []NqAstNode, cou
     let cursor: usize = start
     let left: isize = nqExprParseComparison(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
+    let slen: usize = len(source)
     while true {
+        let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+        if peekIdx + 1 as usize >= slen { outEnd[0] = cursor return left }
+        let b: u8 = source[peekIdx]
+        if (b != 61 as u8 && b != 33 as u8) || source[peekIdx + 1 as usize] != 61 as u8 { outEnd[0] = cursor return left }
         let op: NqToken
-        nqCompilerNextToken(source, cursor, &op)
+        nqCompilerNextToken(source, peekIdx, &op)
         let equality: bool = op.kind == nqTokenOperator() && op.end - op.start == 2 as usize && ((op.first == 61 as u8 && op.second == 61 as u8) || (op.first == 33 as u8 && op.second == 61 as u8))
         if !equality { outEnd[0] = cursor return left }
         let rightEnd: usize = op.end
@@ -274,9 +297,12 @@ function nqExprParseLogicalAnd(source: []u8, start: usize, nodes: []NqAstNode, c
     let cursor: usize = start
     let left: isize = nqExprParseEquality(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
+    let slen: usize = len(source)
     while true {
+        let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+        if peekIdx + 1 as usize >= slen || source[peekIdx] != 38 as u8 || source[peekIdx + 1 as usize] != 38 as u8 { outEnd[0] = cursor return left }
         let op: NqToken
-        nqCompilerNextToken(source, cursor, &op)
+        nqCompilerNextToken(source, peekIdx, &op)
         if op.kind != nqTokenOperator() || op.first != 38 as u8 || op.second != 38 as u8 { outEnd[0] = cursor return left }
         let rightEnd: usize = op.end
         let right: isize = nqExprParseEquality(source, op.end, nodes, count, &rightEnd)
@@ -292,9 +318,12 @@ function nqExprParseLogicalOr(source: []u8, start: usize, nodes: []NqAstNode, co
     let cursor: usize = start
     let left: isize = nqExprParseLogicalAnd(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
+    let slen: usize = len(source)
     while true {
+        let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+        if peekIdx + 1 as usize >= slen || source[peekIdx] != 124 as u8 || source[peekIdx + 1 as usize] != 124 as u8 { outEnd[0] = cursor return left }
         let op: NqToken
-        nqCompilerNextToken(source, cursor, &op)
+        nqCompilerNextToken(source, peekIdx, &op)
         if op.kind != nqTokenOperator() || op.first != 124 as u8 || op.second != 124 as u8 { outEnd[0] = cursor return left }
         let rightEnd: usize = op.end
         let right: isize = nqExprParseLogicalAnd(source, op.end, nodes, count, &rightEnd)
@@ -310,15 +339,18 @@ function nqExprParseCoalesce(source: []u8, start: usize, nodes: []NqAstNode, cou
     let cursor: usize = start
     let left: isize = nqExprParseLogicalOr(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
-    let op: NqToken
-    nqCompilerNextToken(source, cursor, &op)
-    if op.kind == nqTokenOperator() && op.first == 63 as u8 && op.second == 63 as u8 {
-        let rightEnd: usize = op.end
-        let right: isize = nqExprParseCoalesce(source, op.end, nodes, count, &rightEnd)
-        if right < 0 as isize { return right }
-        let result: isize = nqExprBinary(nodes,count,left,right,nodes[left as usize].start,rightEnd,nqExprOperatorCode(&op))
-        outEnd[0] = rightEnd
-        return result
+    let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+    if peekIdx + 1 as usize < len(source) && source[peekIdx] == 63 as u8 && source[peekIdx + 1 as usize] == 63 as u8 {
+        let op: NqToken
+        nqCompilerNextToken(source, peekIdx, &op)
+        if op.kind == nqTokenOperator() && op.first == 63 as u8 && op.second == 63 as u8 {
+            let rightEnd: usize = op.end
+            let right: isize = nqExprParseCoalesce(source, op.end, nodes, count, &rightEnd)
+            if right < 0 as isize { return right }
+            let result: isize = nqExprBinary(nodes,count,left,right,nodes[left as usize].start,rightEnd,nqExprOperatorCode(&op))
+            outEnd[0] = rightEnd
+            return result
+        }
     }
     outEnd[0] = cursor
     return left
@@ -328,19 +360,23 @@ function nqExprParseAssignment(source: []u8, start: usize, nodes: []NqAstNode, c
     let cursor: usize = start
     let left: isize = nqExprParseCoalesce(source, cursor, nodes, count, &cursor)
     if left < 0 as isize { return left }
-    let op: NqToken
-    nqCompilerNextToken(source, cursor, &op)
-    if op.kind == nqTokenOperator() && op.first == 61 as u8 && op.end - op.start == 1 as usize {
-        if nodes[left as usize].tag != nqAstName() && nodes[left as usize].tag != nqAstIndex() && nodes[left as usize].tag != nqAstMember() && !(nodes[left as usize].tag == nqAstUnary() && nodes[left as usize].flags == 42 as u32) { return nqAstNoNode() }
-        let rightEnd: usize = op.end
-        let right: isize = nqExprParseAssignment(source, op.end, nodes, count, &rightEnd)
-        if right < 0 as isize { return right }
-        let assignment: isize = nqExprPush(nodes, count, nqAstAssign(), nodes[left as usize].start, rightEnd)
-        if assignment < 0 as isize { return assignment }
-        nodes[assignment as usize].left = left
-        nodes[assignment as usize].right = right
-        outEnd[0] = rightEnd
-        return assignment
+    let peekIdx: usize = nqCompilerSkipTrivia(source, cursor)
+    let slen: usize = len(source)
+    if peekIdx < slen && source[peekIdx] == 61 as u8 && (peekIdx + 1 as usize >= slen || source[peekIdx + 1 as usize] != 61 as u8) {
+        let op: NqToken
+        nqCompilerNextToken(source, peekIdx, &op)
+        if op.kind == nqTokenOperator() && op.first == 61 as u8 && op.end - op.start == 1 as usize {
+            if nodes[left as usize].tag != nqAstName() && nodes[left as usize].tag != nqAstIndex() && nodes[left as usize].tag != nqAstMember() && !(nodes[left as usize].tag == nqAstUnary() && nodes[left as usize].flags == 42 as u32) { return nqAstNoNode() }
+            let rightEnd: usize = op.end
+            let right: isize = nqExprParseAssignment(source, op.end, nodes, count, &rightEnd)
+            if right < 0 as isize { return right }
+            let assignment: isize = nqExprPush(nodes, count, nqAstAssign(), nodes[left as usize].start, rightEnd)
+            if assignment < 0 as isize { return assignment }
+            nodes[assignment as usize].left = left
+            nodes[assignment as usize].right = right
+            outEnd[0] = rightEnd
+            return assignment
+        }
     }
     outEnd[0] = cursor
     return left

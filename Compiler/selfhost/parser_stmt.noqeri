@@ -489,81 +489,95 @@ function nqStmtParseDeclaration(source: []u8, start: usize, nodes: []NqAstNode, 
             nqCompilerNextToken(source, cursor, &token)
         } else { break }
     }
-    if nqTokenTextEqual(source, &token, slice([108 as u8,101 as u8,116 as u8])) || nqTokenTextEqual(source, &token, slice([99 as u8,111 as u8,110 as u8,115 as u8,116 as u8])) { return nqStmtParseBinding(source, token.start, nodes, count, outEnd) }
-    if nqTokenTextEqual(source, &token, slice([102 as u8,117 as u8,110 as u8,99 as u8,116 as u8,105 as u8,111 as u8,110 as u8])) || nqTokenTextEqual(source, &token, slice([102 as u8,110 as u8])) {
-        let declarationName: NqToken
-        nqCompilerNextToken(source, token.end, &declarationName)
-        let declarationTail: NqToken
-        nqCompilerNextToken(source, declarationName.end, &declarationTail)
-        let functionShape: bool = declarationName.kind == nqTokenIdentifier() && ((declarationTail.kind == nqTokenPunctuation() && declarationTail.first == 40 as u8) || (declarationTail.kind == nqTokenOperator() && declarationTail.first == 60 as u8))
-        if functionShape { return nqStmtParseFunction(source, token.start, nodes, count, outEnd, modifiers) }
-    }
-    if topLevel && nqTokenTextEqual(source, &token, slice([101 as u8,102 as u8,102 as u8,101 as u8,99 as u8,116 as u8])) {
-        let declarationName: NqToken
-        nqCompilerNextToken(source, token.end, &declarationName)
-        let declarationTail: NqToken
-        nqCompilerNextToken(source, declarationName.end, &declarationTail)
-        if declarationName.kind == nqTokenIdentifier() && declarationTail.kind == nqTokenPunctuation() && declarationTail.first == 123 as u8 {
-            return nqStmtParseEffect(source, token.start, nodes, count, outEnd)
-        }
-    }
-    if nqTokenTextEqual(source, &token, slice([117 as u8,110 as u8,115 as u8,97 as u8,102 as u8,101 as u8])) {
-        let braceTok: NqToken
-        nqCompilerNextToken(source, token.end, &braceTok)
-        if braceTok.kind == nqTokenPunctuation() && braceTok.first == 123 as u8 {
-            let unsafeBlock: isize = nqStmtParseBlock(source, braceTok.start, nodes, count, outEnd)
-            if unsafeBlock >= 0 as isize {
-                if (nodes[unsafeBlock as usize].flags / nqAstFlagUnsafe()) % 2 as u32 == 0 as u32 {
-                    nodes[unsafeBlock as usize].flags = nodes[unsafeBlock as usize].flags + nqAstFlagUnsafe()
-                }
+    if token.kind == nqTokenIdentifier() {
+        let fch: u8 = token.first
+        if fch == 108 as u8 && nqTokenTextEqual(source, &token, slice([108 as u8,101 as u8,116 as u8])) { return nqStmtParseBinding(source, token.start, nodes, count, outEnd) }
+        if fch == 99 as u8 {
+            if nqTokenTextEqual(source, &token, slice([99 as u8,111 as u8,110 as u8,115 as u8,116 as u8])) { return nqStmtParseBinding(source, token.start, nodes, count, outEnd) }
+            if nqTokenTextEqual(source, &token, slice([99 as u8,111 as u8,110 as u8,116 as u8,105 as u8,110 as u8,117 as u8,101 as u8])) {
+                let endC: usize = nqStmtOptionalSemicolon(source, token.end)
+                let stmtC: isize = nqAstArenaPush(nodes, count, nqAstContinue(), token.start, endC)
+                if stmtC >= 0 as isize { outEnd[0] = endC }
+                return stmtC
             }
-            return unsafeBlock
         }
-    }
-    if nqTokenTextEqual(source, &token, slice([114 as u8,101 as u8,99 as u8,111 as u8,114 as u8,100 as u8])) {
-        let declarationName: NqToken
-        nqCompilerNextToken(source, token.end, &declarationName)
-        let declarationTail: NqToken
-        nqCompilerNextToken(source, declarationName.end, &declarationTail)
-        let recordShape: bool = declarationName.kind == nqTokenIdentifier() && declarationTail.kind == nqTokenPunctuation() && declarationTail.first == 123 as u8
-        if recordShape { return nqStmtParseRecord(source, token.start, nodes, count, outEnd) }
-    }
-    if nqTokenTextEqual(source, &token, slice([105 as u8,102 as u8])) { return nqStmtParseIf(source, token.start, nodes, count, outEnd) }
-    if nqTokenTextEqual(source, &token, slice([119 as u8,104 as u8,105 as u8,108 as u8,101 as u8])) { return nqStmtParseWhile(source, token.start, nodes, count, outEnd) }
-    if nqTokenTextEqual(source, &token, slice([114 as u8,101 as u8,112 as u8,101 as u8,97 as u8,116 as u8])) { return nqStmtParseRepeat(source, token.start, nodes, count, outEnd) }
-    if nqTokenTextEqual(source, &token, slice([102 as u8,111 as u8,114 as u8])) { return nqStmtParseFor(source, token.start, nodes, count, outEnd) }
-    if nqTokenTextEqual(source, &token, slice([114 as u8,101 as u8,116 as u8,117 as u8,114 as u8,110 as u8])) { return nqStmtParseReturnThrow(source, token.start, nodes, count, outEnd, false) }
-    if nqTokenTextEqual(source, &token, slice([116 as u8,104 as u8,114 as u8,111 as u8,119 as u8])) { return nqStmtParseReturnThrow(source, token.start, nodes, count, outEnd, true) }
-    // Treat loop control as statements, not unresolved identifier expressions.
-    let isBreak: bool = nqTokenTextEqual(source, &token, slice([98 as u8,114 as u8,101 as u8,97 as u8,107 as u8]))
-    let isContinue: bool = nqTokenTextEqual(source, &token, slice([99 as u8,111 as u8,110 as u8,116 as u8,105 as u8,110 as u8,117 as u8,101 as u8]))
-    if isBreak || isContinue {
-        let end: usize = nqStmtOptionalSemicolon(source, token.end)
-        let tag: int = nqAstContinue()
-        if isBreak { tag = nqAstBreak() }
-        let stmt: isize = nqAstArenaPush(nodes, count, tag, token.start, end)
-        if stmt >= 0 as isize { outEnd[0] = end }
-        return stmt
-    }
-    if token.kind == nqTokenPunctuation() && token.first == 123 as u8 { return nqStmtParseBlock(source, token.start, nodes, count, outEnd) }
-    if topLevel && nqTokenTextEqual(source, &token, slice([109 as u8,111 as u8,100 as u8,117 as u8,108 as u8,101 as u8])) {
-        let endName: usize = nqParserScanQualifiedName(source, token.end)
-        if endName <= token.end { return nqAstNoNode() }
-        let end: usize = nqStmtOptionalSemicolon(source, endName)
-        let node: isize = nqAstArenaPush(nodes, count, nqAstModule(), token.start, end)
-        if node >= 0 as isize { nodes[node as usize].left = nqCompilerSkipTrivia(source, token.end) as isize outEnd[0] = end }
-        return node
-    }
-    if topLevel && nqTokenTextEqual(source, &token, slice([105 as u8,109 as u8,112 as u8,111 as u8,114 as u8,116 as u8])) {
-        let target: NqToken
-        nqCompilerNextToken(source, token.end, &target)
-        let packageImport: bool = target.kind == nqTokenIdentifier() && nqTokenTextEqual(source, &target, slice([112 as u8,97 as u8,99 as u8,107 as u8,97 as u8,103 as u8,101 as u8]))
-        if packageImport { nqCompilerNextToken(source, target.end, &target) }
-        if target.kind != nqTokenString() { return nqAstNoNode() }
-        let end: usize = nqStmtOptionalSemicolon(source, target.end)
-        let node: isize = nqAstArenaPush(nodes, count, nqAstImport(), token.start, end)
-        if node >= 0 as isize { nodes[node as usize].left = target.start as isize nodes[node as usize].right = target.end as isize if packageImport { nodes[node as usize].flags = 1 as u32 } outEnd[0] = end }
-        return node
+        if fch == 102 as u8 {
+            if nqTokenTextEqual(source, &token, slice([102 as u8,117 as u8,110 as u8,99 as u8,116 as u8,105 as u8,111 as u8,110 as u8])) || nqTokenTextEqual(source, &token, slice([102 as u8,110 as u8])) {
+                let declarationName: NqToken
+                nqCompilerNextToken(source, token.end, &declarationName)
+                let declarationTail: NqToken
+                nqCompilerNextToken(source, declarationName.end, &declarationTail)
+                let functionShape: bool = declarationName.kind == nqTokenIdentifier() && ((declarationTail.kind == nqTokenPunctuation() && declarationTail.first == 40 as u8) || (declarationTail.kind == nqTokenOperator() && declarationTail.first == 60 as u8))
+                if functionShape { return nqStmtParseFunction(source, token.start, nodes, count, outEnd, modifiers) }
+            }
+            if nqTokenTextEqual(source, &token, slice([102 as u8,111 as u8,114 as u8])) { return nqStmtParseFor(source, token.start, nodes, count, outEnd) }
+        }
+        if topLevel && fch == 101 as u8 && nqTokenTextEqual(source, &token, slice([101 as u8,102 as u8,102 as u8,101 as u8,99 as u8,116 as u8])) {
+            let declarationNameE: NqToken
+            nqCompilerNextToken(source, token.end, &declarationNameE)
+            let declarationTailE: NqToken
+            nqCompilerNextToken(source, declarationNameE.end, &declarationTailE)
+            if declarationNameE.kind == nqTokenIdentifier() && declarationTailE.kind == nqTokenPunctuation() && declarationTailE.first == 123 as u8 {
+                return nqStmtParseEffect(source, token.start, nodes, count, outEnd)
+            }
+        }
+        if fch == 117 as u8 && nqTokenTextEqual(source, &token, slice([117 as u8,110 as u8,115 as u8,97 as u8,102 as u8,101 as u8])) {
+            let braceTok: NqToken
+            nqCompilerNextToken(source, token.end, &braceTok)
+            if braceTok.kind == nqTokenPunctuation() && braceTok.first == 123 as u8 {
+                let unsafeBlock: isize = nqStmtParseBlock(source, braceTok.start, nodes, count, outEnd)
+                if unsafeBlock >= 0 as isize {
+                    if (nodes[unsafeBlock as usize].flags / nqAstFlagUnsafe()) % 2 as u32 == 0 as u32 {
+                        nodes[unsafeBlock as usize].flags = nodes[unsafeBlock as usize].flags + nqAstFlagUnsafe()
+                    }
+                }
+                return unsafeBlock
+            }
+        }
+        if fch == 114 as u8 {
+            if nqTokenTextEqual(source, &token, slice([114 as u8,101 as u8,99 as u8,111 as u8,114 as u8,100 as u8])) {
+                let declarationNameR: NqToken
+                nqCompilerNextToken(source, token.end, &declarationNameR)
+                let declarationTailR: NqToken
+                nqCompilerNextToken(source, declarationNameR.end, &declarationTailR)
+                let recordShape: bool = declarationNameR.kind == nqTokenIdentifier() && declarationTailR.kind == nqTokenPunctuation() && declarationTailR.first == 123 as u8
+                if recordShape { return nqStmtParseRecord(source, token.start, nodes, count, outEnd) }
+            }
+            if nqTokenTextEqual(source, &token, slice([114 as u8,101 as u8,112 as u8,101 as u8,97 as u8,116 as u8])) { return nqStmtParseRepeat(source, token.start, nodes, count, outEnd) }
+            if nqTokenTextEqual(source, &token, slice([114 as u8,101 as u8,116 as u8,117 as u8,114 as u8,110 as u8])) { return nqStmtParseReturnThrow(source, token.start, nodes, count, outEnd, false) }
+        }
+        if fch == 105 as u8 {
+            if nqTokenTextEqual(source, &token, slice([105 as u8,102 as u8])) { return nqStmtParseIf(source, token.start, nodes, count, outEnd) }
+            if topLevel && nqTokenTextEqual(source, &token, slice([105 as u8,109 as u8,112 as u8,111 as u8,114 as u8,116 as u8])) {
+                let target: NqToken
+                nqCompilerNextToken(source, token.end, &target)
+                let packageImport: bool = target.kind == nqTokenIdentifier() && nqTokenTextEqual(source, &target, slice([112 as u8,97 as u8,99 as u8,107 as u8,97 as u8,103 as u8,101 as u8]))
+                if packageImport { nqCompilerNextToken(source, target.end, &target) }
+                if target.kind != nqTokenString() { return nqAstNoNode() }
+                let endI: usize = nqStmtOptionalSemicolon(source, target.end)
+                let nodeI: isize = nqAstArenaPush(nodes, count, nqAstImport(), token.start, endI)
+                if nodeI >= 0 as isize { nodes[nodeI as usize].left = target.start as isize nodes[nodeI as usize].right = target.end as isize if packageImport { nodes[nodeI as usize].flags = 1 as u32 } outEnd[0] = endI }
+                return nodeI
+            }
+        }
+        if fch == 119 as u8 && nqTokenTextEqual(source, &token, slice([119 as u8,104 as u8,105 as u8,108 as u8,101 as u8])) { return nqStmtParseWhile(source, token.start, nodes, count, outEnd) }
+        if fch == 116 as u8 && nqTokenTextEqual(source, &token, slice([116 as u8,104 as u8,114 as u8,111 as u8,119 as u8])) { return nqStmtParseReturnThrow(source, token.start, nodes, count, outEnd, true) }
+        if fch == 98 as u8 && nqTokenTextEqual(source, &token, slice([98 as u8,114 as u8,101 as u8,97 as u8,107 as u8])) {
+            let endB: usize = nqStmtOptionalSemicolon(source, token.end)
+            let stmtB: isize = nqAstArenaPush(nodes, count, nqAstBreak(), token.start, endB)
+            if stmtB >= 0 as isize { outEnd[0] = endB }
+            return stmtB
+        }
+        if topLevel && fch == 109 as u8 && nqTokenTextEqual(source, &token, slice([109 as u8,111 as u8,100 as u8,117 as u8,108 as u8,101 as u8])) {
+            let endName: usize = nqParserScanQualifiedName(source, token.end)
+            if endName <= token.end { return nqAstNoNode() }
+            let endM: usize = nqStmtOptionalSemicolon(source, endName)
+            let nodeM: isize = nqAstArenaPush(nodes, count, nqAstModule(), token.start, endM)
+            if nodeM >= 0 as isize { nodes[nodeM as usize].left = nqCompilerSkipTrivia(source, token.end) as isize outEnd[0] = endM }
+            return nodeM
+        }
+    } else if token.kind == nqTokenPunctuation() && token.first == 123 as u8 {
+        return nqStmtParseBlock(source, token.start, nodes, count, outEnd)
     }
     if modifiers != 0 as u32 { return nqAstNoNode() }
     let expressionEnd: usize = cursor
