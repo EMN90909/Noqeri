@@ -32,7 +32,7 @@ export function stage2CompileToNir(source: []u8, target: int, debug: bool, unsaf
     return nqPipelineCompileToNir(source, target, debug, unsafeAllowed, nodes, instructions, functions, out)
 }
 export function stage2CompileToNqri(source: []u8, target: int, debug: bool, unsafeAllowed: bool, out: []u8): isize {
-    let nodes: [NqAstNode; 131072]
+    let nodes: [NqAstNode; 262144]
     let instructions: [NqNirInstruction; 262144]
     let functions: [NqNirFunction; 8192]
     let result: NqCompileResult

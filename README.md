@@ -469,23 +469,23 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 > - **Multi-Arch Freestanding Direct-Syscall `_start` Boot:** Noqeri `boot` compiles with `--freestanding` to a ~4.8 KB static Linux ELF binary using a target-guarded naked `_start` shim (`x86_64` `exit_group=231`, `aarch64` `exit_group=94`, `riscv64` `exit_group=94`, bypassing glibc startup and `.init_array`), achieving `0.000280 s` (`C Compat`) / `0.000319 s` (`LLVM AOT`) cold-start wall time and `384 KB` RSS.
 > - **Sorting equivalence:** `bench_sort.noqeri` and `bench_sort_heavy.noqeri` use the same deterministic insertion-sort workload as every comparison language.
 
-#### GitHub Actions Multi-Language Benchmark (`Run 51929238654`, `4d88e6e`, `Intel(R) Xeon(R) Platinum 8573C`, 4 vCPUs)
+#### GitHub Actions Multi-Language Benchmark (`Run 51983582151`, `b835606`, `AMD EPYC 9V45 96-Core Processor`, 4 vCPUs)
 
 | Implementation | Boot | Bandwidth | Modulo Heavy | Matrix Heavy | Sort Heavy | Image Heavy |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Noqeri (`Selfhost NIR`)** | 0.000118 s | 0.038386 s | 0.029575 s | 0.045764 s | 0.008070 s | 0.004970 s |
-| **Noqeri (`SH LLVM`)** | 0.000493 s | 0.046029 s | 0.065499 s | 0.052363 s | 0.006305 s | 0.004253 s |
-| **Noqeri (`SH Lite`)** | 0.000127 s | **0.037007 s** | **0.029536 s** | 0.045356 s | 0.008164 s | 0.005359 s |
-| **Noqeri (`LLVM AOT`)** | 0.000120 s | 0.039698 s | 0.050585 s | 0.041872 s | **0.005424 s** | 0.003719 s |
-| **Noqeri (`C Compat`)** | **0.000116 s** | 0.044578 s | 0.065414 s | 0.071504 s | 0.007502 s | 0.004101 s |
-| **C (`gcc -O3`)** | 0.000436 s | 0.042682 s | 0.079552 s | 0.033743 s | 0.010612 s | **0.003575 s** |
-| **C++ (`g++ -O3`)** | 0.000909 s | 0.048156 s | 0.065989 s | 0.031194 s | 0.007488 s | 0.004101 s |
-| **Rust (`rustc -O3`)** | 0.000614 s | 0.038262 s | 0.067937 s | 0.036741 s | 0.007247 s | 0.003978 s |
-| **Zig (`-OReleaseFast`)** | 0.000181 s | 0.039985 s | 0.053546 s | **0.030559 s** | 0.007988 s | 0.003816 s |
-| **Go** | 0.000920 s | 0.047737 s | 0.107456 s | 0.140025 s | 0.008113 s | 0.006486 s |
-| **Nim** | 0.000514 s | 0.058286 s | 0.130547 s | 0.227094 s | 0.015826 s | 0.005785 s |
-| **JavaScript (`Node.js`)** | 0.025625 s | 0.096621 s | 0.557853 s | 0.308841 s | 0.044409 s | 0.039004 s |
-| **Python** | 0.015597 s | 1.852772 s | 10.561177 s | 12.252111 s | 1.819394 s | 0.320728 s |
+| **Noqeri (`Selfhost NIR`)** | 0.000121 s | 0.028643 s | 0.017670 s | 0.022569 s | 0.007839 s | 0.003586 s |
+| **Noqeri (`SH LLVM`)** | 0.000446 s | 0.041210 s | 0.055020 s | 0.033996 s | 0.005121 s | 0.004150 s |
+| **Noqeri (`SH Lite`)** | 0.000111 s | **0.028423 s** | 0.017640 s | 0.021979 s | 0.007716 s | 0.003518 s |
+| **Noqeri (`LLVM AOT`)** | **0.000110 s** | 0.029298 s | 0.024898 s | 0.021102 s | 0.004308 s | 0.003647 s |
+| **Noqeri (`C Compat`)** | 0.000114 s | 0.032138 s | 0.042999 s | 0.069215 s | **0.004022 s** | 0.004199 s |
+| **C (`gcc -O3`)** | 0.000414 s | 0.036046 s | 0.048461 s | 0.014269 s | **0.004022 s** | **0.003231 s** |
+| **C++ (`g++ -O3`)** | 0.000880 s | 0.037981 s | 0.048148 s | 0.013477 s | 0.007986 s | 0.003627 s |
+| **Rust (`rustc -O3`)** | 0.000580 s | 0.031197 s | **0.015387 s** | **0.013019 s** | 0.005096 s | 0.003371 s |
+| **Zig (`-OReleaseFast`)** | 0.000150 s | 0.030477 s | 0.027587 s | 0.013478 s | 0.006195 s | 0.003397 s |
+| **Go** | 0.000755 s | 0.033139 s | 0.090073 s | 0.080408 s | 0.005385 s | 0.005409 s |
+| **Nim** | 0.000505 s | 0.035354 s | 0.087945 s | 0.115253 s | 0.007831 s | 0.007715 s |
+| **JavaScript (`Node.js`)** | 0.020699 s | 0.070601 s | 0.422320 s | 0.167045 s | 0.035382 s | 0.031603 s |
+| **Python** | 0.011387 s | 1.249081 s | 7.370039 s | 9.097198 s | 1.365781 s | 0.240195 s |
 > - **AI/Training Tiled GEMM + Backward Gradients:** `Include/noqeri/compute_runtime.h` and `Runtime/native/compute_runtime.cpp` provide multi-level cache-tiled, B-panel-packed, register-blocked, Swarm-parallel GEMM kernels (`nq_compute_gemm_{f32,f64,bf16_f32,f16_f32,batched_f32,batched_f64}`) with transpose flags, fused bias + `ReLU`/`GELU`/`SiLU` epilogues, and backward gradient kernels (`nq_compute_act_backward_{f32,f64}`, `nq_compute_gemm_backward_{f32,f64}` for `dA`, `dB`, `dbias`).
 
 #### Supported SIMD / Vector Extensions (`--isa`)
