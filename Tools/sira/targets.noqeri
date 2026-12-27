@@ -1,0 +1,87 @@
+module noqeri.tools.sira.targets
+
+// Sira Centralized Target Registry.
+// Target IDs:
+//   0 = x86_64-unknown-linux-gnu   (qualified: linux, x64, host)
+//   1 = aarch64-unknown-linux-gnu  (qualified: arm64, aarch64)
+//   2 = x86_64-unknown-none        (qualified: freestanding)
+//   3 = x86_64-pc-windows-msvc     (experimental: windows)
+//   4 = aarch64-apple-darwin       (experimental: macos)
+//   5 = wasm32-unknown-unknown     (experimental: wasm)
+//   6 = riscv64gc-unknown-linux-gnu (unsupported: riscv64)
+// Status codes: 1 = qualified, 2 = experimental, 0 = unsupported
+
+export function nqSiraTargetLinuxX64(): int { return 0 }
+export function nqSiraTargetLinuxArm64(): int { return 1 }
+export function nqSiraTargetFreestanding(): int { return 2 }
+export function nqSiraTargetWindowsX64(): int { return 3 }
+export function nqSiraTargetMacosArm64(): int { return 4 }
+export function nqSiraTargetWasm32(): int { return 5 }
+export function nqSiraTargetRiscv64(): int { return 6 }
+
+export function nqSiraTargetStatus(id: int): int {
+    if id == 0 || id == 1 || id == 2 { return 1 }
+    if id >= 3 && id <= 5 { return 2 }
+    return 0
+}
+
+function nqSiraEqLower(a: []u8, b: []u8): bool {
+    if len(a) != len(b) { return false }
+    let i: usize = 0 as usize
+    while i < len(a) {
+        let ca: u8 = a[i]
+        if ca >= 65 as u8 && ca <= 90 as u8 { ca = (ca + 32 as u8) as u8 }
+        if ca != b[i] { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+export function nqSiraResolveTarget(spec: []u8): int {
+    let pLinux: [u8; 5] = [108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8]
+    let pX64: [u8; 3] = [120 as u8, 54 as u8, 52 as u8]
+    let pHost: [u8; 4] = [104 as u8, 111 as u8, 115 as u8, 116 as u8]
+    let pLxTriple: [u8; 24] = [120 as u8, 56 as u8, 54 as u8, 95 as u8, 54 as u8, 52 as u8, 45 as u8, 117 as u8, 110 as u8, 107 as u8, 110 as u8, 111 as u8, 119 as u8, 110 as u8, 45 as u8, 108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8, 103 as u8, 110 as u8, 117 as u8]
+    if nqSiraEqLower(spec, slice(pLinux, 5 as usize)) || nqSiraEqLower(spec, slice(pX64, 3 as usize)) ||
+       nqSiraEqLower(spec, slice(pHost, 4 as usize)) || nqSiraEqLower(spec, slice(pLxTriple, 24 as usize)) {
+        return 0
+    }
+
+    let pArm64: [u8; 5] = [97 as u8, 114 as u8, 109 as u8, 54 as u8, 52 as u8]
+    let pAarch64: [u8; 7] = [97 as u8, 97 as u8, 114 as u8, 99 as u8, 104 as u8, 54 as u8, 52 as u8]
+    let pArmTriple: [u8; 25] = [97 as u8, 97 as u8, 114 as u8, 99 as u8, 104 as u8, 54 as u8, 52 as u8, 45 as u8, 117 as u8, 110 as u8, 107 as u8, 110 as u8, 111 as u8, 119 as u8, 110 as u8, 45 as u8, 108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8, 103 as u8, 110 as u8, 117 as u8]
+    if nqSiraEqLower(spec, slice(pArm64, 5 as usize)) || nqSiraEqLower(spec, slice(pAarch64, 7 as usize)) ||
+       nqSiraEqLower(spec, slice(pArmTriple, 25 as usize)) {
+        return 1
+    }
+
+    let pFree: [u8; 12] = [102 as u8, 114 as u8, 101 as u8, 101 as u8, 115 as u8, 116 as u8, 97 as u8, 110 as u8, 100 as u8, 105 as u8, 110 as u8, 103 as u8]
+    let pFreeTriple: [u8; 19] = [120 as u8, 56 as u8, 54 as u8, 95 as u8, 54 as u8, 52 as u8, 45 as u8, 117 as u8, 110 as u8, 107 as u8, 110 as u8, 111 as u8, 119 as u8, 110 as u8, 45 as u8, 110 as u8, 111 as u8, 110 as u8, 101 as u8]
+    if nqSiraEqLower(spec, slice(pFree, 12 as usize)) || nqSiraEqLower(spec, slice(pFreeTriple, 19 as usize)) {
+        return 2
+    }
+
+    let pWin: [u8; 7] = [119 as u8, 105 as u8, 110 as u8, 100 as u8, 111 as u8, 119 as u8, 115 as u8]
+    let pWinTriple: [u8; 22] = [120 as u8, 56 as u8, 54 as u8, 95 as u8, 54 as u8, 52 as u8, 45 as u8, 112 as u8, 99 as u8, 45 as u8, 119 as u8, 105 as u8, 110 as u8, 100 as u8, 111 as u8, 119 as u8, 115 as u8, 45 as u8, 109 as u8, 115 as u8, 118 as u8, 99 as u8]
+    if nqSiraEqLower(spec, slice(pWin, 7 as usize)) || nqSiraEqLower(spec, slice(pWinTriple, 22 as usize)) {
+        return 3
+    }
+
+    let pMac: [u8; 5] = [109 as u8, 97 as u8, 99 as u8, 111 as u8, 115 as u8]
+    let pMacTriple: [u8; 20] = [97 as u8, 97 as u8, 114 as u8, 99 as u8, 104 as u8, 54 as u8, 52 as u8, 45 as u8, 97 as u8, 112 as u8, 112 as u8, 108 as u8, 101 as u8, 45 as u8, 100 as u8, 97 as u8, 114 as u8, 119 as u8, 105 as u8, 110 as u8]
+    if nqSiraEqLower(spec, slice(pMac, 5 as usize)) || nqSiraEqLower(spec, slice(pMacTriple, 20 as usize)) {
+        return 4
+    }
+
+    let pWasm: [u8; 4] = [119 as u8, 97 as u8, 115 as u8, 109 as u8]
+    let pWasmTriple: [u8; 22] = [119 as u8, 97 as u8, 115 as u8, 109 as u8, 51 as u8, 50 as u8, 45 as u8, 117 as u8, 110 as u8, 107 as u8, 110 as u8, 111 as u8, 119 as u8, 110 as u8, 45 as u8, 117 as u8, 110 as u8, 107 as u8, 110 as u8, 111 as u8, 119 as u8, 110 as u8]
+    if nqSiraEqLower(spec, slice(pWasm, 4 as usize)) || nqSiraEqLower(spec, slice(pWasmTriple, 22 as usize)) {
+        return 5
+    }
+
+    let pRv: [u8; 7] = [114 as u8, 105 as u8, 115 as u8, 99 as u8, 118 as u8, 54 as u8, 52 as u8]
+    if nqSiraEqLower(spec, slice(pRv, 7 as usize)) {
+        return 6
+    }
+    return -983
+}

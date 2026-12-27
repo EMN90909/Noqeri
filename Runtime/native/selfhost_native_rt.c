@@ -222,6 +222,8 @@ static int run_argv(const char* const* argv) {
     return 1;
 }
 
+#include "sira_cli.h"
+
 static uint16_t rd_u16(const uint8_t* p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
 }
@@ -517,6 +519,10 @@ int main(int argc, char** argv) {
     }
     int shlite_default = argv0_is_shlite(argc > 0 ? argv[0] : NULL);
 
+    if (sira_argv0_is_sira(argc > 0 ? argv[0] : NULL)) {
+        return run_sira_cli(argc, argv, 1, shlite_default);
+    }
+
     if (argc >= 2 && strcmp(argv[1], "--version") == 0) {
         printf("noqeri 0.1.6 (%s)\n", shlite_default ? "shlite-nir" : "selfhost-nir");
         return 0;
@@ -537,11 +543,21 @@ int main(int argc, char** argv) {
     }
 
     if (idx >= argc) {
-        fprintf(stderr, "usage: %s [shlite] <check|compile|compile-arm64|compile-llvm|compute-wgsl|build-exe|run|rev|swarm|compile-manifest> ...\n", argv[0]);
+        fprintf(stderr, "usage: %s [shlite] <check|compile|compile-arm64|compile-llvm|compute-wgsl|build-exe|run|sira|build|test|package|rev|swarm|compile-manifest> ...\n", argv[0]);
         return 2;
     }
 
     const char* cmd = argv[idx];
+    if (strcmp(cmd, "sira") == 0) {
+        return run_sira_cli(argc, argv, idx + 1, shlite_mode);
+    }
+    if (strcmp(cmd, "new") == 0 || strcmp(cmd, "init") == 0 || strcmp(cmd, "build") == 0 ||
+        strcmp(cmd, "test") == 0 || strcmp(cmd, "package") == 0 || strcmp(cmd, "clean") == 0 ||
+        strcmp(cmd, "doctor") == 0 || strcmp(cmd, "add") == 0 || strcmp(cmd, "remove") == 0 ||
+        strcmp(cmd, "tree") == 0 || strcmp(cmd, "update") == 0 || strcmp(cmd, "fetch") == 0 ||
+        strcmp(cmd, "install") == 0 || strcmp(cmd, "uninstall") == 0) {
+        return run_sira_cli(argc, argv, idx, shlite_mode);
+    }
     if (strcmp(cmd, "rev") == 0 && idx + 1 < argc && strcmp(argv[idx + 1], "selftest") == 0) {
         uint8_t dummy = 0;
         int64_t rc = nqNativeMainDispatch(10, &dummy, 1, NULL, 0);
@@ -565,6 +581,9 @@ int main(int argc, char** argv) {
         return run_build_exe(argc, argv, idx + 1, NULL, shlite_mode);
     }
     if (strcmp(cmd, "run") == 0) {
+        if ((idx + 1 >= argc || argv[idx + 1][0] == '-') && sira_file_exists("project.nqon")) {
+            return run_sira_cli(argc, argv, idx, shlite_mode);
+        }
         return run_run_cmd(argc, argv, idx + 1, shlite_mode);
     }
 

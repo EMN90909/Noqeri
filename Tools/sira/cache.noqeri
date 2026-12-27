@@ -1,0 +1,48 @@
+module noqeri.tools.sira.cache
+
+// Sira Content-Addressed Incremental Build Cache.
+// Computes deterministic 64-bit (two independent 32-bit lanes) cache keys over
+// source bytes, target ID, compiler profile (full vs shlite), optimization level, and SDK version.
+
+function nqSiraHashLane(src: []u8, seed: u64, prime: u64, targetId: int, profileId: int, optLevel: int): u64 {
+    let mod31: u64 = 2147483647 as u64
+    let h: u64 = seed % mod31
+    h = ((h + (106 as u64)) * prime) % mod31
+    h = ((h + ((targetId + 17) as u64)) * prime) % mod31
+    h = ((h + ((profileId + 31) as u64)) * prime) % mod31
+    h = ((h + ((optLevel + 53) as u64)) * prime) % mod31
+    let i: usize = 0 as usize
+    while i < len(src) {
+        h = ((h + (src[i] as u64)) * prime) % mod31
+        i = i + 1 as usize
+    }
+    return h
+}
+
+export function nqSiraComputeCacheKey(src: []u8, targetId: int, profileId: int, optLevel: int): u64 {
+    let hi: u64 = nqSiraHashLane(src, 2166136261 as u64, 16777619 as u64, targetId, profileId, optLevel)
+    let lo: u64 = nqSiraHashLane(src, 5381 as u64, 33 as u64, targetId, profileId, optLevel)
+    return (hi * (2147483648 as u64)) + lo
+}
+
+function nqSiraFormatHex32(val: u64, out: []u8, offset: usize): void {
+    let cur: u64 = val % (2147483648 as u64)
+    let i: usize = 8 as usize
+    while i > 0 as usize {
+        i = i - 1 as usize
+        let nib: u64 = cur % (16 as u64)
+        if nib < 10 as u64 { out[offset + i] = (48 as u64 + nib) as u8 }
+        else { out[offset + i] = (87 as u64 + nib) as u8 }
+        cur = cur / (16 as u64)
+    }
+}
+
+export function nqSiraFormatHex64(val: u64, out: []u8): isize {
+    if len(out) < 16 as usize { return -961 as isize }
+    let mod31: u64 = 2147483648 as u64
+    let lo: u64 = val % mod31
+    let hi: u64 = (val - lo) / mod31
+    nqSiraFormatHex32(hi, out, 0 as usize)
+    nqSiraFormatHex32(lo, out, 8 as usize)
+    return 16 as isize
+}

@@ -47,5 +47,10 @@ Compiler/selfhost/elf_writer.noqeri
 Compiler/selfhost/native_x64.noqeri
 Compiler/selfhost/native_arm64.noqeri
 Compiler/selfhost/shlite.noqeri
+Tools/sira/targets.noqeri
+Tools/sira/manifest.noqeri
+Tools/sira/cache.noqeri
+Tools/sira/package.noqeri
+Tools/sira/sira_core.noqeri
 Compiler/selfhost/native_pipeline.noqeri
 tests/selfhost_native_source_smoke.noqeri

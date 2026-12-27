@@ -18,6 +18,7 @@ import "llvm_emitter.noqeri"
 import "c_emitter.noqeri"
 import "shlite.noqeri"
 import "formatter.noqeri"
+import "../../Tools/sira/sira_core.noqeri"
 
 // Noqeri-owned source -> native ELF64 object pipeline.
 export function nqCompileSourceToElf64(source: []u8, output: []u8): isize {
@@ -234,6 +235,17 @@ export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize
     let baseMode: int = mode % 16
     if baseMode == 10 { return nqRevSelfTest() }
     if baseMode == 12 { return nqContinuitySelfTest() }
+    if baseMode == 15 {
+        let subOp: int = (mode / 16) % 16
+        if subOp == 0 { return nqSiraSelfTest() }
+        if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
+        let sSrc: []u8 = slice(sourcePtr, sourceLen)
+        let sNeedOut: bool = subOp >= 3
+        if sNeedOut && (outPtr == null || outCap == 0 as usize) { return -901 as isize }
+        let sOut2: []u8 = slice(outPtr, outCap)
+        if !sNeedOut { sOut2 = slice(sourcePtr, 1 as usize) }
+        return nqSiraDispatch(subOp, sSrc, sOut2)
+    }
     if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
     let src: []u8 = slice(sourcePtr, sourceLen)
     let unsafeAllowed: bool = (mode / 256) % 2 == 1

@@ -1,0 +1,78 @@
+module noqeri.tools.sira.core
+import "targets.noqeri"
+import "manifest.noqeri"
+import "cache.noqeri"
+import "package.noqeri"
+
+// Sira Core Dispatcher & Self-Test Suite (implemented in pure Noqeri).
+
+export function nqSiraSelfTest(): isize {
+    // 1. Target resolution & status checks
+    let tLinux: [u8; 5] = [108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8] // "linux"
+    let tArm64: [u8; 5] = [97 as u8, 114 as u8, 109 as u8, 54 as u8, 52 as u8] // "arm64"
+    let tFree: [u8; 12] = [102 as u8, 114 as u8, 101 as u8, 101 as u8, 115 as u8, 116 as u8, 97 as u8, 110 as u8, 100 as u8, 105 as u8, 110 as u8, 103 as u8] // "freestanding"
+    let tRiscv: [u8; 7] = [114 as u8, 105 as u8, 115 as u8, 99 as u8, 118 as u8, 54 as u8, 52 as u8] // "riscv64"
+    let tBad: [u8; 3] = [120 as u8, 121 as u8, 122 as u8] // "xyz"
+
+    if nqSiraResolveTarget(slice(tLinux)) != 0 { return -990 as isize }
+    if nqSiraResolveTarget(slice(tArm64)) != 1 { return -991 as isize }
+    if nqSiraResolveTarget(slice(tFree)) != 2 { return -992 as isize }
+    if nqSiraResolveTarget(slice(tRiscv)) != 6 { return -993 as isize }
+    if nqSiraResolveTarget(slice(tBad)) != -983 { return -994 as isize }
+    if nqSiraTargetStatus(0) != 1 || nqSiraTargetStatus(1) != 1 || nqSiraTargetStatus(6) != 0 {
+        return -995 as isize
+    }
+
+    // 2. Manifest parsing (valid + invalid)
+    // project { name: "demo", version: "0.1.0", type: "app" }
+    let manOk: [u8; 55] = [
+        112 as u8, 114 as u8, 111 as u8, 106 as u8, 101 as u8, 99 as u8, 116 as u8, 32 as u8, 123 as u8, 32 as u8,
+        110 as u8, 97 as u8, 109 as u8, 101 as u8, 58 as u8, 32 as u8, 34 as u8, 100 as u8, 101 as u8, 109 as u8, 111 as u8, 34 as u8, 44 as u8, 32 as u8,
+        118 as u8, 101 as u8, 114 as u8, 115 as u8, 105 as u8, 111 as u8, 110 as u8, 58 as u8, 32 as u8, 34 as u8, 48 as u8, 46 as u8, 49 as u8, 46 as u8, 48 as u8, 34 as u8, 44 as u8, 32 as u8,
+        116 as u8, 121 as u8, 112 as u8, 101 as u8, 58 as u8, 32 as u8, 34 as u8, 97 as u8, 112 as u8, 112 as u8, 34 as u8, 32 as u8, 125 as u8
+    ]
+    let info: NqSiraManifestInfo
+    if nqSiraParseManifest(slice(manOk), &info) != 0 as isize { return -996 as isize }
+    if !info.hasName || !info.hasVersion || info.isLib { return -996 as isize }
+    if nqSiraParseManifest(slice(tBad), &info) >= 0 as isize { return -997 as isize }
+
+    // 3. Cache key determinism & invalidation
+    let k1: u64 = nqSiraComputeCacheKey(slice(manOk), 0, 0, 2)
+    let k2: u64 = nqSiraComputeCacheKey(slice(manOk), 0, 0, 2)
+    let k3: u64 = nqSiraComputeCacheKey(slice(manOk), 1, 0, 2)
+    if k1 != k2 || k1 == k3 { return -998 as isize }
+    let hexOut: [u8; 16]
+    if nqSiraFormatHex64(k1, slice(hexOut)) != 16 as isize { return -998 as isize }
+    let hi: usize = 0 as usize
+    while hi < 16 as usize {
+        let c: u8 = hexOut[hi]
+        let isDigit: bool = c >= 48 as u8 && c <= 57 as u8
+        let isHex: bool = c >= 97 as u8 && c <= 102 as u8
+        if !isDigit && !isHex { return -998 as isize }
+        hi = hi + 1 as usize
+    }
+
+    // 4. Debian control metadata generation
+    let debOut: [u8; 512]
+    let debLen: isize = nqSiraEmitDebControl(slice(manOk), 0, slice(debOut))
+    if debLen <= 0 as isize { return -999 as isize }
+    if debOut[0] != 80 as u8 || debOut[9] != 100 as u8 { return -999 as isize } // 'P' ... 'd'
+
+    return 0 as isize
+}
+
+export function nqSiraDispatch(subOp: int, src: []u8, out: []u8): isize {
+    if subOp == 0 { return nqSiraSelfTest() }
+    if subOp == 1 {
+        let info: NqSiraManifestInfo
+        return nqSiraParseManifest(src, &info)
+    }
+    if subOp == 2 { return nqSiraResolveTarget(src) as isize }
+    if subOp == 3 {
+        let h: u64 = nqSiraComputeCacheKey(src, 0, 0, 2)
+        return nqSiraFormatHex64(h, out)
+    }
+    if subOp == 4 { return nqSiraEmitDebControl(src, 0, out) }
+    if subOp == 5 { return nqSiraEmitDebControl(src, 1, out) }
+    return -983 as isize
+}
