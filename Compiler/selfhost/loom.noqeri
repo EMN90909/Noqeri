@@ -74,7 +74,7 @@ function nqLoomClassifyCall(source: []u8, s0: usize, s1: usize): int {
     return 0
 }
 
-export function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLoomReport): isize {
+function nqLoomVerifyFunctionWithTable(source: []u8, fnInfo: *NqNirFunction, functions: []NqNirFunction, instructions: []NqNirInstruction, summary: *NqLoomReport): isize {
     let firstPc: usize = fnInfo.firstInstruction
     let countPc: usize = fnInfo.instructionCount
     if firstPc + countPc > len(instructions) { return -930 as isize }
@@ -178,7 +178,16 @@ export function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instr
             let ins: *NqNirInstruction = &instructions[firstPc + pc]
             let op: int = ins.opcode
             if op == nqNirCall() || op == nqNirEffectCall() {
-                let kind: int = nqLoomClassifyCall(source, ins.sourceStart, ins.sourceEnd)
+                let isLocalFn: bool = false
+                if ins.symbol != 0 as u64 {
+                    let lfi: usize = 0 as usize
+                    while lfi < len(functions) {
+                        if functions[lfi].symbol == ins.symbol { isLocalFn = true lfi = len(functions) }
+                        else { lfi = lfi + 1 as usize }
+                    }
+                }
+                let kind: int = 0
+                if !isLocalFn { kind = nqLoomClassifyCall(source, ins.sourceStart, ins.sourceEnd) }
                 if kind == 1 {
                     tasks = tasks + 1 as isize
                     summary.spawnCount = summary.spawnCount + 1 as usize
@@ -253,12 +262,17 @@ export function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instr
     return 0 as isize
 }
 
+export function nqLoomVerifyFunction(source: []u8, fnInfo: *NqNirFunction, instructions: []NqNirInstruction, summary: *NqLoomReport): isize {
+    let empty: [NqNirFunction; 1]
+    return nqLoomVerifyFunctionWithTable(source, fnInfo, slice(empty, 0 as usize), instructions, summary)
+}
+
 export function nqLoomVerifyProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, summary: *NqLoomReport): isize {
     if summary == null { return -930 as isize }
     nqLoomReportInit(summary)
     let fi: usize = 0 as usize
     while fi < len(functions) {
-        let st: isize = nqLoomVerifyFunction(source, &functions[fi], instructions, summary)
+        let st: isize = nqLoomVerifyFunctionWithTable(source, &functions[fi], functions, instructions, summary)
         if st < 0 as isize { return st }
         fi = fi + 1 as usize
     }

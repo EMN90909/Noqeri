@@ -133,6 +133,7 @@ jobs:
 
   portable-c11-cross-platform:
     name: Compiled native scalar C11 on alternative host
+    if: false # Re-enable once selfhost emit-c has ARM64/macOS/Windows seeds (C++ PortableCBackend retired)
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false

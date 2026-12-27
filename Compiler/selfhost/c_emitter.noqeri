@@ -20,6 +20,25 @@ function nqCEmitPutStr(out: []u8, pos: *usize, s: []u8): bool {
     return true
 }
 
+function nqCEmitPutPack(out: []u8, pos: *usize, v: u64, n: usize): bool {
+    let cur: u64 = v
+    let k: usize = 0 as usize
+    while k < n {
+        if !nqCEmitPut8(out, pos, (cur % 256 as u64) as u8) { return false }
+        cur = cur / 256 as u64
+        k = k + 1 as usize
+    }
+    return true
+}
+
+function nqCEmitFloatBits(value: *float): u64 {
+    if value == null { return 0 as u64 }
+    unsafe {
+        let bits: *u64 = value as *u64
+        return bits[0]
+    }
+}
+
 function nqCEmitPutRange(out: []u8, pos: *usize, src: []u8, start: usize, end: usize): bool {
     if start >= end || end > len(src) { return true }
     let i: usize = start
@@ -50,7 +69,7 @@ function nqCEmitPutU64(out: []u8, pos: *usize, v: u64): bool {
 function nqCEmitPutI64(out: []u8, pos: *usize, v: i64): bool {
     if v < 0 as i64 {
         if v == (-9223372036854775807 as i64 - 1 as i64) {
-            return nqCEmitPutStr(out, pos, slice([40 as u8, 45 as u8, 57 as u8, 50 as u8, 50 as u8, 51 as u8, 51 as u8, 55 as u8, 50 as u8, 48 as u8, 51 as u8, 54 as u8, 56 as u8, 53 as u8, 52 as u8, 55 as u8, 55 as u8, 53 as u8, 56 as u8, 48 as u8, 55 as u8, 76 as u8, 76 as u8, 45 as u8, 49 as u8, 41 as u8]))
+            return (nqCEmitPutPack(out, pos, 3977579186582269224 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3977862886418755634 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3264067629852669239 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 10545 as u64, 2 as usize))
         }
         if !nqCEmitPut8(out, pos, 45 as u8) { return false }
         return nqCEmitPutU64(out, pos, (0 as i64 - v) as u64)
@@ -70,30 +89,98 @@ function nqCEmitVar(out: []u8, pos: *usize, sym: u64): bool {
 
 function nqCEmitFnName(out: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFunction, entrySingle: bool): bool {
     if (entrySingle && fnInfo.symbol == 4294967296 as u64) || fnInfo.symbol == 4294967296 as u64 {
-        return nqCEmitPutStr(out, pos, slice([110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 95 as u8, 101 as u8, 110 as u8, 116 as u8, 114 as u8, 121 as u8]))
+        return (nqCEmitPutPack(out, pos, 7304673060667354990 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2037544046 as u64, 4 as usize))
     }
     if fnInfo.nameEnd > fnInfo.nameStart && fnInfo.nameEnd <= len(source) {
         return nqCEmitPutRange(out, pos, source, fnInfo.nameStart, fnInfo.nameEnd)
     }
-    if !nqCEmitPutStr(out, pos, slice([110 as u8, 113 as u8, 95 as u8, 102 as u8, 110 as u8, 95 as u8])) { return false }
+    if !nqCEmitPutPack(out, pos, 104927768572270 as u64, 6 as usize) { return false }
     return nqCEmitPutU64(out, pos, fnInfo.symbol)
 }
 
 function nqCEmitCheckedHelpers(out: []u8, pos: *usize): bool {
-    let h: [u8; 978] = [35 as u8, 105 as u8, 110 as u8, 99 as u8, 108 as u8, 117 as u8, 100 as u8, 101 as u8, 32 as u8, 60 as u8, 108 as u8, 105 as u8, 109 as u8, 105 as u8, 116 as u8, 115 as u8, 46 as u8, 104 as u8, 62 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 97 as u8, 100 as u8, 100 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 97 as u8, 44 as u8, 32 as u8, 117 as u8, 98 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 98 as u8, 44 as u8, 32 as u8, 117 as u8, 114 as u8, 32 as u8, 61 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 43 as u8, 32 as u8, 117 as u8, 98 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 40 as u8, 126 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 98 as u8, 41 as u8, 32 as u8, 38 as u8, 32 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 114 as u8, 41 as u8, 41 as u8, 32 as u8, 62 as u8, 62 as u8, 32 as u8, 54 as u8, 51 as u8, 41 as u8, 32 as u8, 33 as u8, 61 as u8, 32 as u8, 48 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 117 as u8, 114 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 115 as u8, 117 as u8, 98 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 97 as u8, 44 as u8, 32 as u8, 117 as u8, 98 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 98 as u8, 44 as u8, 32 as u8, 117 as u8, 114 as u8, 32 as u8, 61 as u8, 32 as u8, 117 as u8, 97 as u8, 32 as u8, 45 as u8, 32 as u8, 117 as u8, 98 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 40 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 98 as u8, 41 as u8, 32 as u8, 38 as u8, 32 as u8, 40 as u8, 117 as u8, 97 as u8, 32 as u8, 94 as u8, 32 as u8, 117 as u8, 114 as u8, 41 as u8, 41 as u8, 32 as u8, 62 as u8, 62 as u8, 32 as u8, 54 as u8, 51 as u8, 41 as u8, 32 as u8, 33 as u8, 61 as u8, 32 as u8, 48 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 117 as u8, 114 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 109 as u8, 117 as u8, 108 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 41 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 48 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 114 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 97 as u8, 32 as u8, 42 as u8, 32 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 98 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 114 as u8, 32 as u8, 47 as u8, 32 as u8, 98 as u8, 32 as u8, 33 as u8, 61 as u8, 32 as u8, 97 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 114 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 100 as u8, 105 as u8, 118 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 97 as u8, 32 as u8, 47 as u8, 32 as u8, 98 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 109 as u8, 111 as u8, 100 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 98 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 32 as u8, 38 as u8, 38 as u8, 32 as u8, 98 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 45 as u8, 49 as u8, 41 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 97 as u8, 32 as u8, 37 as u8, 32 as u8, 98 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8, 115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 110 as u8, 101 as u8, 103 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 97 as u8, 41 as u8, 32 as u8, 123 as u8, 10 as u8, 32 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 97 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 73 as u8, 78 as u8, 84 as u8, 54 as u8, 52 as u8, 95 as u8, 77 as u8, 73 as u8, 78 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 10 as u8, 32 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 45 as u8, 97 as u8, 59 as u8, 10 as u8, 125 as u8, 10 as u8]
-    return nqCEmitPutStr(out, pos, slice(h, 978 as usize))
+    if !(nqCEmitPutPack(out, pos, 7306093603886885155 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8319390330301201440 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8386112018582497326 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3762322556273582953 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7521960743422424159 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7955934628372635499 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3197872894595315316 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8385478439673424160 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2314861732405273120 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8385478439673424245 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8442032948414346528 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2987117130710019689 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2323048590036970593 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6860168006088619304 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2338059937602742644 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8439793119766323261 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2334669043535592290 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333274898730330152 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2316574420446290014 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8247533881241204008 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3690172396379056425 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2317436398281498665 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4262983002884104801 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8247626271654158346 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3762322556274090094 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 9010079367286060127 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333824980480193290 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2338598784368668265 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8313481533237195118 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3762322556274106997 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7955925591706858591 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2981981587458242164 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7956018997563652896 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7022554878139709044 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8389759107743104288 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2318334738862912566 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7599024065187177077 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7073312642008773742 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8439812911260835884 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 737291219195732065 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2893606880207773728 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7094612376634357032 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333274897153138729 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4476623287596949598 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4404837271869988926 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8245917612029587488 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8223608147892840564 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7577342031789651045 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8442406928729404526 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7022364207862135666 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3923882573140552052 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7160566650347216692 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7577425624652802920 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6998721773180449902 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6860168006088597548 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2308793137044267124 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4404627260538513696 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7070788287529492541 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8223618206254578976 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4264944505858651237 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2893598384808009738 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6074873350184575073 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2747281849433666614 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3251666263707099174 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7072938933815879985 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3914840052072267040 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2748920143165611828 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3543523929201074464 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8390891524071631145 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7955925538709383464 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2337966840744261236 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3762322556274090045 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7956019032059638879 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333191661744830068 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3923882574562730026 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 737228465584234292 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2337975276180938784 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6998661033420267567 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2915080681533022249 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8387235363349478185 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 9010079365864518261 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333824980480193290 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2338598784368668265 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7232617622668276078 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3762322556274112105 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7955925591706858591 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2981981587458242164 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2334669043535608608 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2319389255486431784 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4412718811550088316 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 5575232271655258400 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333462905151835721 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2317428774446054717 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4262983002884104801 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8247626271654158346 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4279017982734180462 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7598805624055037194 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6860168006088597603 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7739545221212282996 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8389758778042445151 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2318334700208206902 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2338598784368668265 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7575089802624641378 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2323080192088088678 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333190201947201584 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3762287233925659965 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2316580978522934623 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2968203245903487074 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2915080681533022249 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8387235363349478185 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2316293184880013941 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7022364207862135650 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3923882573140552052 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7160566650347216692 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7577420058391964520 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6998721773180449902 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7379464786410151977 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 5269278896769017888 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 5641125079551464526 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2915080681533022249 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8387235363349478185 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 737289810450739829 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2685 as u64, 2 as usize)) { return false }
+    if !(nqCEmitPutPack(out, pos, 7575163877812434035 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7935470495673513070 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8026584868163313521 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2317493573562163829 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6860168006088597627 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7882826707985637492 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2318353416402333795 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2322495353874310182 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8223694357454415218 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 175972411 as u64, 4 as usize)) { return false }
+    if !(nqCEmitPutPack(out, pos, 7214875907622794355 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8173505993706206575 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8389758778072000863 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2317499071371097142 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7308324551835000955 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7164494101582930976 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2747244581344541040 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8223637967799856233 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4279581204647605349 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 687392 as u64, 3 as usize)) { return false }
+    return (nqCEmitPutPack(out, pos, 7575163877812434035 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7935470495673513070 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7017557589557993329 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6860168006088599668 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8389758742742245492 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2317491374789702710 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2338621024664494203 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7021991610680436835 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2891380369072864544 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7521891487163772771 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8389758777048068705 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2333191661748909168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8026294399252176954 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8241983568020271982 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7070718624271638570 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8317708033465532192 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2966309067265613940 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6877687607286720808 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2459563780521208180 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8385532607616720955 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8391085977629715488 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2981791045784005746 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8295697722915954732 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7094058292651782772 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3058614197905537833 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7521899921568461344 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7812726575050945121 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2317982036010754927 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4262992536515142252 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2986485959126051104 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2965748389467283744 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8750603397485109307 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2318335055277879848 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7882826707980869996 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2317982107889660003 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2318336154789503340 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 4262992536515142252 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2336931105441411616 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8247340462993123369 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 755795752158590047 as u64, 8 as usize))
+}
+
+function nqCEmitPrint(out: []u8, pos: *usize, argReg: isize, argType: int): bool {
+    if argType == nqAstTypeString() {
+        if !(nqCEmitPutPack(out, pos, 7382647088337657888 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3180225630224851496 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2338621024664496160 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7577351635335211107 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2987117398037918830 as u64, 8 as usize)) { return false }
+        if !nqCEmitReg(out, pos, argReg) { return false }
+        return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
+    }
+    if argType == nqAstTypeBool() {
+        if !(nqCEmitPutPack(out, pos, 7382647088337657888 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3180225630224851496 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 32 as u64, 1 as usize)) { return false }
+        if !nqCEmitReg(out, pos, argReg) { return false }
+        return (nqCEmitPutPack(out, pos, 7310875413220179744 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7809635525592752162 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 11249209468275 as u64, 6 as usize))
+    }
+    if argType == nqAstTypeFloat() {
+        if !(nqCEmitPutPack(out, pos, 7382647088337657888 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3180225630006747688 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2911069637295828512 as u64, 8 as usize)) { return false }
+        if !nqCEmitReg(out, pos, argReg) { return false }
+        return nqCEmitPutPack(out, pos, 171649321 as u64, 4 as usize)
+    }
+    if argType == nqAstTypeU64() || argType == nqAstTypeUsize() {
+        if !(nqCEmitPutPack(out, pos, 7382647088337657888 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7952360150560743976 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7598538445767584802 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7957697952966078055 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2893957959575674983 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8385478439673424245 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 41 as u64, 1 as usize)) { return false }
+        if !nqCEmitReg(out, pos, argReg) { return false }
+        return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
+    }
+    if !(nqCEmitPutPack(out, pos, 7382647088337657888 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7952341458863071784 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7453016943665097762 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 45524211166240 as u64, 6 as usize)) { return false }
+    if !nqCEmitReg(out, pos, argReg) { return false }
+    return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
+}
+
+function nqCEmitCast(out: []u8, pos: *usize, ins: *NqNirInstruction, srcIsFloat: bool): bool {
+    let tc: int = ins.typeCode
+    if !nqCEmitPutPack(out, pos, 8224 as u64, 2 as usize) { return false }
+    if !nqCEmitReg(out, pos, ins.dest) { return false }
+    if !nqCEmitPutPack(out, pos, 2112800 as u64, 3 as usize) { return false }
+    if tc == nqAstTypeFloat() && !srcIsFloat {
+        if !(nqCEmitPutPack(out, pos, 2893678425772355950 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 11651990227873636 as u64, 7 as usize)) { return false }
+        if !nqCEmitReg(out, pos, ins.left) { return false }
+        return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
+    }
+    if tc != nqAstTypeFloat() && srcIsFloat {
+        if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2911069637295828521 as u64, 8 as usize)) { return false }
+        if !nqCEmitReg(out, pos, ins.left) { return false }
+        return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
+    }
+    if tc == nqAstTypeU8() { if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6861362049863460905 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 10612 as u64, 2 as usize)) { return false } }
+    else if tc == nqAstTypeI8() { if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 8385483103906900009 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 41 as u64, 1 as usize)) { return false } }
+    else if tc == nqAstTypeU16() { if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3905030369471440937 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2716767 as u64, 3 as usize)) { return false } }
+    else if tc == nqAstTypeI16() { if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6860725458483882025 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 10612 as u64, 2 as usize)) { return false } }
+    else if tc == nqAstTypeU32() { if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 3617362943273150505 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2716767 as u64, 3 as usize)) { return false } }
+    else if tc == nqAstTypeI32() { if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 6859601757600294953 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 10612 as u64, 2 as usize)) { return false } }
+    else if tc == nqAstTypeBool() { if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 555821097 as u64, 4 as usize)) { return false } }
+    if !nqCEmitReg(out, pos, ins.left) { return false }
+    if tc == nqAstTypeBool() {
+        if !nqCEmitPut8(out, pos, 41 as u8) { return false }
+    }
+    return nqCEmitPutPack(out, pos, 2619 as u64, 2 as usize)
+}
+
+function nqCEmitFloatBinary(out: []u8, pos: *usize, ins: *NqNirInstruction): bool {
+    let op: int = ins.opcode
+    if !nqCEmitPutPack(out, pos, 8224 as u64, 2 as usize) { return false }
+    if !nqCEmitReg(out, pos, ins.dest) { return false }
+    if !(nqCEmitPutPack(out, pos, 3631695090304433440 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 7364064199350036585 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 40 as u64, 1 as usize)) { return false }
+    if !nqCEmitReg(out, pos, ins.left) { return false }
+    let opCh: u8 = 43 as u8
+    if op == nqNirSub() { opCh = 45 as u8 }
+    else if op == nqNirMul() { opCh = 42 as u8 }
+    else if op == nqNirDiv() { opCh = 47 as u8 }
+    if !nqCEmitPutPack(out, pos, 8233 as u64, 2 as usize) { return false }
+    if !nqCEmitPut8(out, pos, opCh) { return false }
+    if !nqCEmitPutPack(out, pos, 2911069637295828512 as u64, 8 as usize) { return false }
+    if !nqCEmitReg(out, pos, ins.right) { return false }
+    return nqCEmitPutPack(out, pos, 171649321 as u64, 4 as usize)
 }
 
 export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8): isize {
     if len(functions) == 0 as usize || len(out) == 0 as usize { return -960 as isize }
     let pos: usize = 0 as usize
-    // Header: #include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n
-    let hdr: [u8; 59] = [
-        35 as u8, 105 as u8, 110 as u8, 99 as u8, 108 as u8, 117 as u8, 100 as u8, 101 as u8, 32 as u8, 60 as u8, 115 as u8, 116 as u8, 100 as u8, 105 as u8, 110 as u8, 116 as u8, 46 as u8, 104 as u8, 62 as u8, 10 as u8,
-        35 as u8, 105 as u8, 110 as u8, 99 as u8, 108 as u8, 117 as u8, 100 as u8, 101 as u8, 32 as u8, 60 as u8, 115 as u8, 116 as u8, 100 as u8, 105 as u8, 111 as u8, 46 as u8, 104 as u8, 62 as u8, 10 as u8,
-        35 as u8, 105 as u8, 110 as u8, 99 as u8, 108 as u8, 117 as u8, 100 as u8, 101 as u8, 32 as u8, 60 as u8, 115 as u8, 116 as u8, 100 as u8, 108 as u8, 105 as u8, 98 as u8, 46 as u8, 104 as u8, 62 as u8, 10 as u8
-    ]
-    if !nqCEmitPutStr(out, &pos, slice(hdr, 59 as usize)) { return -961 as isize }
+    if !(nqCEmitPutPack(out, &pos, 7306093603886885155 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 8389759036009167904 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 7164779656409671726 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 8391116640559068524 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 2524899158271158628 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 2334382437353877097 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 3342349787725067068 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 7810207576629067368 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 8247343519700968565 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 2883366943157865 as u64, 7 as usize)) { return -961 as isize }
     if !nqCEmitCheckedHelpers(out, &pos) { return -961 as isize }
 
     let hasEntry: bool = false
@@ -173,6 +260,13 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
             si = si + 1 as usize
         }
 
+        let regTypes: [int; 4096]
+        let rti: usize = 0 as usize
+        while rti < 4096 as usize { regTypes[rti] = nqAstTypeInt() rti = rti + 1 as usize }
+        let symTypes: [int; 512]
+        let sti: usize = 0 as usize
+        while sti < 512 as usize { symTypes[sti] = nqAstTypeInt() sti = sti + 1 as usize }
+
         let callArgs: [isize; 16]
         let callArgCount: usize = 0 as usize
         pc = 0 as usize
@@ -203,18 +297,28 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
             } else if op == nqNirCallArg() {
                 if callArgCount < 16 as usize { callArgs[callArgCount] = ins.left callArgCount = callArgCount + 1 as usize }
             } else if op == nqNirConstI64() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitPutI64(out, &pos, ins.immediate) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirConstF64() {
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize { regTypes[ins.dest as usize] = nqAstTypeFloat() }
+                if !nqCEmitPutPack(out, &pos, 8224 as u64, 2 as usize) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
-                if !nqCEmitPutI64(out, &pos, ins.immediate) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+                if ins.sourceEnd > ins.sourceStart && ins.sourceEnd <= len(source) {
+                    if !(nqCEmitPutPack(out, &pos, 3631695090304433440 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 10345 as u64, 2 as usize)) { return -961 as isize }
+                    if !nqCEmitPutRange(out, &pos, source, ins.sourceStart, ins.sourceEnd) { return -961 as isize }
+                    if !nqCEmitPutPack(out, &pos, 670505 as u64, 3 as usize) { return -961 as isize }
+                } else {
+                    let fbits: u64 = nqCEmitFloatBits(&ins.floatImmediate)
+                    if !(nqCEmitPutPack(out, &pos, 3923882573270367520 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 695492404 as u64, 4 as usize)) { return -961 as isize }
+                    if !nqCEmitPutU64(out, &pos, fbits) { return -961 as isize }
+                    if !nqCEmitPutPack(out, &pos, 43944528981 as u64, 5 as usize) { return -961 as isize }
+                }
             } else if op == nqNirConstString() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize { regTypes[ins.dest as usize] = nqAstTypeString() }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
@@ -224,56 +328,64 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 if !hasQ && !nqCEmitPut8(out, &pos, 34 as u8) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirMove() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
+                    regTypes[ins.dest as usize] = regTypes[ins.left as usize]
+                }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirCast() {
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
-                if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 let tc: int = ins.typeCode
-                if tc == nqAstTypeU8() {
-                    if !nqCEmitPutStr(out, &pos, slice([40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 56 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
-                } else if tc == nqAstTypeI8() {
-                    if !nqCEmitPutStr(out, &pos, slice([40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 56 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
-                } else if tc == nqAstTypeU16() {
-                    if !nqCEmitPutStr(out, &pos, slice([40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 49 as u8, 54 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
-                } else if tc == nqAstTypeI16() {
-                    if !nqCEmitPutStr(out, &pos, slice([40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 49 as u8, 54 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
-                } else if tc == nqAstTypeU32() {
-                    if !nqCEmitPutStr(out, &pos, slice([40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 51 as u8, 50 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
-                } else if tc == nqAstTypeI32() {
-                    if !nqCEmitPutStr(out, &pos, slice([40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 51 as u8, 50 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
-                } else if tc == nqAstTypeBool() {
-                    if !nqCEmitPutStr(out, &pos, slice([40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 33 as u8, 33 as u8])) { return -961 as isize }
-                }
-                if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
-                if tc == nqAstTypeBool() {
-                    if !nqCEmitPut8(out, &pos, 41 as u8) { return -961 as isize }
-                }
-                if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+                let srcIsFloat: bool = ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize && regTypes[ins.left as usize] == nqAstTypeFloat()
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && tc != nqAstTypeUnknown() { regTypes[ins.dest as usize] = tc }
+                if !nqCEmitCast(out, &pos, ins, srcIsFloat) { return -961 as isize }
             } else if op == nqNirNeg() || op == nqNirNot() {
-                let pSp2: [u8; 2] = [32 as u8, 32 as u8]
-                let pEqSp: [u8; 3] = [32 as u8, 61 as u8, 32 as u8]
-                let pEnd: [u8; 2] = [59 as u8, 10 as u8]
-                if !nqCEmitPutStr(out, &pos, slice(pSp2, 2 as usize)) { return -961 as isize }
+                let isFloatNeg: bool = op == nqNirNeg() && (ins.typeCode == nqAstTypeFloat() || (ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize && regTypes[ins.left as usize] == nqAstTypeFloat()))
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                    if isFloatNeg { regTypes[ins.dest as usize] = nqAstTypeFloat() }
+                    else if op == nqNirNot() { regTypes[ins.dest as usize] = nqAstTypeBool() }
+                    else if ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
+                }
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8], 2 as usize)) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice(pEqSp, 3 as usize)) { return -961 as isize }
-                if op == nqNirNeg() {
-                    let pNeg: [u8; 11] = [110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 110 as u8, 101 as u8, 103 as u8, 40 as u8]
-                    if !nqCEmitPutStr(out, &pos, slice(pNeg, 11 as usize)) { return -961 as isize }
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8], 3 as usize)) { return -961 as isize }
+                if isFloatNeg {
+                    if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 102 as u8, 50 as u8, 105 as u8, 40 as u8, 45 as u8, 110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8], 15 as usize)) { return -961 as isize }
                     if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
-                    if !nqCEmitPut8(out, &pos, 41 as u8) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([41 as u8, 41 as u8, 59 as u8, 10 as u8], 4 as usize)) { return -961 as isize }
+                } else if op == nqNirNeg() {
+                    if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 99 as u8, 104 as u8, 107 as u8, 95 as u8, 110 as u8, 101 as u8, 103 as u8, 40 as u8], 11 as usize)) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([41 as u8, 59 as u8, 10 as u8], 3 as usize)) { return -961 as isize }
                 } else {
                     if !nqCEmitPut8(out, &pos, 33 as u8) { return -961 as isize }
                     if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8], 2 as usize)) { return -961 as isize }
                 }
-                if !nqCEmitPutStr(out, &pos, slice(pEnd, 2 as usize)) { return -961 as isize }
             } else if op >= nqNirAdd() && op <= nqNirMod() {
+                let isStrOp: bool = op == nqNirAdd() && (ins.typeCode == nqAstTypeString() || (ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize && regTypes[ins.left as usize] == nqAstTypeString()))
+                let isFloatOp: bool = !isStrOp && (ins.typeCode == nqAstTypeFloat() || (ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize && regTypes[ins.left as usize] == nqAstTypeFloat()))
                 let isUnsigned: bool = (ins.flags / nqNirFlagUnsigned()) % 2 as u32 == 1 as u32
-                let isChecked: bool = (((ins.flags / nqNirFlagChecked()) % 2 as u32 == 1 as u32) && !isUnsigned) || op == nqNirDiv() || op == nqNirMod()
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                    if isStrOp { regTypes[ins.dest as usize] = nqAstTypeString() }
+                    else if isFloatOp { regTypes[ins.dest as usize] = nqAstTypeFloat() }
+                    else if isUnsigned { regTypes[ins.dest as usize] = nqAstTypeU64() }
+                    else if ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
+                }
+                if isStrOp {
+                    if !nqCEmitPutPack(out, &pos, 8224 as u64, 2 as usize) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                    if !(nqCEmitPutPack(out, &pos, 8391155471504915744 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 44480315219826 as u64, 6 as usize)) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutPack(out, &pos, 8236 as u64, 2 as usize) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
+                    if !nqCEmitPutPack(out, &pos, 670505 as u64, 3 as usize) { return -961 as isize }
+                } else if isFloatOp {
+                    if !nqCEmitFloatBinary(out, &pos, ins) { return -961 as isize }
+                } else {
+                let isChecked: bool = (((ins.flags / nqNirFlagChecked()) % 2 as u32 == 1 as u32) && !isUnsigned) || (!isUnsigned && (op == nqNirDiv() || op == nqNirMod()))
                 let pSp2: [u8; 2] = [32 as u8, 32 as u8]
                 let pEqSp: [u8; 3] = [32 as u8, 61 as u8, 32 as u8]
                 let pComma: [u8; 2] = [44 as u8, 32 as u8]
@@ -313,37 +425,58 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                     let opCh: u8 = 43 as u8
                     if op == nqNirSub() { opCh = 45 as u8 }
                     else if op == nqNirMul() { opCh = 42 as u8 }
+                    else if op == nqNirDiv() { opCh = 47 as u8 }
+                    else if op == nqNirMod() { opCh = 37 as u8 }
                     if !nqCEmitPut8(out, &pos, 32 as u8) || !nqCEmitPut8(out, &pos, opCh) || !nqCEmitPut8(out, &pos, 32 as u8) { return -961 as isize }
                     if !nqCEmitPutStr(out, &pos, slice(pU64, 10 as usize)) { return -961 as isize }
                     if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
                     if !nqCEmitPutStr(out, &pos, slice(pClose, 3 as usize)) { return -961 as isize }
                 }
+                }
             } else if op >= nqNirEq() && op <= nqNirGe() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize { regTypes[ins.dest as usize] = nqAstTypeBool() }
+                let isFloatCmp: bool = ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize && regTypes[ins.left as usize] == nqAstTypeFloat()
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
+                if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8], 7 as usize)) { return -961 as isize } }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([41 as u8], 1 as usize)) { return -961 as isize } }
                 if op == nqNirEq() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
                 else if op == nqNirNe() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 33 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
                 else if op == nqNirLt() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 60 as u8, 32 as u8])) { return -961 as isize } }
                 else if op == nqNirLe() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 60 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
                 else if op == nqNirGt() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 62 as u8, 32 as u8])) { return -961 as isize } }
                 else { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 62 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
+                if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8], 7 as usize)) { return -961 as isize } }
                 if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
+                if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([41 as u8], 1 as usize)) { return -961 as isize } }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirLoad() && ins.symbol != 0 as u64 {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
+                    let sidx: usize = 0 as usize
+                    while sidx < symCount && syms[sidx] != ins.symbol { sidx = sidx + 1 as usize }
+                    if sidx < symCount { regTypes[ins.dest as usize] = symTypes[sidx] }
+                    else if ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
+                }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitVar(out, &pos, ins.symbol) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirStore() && ins.symbol != 0 as u64 {
+                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
+                    let sidx: usize = 0 as usize
+                    while sidx < symCount && syms[sidx] != ins.symbol { sidx = sidx + 1 as usize }
+                    if sidx < symCount { symTypes[sidx] = regTypes[ins.left as usize] }
+                }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitVar(out, &pos, ins.symbol) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirParameter() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 112 as u8])) { return -961 as isize }
@@ -365,11 +498,13 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                     source[ins.sourceStart + 2 as usize] == 105 as u8 && source[ins.sourceStart + 3 as usize] == 110 as u8 &&
                     source[ins.sourceStart + 4 as usize] == 116 as u8 && callArgCount == 1 as usize
                 if isPrint {
-                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8, 102 as u8, 40 as u8, 34 as u8, 37 as u8, 108 as u8, 108 as u8, 100 as u8, 92 as u8, 110 as u8, 34 as u8, 44 as u8, 32 as u8, 40 as u8, 108 as u8, 111 as u8, 110 as u8, 103 as u8, 32 as u8, 108 as u8, 111 as u8, 110 as u8, 103 as u8, 41 as u8])) { return -961 as isize }
-                    if !nqCEmitReg(out, &pos, callArgs[0]) { return -961 as isize }
-                    if !nqCEmitPutStr(out, &pos, slice([41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                    let argReg: isize = callArgs[0]
+                    let argType: int = nqAstTypeInt()
+                    if argReg >= 0 as isize && (argReg as usize) < 4096 as usize { argType = regTypes[argReg as usize] }
+                    if !nqCEmitPrint(out, &pos, argReg, argType) { return -961 as isize }
                     callArgCount = 0 as usize
                 } else {
+                    if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
                     if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                     if ins.dest >= 0 as isize {
                         if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }

@@ -63,6 +63,8 @@ jobs:
         run: cmake --build build-typed --target noqeri noqeri-optimizer-test --parallel 2
       - name: Native optimizer unit tests
         run: ctest --test-dir build-typed --output-on-failure -R '^noqeri-optimizer-liveness$'
+      - name: Build selfhost native compiler for emit-c delegation
+        run: bash scripts/bootstrap-native.sh
       - name: Compare Stage-0 interpreter and native integer behavior
         shell: bash
         run: |

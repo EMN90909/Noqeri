@@ -942,13 +942,32 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     // clang to produce LLVM IR. This keeps interpreter, C and LLVM semantics aligned.
     const auto lowerStart=std::chrono::steady_clock::now();
     const auto report=[&](const char* stage,std::chrono::steady_clock::time_point start){if(options.timePasses)std::cerr<<"[noqeri-time] "<<stage<<"="<<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count()/1000.0<<"ms\n";};
-    const auto c=output.string()+(cuda?".etch.cu":".etch.ll");
+    std::string c=output.string()+(cuda?".etch.cu":".etch.ll");
     if(!cuda){
         std::string ir,error;
-        if(!detail::DirectLlvm{}.emit(program,ir,error)){d.error("NQR-K5204",{},"direct LLVM cannot lower "+error,"use selfhost `noqeri build-exe --backend=llvm`");return false;}
-        std::ofstream stream(c,std::ios::binary);
-        stream<<ir;stream.close();
-        if(!stream){d.error("NQR-K5205",{},"cannot write direct LLVM input");return false;}
+        if(detail::DirectLlvm{}.emit(program,ir,error)){
+            std::ofstream stream(c,std::ios::binary);
+            stream<<ir;stream.close();
+            if(!stream){d.error("NQR-K5205",{},"cannot write direct LLVM input");return false;}
+        }else if(!options.directLlvm && !options.sourcePath.empty()){
+            std::filesystem::path selfhostBin;
+            for(const char* cand:{"build-selfhost-native/noqeri-stage4-native","build-selfhost-native/noqeri","build-selfhost-native/noqeri-stage4-native.exe","build-selfhost-native/noqeri.exe"}){
+                if(std::filesystem::is_regular_file(cand)){selfhostBin=cand;break;}
+            }
+            if(selfhostBin.empty()){
+                d.error("NQR-K5204",{},"direct LLVM cannot lower "+error,"run scripts/bootstrap-native.sh or use selfhost `noqeri build-exe --backend=llvm`");
+                return false;
+            }
+            c=output.string()+".etch.c";
+            const auto proc=ProcessRunner{}.run(selfhostBin,{"emit-c",options.sourcePath.string(),c},d);
+            if(!proc.launched||proc.exitCode!=0){
+                d.error("NQR-K5204",{},"direct LLVM cannot lower "+error+" and selfhost emit-c fallback failed");
+                return false;
+            }
+        }else{
+            d.error("NQR-K5204",{},"direct LLVM cannot lower "+error,"use selfhost `noqeri build-exe --backend=llvm`");
+            return false;
+        }
     }else {
         d.error("NQR-C8201",{},"CUDA C11 bridge retired from C++");return false;
     }

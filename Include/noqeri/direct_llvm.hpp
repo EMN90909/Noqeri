@@ -1,6 +1,7 @@
 #pragma once
 #include "nir.hpp"
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 #include <sstream>
 #include <string>
@@ -11,7 +12,7 @@ namespace noe::detail {
 class DirectLlvm {
 public:
     bool emit(const NirProgram& program, std::string& ir, std::string& error) {
-        ir.clear();error.clear();symbols_.clear();out_.str("");out_.clear();
+        ir.clear();error.clear();symbols_.clear();externs_.clear();out_.str("");out_.clear();
         for(std::size_t n=0;n<program.functions.size();++n) {
             const auto& fn=program.functions[n];
             if(!symbols_.emplace(fn.name,Symbol{"@nq_fn_"+std::to_string(n),&fn}).second)
@@ -41,8 +42,26 @@ public:
             if(!function(fn,symbols_.at(fn.name).name,error,false))return false;
         if(!function(program.entry,"@nq_entry",error,true))return false;
         out_<<"declare void @llvm.trap()\n"
-            <<"define i64 @noqeri_entry(ptr %abi) {\nentry:\n  %r = call i64 @nq_entry()\n  ret i64 %r\n}\n"
-            <<"define i32 @main() {\nentry:\n  %r = call i64 @noqeri_entry(ptr null)\n  %x = trunc i64 %r to i32\n  ret i32 %x\n}\n";
+            <<"%struct.nq_abi = type { i32, i32, ptr, ptr }\n"
+            <<"@nq_active_abi = internal global ptr null\n"
+            <<"@.nq_fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n"
+            <<"@.nq_fmt_u64 = private unnamed_addr constant [6 x i8] c\"%llu\\0A\\00\"\n"
+            <<"@.nq_fmt_str = private unnamed_addr constant [5 x i8] c\"%.*s\\00\"\n"
+            <<"@.nq_str_true = private unnamed_addr constant [6 x i8] c\"true\\0A\\00\"\n"
+            <<"@.nq_str_false = private unnamed_addr constant [7 x i8] c\"false\\0A\\00\"\n"
+            <<"declare i32 @printf(ptr, ...)\n"
+            <<"declare i32 @snprintf(ptr, i64, ptr, ...)\n"
+            <<"define internal void @nq_write_buf(ptr %buf, i64 %len) {\nentry:\n"
+            <<"  %abi = load ptr, ptr @nq_active_abi\n  %has_abi = icmp ne ptr %abi, null\n  br i1 %has_abi, label %check_write, label %fallback\n"
+            <<"check_write:\n  %wptr = getelementptr inbounds %struct.nq_abi, ptr %abi, i32 0, i32 3\n  %wfn = load ptr, ptr %wptr\n  %has_w = icmp ne ptr %wfn, null\n  br i1 %has_w, label %do_write, label %fallback\n"
+            <<"do_write:\n  %cptr = getelementptr inbounds %struct.nq_abi, ptr %abi, i32 0, i32 2\n  %ctx = load ptr, ptr %cptr\n  %ign = call i32 %wfn(ptr %ctx, ptr %buf, i64 %len)\n  ret void\n"
+            <<"fallback:\n  %len32 = trunc i64 %len to i32\n  %p = call i32 (ptr, ...) @printf(ptr @.nq_fmt_str, i32 %len32, ptr %buf)\n  ret void\n}\n"
+            <<"define internal void @nq_print_i64(i64 %v) {\nentry:\n  %buf = alloca [64 x i8]\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.nq_fmt_i64, i64 %v)\n  %n64 = sext i32 %n to i64\n  call void @nq_write_buf(ptr %buf, i64 %n64)\n  ret void\n}\n"
+            <<"define internal void @nq_print_u64(i64 %v) {\nentry:\n  %buf = alloca [64 x i8]\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.nq_fmt_u64, i64 %v)\n  %n64 = sext i32 %n to i64\n  call void @nq_write_buf(ptr %buf, i64 %n64)\n  ret void\n}\n"
+            <<"define internal void @nq_print_bool(i64 %v) {\nentry:\n  %b = icmp ne i64 %v, 0\n  %p = select i1 %b, ptr @.nq_str_true, ptr @.nq_str_false\n  %len = select i1 %b, i64 5, i64 6\n  call void @nq_write_buf(ptr %p, i64 %len)\n  ret void\n}\n"
+            <<"define i64 @noqeri_entry(ptr %abi) {\nentry:\n  store ptr %abi, ptr @nq_active_abi\n  %r = call i64 @nq_entry()\n  ret i64 %r\n}\n";
+        if(!std::getenv("NOQERI_EXTERNAL_MAIN"))
+            out_<<"define i32 @main() {\nentry:\n  %r = call i64 @noqeri_entry(ptr null)\n  %x = trunc i64 %r to i32\n  ret i32 %x\n}\n";
         if(metadataRegs_){
             out_<<"!91 = distinct !{!\"noqeri.leash.register-domain\"}\n";
             std::vector<std::size_t> eligible;
@@ -63,6 +82,11 @@ public:
                     out_<<"}\n";
                 }
             }
+        }
+        for(const auto& ext:externs_){
+            out_<<"declare i64 @"<<ext.first<<"(";
+            for(std::size_t n=0;n<ext.second;++n)out_<<(n?", ":"")<<"i64";
+            out_<<")\n";
         }
         ir=out_.str();return true;
     }
@@ -144,8 +168,17 @@ private:
                     auto a=read(i.args[0]);auto v="%v"+std::to_string(vars.at(i.text));out_<<"  store i64 "<<a<<", ptr "<<v<<"\n  store i1 true, ptr "<<v<<"_ok\n";break;
                 }
                 case NirOp::Cast:{
-                    if(!result(1)||kind==TypeKind::Bool)return bad("unsupported scalar cast");
-                    store(*i.dest,read(i.args[0]));break;
+                    if(!result(1))return bad("unsupported scalar cast");
+                    auto a=read(i.args[0]);
+                    if(kind==TypeKind::Bool){auto t=truth(a);store(*i.dest,boolean(t));}
+                    else if(kind==TypeKind::I8||kind==TypeKind::I16||kind==TypeKind::I32||kind==TypeKind::U8||kind==TypeKind::U16||kind==TypeKind::U32){
+                        const unsigned bits=(kind==TypeKind::I8||kind==TypeKind::U8)?8:(kind==TypeKind::I16||kind==TypeKind::U16)?16:32;
+                        const bool isSig=(kind==TypeKind::I8||kind==TypeKind::I16||kind==TypeKind::I32);
+                        auto n=temp();out_<<"  "<<n<<" = trunc i64 "<<a<<" to i"<<bits<<"\n";
+                        auto e=temp();out_<<"  "<<e<<" = "<<(isSig?"sext":"zext")<<" i"<<bits<<" "<<n<<" to i64\n";
+                        store(*i.dest,e);
+                    }else store(*i.dest,a);
+                    break;
                 }
                 case NirOp::Unary:{
                     if(!result(1))return bad("unary shape/type");
@@ -177,15 +210,35 @@ private:
                 }
                 case NirOp::Call:
                 case NirOp::EffectCall:{
+                    if(i.text=="print"){
+                        if(i.args.size()!=1)return bad("unsupported print arity");
+                        const auto argKind=fn.registerTypes[i.args[0]].kind;
+                        const auto a=read(i.args[0]);
+                        const char* pfn=argKind==TypeKind::Bool?"@nq_print_bool":unsignedType(argKind)?"@nq_print_u64":"@nq_print_i64";
+                        out_<<"  call void "<<pfn<<"(i64 "<<a<<")\n";
+                        if(i.dest)store(*i.dest,"0");
+                        break;
+                    }
                     const auto it=symbols_.find(i.text);
-                    if(it==symbols_.end()||!i.dest||i.args.size()!=it->second.fn->params.size()||(!scalar(kind)&&kind!=TypeKind::Void))return bad("unsupported call "+i.text);
+                    if(it!=symbols_.end()){
+                        if(!i.dest||i.args.size()!=it->second.fn->params.size()||(!scalar(kind)&&kind!=TypeKind::Void))return bad("unsupported call "+i.text);
+                        std::vector<std::string> args;for(auto r:i.args)args.push_back(read(r));
+                        if(i.op==NirOp::EffectCall)out_<<"  call void asm sideeffect \"\", \"~{memory}\"()\n";
+                        auto t=temp();out_<<"  "<<t<<" = call i64 "<<it->second.name<<"(";
+                        for(std::size_t n=0;n<args.size();++n)out_<<(n?", ":"")<<"i64 "<<args[n];
+                        out_<<")\n";
+                        if(i.op==NirOp::EffectCall)out_<<"  call void asm sideeffect \"\", \"~{memory}\"()\n";
+                        store(*i.dest,t);break;
+                    }
+                    if(!scalar(kind)&&kind!=TypeKind::Void)return bad("unsupported call "+i.text);
+                    externs_.emplace(i.text,i.args.size());
                     std::vector<std::string> args;for(auto r:i.args)args.push_back(read(r));
                     if(i.op==NirOp::EffectCall)out_<<"  call void asm sideeffect \"\", \"~{memory}\"()\n";
-                    auto t=temp();out_<<"  "<<t<<" = call i64 "<<it->second.name<<"(";
+                    auto t=temp();out_<<"  "<<t<<" = call i64 @"<<i.text<<"(";
                     for(std::size_t n=0;n<args.size();++n)out_<<(n?", ":"")<<"i64 "<<args[n];
                     out_<<")\n";
                     if(i.op==NirOp::EffectCall)out_<<"  call void asm sideeffect \"\", \"~{memory}\"()\n";
-                    store(*i.dest,t);break;
+                    if(i.dest)store(*i.dest,t);break;
                 }
                 case NirOp::StackAlloc:{
                     if(!i.dest||!i.args.empty()||i.width==0||kind!=TypeKind::Pointer)
@@ -257,6 +310,6 @@ private:
         }
         out_<<"p"<<fn.code.size()<<":\n  ret i64 0\n}\n";return true;
     }
-    std::map<std::string,Symbol> symbols_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;std::vector<bool> metadataEligible_;std::vector<std::string> metadataCache_;
+    std::map<std::string,Symbol> symbols_;std::map<std::string,std::size_t> externs_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;std::vector<bool> metadataEligible_;std::vector<std::string> metadataCache_;
 };
 } // namespace noe::detail

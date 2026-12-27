@@ -120,7 +120,26 @@ try {
     '-c', runnerSource,
     '-o', runnerObject
   ])
-  run(cxx, [...threadFlags, programObject, runnerObject, ...(linkAiFramework ? [aiLib] : []), ...(linkOwnedCollections ? [ownedLibrary] : []), '-o', output])
+  const needsOwnedCollections = linkOwnedCollections || (existsSync(programObject) && readFileSync(programObject).includes('nq_list_'))
+  const ownedArgs = []
+  if (needsOwnedCollections) {
+    if (existsSync(ownedLibrary)) {
+      ownedArgs.push(ownedLibrary)
+    } else {
+      const ownedSource = resolve(root, 'Runtime/native/owned_collections.cpp')
+      const ownedObject = resolve(temp, 'owned_collections.o')
+      run(cxx, [
+        '-std=c++17',
+        optimization,
+        ...threadFlags,
+        '-I', resolve(root, 'Include/noqeri'),
+        '-c', ownedSource,
+        '-o', ownedObject
+      ])
+      ownedArgs.push(ownedObject)
+    }
+  }
+  run(cxx, [...threadFlags, programObject, runnerObject, ...(linkAiFramework ? [aiLib] : []), ...ownedArgs, '-o', output])
 
   if (!existsSync(output) || statSync(output).size === 0) fail('native executable was not produced')
   chmodSync(output, 0o755)

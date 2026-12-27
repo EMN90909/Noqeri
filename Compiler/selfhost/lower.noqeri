@@ -386,6 +386,8 @@ function nqLowerExpressionInternal(source: []u8, nodes: []NqAstNode, nodeIndex: 
         let emitted: isize = nqLowerEmit(instructions, state, nqNirConstF64(), reg)
         if emitted < 0 as isize { return emitted }
         instructions[emitted as usize].floatImmediate = literal
+        instructions[emitted as usize].sourceStart = node.start
+        instructions[emitted as usize].sourceEnd = node.end
         instructions[emitted as usize].typeCode = nqAstTypeFloat()
         return reg
     }
@@ -435,7 +437,15 @@ function nqLowerExpressionInternal(source: []u8, nodes: []NqAstNode, nodeIndex: 
         instructions[emitted as usize].left = left
         instructions[emitted as usize].right = right
         instructions[emitted as usize].typeCode = node.typeCode
-        if opcode == nqNirAdd() || opcode == nqNirSub() || opcode == nqNirMul() { instructions[emitted as usize].flags = instructions[emitted as usize].flags + nqNirFlagChecked() }
+        let opType: int = node.typeCode
+        if opcode >= nqNirEq() && opcode <= nqNirGe() && node.left >= 0 as isize && (node.left as usize) < len(nodes) {
+            opType = nodes[node.left as usize].typeCode
+        }
+        if nqCompilerTypeIsUnsigned(opType) {
+            instructions[emitted as usize].flags = instructions[emitted as usize].flags + nqNirFlagUnsigned()
+        } else if (opcode == nqNirAdd() || opcode == nqNirSub() || opcode == nqNirMul()) && opType != nqAstTypeFloat() {
+            instructions[emitted as usize].flags = instructions[emitted as usize].flags + nqNirFlagChecked()
+        }
         return reg
     }
     if node.tag == nqAstUnary() {

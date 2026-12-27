@@ -177,6 +177,117 @@ static uint8_t* read_single_file(const char* path, size_t* out_len) {
     return buf;
 }
 
+typedef struct {
+    char** items;
+    size_t count;
+    size_t cap;
+} import_seen_t;
+
+static int import_seen_has(import_seen_t* s, const char* p) {
+    for (size_t i = 0; i < s->count; ++i) {
+        if (strcmp(s->items[i], p) == 0) return 1;
+    }
+    return 0;
+}
+
+static void import_seen_add(import_seen_t* s, const char* p) {
+    if (s->count == s->cap) {
+        s->cap = s->cap ? s->cap * 2 : 32;
+        s->items = (char**)realloc(s->items, s->cap * sizeof(char*));
+    }
+    s->items[s->count++] = strdup(p);
+}
+
+static void append_file_with_imports(const char* path, import_seen_t* seen,
+                                     uint8_t** out, size_t* len, size_t* cap) {
+    char resolved[8192];
+    const char* key = path;
+#ifndef _WIN32
+    char realbuf[8192];
+    if (realpath(path, realbuf)) key = realbuf;
+#endif
+    if (import_seen_has(seen, key)) return;
+    import_seen_add(seen, key);
+
+    FILE* f = fopen(path, "rb");
+    if (!f) return;
+    char dir[8192];
+    snprintf(dir, sizeof(dir), "%s", path);
+    char* slash = strrchr(dir, '/');
+    if (slash) *slash = '\0';
+    else strcpy(dir, ".");
+
+    char line[16384];
+    size_t body_cap = 4096;
+    size_t body_len = 0;
+    char* body = (char*)malloc(body_cap);
+    while (fgets(line, sizeof(line), f)) {
+        char copy[16384];
+        size_t sl = strlen(line);
+        if (sl >= sizeof(copy)) sl = sizeof(copy) - 1;
+        memcpy(copy, line, sl);
+        copy[sl] = '\0';
+        char* clean = trim_line(copy);
+        if (strncmp(clean, "import ", 7) == 0) {
+            char* q1 = strchr(clean + 7, '"');
+            char* q2 = q1 ? strchr(q1 + 1, '"') : NULL;
+            if (q1 && q2 && q2 > q1 + 1) {
+                *q2 = '\0';
+                char sub[8192];
+                snprintf(sub, sizeof(sub), "%s/%s", dir, q1 + 1);
+                if (access(sub, R_OK) == 0) {
+                    append_file_with_imports(sub, seen, out, len, cap);
+                }
+            }
+            continue;
+        }
+        if (strncmp(clean, "module ", 7) == 0) continue;
+        while (body_len + sl + 2 > body_cap) {
+            body_cap *= 2;
+            body = (char*)realloc(body, body_cap);
+        }
+        memcpy(body + body_len, line, sl);
+        body_len += sl;
+        if (sl == 0 || line[sl - 1] != '\n') body[body_len++] = '\n';
+    }
+    fclose(f);
+    while (*len + body_len + 2 > *cap) {
+        *cap *= 2;
+        *out = (uint8_t*)realloc(*out, *cap);
+    }
+    memcpy(*out + *len, body, body_len);
+    *len += body_len;
+    (*out)[(*len)++] = '\n';
+    free(body);
+}
+
+static uint8_t* read_with_local_imports(const char* path, size_t* out_len) {
+    size_t raw_len = 0;
+    uint8_t* raw = read_single_file(path, &raw_len);
+    if (!raw) return NULL;
+    int has_import = 0;
+    for (size_t i = 0; i + 7 < raw_len; ++i) {
+        if ((i == 0 || raw[i - 1] == '\n') && memcmp(raw + i, "import ", 7) == 0) {
+            has_import = 1;
+            break;
+        }
+    }
+    if (!has_import) {
+        *out_len = raw_len;
+        return raw;
+    }
+    free(raw);
+    size_t cap = 64 * 1024;
+    size_t len = 0;
+    uint8_t* out = (uint8_t*)malloc(cap);
+    import_seen_t seen = {0};
+    append_file_with_imports(path, &seen, &out, &len, &cap);
+    for (size_t i = 0; i < seen.count; ++i) free(seen.items[i]);
+    free(seen.items);
+    *out_len = len;
+    return out;
+}
+
 static const char* find_app_rt_path(char* buf, size_t cap) {
     const char* env_root = getenv("NOQERI_ROOT");
     if (env_root && env_root[0]) {
@@ -1076,7 +1187,7 @@ int main(int argc, char** argv) {
     if (strcmp(cmd, "compile-llvm") == 0 || strcmp(cmd, "compute-wgsl") == 0 || strcmp(cmd, "emit-c") == 0) {
         if (npos < 2) return 2;
         size_t slen = 0;
-        uint8_t* src = read_single_file(pos[0], &slen);
+        uint8_t* src = read_with_local_imports(pos[0], &slen);
         if (!src || slen == 0) { free(src); return 1; }
         size_t out_cap = 8u * 1024u * 1024u;
         uint8_t* out = (uint8_t*)malloc(out_cap);

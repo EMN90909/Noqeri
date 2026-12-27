@@ -40,6 +40,7 @@ struct ToolchainOptions {
     std::vector<std::filesystem::path> extraLinkInputs;
     std::vector<std::string> extraLinkFlags;
     bool timePasses=false;
+    std::filesystem::path sourcePath;
 };
 struct ToolchainReport {
     std::vector<EtchInstance> etch;

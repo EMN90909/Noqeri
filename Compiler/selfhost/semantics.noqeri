@@ -81,6 +81,7 @@ export function nqSemanticBinaryResult(op: int, left: int, right: int): int {
         return nqAstTypeUnknown()
     }
     if op >= nqSemanticOpAdd() && op <= nqSemanticOpMod() {
+        if op == nqSemanticOpAdd() && left == nqAstTypeString() && right == nqAstTypeString() { return nqAstTypeString() }
         if left == right && nqCompilerTypeIsNumeric(left) { return left }
         if nqCompilerTypeIsFloat(left) && nqCompilerTypeIsInteger(right) { return nqAstTypeFloat() }
         if nqCompilerTypeIsFloat(right) && nqCompilerTypeIsInteger(left) { return nqAstTypeFloat() }

@@ -2126,7 +2126,16 @@ int main(int argc, char** argv) {
             const auto tempExe = tmpDir / ("noqeri_run_" + uid);
             const auto tempC = tmpDir / ("noqeri_run_" + uid + ".c");
             Diagnostics d;
-            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding, !options.freestanding)) { d.print(path.string()); return 1; }
+            std::filesystem::path selfhostBin;
+            for (const char* cand : {"build-selfhost-native/noqeri-stage4-native", "build-selfhost-native/noqeri", "build-selfhost-native/noqeri-stage4-native.exe", "build-selfhost-native/noqeri.exe"}) {
+                if (std::filesystem::is_regular_file(cand)) { selfhostBin = cand; break; }
+            }
+            if (selfhostBin.empty()) {
+                d.error("NQR-C8201", {}, "selfhost compiler not found for `emit-c` (run scripts/bootstrap-native.sh)");
+                d.print(path.string()); return 1;
+            }
+            const auto emitProc = ProcessRunner{}.run(selfhostBin, {"emit-c", path.string(), tempC.string()}, d);
+            if (!emitProc.launched || emitProc.exitCode != 0) { d.print(path.string()); return 1; }
             std::vector<std::string> compileArgs{"-O2", "-fno-strict-aliasing", "-fwrapv", "-fno-math-errno"};
             const auto exeDir = std::filesystem::absolute(argv[0]).parent_path();
             if (std::filesystem::is_regular_file(exeDir / "../Include/noqeri/version.hpp")) {
@@ -2356,6 +2365,7 @@ int main(int argc, char** argv) {
                 ToolchainOptions toolchain;
                 toolchain.isa=*isa; toolchain.optimization=options.optimization;
                 toolchain.directLlvm=backendMode=="llvm-direct";
+                toolchain.sourcePath=path;
                 toolchain.thinLto=options.thinLto; toolchain.staticLink=options.staticLink;
                 toolchain.release=options.release; toolchain.freestanding=options.freestanding;
                 toolchain.visibilityHidden=options.visibilityHidden;
@@ -2479,7 +2489,16 @@ int main(int argc, char** argv) {
             const auto tempC = output.parent_path() / ("." + output.stem().string() + ".c-compat-tmp.c");
             Diagnostics d;
             const auto lowerStart=std::chrono::steady_clock::now();
-            if (!PortableCBackend{}.emitSource(compilation.nir, tempC, d, options.freestanding, !options.freestanding)) { d.print(path.string()); return 1; }
+            std::filesystem::path selfhostBin;
+            for (const char* cand : {"build-selfhost-native/noqeri-stage4-native", "build-selfhost-native/noqeri", "build-selfhost-native/noqeri-stage4-native.exe", "build-selfhost-native/noqeri.exe"}) {
+                if (std::filesystem::is_regular_file(cand)) { selfhostBin = cand; break; }
+            }
+            if (selfhostBin.empty()) {
+                d.error("NQR-C8201", {}, "selfhost compiler not found for `emit-c` (run scripts/bootstrap-native.sh)");
+                d.print(path.string()); return 1;
+            }
+            const auto emitProc = ProcessRunner{}.run(selfhostBin, {"emit-c", path.string(), tempC.string()}, d);
+            if (!emitProc.launched || emitProc.exitCode != 0) { d.print(path.string()); return 1; }
             if(!appendEmbeddedAssets(tempC,options.embeddedAssets,d)){std::error_code ec;std::filesystem::remove(tempC,ec);d.print(path.string());return 1;}
             reportBuild("c_lowering",lowerStart);
             const auto ffiStart=std::chrono::steady_clock::now();
