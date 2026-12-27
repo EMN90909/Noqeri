@@ -101,6 +101,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash scripts/bootstrap-native.sh
           check_aot() {
             source="$1"
             name="$2"
@@ -172,9 +173,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & .\build-native\Release\noqeri.exe check tests\zero_init.noqeri
+          & .\build-native\Release\noqeri-cpp-oracle.exe check tests\zero_init.noqeri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\build-native\Release\noqeri.exe nqri tests\zero_init.noqeri build-native\zero-init.nqri
+          & .\build-native\Release\noqeri-cpp-oracle.exe nqri tests\zero_init.noqeri build-native\zero-init.nqri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result = (& .\build-native\Release\noqeri-nqri.exe build-native\zero-init.nqri zeroInitCheck).Trim()
           if ($LASTEXITCODE -ne 0 -or $result -ne '10') { throw "zero-init NQRI check returned '$result'" }
@@ -224,9 +225,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & .\build-native\Release\noqeri.exe check tests\bootstrap_language_compat.noqeri
+          & .\build-native\Release\noqeri-cpp-oracle.exe check tests\bootstrap_language_compat.noqeri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\build-native\Release\noqeri.exe nqri tests\bootstrap_language_compat.noqeri build-native\bootstrap-language.nqri
+          & .\build-native\Release\noqeri-cpp-oracle.exe nqri tests\bootstrap_language_compat.noqeri build-native\bootstrap-language.nqri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $result = (& .\build-native\Release\noqeri-nqri.exe build-native\bootstrap-language.nqri contextualNames).Trim()
           if ($LASTEXITCODE -ne 0 -or $result -ne '48') { throw "bootstrap language compatibility returned '$result'" }
@@ -327,7 +328,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          & .\build-native\Release\noqeri.exe bootstrap-seed Compiler\selfhost\main.noqeri build-native\noqeri-stage1.nqri
+          & .\build-native\Release\noqeri-cpp-oracle.exe bootstrap-seed Compiler\selfhost\main.noqeri build-native\noqeri-stage1.nqri
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $expected = (((Get-Content Compiler\selfhost\stage1-seed.sha256 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1) -split '\s+')[0]).ToLowerInvariant()
           $actual = (Get-FileHash -Algorithm SHA256 build-native\noqeri-stage1.nqri).Hash.ToLowerInvariant()

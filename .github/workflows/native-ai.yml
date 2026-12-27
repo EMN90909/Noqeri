@@ -40,4 +40,4 @@ jobs:
           test -s ai-stage/share/noqeri/Lib/std/numeric.noqeri
           test -s ai-stage/share/noqeri/Lib/ai/learn.noqeri
           test -s ai-stage/share/noqeri/Lib/ai/agent.noqeri
-          ai-stage/bin/noqeri ai --version | grep -F '0.1.4-patch'
+          ai-stage/bin/noqeri-cpp-oracle ai --version | grep -F '0.1.4-patch'

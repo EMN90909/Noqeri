@@ -1,7 +1,9 @@
 #pragma once
 #include "nir.hpp"
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <sstream>
 #include <string>
@@ -46,6 +48,7 @@ public:
             <<"@nq_active_abi = internal global ptr null\n"
             <<"@.nq_fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n"
             <<"@.nq_fmt_u64 = private unnamed_addr constant [6 x i8] c\"%llu\\0A\\00\"\n"
+            <<"@.nq_fmt_f64 = private unnamed_addr constant [4 x i8] c\"%f\\0A\\00\"\n"
             <<"@.nq_fmt_str = private unnamed_addr constant [5 x i8] c\"%.*s\\00\"\n"
             <<"@.nq_str_true = private unnamed_addr constant [6 x i8] c\"true\\0A\\00\"\n"
             <<"@.nq_str_false = private unnamed_addr constant [7 x i8] c\"false\\0A\\00\"\n"
@@ -58,16 +61,17 @@ public:
             <<"fallback:\n  %len32 = trunc i64 %len to i32\n  %p = call i32 (ptr, ...) @printf(ptr @.nq_fmt_str, i32 %len32, ptr %buf)\n  ret void\n}\n"
             <<"define internal void @nq_print_i64(i64 %v) {\nentry:\n  %buf = alloca [64 x i8]\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.nq_fmt_i64, i64 %v)\n  %n64 = sext i32 %n to i64\n  call void @nq_write_buf(ptr %buf, i64 %n64)\n  ret void\n}\n"
             <<"define internal void @nq_print_u64(i64 %v) {\nentry:\n  %buf = alloca [64 x i8]\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.nq_fmt_u64, i64 %v)\n  %n64 = sext i32 %n to i64\n  call void @nq_write_buf(ptr %buf, i64 %n64)\n  ret void\n}\n"
+            <<"define internal void @nq_print_f64(i64 %v) {\nentry:\n  %buf = alloca [64 x i8]\n  %d = bitcast i64 %v to double\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.nq_fmt_f64, double %d)\n  %n64 = sext i32 %n to i64\n  call void @nq_write_buf(ptr %buf, i64 %n64)\n  ret void\n}\n"
             <<"define internal void @nq_print_bool(i64 %v) {\nentry:\n  %b = icmp ne i64 %v, 0\n  %p = select i1 %b, ptr @.nq_str_true, ptr @.nq_str_false\n  %len = select i1 %b, i64 5, i64 6\n  call void @nq_write_buf(ptr %p, i64 %len)\n  ret void\n}\n"
             <<"define i64 @noqeri_entry(ptr %abi) {\nentry:\n  store ptr %abi, ptr @nq_active_abi\n  %r = call i64 @nq_entry()\n  ret i64 %r\n}\n";
         if(!std::getenv("NOQERI_EXTERNAL_MAIN"))
             out_<<"define i32 @main() {\nentry:\n  %r = call i64 @noqeri_entry(ptr null)\n  %x = trunc i64 %r to i32\n  ret i32 %x\n}\n";
         if(metadataRegs_){
-            out_<<"!91 = distinct !{!\"noqeri.leash.register-domain\"}\n";
+            out_<<"!91 = distinct !{!91, !\"noqeri.leash.register-domain\"}\n";
             std::vector<std::size_t> eligible;
             eligible.reserve(metadataRegs_);
             for(std::size_t r=0;r<metadataRegs_;++r){
-                out_<<"!"<<(100+r*2)<<" = distinct !{!91, !\"register-"<<r<<"\"}\n";
+                out_<<"!"<<(100+r*2)<<" = distinct !{!"<<(100+r*2)<<", !91, !\"register-"<<r<<"\"}\n";
                 if(metadataEligible_[r]) eligible.push_back(r);
             }
             for(std::size_t r : eligible){
@@ -92,11 +96,12 @@ public:
     }
 private:
     struct Symbol {std::string name;const NirFunction* fn;};
+    static bool isFloat(TypeKind k){return k==TypeKind::Float;}
     static bool scalar(TypeKind k) {
         return k==TypeKind::Int||k==TypeKind::I8||k==TypeKind::I16||k==TypeKind::I32||k==TypeKind::I64||
                k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32||k==TypeKind::U64||
                k==TypeKind::Isize||k==TypeKind::Usize||k==TypeKind::Bool||
-               k==TypeKind::Pointer||k==TypeKind::Null;
+               k==TypeKind::Pointer||k==TypeKind::Null||isFloat(k);
     }
     static bool metadataScalar(TypeKind k){return scalar(k)&&k!=TypeKind::Pointer&&k!=TypeKind::Null;}
     static bool unsignedType(TypeKind k){return k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32||k==TypeKind::U64||k==TypeKind::Usize;}
@@ -155,6 +160,10 @@ private:
                     if(!shape(0,true))return bad("constant shape");
                     if(auto v=std::get_if<std::int64_t>(&i.literal);v&&scalar(kind))store(*i.dest,std::to_string(*v));
                     else if(auto v=std::get_if<bool>(&i.literal);v&&kind==TypeKind::Bool)store(*i.dest,*v?"1":"0");
+                    else if(auto v=std::get_if<double>(&i.literal);v&&isFloat(kind)){
+                        std::uint64_t bits=0;std::memcpy(&bits,v,sizeof(bits));
+                        store(*i.dest,std::to_string(static_cast<std::int64_t>(bits)));
+                    }
                     else return bad("non-scalar constant");
                     break;
                 }
@@ -170,7 +179,28 @@ private:
                 case NirOp::Cast:{
                     if(!result(1))return bad("unsupported scalar cast");
                     auto a=read(i.args[0]);
-                    if(kind==TypeKind::Bool){auto t=truth(a);store(*i.dest,boolean(t));}
+                    const auto srcKind=fn.registerTypes[i.args[0]].kind;
+                    if(isFloat(kind)){
+                        if(isFloat(srcKind)){store(*i.dest,a);}
+                        else{
+                            auto fp=temp();out_<<"  "<<fp<<" = "<<(unsignedType(srcKind)?"uitofp":"sitofp")<<" i64 "<<a<<" to double\n";
+                            auto bits=temp();out_<<"  "<<bits<<" = bitcast double "<<fp<<" to i64\n";
+                            store(*i.dest,bits);
+                        }
+                    }else if(isFloat(srcKind)){
+                        auto fp=temp();out_<<"  "<<fp<<" = bitcast i64 "<<a<<" to double\n";
+                        if(kind==TypeKind::Bool){auto cmp=temp();out_<<"  "<<cmp<<" = fcmp one double "<<fp<<", 0.0\n";store(*i.dest,boolean(cmp));}
+                        else{
+                            auto iv=temp();out_<<"  "<<iv<<" = "<<(unsignedType(kind)?"fptoui":"fptosi")<<" double "<<fp<<" to i64\n";
+                            if(kind==TypeKind::I8||kind==TypeKind::I16||kind==TypeKind::I32||kind==TypeKind::U8||kind==TypeKind::U16||kind==TypeKind::U32){
+                                const unsigned bits=(kind==TypeKind::I8||kind==TypeKind::U8)?8:(kind==TypeKind::I16||kind==TypeKind::U16)?16:32;
+                                const bool isSig=(kind==TypeKind::I8||kind==TypeKind::I16||kind==TypeKind::I32);
+                                auto n=temp();out_<<"  "<<n<<" = trunc i64 "<<iv<<" to i"<<bits<<"\n";
+                                auto e=temp();out_<<"  "<<e<<" = "<<(isSig?"sext":"zext")<<" i"<<bits<<" "<<n<<" to i64\n";
+                                store(*i.dest,e);
+                            }else store(*i.dest,iv);
+                        }
+                    }else if(kind==TypeKind::Bool){auto t=truth(a);store(*i.dest,boolean(t));}
                     else if(kind==TypeKind::I8||kind==TypeKind::I16||kind==TypeKind::I32||kind==TypeKind::U8||kind==TypeKind::U16||kind==TypeKind::U32){
                         const unsigned bits=(kind==TypeKind::I8||kind==TypeKind::U8)?8:(kind==TypeKind::I16||kind==TypeKind::U16)?16:32;
                         const bool isSig=(kind==TypeKind::I8||kind==TypeKind::I16||kind==TypeKind::I32);
@@ -183,7 +213,11 @@ private:
                 case NirOp::Unary:{
                     if(!result(1))return bad("unary shape/type");
                     auto a=read(i.args[0]);auto t=temp();
-                    if(i.text=="-")out_<<"  "<<t<<" = sub i64 0, "<<a<<"\n";
+                    if(i.text=="-"&&isFloat(kind)){
+                        auto fp=temp();out_<<"  "<<fp<<" = bitcast i64 "<<a<<" to double\n";
+                        auto neg=temp();out_<<"  "<<neg<<" = fneg double "<<fp<<"\n";
+                        out_<<"  "<<t<<" = bitcast double "<<neg<<" to i64\n";
+                    }else if(i.text=="-")out_<<"  "<<t<<" = sub i64 0, "<<a<<"\n";
                     else if(i.text=="!"){out_<<"  "<<t<<" = icmp eq i64 "<<a<<", 0\n";t=boolean(t);}
                     else return bad("unsupported unary operator");
                     store(*i.dest,t);break;
@@ -192,7 +226,21 @@ private:
                     if(!result(2))return bad("binary shape/type");
                     const auto a=read(i.args[0]),b=read(i.args[1]);auto t=temp();
                     const auto& op=i.text;
-                    const bool isUns=unsignedType(fn.registerTypes[i.args[0]].kind);
+                    const auto lhsKind=fn.registerTypes[i.args[0]].kind;
+                    if(isFloat(lhsKind)){
+                        auto fa=temp();out_<<"  "<<fa<<" = bitcast i64 "<<a<<" to double\n";
+                        auto fb=temp();out_<<"  "<<fb<<" = bitcast i64 "<<b<<" to double\n";
+                        if(op=="+"||op=="-"||op=="*"||op=="/"){
+                            const char* fop=op=="+"?"fadd":op=="-"?"fsub":op=="*"?"fmul":"fdiv";
+                            auto fr=temp();out_<<"  "<<fr<<" = "<<fop<<" double "<<fa<<", "<<fb<<"\n";
+                            out_<<"  "<<t<<" = bitcast double "<<fr<<" to i64\n";
+                        }else if(op=="=="||op=="!="||op=="<"||op=="<="||op==">"||op==">="){
+                            const char* fpred=op=="=="?"oeq":op=="!="?"one":op=="<"?"olt":op=="<="?"ole":op==">"?"ogt":"oge";
+                            out_<<"  "<<t<<" = fcmp "<<fpred<<" double "<<fa<<", "<<fb<<"\n";t=boolean(t);
+                        }else return bad("unsupported float binary operator "+op);
+                        store(*i.dest,t);break;
+                    }
+                    const bool isUns=unsignedType(lhsKind);
                     if(op=="+"||op=="-"||op=="*")out_<<"  "<<t<<" = "<<(op=="+"?"add":op=="-"?"sub":"mul")<<" i64 "<<a<<", "<<b<<"\n";
                     else if(op=="/"||op=="%"){
                         auto nz=temp();out_<<"  "<<nz<<" = icmp ne i64 "<<b<<", 0\n";guard(nz);
@@ -214,7 +262,7 @@ private:
                         if(i.args.size()!=1)return bad("unsupported print arity");
                         const auto argKind=fn.registerTypes[i.args[0]].kind;
                         const auto a=read(i.args[0]);
-                        const char* pfn=argKind==TypeKind::Bool?"@nq_print_bool":unsignedType(argKind)?"@nq_print_u64":"@nq_print_i64";
+                        const char* pfn=argKind==TypeKind::Bool?"@nq_print_bool":isFloat(argKind)?"@nq_print_f64":unsignedType(argKind)?"@nq_print_u64":"@nq_print_i64";
                         out_<<"  call void "<<pfn<<"(i64 "<<a<<")\n";
                         if(i.dest)store(*i.dest,"0");
                         break;

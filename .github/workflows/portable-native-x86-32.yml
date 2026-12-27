@@ -35,7 +35,8 @@ jobs:
             ./build-selfhost-native/noqeri emit-c tests/portable_native_scalar.noqeri "build-32/program-$level.c" "-$level"
             gcc -m32 -std=c11 -O2 -Wno-unused-function "build-32/program-$level.c" -lm -o "build-32/program-$level"
             file "build-32/program-$level" | grep -F 'ELF 32-bit'
-            expected="$(./build-selfhost-native/noqeri run tests/portable_native_scalar.noqeri "-$level" || true)"
+            gcc -std=c11 -O2 -Wno-unused-function "build-32/program-$level.c" -lm -o "build-32/program-$level-64"
+            expected="$("build-32/program-$level-64")"
             actual="$("build-32/program-$level")"
             test "$actual" = "$expected" || {
               printf '32-bit expected: %s\nactual: %s\n' "$expected" "$actual"

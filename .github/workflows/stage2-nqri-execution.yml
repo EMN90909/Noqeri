@@ -53,6 +53,7 @@ jobs:
       - name: Rebuild current Stage-2 NQRI module
         run: |
           set -euo pipefail
+          bash scripts/bootstrap-native.sh
           ./build-stage2-nqri/noqeri-nqri compile-manifest Compiler/selfhost/trusted-stage1.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-stage2-nqri/stage2.nqri 3
       - name: Execute counted loops using actual Stage-2 compiler
         run: |
