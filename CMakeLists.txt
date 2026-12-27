@@ -116,8 +116,10 @@ endif()
 
 # Legacy C++ Stage-0 oracle compiler (canonical `noqeri` is the self-hosted NIR compiler).
 add_executable(noqeri-cpp-oracle $<TARGET_OBJECTS:noqeri_frontend_objs> ${NOQERI_BACKEND_SOURCES})
-set_target_properties(noqeri-cpp-oracle PROPERTIES OUTPUT_NAME noqeri)
+set_target_properties(noqeri-cpp-oracle PROPERTIES OUTPUT_NAME noqeri-cpp-oracle)
 target_link_libraries(noqeri-cpp-oracle PRIVATE noqeri_rev Threads::Threads)
+add_custom_command(TARGET noqeri-cpp-oracle POST_BUILD
+ COMMAND ${CMAKE_COMMAND} -E create_symlink $<TARGET_FILE_NAME:noqeri-cpp-oracle> ${CMAKE_CURRENT_BINARY_DIR}/noqeri)
 add_custom_target(noqeri DEPENDS noqeri-cpp-oracle)
 # MSVC's default 1 MiB stack is much smaller than hosted POSIX stacks.
 # Reserve an equivalent compiler-only stack for recursive frontend analysis.
