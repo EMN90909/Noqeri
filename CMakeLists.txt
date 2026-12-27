@@ -494,10 +494,10 @@ if(NOT NOQERI_COMPILER_PROFILE STREQUAL "balanced" AND
 endif()
 if(NOQERI_COMPILER_PROFILE STREQUAL "size")
   if(MSVC)
-    target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:/O1>)
+    target_compile_options(noqeri-cpp-oracle PRIVATE $<$<CONFIG:Release>:/O1>)
     target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:/O1>)
   else()
-    target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:-Os>)
+    target_compile_options(noqeri-cpp-oracle PRIVATE $<$<CONFIG:Release>:-Os>)
     target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:-Os>)
   endif()
 elseif(NOQERI_COMPILER_PROFILE STREQUAL "speed")
@@ -691,7 +691,7 @@ if(NOQERI_GRAPHICS_PORTABLE_BUILD)
  # The portable profile deliberately omits Linux-specific mailbox/PGAS services,
  # but its installed SDK must still contain the bytecode VM, public headers,
  # and Noqeri-owned standard/runtime source modules.
- install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+ install(TARGETS noqeri-cpp-oracle noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
  install(TARGETS noqeri_abi RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
   LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
  if(NOQERI_M0_TARGETS)
