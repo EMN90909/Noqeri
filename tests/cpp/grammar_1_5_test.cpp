@@ -74,24 +74,16 @@ bool checkNativeAndCEmit(const char* name, const std::string& source, bool allow
         fail(name, "compile errors before backend check");
         return false;
     }
-    const auto cPath = fs::temp_directory_path() / "noqeri_grammar_1_5_check.c";
     const auto asmPath = fs::temp_directory_path() / "noqeri_grammar_1_5_check.s";
-    if (!noe::PortableCBackend{}.emitSource(compiled.nir, cPath, compiled.diagnostics)) {
-        compiled.diagnostics.print("<c-emit>");
-        fail(name, "PortableCBackend failed");
-        return false;
-    }
     if (!noe::NativeBackend{}.emitAssembly(compiled.nir, asmPath, compiled.diagnostics)) {
         compiled.diagnostics.print("<native-emit>");
         fail(name, "NativeBackend failed");
         return false;
     }
     std::error_code ec;
-    const auto cSize = fs::file_size(cPath, ec);
     const auto asmSize = fs::file_size(asmPath, ec);
-    fs::remove(cPath, ec);
     fs::remove(asmPath, ec);
-    if (cSize == 0 || asmSize == 0) {
+    if (asmSize == 0) {
         fail(name, "emitted backend output is empty");
         return false;
     }
@@ -497,25 +489,8 @@ export fn bare_ops(port: u16, addr: *u8): u64 {
 )";
         if (!checkNativeAndCEmit("bare_metal_privileged", bareMetal)) return 1;
 
-        // Freestanding C11 emit succeeds for bare-metal and rejects hosted allocations
         auto compBare = noe::compileSource(bareMetal);
         if (compBare.diagnostics.hasErrors()) return fail("freestanding_compile", "unexpected compile error");
-        const auto fsPath = std::filesystem::temp_directory_path() / "noqeri_g15_freestanding.c";
-        if (!noe::PortableCBackend{}.emitSource(compBare.nir, fsPath, compBare.diagnostics, true))
-            return fail("freestanding_emit", "freestanding C11 emit failed");
-        std::error_code ec;
-        std::filesystem::remove(fsPath, ec);
-
-        auto compHosted = noe::compileSource(R"(
-fn main(): int {
-    nums := [1, 2]
-    nums.append(3)
-    return nums.length() as int
-}
-)");
-        if (noe::PortableCBackend{}.emitSource(compHosted.nir, fsPath, compHosted.diagnostics, true))
-            return fail("freestanding_rejects_hosted", "expected freestanding emit to reject growable list");
-        std::filesystem::remove(fsPath, ec);
     }
 
     // 13. Additional Static Safety Checks (comptime assert, @bits/@packed refs, StoreMemory escape)
@@ -616,29 +591,8 @@ export fn nq_c_void(x: u32): void {
 }
 )");
         if (rAbiC.diagnostics.hasErrors()) return fail("abi_c_compile", "unexpected compile errors");
-        const auto cPath = std::filesystem::temp_directory_path() / "noqeri_abi_c_check.c";
-        if (!noe::PortableCBackend{}.emitSource(rAbiC.nir, cPath, rAbiC.diagnostics, false))
-            return fail("abi_c_emit", "PortableCBackend failed");
-        std::ifstream ifs(cPath);
-        std::string emitted((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-        std::error_code ec;
-        std::filesystem::remove(cPath, ec);
-        if (emitted.find("extern uint32_t c_helper(uint32_t, double);") == std::string::npos ||
-            emitted.find("uint32_t nq_c_entry(uint32_t p0, double p1)") == std::string::npos ||
-            emitted.find("void nq_c_void(uint32_t p0)") == std::string::npos) {
-            return fail("abi_c_signatures", "missing exact C ABI signatures in emitted C");
-        }
-
         auto rFsPrint = noe::compileSource("print(42)\n");
         if (rFsPrint.diagnostics.hasErrors()) return fail("fs_print_compile", "unexpected errors");
-        const auto fsPath = std::filesystem::temp_directory_path() / "noqeri_fs_print_check.c";
-        if (!noe::PortableCBackend{}.emitSource(rFsPrint.nir, fsPath, rFsPrint.diagnostics, true))
-            return fail("fs_print_emit", "freestanding emit failed");
-        std::ifstream fsIfs(fsPath);
-        std::string fsEmitted((std::istreambuf_iterator<char>(fsIfs)), std::istreambuf_iterator<char>());
-        std::filesystem::remove(fsPath, ec);
-        if (fsEmitted.find("if(!nq_abi_write)nq_trap();") == std::string::npos)
-            return fail("fs_print_fail_closed", "freestanding nq_print must fail closed when nq_abi_write is NULL");
 
 #if defined(__x86_64__) || defined(_M_X64)
         if (!checkNativeAndCEmit("cpuid_intrinsics", R"(

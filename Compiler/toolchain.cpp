@@ -942,18 +942,17 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     // clang to produce LLVM IR. This keeps interpreter, C and LLVM semantics aligned.
     const auto lowerStart=std::chrono::steady_clock::now();
     const auto report=[&](const char* stage,std::chrono::steady_clock::time_point start){if(options.timePasses)std::cerr<<"[noqeri-time] "<<stage<<"="<<std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count()/1000.0<<"ms\n";};
-    const auto c=output.string()+(options.directLlvm?".etch.ll":(cuda?".etch.cu":".etch.c"));
-    if(options.directLlvm){
+    const auto c=output.string()+(cuda?".etch.cu":".etch.ll");
+    if(!cuda){
         std::string ir,error;
-        if(!detail::DirectLlvm{}.emit(program,ir,error)){d.error("NQR-K5204",{},"direct LLVM cannot lower "+error,"use --backend=llvm for the current C11 bridge");return false;}
+        if(!detail::DirectLlvm{}.emit(program,ir,error)){d.error("NQR-K5204",{},"direct LLVM cannot lower "+error,"use selfhost `noqeri build-exe --backend=llvm`");return false;}
         std::ofstream stream(c,std::ios::binary);
         stream<<ir;stream.close();
         if(!stream){d.error("NQR-K5205",{},"cannot write direct LLVM input");return false;}
     }else {
-        if(!PortableCBackend{}.emitSource(program,c,d,options.freestanding,!options.freestanding))return false;
-        if(!appendEmbeddedAssets(c,options.embeddedAssets,d))return false;
+        d.error("NQR-C8201",{},"CUDA C11 bridge retired from C++");return false;
     }
-    report(options.directLlvm?"llvm_direct_lowering":"llvm_c_bridge_lowering",lowerStart);
+    report("llvm_direct_lowering",lowerStart);
     const auto optFlag=[&]() {
         switch (options.optimization) {
             case OptimizationLevel::O0:return std::string("-O0");
