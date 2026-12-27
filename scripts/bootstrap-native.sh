@@ -96,6 +96,7 @@ if ! cmp -s "$BUILD_DIR/noqeri-stage4-native" "$BUILD_DIR/noqeri-stage5-native";
     exit 1
 fi
 echo "OK: Stage 4 and Stage 5 linked executables are 100% bit-for-bit identical."
+ln -sf noqeri-stage4-native "$BUILD_DIR/noqeri"
 
 echo "--- Compiling and Running Validation Program + Subsystems with Stage-4 Compiler ---"
 printf 'export function main(): i64 { return 42 as i64 }\n' > "$BUILD_DIR/validation.noqeri"

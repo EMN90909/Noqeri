@@ -29,29 +29,20 @@ jobs:
           curl --fail --location https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz -o /tmp/zig.tar.xz
           sudo tar -C /opt -xf /tmp/zig.tar.xz
           echo /opt/zig-linux-x86_64-0.13.0 >> "$GITHUB_PATH"
-      - name: Build hosted compiler
-        run: |
-          cmake -S . -B build-benchmark -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=OFF \
-            -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON \
-            -DNOQERI_ENABLE_SDL2=OFF \
-            -DNOQERI_WEB_SQL_DRIVERS=OFF \
-            -DNOQERI_WEB_CLOUD_DRIVERS=OFF \
-            -DNOQERI_AI_OPENCL=OFF
-          cmake --build build-benchmark --target noqeri --parallel 2
       - name: Bootstrap self-hosted native compiler (Stage-4)
         run: bash scripts/bootstrap-native.sh
       - name: Verify equivalent benchmark workloads
         run: python3 benchmarks/suite/verify_workload_equivalence.py
       - name: Run Noqeri versus other languages
         env:
-          NOQERI_BIN: ${{ github.workspace }}/build-benchmark/noqeri
+          NOQERI_BIN: /nonexistent-cpp-retired
           NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
+          NOQERI_SHLITE_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-shlite
           ZIG_BIN: zig
           CLANG_BIN: clang
         run: |
           python3 benchmarks/suite/rebuild_and_benchmark.py \
+            --skip-missing \
             --json benchmarks/suite/github-actions-benchmark-${{ github.sha }}.json
       - name: Write benchmark provenance
         run: |

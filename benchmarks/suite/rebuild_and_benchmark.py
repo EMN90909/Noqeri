@@ -407,7 +407,8 @@ def main():
 
     ensure_harness_rss()
 
-    nq_ver = subprocess.run([NOQERI_BIN, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[0]
+    ver_bin = NOQERI_SELFHOST_BIN if os.path.exists(NOQERI_SELFHOST_BIN) else NOQERI_BIN
+    nq_ver = subprocess.run([ver_bin, "--version"], capture_output=True, text=True).stdout.strip().splitlines()[0]
     env_info = collect_environment_info()
     print("=" * 116, flush=True)
     print(f"NOQERI MULTI-LANGUAGE BENCHMARK SUITE ({nq_ver})", flush=True)
