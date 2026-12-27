@@ -1227,4 +1227,21 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
     if(!process.launched||process.exitCode!=0){d.error("NQR-L5302",{},"Loom linker failed","check the platform C++ linker, libc availability and object files");return false;}
     return true;
 }
+
+std::vector<std::string> PortableCBackend::requiredLibraries(const NirProgram& program) {
+    (void)program;
+    return {};
+}
+
+bool PortableCBackend::emitSource(const NirProgram& program, const std::filesystem::path& output,
+                                  Diagnostics& diagnostics, bool freestanding,
+                                  bool allowStringEquality) const {
+    (void)program;
+    (void)output;
+    (void)freestanding;
+    (void)allowStringEquality;
+    diagnostics.error("NQR-C8201", {}, "portable C11 backend retired from C++; use selfhost `noqeri emit-c <file.noqeri> <out.c>`");
+    return false;
+}
 } // namespace noe
+

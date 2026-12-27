@@ -97,7 +97,8 @@ if ! cmp -s "$BUILD_DIR/noqeri-stage4-native" "$BUILD_DIR/noqeri-stage5-native";
 fi
 echo "OK: Stage 4 and Stage 5 linked executables are 100% bit-for-bit identical."
 ln -sf noqeri-stage4-native "$BUILD_DIR/noqeri"
-ln -sf noqeri-stage4-native "$BUILD_DIR/sira"
+"$BUILD_DIR/noqeri-stage4-native" compile-manifest "$ROOT" "$ROOT/Tools/sira/sira-sources.txt" "$BUILD_DIR/sira.o"
+(cd "$BUILD_DIR" && gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" sira.o -o "$BUILD_DIR/sira")
 "$BUILD_DIR/sira" --selftest
 
 echo "--- Compiling and Running Validation Program + Subsystems with Stage-4 Compiler ---"

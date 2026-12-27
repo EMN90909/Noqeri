@@ -2285,8 +2285,17 @@ int main(int argc, char** argv) {
                 return 1;
             }
             Diagnostics d;
-            if (!PortableCBackend{}.emitSource(compilation.nir,output,d,options.freestanding,!options.freestanding)) {
-                d.print(path.string());return 1;
+            std::filesystem::path selfhostBin;
+            for (const char* cand : {"build-selfhost-native/noqeri-stage4-native", "build-selfhost-native/noqeri"}) {
+                if (std::filesystem::is_regular_file(cand)) { selfhostBin = cand; break; }
+            }
+            if (selfhostBin.empty()) {
+                d.error("NQR-C8201", {}, "selfhost compiler not found for `emit-c` (run scripts/bootstrap-native.sh)");
+                d.print(path.string()); return 1;
+            }
+            const auto proc = ProcessRunner{}.run(selfhostBin, {"emit-c", path.string(), output.string()}, d);
+            if (!proc.launched || proc.exitCode != 0) {
+                d.print(path.string()); return 1;
             }
             std::cout << "emitted portable C11 from typed Noqeri NIR: " << output
                       << "\nexecution=native-via-C11-toolchain"

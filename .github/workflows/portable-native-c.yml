@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'Compiler/portable_c_backend.cpp'
+      - 'Compiler/selfhost/c_emitter.noqeri'
       - 'Compiler/toolchain.cpp'
       - 'Compiler/bootstrap/cli_host.cpp'
       - 'Include/noqeri/targets.hpp'
@@ -26,7 +26,7 @@ on:
       - 'tests/portable-c11-consumer/CMakeLists.txt'
   pull_request:
     paths:
-      - 'Compiler/portable_c_backend.cpp'
+      - 'Compiler/selfhost/c_emitter.noqeri'
       - 'Compiler/toolchain.cpp'
       - 'Compiler/bootstrap/cli_host.cpp'
       - 'Include/noqeri/targets.hpp'
@@ -56,8 +56,9 @@ jobs:
       - uses: ./.github/actions/setup-build
         with:
           cache-key-prefix: portable-c11
-      - name: Build checked Noqeri compiler
+      - name: Bootstrap selfhost c_emitter.noqeri & build checked compiler
         run: |
+          bash scripts/bootstrap-native.sh
           cmake -S . -B build-portable -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_WARNINGS_AS_ERRORS=ON
           cmake --build build-portable --target noqeri --parallel "${NOQERI_BUILD_JOBS}"
       - name: Compare scalar native and reference execution

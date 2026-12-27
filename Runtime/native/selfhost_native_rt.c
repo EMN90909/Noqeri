@@ -1,11 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
+#include <dirent.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern int64_t nqNativeMainCompile(const uint8_t* sourcePtr, size_t sourceLen,
@@ -222,7 +225,330 @@ static int run_argv(const char* const* argv) {
     return 1;
 }
 
-#include "sira_cli.h"
+static int buffer_has_main_elf64(const uint8_t* buf, size_t len);
+
+static int sira_argv0_is_sira(const char* argv0) {
+    if (!argv0) return 0;
+    const char* base = strrchr(argv0, '/');
+    base = base ? (base + 1) : argv0;
+    return strcmp(base, "sira") == 0;
+}
+
+static int sira_file_exists(const char* path) {
+    struct stat st;
+    return path && stat(path, &st) == 0;
+}
+
+void nqHostWriteStdout(const uint8_t* ptr, size_t len) {
+    if (ptr && len > 0) fwrite(ptr, 1, len, stdout);
+}
+
+void nqHostWriteStderr(const uint8_t* ptr, size_t len) {
+    if (ptr && len > 0) fwrite(ptr, 1, len, stderr);
+}
+
+int32_t nqHostFileExists(const char* path) {
+    return sira_file_exists(path) ? 1 : 0;
+}
+
+int32_t nqHostMkdirP(const char* path) {
+    if (!path) return -1;
+    char tmp[512];
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof(tmp)) return -1;
+    memcpy(tmp, path, len + 1);
+    for (char* p = tmp + 1; *p; ++p) {
+        if (*p == '/') {
+            *p = '\0';
+            if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+            *p = '/';
+        }
+    }
+    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+int64_t nqHostReadFile(const char* path, uint8_t* out, size_t cap) {
+    if (!path || !out || cap == 0) return -1;
+    FILE* f = fopen(path, "rb");
+    if (!f) return -1;
+    size_t total = fread(out, 1, cap, f);
+    fclose(f);
+    return (int64_t)total;
+}
+
+int32_t nqHostWriteFile(const char* path, const uint8_t* data, size_t len) {
+    if (!path) return -1;
+    FILE* f = fopen(path, "wb");
+    if (!f) return -1;
+    if (len > 0 && fwrite(data, 1, len, f) != len) { fclose(f); return -1; }
+    fclose(f);
+    return 0;
+}
+
+int32_t nqHostRemovePath(const char* path) {
+    return path ? remove(path) : -1;
+}
+
+uint64_t nqHostNowMs(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+int32_t nqHostExec1(const char* cmd, const char* a1) {
+    const char* argv[] = {cmd, a1, NULL};
+    return run_argv(argv);
+}
+
+int32_t nqHostExec2(const char* cmd, const char* a1, const char* a2) {
+    const char* argv[] = {cmd, a1, a2, NULL};
+    return run_argv(argv);
+}
+
+int32_t nqHostExec3(const char* cmd, const char* a1, const char* a2, const char* a3) {
+    const char* argv[] = {cmd, a1, a2, a3, NULL};
+    return run_argv(argv);
+}
+
+int32_t nqHostHasTool(const char* name) {
+    if (!name) return 0;
+    char cmd[256];
+    snprintf(cmd, sizeof(cmd), "command -v %s >/dev/null 2>&1", name);
+    return system(cmd) == 0 ? 1 : 0;
+}
+
+int64_t nqHostCwdName(uint8_t* out, size_t cap) {
+    char cwd[512];
+    if (!getcwd(cwd, sizeof(cwd))) return -1;
+    const char* b = strrchr(cwd, '/');
+    const char* s = (b && b[1]) ? (b + 1) : "app";
+    size_t n = strlen(s);
+    if (n + 1 > cap) n = cap - 1;
+    memcpy(out, s, n);
+    out[n] = '\0';
+    return (int64_t)n;
+}
+
+int64_t nqHostGetEnvHome(uint8_t* out, size_t cap) {
+    const char* h = getenv("HOME");
+    if (!h) h = "/tmp";
+    size_t n = strlen(h);
+    if (n + 1 > cap) n = cap - 1;
+    memcpy(out, h, n);
+    out[n] = '\0';
+    return (int64_t)n;
+}
+
+static void sira_find_sibling(const char* argv0, const char* name, char* out, size_t cap) {
+    const char* slash = argv0 ? strrchr(argv0, '/') : NULL;
+    if (slash) {
+        size_t dlen = (size_t)(slash - argv0);
+        if (dlen + strlen(name) + 2 < cap) {
+            memcpy(out, argv0, dlen);
+            out[dlen] = '/';
+            strcpy(out + dlen + 1, name);
+            return;
+        }
+    }
+    snprintf(out, cap, "%s", name);
+}
+
+static char g_sira_self_argv0[512] = "sira";
+
+int64_t nqHostCompileSource(int32_t mode, const uint8_t* src, size_t srcLen, uint8_t* out, size_t outCap) {
+    int64_t r = nqNativeMainDispatch ? nqNativeMainDispatch(mode, src, srcLen, out, outCap) : -1;
+    if (r != -901) return r;
+    // Standalone sira binary: delegate compilation to sibling `noqeri` compiler.
+    char tmp_s[] = "/tmp/sira_src_XXXXXX";
+    int fd1 = mkstemp(tmp_s);
+    if (fd1 < 0) return -1;
+    close(fd1);
+    char src_path[512], out_path[512], nq_bin[512];
+    snprintf(src_path, sizeof(src_path), "%s.noqeri", tmp_s);
+    snprintf(out_path, sizeof(out_path), "%s.out", tmp_s);
+    remove(tmp_s);
+    if (nqHostWriteFile(src_path, src, srcLen) != 0) return -1;
+    sira_find_sibling(g_sira_self_argv0, "noqeri", nq_bin, sizeof(nq_bin));
+    int base = mode % 16;
+    int allow_unsafe = ((mode / 256) % 2) == 1;
+    int rc = 1;
+    if (base == 1) {
+        const char* la[] = {nq_bin, "check", allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : NULL, NULL};
+        rc = run_argv(la);
+        remove(src_path);
+        return rc == 0 ? 0 : -1;
+    } else if (base == 14) {
+        const char* la[] = {nq_bin, "fmt", src_path, NULL};
+        rc = run_argv(la);
+        int64_t rd = (rc == 0 && out && outCap > 0) ? nqHostReadFile(src_path, out, outCap) : -1;
+        remove(src_path);
+        return rd;
+    } else if (base == 9) {
+        const char* la[] = {nq_bin, "shlite", "compile", allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : out_path, allow_unsafe ? out_path : NULL, NULL};
+        rc = run_argv(la);
+    } else {
+        const char* sub = (base == 7) ? "compile-arm64" : "compile";
+        const char* la[] = {nq_bin, sub, allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : out_path, allow_unsafe ? out_path : NULL, NULL};
+        rc = run_argv(la);
+    }
+    remove(src_path);
+    int64_t rd = (rc == 0 && out && outCap > 0) ? nqHostReadFile(out_path, out, outCap) : -1;
+    remove(out_path);
+    return rd;
+}
+
+int32_t nqHostBufferHasMainElf64(const uint8_t* buf, size_t len) {
+    return buffer_has_main_elf64(buf, len);
+}
+
+int32_t nqHostLinkElf(const uint8_t* obj, size_t objLen, const char* outPath, int32_t tid, int32_t hasMain) {
+    char tmp_obj[] = "/tmp/sira_obj_XXXXXX";
+    int tfd = mkstemp(tmp_obj);
+    if (tfd < 0) return 1;
+    close(tfd);
+    char obj_path[512];
+    snprintf(obj_path, sizeof(obj_path), "%s.o", tmp_obj);
+    remove(tmp_obj);
+    if (nqHostWriteFile(obj_path, obj, objLen) != 0) return 1;
+    int lrc = 1;
+    if (tid == 1) {
+        const char* cc_arm = getenv("NOQERI_ARM64_CC");
+        if (!cc_arm || !cc_arm[0]) cc_arm = "aarch64-linux-gnu-gcc";
+        const char* la[] = {cc_arm, "-static", "-no-pie", "-Wl,-z,noexecstack", obj_path, "-o", outPath, "-lm", NULL};
+        lrc = run_argv(la);
+    } else if (tid == 2) {
+        const char* la[] = {"cc", "-nostdlib", "-static", "-no-pie", obj_path, "-o", outPath, NULL};
+        lrc = run_argv(la);
+    } else {
+        char rt_buf[4096];
+        const char* rt_path = find_app_rt_path(rt_buf, sizeof(rt_buf));
+        if (rt_path) {
+            const char* la[16];
+            int k = 0;
+            la[k++] = "gcc"; la[k++] = "-O2"; la[k++] = "-no-pie"; la[k++] = "-Wl,-z,noexecstack";
+            if (hasMain) la[k++] = "-DNQ_APP_NO_MAIN";
+            la[k++] = obj_path; la[k++] = rt_path;
+            la[k++] = "-lpthread"; la[k++] = "-lm";
+            la[k++] = "-o"; la[k++] = outPath; la[k] = NULL;
+            lrc = run_argv(la);
+        } else {
+            const char* la[] = {"gcc", "-O2", "-no-pie", "-Wl,-z,noexecstack", obj_path, "-o", outPath, "-lm", "-lpthread", NULL};
+            lrc = run_argv(la);
+        }
+    }
+    remove(obj_path);
+    return lrc == 0 ? 0 : 1;
+}
+
+int32_t nqHostRunTests(int32_t useShlite, int32_t allowUnsafe) {
+    DIR* d = opendir("tests");
+    int total = 0, passed = 0;
+    if (d) {
+        struct dirent* ent;
+        while ((ent = readdir(d)) != NULL) {
+            size_t n = strlen(ent->d_name);
+            if (n > 12 && strcmp(ent->d_name + n - 12, "_test.noqeri") == 0) {
+                total++;
+                char tpath[512];
+                snprintf(tpath, sizeof(tpath), "tests/%s", ent->d_name);
+                size_t slen = 0;
+                uint8_t* src = read_single_file(tpath, &slen);
+                if (!src || slen == 0) { free(src); continue; }
+                size_t cap = 4u * 1024u * 1024u;
+                uint8_t* buf = (uint8_t*)malloc(cap);
+                int64_t obj = nqHostCompileSource((useShlite ? 9 : 6) + (allowUnsafe ? 256 : 0), src, slen, buf, cap);
+                free(src);
+                if (obj <= 4) { free(buf); continue; }
+                int hm = buffer_has_main_elf64(buf, (size_t)obj);
+                char tmp_e[] = "/tmp/sira_test_e_XXXXXX";
+                int fd = mkstemp(tmp_e);
+                if (fd < 0) { free(buf); continue; }
+                close(fd);
+                int lrc = nqHostLinkElf(buf, (size_t)obj, tmp_e, 0, hm);
+                free(buf);
+                int rrc = 1;
+                if (lrc == 0) { const char* ra[] = {tmp_e, NULL}; rrc = run_argv(ra); }
+                remove(tmp_e);
+                if (rrc == 0) { passed++; printf("  PASS %s\n", tpath); }
+                else printf("  FAIL %s (exit %d)\n", tpath, rrc);
+            }
+        }
+        closedir(d);
+    }
+    printf("sira test: %d/%d passed\n", passed, total);
+    return (passed == total) ? 0 : 1;
+}
+
+int32_t nqHostPackageArchive(int32_t fmt, const char* art, const char* name, const char* ver, const char* tname,
+                             const uint8_t* debCtrl, size_t debLen) {
+    nqHostMkdirP("dist");
+    if (fmt == 1) {
+        char stage[512], deb_dir[1024], bin_dir[1024], ctrl_path[1024], dst_bin[1024], out_deb[1024];
+        snprintf(stage, sizeof(stage), "dist/deb-%s", name);
+        snprintf(deb_dir, sizeof(deb_dir), "%s/DEBIAN", stage);
+        snprintf(bin_dir, sizeof(bin_dir), "%s/usr/local/bin", stage);
+        snprintf(ctrl_path, sizeof(ctrl_path), "%s/control", deb_dir);
+        snprintf(dst_bin, sizeof(dst_bin), "%s/%s", bin_dir, name);
+        snprintf(out_deb, sizeof(out_deb), "dist/%s_%s_%s.deb", name, ver, (strcmp(tname, "arm64") == 0) ? "arm64" : "amd64");
+        nqHostMkdirP(deb_dir);
+        nqHostMkdirP(bin_dir);
+        if (nqHostWriteFile(ctrl_path, debCtrl, debLen) != 0) return 1;
+        if (nqHostExec2("cp", art, dst_bin) != 0) return 1;
+        nqHostExec2("chmod", "0755", dst_bin);
+        if (nqHostExec3("dpkg-deb", "--build", stage, out_deb) != 0) return 1;
+        printf("Packaged %s\n", out_deb);
+        return 0;
+    }
+    char folder[256], stage[512], bin_dir[1024], dst_bin[1024], out_tgz[1024];
+    snprintf(folder, sizeof(folder), "%s-%s-%s", name, ver, tname);
+    snprintf(stage, sizeof(stage), "dist/%s", folder);
+    snprintf(bin_dir, sizeof(bin_dir), "%s/bin", stage);
+    snprintf(dst_bin, sizeof(dst_bin), "%s/%s", bin_dir, name);
+    snprintf(out_tgz, sizeof(out_tgz), "dist/%s.tar.gz", folder);
+    nqHostMkdirP(bin_dir);
+    if (nqHostExec2("cp", art, dst_bin) != 0) return 1;
+    if (sira_file_exists("project.nqon")) {
+        char dst_man[1024];
+        snprintf(dst_man, sizeof(dst_man), "%s/project.nqon", stage);
+        nqHostExec2("cp", "project.nqon", dst_man);
+    }
+    const char* ta[] = {"tar", "-czf", out_tgz, "-C", "dist", folder, NULL};
+    if (run_argv(ta) != 0) return 1;
+    printf("Packaged %s\n", out_tgz);
+    return 0;
+}
+
+static int run_sira_cli(int argc, char** argv, int idx, int shlite_default) {
+    if (argc > 0 && argv[0]) snprintf(g_sira_self_argv0, sizeof(g_sira_self_argv0), "%s", argv[0]);
+    if (!sira_argv0_is_sira(argc > 0 ? argv[0] : NULL)) {
+        char sira_bin[512];
+        sira_find_sibling(argc > 0 ? argv[0] : NULL, "sira", sira_bin, sizeof(sira_bin));
+        if (sira_file_exists(sira_bin)) {
+            char* sargs[64];
+            sargs[0] = sira_bin;
+            int k = 1;
+            for (int i = idx; i < argc && k < 63; ++i) sargs[k++] = argv[i];
+            sargs[k] = NULL;
+            execv(sira_bin, sargs);
+        }
+    }
+    if (!nqNativeMainDispatch) return 1;
+    uint8_t args_buf[4096];
+    size_t pos = 0;
+    size_t count = 0;
+    for (int i = idx; i < argc; ++i) {
+        size_t al = strlen(argv[i]);
+        if (pos + al + 1 > sizeof(args_buf)) break;
+        memcpy(args_buf + pos, argv[i], al);
+        pos += al;
+        args_buf[pos++] = '\0';
+        count++;
+    }
+    if (pos == 0) { args_buf[0] = '\0'; pos = 1; }
+    int mode = 15 + 6 * 16 + (shlite_default ? 256 : 0);
+    return (int)nqNativeMainDispatch(mode, args_buf, pos, NULL, count);
+}
 
 static uint16_t rd_u16(const uint8_t* p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -363,7 +689,8 @@ static int run_build_exe(int argc, char** argv, int arg_start, const char* force
         free(src);
         return 1;
     }
-    size_t out_cap = 16u * 1024u * 1024u;
+    size_t out_cap = src_len * 64u + 1024u * 1024u;
+    if (out_cap > 16u * 1024u * 1024u) out_cap = 16u * 1024u * 1024u;
     uint8_t* buf = (uint8_t*)malloc(out_cap);
     if (!buf) { free(src); return 1; }
 

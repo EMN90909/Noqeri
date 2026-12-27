@@ -1,0 +1,31 @@
+module noqeri.tools.sira.entry
+import "sira_core.noqeri"
+import "cli.noqeri"
+
+// Standalone entry point for the pure-Noqeri `sira` binary.
+
+export function nqNativeMainCompile(sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    return -1 as isize
+}
+
+export function nqNativeMainCompileArm64(sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    return -1 as isize
+}
+
+export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
+    let baseMode: int = mode % 16
+    if baseMode != 15 { return -901 as isize }
+    let subOp: int = (mode / 16) % 16
+    if subOp == 0 { return nqSiraSelfTest() }
+    if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
+    let sSrc: []u8 = slice(sourcePtr, sourceLen)
+    if subOp == 6 {
+        let shDef: bool = (mode / 256) % 2 == 1
+        return nqSiraCliEntry(sSrc, outCap, shDef) as isize
+    }
+    let sNeedOut: bool = subOp >= 3
+    if sNeedOut && (outPtr == null || outCap == 0 as usize) { return -901 as isize }
+    let sOut2: []u8 = slice(outPtr, outCap)
+    if !sNeedOut { sOut2 = slice(sourcePtr, 1 as usize) }
+    return nqSiraDispatch(subOp, sSrc, sOut2)
+}

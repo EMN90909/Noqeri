@@ -81,7 +81,7 @@ endif()
 # the Noqeri compiler can compile the corresponding compiler/toolchain pieces.
 set(NOQERI_FRONTEND_SOURCES
  Compiler/core.cpp Compiler/modules.cpp Compiler/workspace.cpp Compiler/type_checker.cpp
-	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/compute_ir.cpp Compiler/gpu_backend.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/portable_c_backend.cpp Compiler/linker.cpp
+	 Compiler/lifetime.cpp Compiler/safety.cpp Compiler/generics.cpp Compiler/nir.cpp Compiler/compute_ir.cpp Compiler/gpu_backend.cpp Compiler/nir_analysis.cpp Compiler/register_alloc.cpp Compiler/optimizer.cpp Compiler/toolchain.cpp Compiler/linker.cpp
  Compiler/bootstrap/lexer_host.cpp Compiler/bootstrap/parser_host.cpp Compiler/bootstrap/abi_runtime_host.cpp Compiler/bootstrap/interpreter_host.cpp
  Compiler/bootstrap/noqeridb_host.cpp)
 set(NOQERI_BACKEND_SOURCES
@@ -114,22 +114,25 @@ if(WIN32)
  target_link_libraries(noqeri_rev PUBLIC bcrypt)
 endif()
 
-add_executable(noqeri $<TARGET_OBJECTS:noqeri_frontend_objs> ${NOQERI_BACKEND_SOURCES})
-target_link_libraries(noqeri PRIVATE noqeri_rev Threads::Threads)
+# Legacy C++ Stage-0 oracle compiler (canonical `noqeri` is the self-hosted NIR compiler).
+add_executable(noqeri-cpp-oracle $<TARGET_OBJECTS:noqeri_frontend_objs> ${NOQERI_BACKEND_SOURCES})
+set_target_properties(noqeri-cpp-oracle PROPERTIES OUTPUT_NAME noqeri)
+target_link_libraries(noqeri-cpp-oracle PRIVATE noqeri_rev Threads::Threads)
+add_custom_target(noqeri DEPENDS noqeri-cpp-oracle)
 # MSVC's default 1 MiB stack is much smaller than hosted POSIX stacks.
 # Reserve an equivalent compiler-only stack for recursive frontend analysis.
 if(MSVC)
- target_link_options(noqeri PRIVATE /STACK:8388608)
+ target_link_options(noqeri-cpp-oracle PRIVATE /STACK:8388608)
 endif()
 if(NOQERI_PRECOMPILED_HEADERS AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.16")
- target_precompile_headers(noqeri PRIVATE
+ target_precompile_headers(noqeri-cpp-oracle PRIVATE
   <algorithm> <cstdint> <filesystem> <fstream> <functional> <iostream>
   <map> <memory> <mutex> <optional> <set> <sstream> <string> <string_view>
   <thread> <unordered_map> <unordered_set> <utility> <variant> <vector>)
 endif()
 add_executable(noqeri-nqri Runtime/native/nqri_vm.cpp)
 if(NOQERI_STATIC_RUNTIME AND UNIX AND NOT APPLE)
- target_link_options(noqeri PRIVATE -static)
+ target_link_options(noqeri-cpp-oracle PRIVATE -static)
 endif()
 
 # Leash runtime: a small, dependency-free, zero-GC arena/lane backend. It is
@@ -335,9 +338,9 @@ if(NOQERI_WEB_CLOUD_DRIVERS)
  endif()
 endif()
 target_compile_features(noqeri-nqri PRIVATE cxx_std_17)
-target_include_directories(noqeri PRIVATE Include Include/noqeri Compiler/bootstrap)
-target_compile_features(noqeri PRIVATE cxx_std_17)
-target_compile_definitions(noqeri PRIVATE NOQERI_BOOTSTRAP=1)
+target_include_directories(noqeri-cpp-oracle PRIVATE Include Include/noqeri Compiler/bootstrap)
+target_compile_features(noqeri-cpp-oracle PRIVATE cxx_std_17)
+target_compile_definitions(noqeri-cpp-oracle PRIVATE NOQERI_BOOTSTRAP=1)
 add_library(noqeri_abi SHARED $<TARGET_OBJECTS:noqeri_frontend_objs>)
 target_include_directories(noqeri_abi PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include> $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/Include/noqeri> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}> PRIVATE Compiler/bootstrap)
 target_compile_features(noqeri_abi PUBLIC cxx_std_17)
@@ -349,13 +352,13 @@ if(BUILD_TESTING)
  target_include_directories(noqeri-compute-foundation-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
  target_compile_features(noqeri-compute-foundation-test PRIVATE cxx_std_17)
  add_test(NAME noqeri-compute-foundation COMMAND noqeri-compute-foundation-test)
- add_test(NAME noqeri-compute-source COMMAND ${CMAKE_COMMAND} "-DNOQERI=$<TARGET_FILE:noqeri>" "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT_ROOT=${CMAKE_CURRENT_BINARY_DIR}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compute_source_smoke.cmake)
+ add_test(NAME noqeri-compute-source COMMAND ${CMAKE_COMMAND} "-DNOQERI=$<TARGET_FILE:noqeri-cpp-oracle>" "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}" "-DOUTPUT_ROOT=${CMAKE_CURRENT_BINARY_DIR}" -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/compute_source_smoke.cmake)
  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
   find_program(NOQERI_NM_EXECUTABLE nm)
   find_program(NOQERI_BASH_EXECUTABLE bash)
   if(NOQERI_NM_EXECUTABLE AND NOQERI_BASH_EXECUTABLE)
    add_test(NAME noqeri-loom-asset COMMAND "${NOQERI_BASH_EXECUTABLE}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/loom_asset_test.sh" $<TARGET_FILE:noqeri> "${CMAKE_C_COMPILER}")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/loom_asset_test.sh" $<TARGET_FILE:noqeri-cpp-oracle> "${CMAKE_C_COMPILER}")
   endif()
  endif()
 endif()
@@ -389,7 +392,7 @@ if(BUILD_TESTING)
  target_include_directories(noqeri-nqnx-format-test PRIVATE Include/noqeri)
  target_compile_features(noqeri-nqnx-format-test PRIVATE cxx_std_17)
  add_test(NAME noqeri-nqnx-format COMMAND noqeri-nqnx-format-test)
- add_test(NAME noqeri-loom-standalone COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/loom_static_test.sh $<TARGET_FILE:noqeri>)
+ add_test(NAME noqeri-loom-standalone COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/loom_static_test.sh $<TARGET_FILE:noqeri-cpp-oracle>)
 endif()
  if(BUILD_TESTING)
   add_executable(noqeri-checked-regions-test tests/cpp/checked_regions_test.cpp)
@@ -436,7 +439,7 @@ endif()
 if(BUILD_TESTING)
  if(UNIX)
   add_test(NAME noqeri-no-gc-symbols
-   COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/verify_no_gc_symbols.sh $<TARGET_FILE:noqeri>)
+   COMMAND bash ${CMAKE_SOURCE_DIR}/scripts/verify_no_gc_symbols.sh $<TARGET_FILE:noqeri-cpp-oracle>)
  endif()
  add_test(NAME noqeri-native-registry COMMAND $<TARGET_FILE:noqeri-pkg> --selftest)
  add_executable(noqeri-owned-collections-test tests/cpp/owned_collections_test.cpp)
@@ -446,7 +449,7 @@ if(BUILD_TESTING)
 	 target_link_libraries(noqeri-owned-value-list-test PRIVATE noqeri_owned_collections Threads::Threads)
 	 add_test(NAME noqeri-owned-value-list COMMAND noqeri-owned-value-list-test)
 	 if(NOQERI_CLANG_EXECUTABLE)
-	  add_test(NAME noqeri-toolchain-aot COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/toolchain_aot.sh $<TARGET_FILE:noqeri>)
+	  add_test(NAME noqeri-toolchain-aot COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/toolchain_aot.sh $<TARGET_FILE:noqeri-cpp-oracle>)
 	 endif()
 endif()
 function(noqeri_apply_warnings target)
@@ -499,15 +502,15 @@ if(NOQERI_COMPILER_PROFILE STREQUAL "size")
   endif()
 elseif(NOQERI_COMPILER_PROFILE STREQUAL "speed")
   if(MSVC)
-    target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:/O2>)
+    target_compile_options(noqeri-cpp-oracle PRIVATE $<$<CONFIG:Release>:/O2>)
     target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:/O2>)
   else()
-    target_compile_options(noqeri PRIVATE $<$<CONFIG:Release>:-O3> $<$<CONFIG:Release>:-fno-semantic-interposition>)
+    target_compile_options(noqeri-cpp-oracle PRIVATE $<$<CONFIG:Release>:-O3> $<$<CONFIG:Release>:-fno-semantic-interposition>)
     target_compile_options(noqeri_frontend_objs PRIVATE $<$<CONFIG:Release>:-O3> $<$<CONFIG:Release>:-fno-semantic-interposition>)
   endif()
 endif()
 noqeri_apply_warnings(noqeri_frontend_objs)
-noqeri_apply_warnings(noqeri)
+noqeri_apply_warnings(noqeri-cpp-oracle)
 noqeri_apply_warnings(noqeri-nqri)
 noqeri_apply_warnings(noqeri-pkg)
 noqeri_apply_warnings(noqeri_ai)
@@ -628,7 +631,7 @@ if(BUILD_TESTING)
  add_test(NAME noqeri-graphics-portability COMMAND noqeri-graphics-portability-test)
  add_test(NAME noqeri-graphics-shader-portability
   COMMAND ${CMAKE_COMMAND}
-   "-DNOQERI_COMPILER=$<TARGET_FILE:noqeri>"
+   "-DNOQERI_COMPILER=$<TARGET_FILE:noqeri-cpp-oracle>"
    "-DSOURCE_ROOT=${CMAKE_SOURCE_DIR}"
    "-DOUTPUT_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
    -P ${CMAKE_SOURCE_DIR}/tests/cmake/graphics_shader_portability.cmake)
@@ -801,7 +804,7 @@ if(BUILD_TESTING)
  if(NOQERI_NODE_EXECUTABLE)
   add_test(NAME noqeri-agent-loop
    COMMAND ${CMAKE_COMMAND} -E env
-   "NOQERI_TEST_COMPILER=$<TARGET_FILE:noqeri>"
+   "NOQERI_TEST_COMPILER=$<TARGET_FILE:noqeri-cpp-oracle>"
    "${NOQERI_NODE_EXECUTABLE}" --test
    "${CMAKE_SOURCE_DIR}/tests/agent_loop.test.mjs")
  endif()
@@ -813,9 +816,9 @@ if(BUILD_TESTING)
    -P ${CMAKE_SOURCE_DIR}/tests/cmake/native_web_smoke.cmake)
  find_package(Python3 COMPONENTS Interpreter QUIET)
  if(Python3_FOUND)
-  add_test(NAME noqeri-bounds-safety COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/bounds_safety.py $<TARGET_FILE:noqeri>)
+  add_test(NAME noqeri-bounds-safety COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/bounds_safety.py $<TARGET_FILE:noqeri-cpp-oracle>)
   add_test(NAME noqeri-native-web-rest-api COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/native_web_rest_api.py $<TARGET_FILE:noqeri-web>)
-  add_test(NAME noqeri-portable-web-abi COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/portable_web_abi.py $<TARGET_FILE:noqeri>)
+  add_test(NAME noqeri-portable-web-abi COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/portable_web_abi.py $<TARGET_FILE:noqeri-cpp-oracle>)
   set_tests_properties(noqeri-portable-web-abi PROPERTIES RUN_SERIAL TRUE TIMEOUT 45)
  endif()
  add_test(NAME noqeri-check-hello COMMAND noqeri check ${CMAKE_SOURCE_DIR}/examples/hello.noqeri)
@@ -943,7 +946,7 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND Python3_FOUND)
- add_test(NAME noqeri-wasm-nir-smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/wasm_nir_smoke.py $<TARGET_FILE:noqeri>)
+ add_test(NAME noqeri-wasm-nir-smoke COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/wasm_nir_smoke.py $<TARGET_FILE:noqeri-cpp-oracle>)
 endif()
 
 add_library(noqeri_jwt STATIC Runtime/native/jwt.cpp)
@@ -1093,7 +1096,7 @@ install(TARGETS noqeri_tls_client noqeri_postgrest
 if(UNIX)
  install(TARGETS noqeri_redis_streams ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
 endif()
-install(TARGETS noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime noqeri_compute_runtime
+install(TARGETS noqeri-cpp-oracle noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime noqeri_compute_runtime
  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})

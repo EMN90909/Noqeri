@@ -1,0 +1,790 @@
+module noqeri.tools.sira.cli
+import "targets.noqeri"
+import "manifest.noqeri"
+import "cache.noqeri"
+import "package.noqeri"
+import "sira_core.noqeri"
+
+// Sira Pure-Noqeri CLI & Build Engine.
+// Uses only the minimal host OS/process/fs ABI in selfhost_native_rt.c.
+
+// @tib(own=borrowed)
+extern function nqHostWriteStdout(ptr: *u8, len: usize): void
+// @tib(own=borrowed)
+extern function nqHostWriteStderr(ptr: *u8, len: usize): void
+// @tib(own=borrowed)
+extern function nqHostFileExists(path: *u8): int
+// @tib(own=borrowed)
+extern function nqHostMkdirP(path: *u8): int
+// @tib(own=borrowed, own=borrowed)
+extern function nqHostReadFile(path: *u8, outPtr: *u8, cap: usize): isize
+// @tib(own=borrowed, own=borrowed)
+extern function nqHostWriteFile(path: *u8, dataPtr: *u8, len: usize): int
+// @tib(own=borrowed)
+extern function nqHostRemovePath(path: *u8): int
+extern function nqHostNowMs(): u64
+// @tib(own=borrowed, own=borrowed)
+extern function nqHostExec1(cmd: *u8, a1: *u8): int
+// @tib(own=borrowed, own=borrowed, own=borrowed)
+extern function nqHostExec2(cmd: *u8, a1: *u8, a2: *u8): int
+// @tib(own=borrowed, own=borrowed, own=borrowed, own=borrowed)
+extern function nqHostExec3(cmd: *u8, a1: *u8, a2: *u8, a3: *u8): int
+// @tib(own=borrowed, own=borrowed)
+extern function nqHostLinkElf(objPtr: *u8, objLen: usize, outPath: *u8, targetId: int, hasMain: int): int
+// @tib(own=borrowed)
+extern function nqHostCwdName(outPtr: *u8, cap: usize): isize
+extern function nqHostRunTests(useShlite: int, allowUnsafe: int): int
+// @tib(own=borrowed)
+extern function nqHostGetEnvHome(outPtr: *u8, cap: usize): isize
+// @tib(own=borrowed, own=borrowed)
+extern function nqHostCompileSource(mode: int, srcPtr: *u8, srcLen: usize, outPtr: *u8, outCap: usize): isize
+// @tib(own=borrowed)
+extern function nqHostBufferHasMainElf64(bufPtr: *u8, bufLen: usize): int
+// @tib(own=borrowed)
+extern function nqHostHasTool(name: *u8): int
+// @tib(own=borrowed, own=borrowed, own=borrowed, own=borrowed, own=borrowed)
+extern function nqHostPackageArchive(fmt: int, artPath: *u8, namePtr: *u8, verPtr: *u8, tnamePtr: *u8, debCtrlPtr: *u8, debCtrlLen: usize): int
+
+function nqCliPack(dst: []u8, pos: usize, packed: u64, count: usize): usize {
+    let cur: u64 = packed
+    let i: usize = 0 as usize
+    while i < count && pos + i + 1 as usize < len(dst) {
+        dst[pos + i] = (cur % 256 as u64) as u8
+        cur = cur / 256 as u64
+        i = i + 1 as usize
+    }
+    dst[pos + i] = 0 as u8
+    return pos + i
+}
+
+function nqCliEqPack(a: []u8, p1: u64, c1: usize, p2: u64, c2: usize): bool {
+    if len(a) != c1 + c2 { return false }
+    let tmp: [u8; 24]
+    let n: usize = nqCliPack(slice(tmp), 0 as usize, p1, c1)
+    if c2 > 0 as usize { n = nqCliPack(slice(tmp), n, p2, c2) }
+    let i: usize = 0 as usize
+    while i < n {
+        if a[i] != tmp[i] { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqCliStartsPack(a: []u8, p1: u64, c1: usize, p2: u64, c2: usize): bool {
+    let tot: usize = c1 + c2
+    if len(a) < tot { return false }
+    let tmp: [u8; 24]
+    let n: usize = nqCliPack(slice(tmp), 0 as usize, p1, c1)
+    if c2 > 0 as usize { n = nqCliPack(slice(tmp), n, p2, c2) }
+    let i: usize = 0 as usize
+    while i < tot {
+        if a[i] != tmp[i] { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqCliArg(buf: []u8, idx: usize, out: []u8): usize {
+    let cur: usize = 0 as usize
+    let i: usize = 0 as usize
+    let n: usize = len(buf)
+    while i < n {
+        let s: usize = i
+        while i < n && buf[i] != 0 as u8 { i = i + 1 as usize }
+        if cur == idx {
+            let k: usize = 0 as usize
+            let lim: usize = i - s
+            if lim + 1 as usize > len(out) { lim = len(out) - 1 as usize }
+            while k < lim { out[k] = buf[s + k] k = k + 1 as usize }
+            out[k] = 0 as u8
+            return k
+        }
+        cur = cur + 1 as usize
+        i = i + 1 as usize
+    }
+    out[0] = 0 as u8
+    return 0 as usize
+}
+
+function nqCliAppend(dst: []u8, pos: usize, src: []u8): usize {
+    let i: usize = 0 as usize
+    while i < len(src) && pos + i + 1 as usize < len(dst) {
+        dst[pos + i] = src[i]
+        i = i + 1 as usize
+    }
+    dst[pos + i] = 0 as u8
+    return pos + i
+}
+
+function nqCliAppendU64(dst: []u8, pos: usize, v: u64): usize {
+    if v == 0 as u64 {
+        if pos + 2 as usize <= len(dst) { dst[pos] = 48 as u8 dst[pos + 1 as usize] = 0 as u8 return pos + 1 as usize }
+        return pos
+    }
+    let tmp: [u8; 24]
+    let n: usize = 0 as usize
+    let c: u64 = v
+    while c > 0 as u64 { tmp[n] = (48 as u64 + (c % 10 as u64)) as u8 n = n + 1 as usize c = c / 10 as u64 }
+    let p: usize = pos
+    while n > 0 as usize && p + 2 as usize <= len(dst) { n = n - 1 as usize dst[p] = tmp[n] p = p + 1 as usize }
+    dst[p] = 0 as u8
+    return p
+}
+
+function nqCliExtractField(src: []u8, kPack: u64, kLen: usize, out: []u8, fbPack: u64, fbLen: usize): usize {
+    let kb: [u8; 16]
+    nqCliPack(slice(kb), 0 as usize, kPack, kLen)
+    let n: usize = len(src)
+    let i: usize = 0 as usize
+    while i + kLen < n {
+        let m: bool = true
+        let j: usize = 0 as usize
+        while j < kLen { if src[i + j] != kb[j] { m = false break } j = j + 1 as usize }
+        let ws: bool = i == 0 as usize || src[i - 1 as usize] == 32 as u8 || src[i - 1 as usize] == 9 as u8 || src[i - 1 as usize] == 10 as u8 || src[i - 1 as usize] == 123 as u8 || src[i - 1 as usize] == 44 as u8
+        if m && ws {
+            let p: usize = i + kLen
+            while p < n && (src[p] == 32 as u8 || src[p] == 9 as u8) { p = p + 1 as usize }
+            if p < n && (src[p] == 58 as u8 || src[p] == 61 as u8) {
+                p = p + 1 as usize
+                while p < n && (src[p] == 32 as u8 || src[p] == 9 as u8) { p = p + 1 as usize }
+                if p < n && src[p] == 34 as u8 {
+                    p = p + 1 as usize
+                    let s: usize = p
+                    while p < n && src[p] != 34 as u8 && src[p] != 10 as u8 { p = p + 1 as usize }
+                    if p > s && p < n {
+                        let k: usize = 0 as usize
+                        let lim: usize = p - s
+                        if lim + 1 as usize > len(out) { lim = len(out) - 1 as usize }
+                        while k < lim { out[k] = src[s + k] k = k + 1 as usize }
+                        out[k] = 0 as u8
+                        return k
+                    }
+                } else if p < n {
+                    let s: usize = p
+                    while p < n && src[p] != 32 as u8 && src[p] != 9 as u8 && src[p] != 10 as u8 && src[p] != 13 as u8 && src[p] != 44 as u8 && src[p] != 125 as u8 { p = p + 1 as usize }
+                    if p > s {
+                        let k: usize = 0 as usize
+                        let lim: usize = p - s
+                        if lim + 1 as usize > len(out) { lim = len(out) - 1 as usize }
+                        while k < lim { out[k] = src[s + k] k = k + 1 as usize }
+                        out[k] = 0 as u8
+                        return k
+                    }
+                }
+            }
+        }
+        i = i + 1 as usize
+    }
+    return nqCliPack(out, 0 as usize, fbPack, fbLen)
+}
+
+function nqCliManPath(out: []u8): void {
+    // "project.nqon"
+    let p: usize = nqCliPack(out, 0 as usize, 0x2e7463656a6f7270 as u64, 8 as usize)
+    nqCliPack(out, p, 0x6e6f716e as u64, 4 as usize)
+}
+
+function nqSiraCmdTargets(): int {
+    let b: [u8; 256]
+    let p: usize = nqCliPack(slice(b), 0 as usize, 0x78756e696c as u64, 5 as usize) // linux
+    p = nqCliPack(slice(b), p, 0x66696c6175715b20 as u64, 8 as usize) // " [qualif"
+    p = nqCliPack(slice(b), p, 0x0a5d646569 as u64, 5 as usize) // "ied]\n"
+    p = nqCliPack(slice(b), p, 0x34366d7261 as u64, 5 as usize) // arm64
+    p = nqCliPack(slice(b), p, 0x66696c6175715b20 as u64, 8 as usize)
+    p = nqCliPack(slice(b), p, 0x0a5d646569 as u64, 5 as usize)
+    p = nqCliPack(slice(b), p, 0x6e61747365657266 as u64, 8 as usize) // freestan
+    p = nqCliPack(slice(b), p, 0x676e6964 as u64, 4 as usize) // ding
+    p = nqCliPack(slice(b), p, 0x66696c6175715b20 as u64, 8 as usize)
+    p = nqCliPack(slice(b), p, 0x0a5d646569 as u64, 5 as usize)
+    p = nqCliPack(slice(b), p, 0x73776f646e6977 as u64, 7 as usize) // windows
+    p = nqCliPack(slice(b), p, 0x6972657078655b20 as u64, 8 as usize) // " [experi"
+    p = nqCliPack(slice(b), p, 0x0a5d6c61746e656d as u64, 8 as usize) // "mental]\n"
+    p = nqCliPack(slice(b), p, 0x736f63616d as u64, 5 as usize) // macos
+    p = nqCliPack(slice(b), p, 0x6972657078655b20 as u64, 8 as usize)
+    p = nqCliPack(slice(b), p, 0x0a5d6c61746e656d as u64, 8 as usize)
+    p = nqCliPack(slice(b), p, 0x6d736177 as u64, 4 as usize) // wasm
+    p = nqCliPack(slice(b), p, 0x6972657078655b20 as u64, 8 as usize)
+    p = nqCliPack(slice(b), p, 0x0a5d6c61746e656d as u64, 8 as usize)
+    p = nqCliPack(slice(b), p, 0x34367663736972 as u64, 7 as usize) // riscv64
+    p = nqCliPack(slice(b), p, 0x7075736e755b20 as u64, 7 as usize) // " [unsup"
+    p = nqCliPack(slice(b), p, 0x0a5d646574726f70 as u64, 8 as usize) // "ported]\n"
+    nqHostWriteStdout(&b[0], p)
+    return 0
+}
+
+function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLib: bool, allowUnsafe: bool, jsonMode: bool, quietMode: bool, outArt: []u8, outName: []u8, outVer: []u8, outTid: *int): int {
+    let t0: u64 = nqHostNowMs()
+    let nameLen: usize = nqCliPack(outName, 0 as usize, 0x707061 as u64, 3 as usize) // "app"
+    let verLen: usize = nqCliPack(outVer, 0 as usize, 0x302e312e30 as u64, 5 as usize) // "0.1.0"
+    let isLib: bool = forceLib
+
+    let pMan: [u8; 32]
+    nqCliManPath(slice(pMan))
+    if nqHostFileExists(&pMan[0]) != 0 {
+        let mBuf: [u8; 16384]
+        let mLen: isize = nqHostReadFile(&pMan[0], &mBuf[0], 16384 as usize)
+        if mLen <= 0 as isize { return 1 }
+        let info: NqSiraManifestInfo
+        if nqSiraParseManifest(slice(mBuf, mLen as usize), &info) != 0 as isize { return 1 }
+        nameLen = nqCliExtractField(slice(mBuf, mLen as usize), 0x656d616e as u64, 4 as usize, outName, 0x707061 as u64, 3 as usize)
+        verLen = nqCliExtractField(slice(mBuf, mLen as usize), 0x6e6f6973726576 as u64, 7 as usize, outVer, 0x302e312e30 as u64, 5 as usize)
+        if info.isLib { isLib = true }
+    }
+
+    let tid: int = nqSiraResolveTarget(targetSpec)
+    if tid < 0 || tid == 6 {
+        let e: [u8; 32]
+        let ep: usize = nqCliPack(slice(e), 0 as usize, 0x75203a61726973 as u64, 7 as usize)
+        ep = nqCliPack(slice(e), ep, 0x7465677261742064 as u64, 8 as usize)
+        e[ep] = 10 as u8 ep = ep + 1 as usize
+        nqHostWriteStderr(&e[0], ep)
+        return 1
+    }
+    if useShlite && tid == 1 { return 1 }
+    if outTid != null { outTid[0] = tid }
+
+    let pMain: [u8; 32]
+    let pmP: usize = nqCliPack(slice(pMain), 0 as usize, 0x69616d2f637273 as u64, 7 as usize) // "src/mai"
+    nqCliPack(slice(pMain), pmP, 0x697265716f6e2e6e as u64, 8 as usize) // "n.noqeri"
+
+    let pLib: [u8; 32]
+    let plP: usize = nqCliPack(slice(pLib), 0 as usize, 0x62696c2f637273 as u64, 7 as usize) // "src/lib"
+    nqCliPack(slice(pLib), plP, 0x697265716f6e2e as u64, 7 as usize) // ".noqeri"
+
+    let entryPtr: *u8 = &pMain[0]
+    if isLib && nqHostFileExists(&pLib[0]) != 0 { entryPtr = &pLib[0] }
+    else if nqHostFileExists(&pMain[0]) == 0 { return 1 }
+
+    let srcBuf: [u8; 262144]
+    let srcLen: isize = nqHostReadFile(entryPtr, &srcBuf[0], 262144 as usize)
+    if srcLen <= 0 as isize { return 1 }
+
+    let profId: int = 0
+    if useShlite { profId = 1 }
+    let optLvl: int = 1
+    if isRelease { optLvl = 2 }
+    let key: u64 = nqSiraComputeCacheKey(slice(srcBuf, srcLen as usize), tid, profId, optLvl)
+    let hexBuf: [u8; 16]
+    if nqSiraFormatHex64(key, slice(hexBuf)) != 16 as isize { return 1 }
+
+    let tName: [u8; 16]
+    let tLen: usize = nqCliPack(slice(tName), 0 as usize, 0x78756e696c as u64, 5 as usize)
+    if tid == 1 { tLen = nqCliPack(slice(tName), 0 as usize, 0x34366d7261 as u64, 5 as usize) }
+    else if tid == 2 {
+        tLen = nqCliPack(slice(tName), 0 as usize, 0x6e61747365657266 as u64, 8 as usize)
+        tLen = nqCliPack(slice(tName), tLen, 0x676e6964 as u64, 4 as usize)
+    }
+
+    let pName: [u8; 16]
+    let pLen: usize = nqCliPack(slice(pName), 0 as usize, 0x6775626564 as u64, 5 as usize) // "debug"
+    if useShlite { pLen = nqCliPack(slice(pName), 0 as usize, 0x6574696c6873 as u64, 6 as usize) } // "shlite"
+    else if isRelease { pLen = nqCliPack(slice(pName), 0 as usize, 0x657361656c6572 as u64, 7 as usize) } // "release"
+
+    let outDir: [u8; 256]
+    let dp: usize = nqCliPack(slice(outDir), 0 as usize, 0x2f746567726174 as u64, 7 as usize) // "target/"
+    dp = nqCliAppend(slice(outDir), dp, slice(tName, tLen))
+    outDir[dp] = 47 as u8 dp = dp + 1 as usize
+    dp = nqCliAppend(slice(outDir), dp, slice(pName, pLen))
+
+    let ap: usize = nqCliAppend(outArt, 0 as usize, slice(outDir, dp))
+    outArt[ap] = 47 as u8 ap = ap + 1 as usize
+    ap = nqCliAppend(outArt, ap, slice(outName, nameLen))
+    if isLib { outArt[ap] = 46 as u8 outArt[ap + 1 as usize] = 111 as u8 outArt[ap + 2 as usize] = 0 as u8 ap = ap + 2 as usize }
+
+    let stampPath: [u8; 256]
+    let sp: usize = nqCliPack(slice(stampPath), 0 as usize, 0x632f746567726174 as u64, 8 as usize) // "target/c"
+    sp = nqCliPack(slice(stampPath), sp, 0x2f65686361 as u64, 5 as usize) // "ache/"
+    sp = nqCliAppend(slice(stampPath), sp, slice(hexBuf, 16 as usize))
+    stampPath[sp] = 95 as u8 sp = sp + 1 as usize
+    sp = nqCliAppend(slice(stampPath), sp, slice(tName, tLen))
+    stampPath[sp] = 95 as u8 sp = sp + 1 as usize
+    sp = nqCliAppend(slice(stampPath), sp, slice(pName, pLen))
+    if isLib { stampPath[sp] = 49 as u8 } else { stampPath[sp] = 48 as u8 }
+    sp = sp + 1 as usize
+    if allowUnsafe { stampPath[sp] = 49 as u8 } else { stampPath[sp] = 48 as u8 }
+    sp = sp + 1 as usize
+    sp = nqCliPack(slice(stampPath), sp, 0x706d6174732e as u64, 6 as usize) // ".stamp"
+
+    let cached: bool = nqHostFileExists(&outArt[0]) != 0 && nqHostFileExists(&stampPath[0]) != 0
+    if !cached {
+        let tcDir: [u8; 16]
+        let tcp: usize = nqCliPack(slice(tcDir), 0 as usize, 0x632f746567726174 as u64, 8 as usize)
+        nqCliPack(slice(tcDir), tcp, 0x65686361 as u64, 4 as usize)
+        nqHostMkdirP(&outDir[0])
+        nqHostMkdirP(&tcDir[0])
+
+        let objBuf: [u8; 1048576]
+        let baseMode: int = 6
+        if useShlite { baseMode = 9 }
+        else if tid == 1 { baseMode = 7 }
+        let flags: int = 0
+        if allowUnsafe { flags = 256 }
+        let objLen: isize = nqHostCompileSource(baseMode + flags, &srcBuf[0], srcLen as usize, &objBuf[0], 1048576 as usize)
+        if objLen <= 4 as isize || objBuf[0] != 127 as u8 || objBuf[1] != 69 as u8 { return 1 }
+        if isLib {
+            if nqHostWriteFile(&outArt[0], &objBuf[0], objLen as usize) != 0 { return 1 }
+        } else {
+            let hasMain: int = nqHostBufferHasMainElf64(&objBuf[0], objLen as usize)
+            if nqHostLinkElf(&objBuf[0], objLen as usize, &outArt[0], tid, hasMain) != 0 { return 1 }
+        }
+        let okData: [u8; 4]
+        nqCliPack(slice(okData), 0 as usize, 0x0a6b6f as u64, 3 as usize)
+        nqHostWriteFile(&stampPath[0], &okData[0], 3 as usize)
+    }
+
+    let dt: u64 = nqHostNowMs() - t0
+    if jsonMode {
+        let jb: [u8; 1024]
+        let jp: usize = nqCliPack(slice(jb), 0 as usize, 0x74617473227b as u64, 6 as usize) // "{\"stat"
+        jp = nqCliPack(slice(jb), jp, 0x226b6f223a227375 as u64, 8 as usize) // "us\":\"ok\""
+        jp = nqCliPack(slice(jb), jp, 0x6568636163222c as u64, 7 as usize) // ",\"cache"
+        jp = nqCliPack(slice(jb), jp, 0x3a2264 as u64, 3 as usize) // "d\":"
+        if cached { jp = nqCliPack(slice(jb), jp, 0x65757274 as u64, 4 as usize) }
+        else { jp = nqCliPack(slice(jb), jp, 0x65736c6166 as u64, 5 as usize) }
+        jp = nqCliPack(slice(jb), jp, 0x3a22656d616e222c as u64, 8 as usize) // ",\"name\":"
+        jb[jp] = 34 as u8 jp = jp + 1 as usize
+        jp = nqCliAppend(slice(jb), jp, slice(outName, nameLen))
+        jp = nqCliPack(slice(jb), jp, 0x69747261222c22 as u64, 7 as usize) // "\",\"arti"
+        jp = nqCliPack(slice(jb), jp, 0x223a2274636166 as u64, 7 as usize) // "fact\":\""
+        jp = nqCliAppend(slice(jb), jp, slice(outArt, ap))
+        jp = nqCliPack(slice(jb), jp, 0x3a22736d222c22 as u64, 7 as usize) // "\",\"ms\":"
+        jp = nqCliAppendU64(slice(jb), jp, dt)
+        jb[jp] = 125 as u8 jb[jp + 1 as usize] = 10 as u8 jp = jp + 2 as usize
+        nqHostWriteStdout(&jb[0], jp)
+    } else if !quietMode {
+        let msg: [u8; 512]
+        let mp: usize = 0 as usize
+        if cached { mp = nqCliPack(slice(msg), mp, 0x20646568636143 as u64, 7 as usize) } // "Cached "
+        else {
+            mp = nqCliPack(slice(msg), mp, 0x64656c69706d6f43 as u64, 8 as usize) // "Compiled"
+            msg[mp] = 32 as u8 mp = mp + 1 as usize
+        }
+        mp = nqCliAppend(slice(msg), mp, slice(outName, nameLen))
+        msg[mp] = 32 as u8 msg[mp + 1 as usize] = 40 as u8 mp = mp + 2 as usize
+        mp = nqCliAppend(slice(msg), mp, slice(tName, tLen))
+        msg[mp] = 44 as u8 msg[mp + 1 as usize] = 32 as u8 mp = mp + 2 as usize
+        mp = nqCliAppend(slice(msg), mp, slice(pName, pLen))
+        mp = nqCliPack(slice(msg), mp, 0x203e2d2029 as u64, 5 as usize) // ") -> "
+        mp = nqCliAppend(slice(msg), mp, slice(outArt, ap))
+        msg[mp] = 32 as u8 msg[mp + 1 as usize] = 91 as u8 mp = mp + 2 as usize
+        mp = nqCliAppendU64(slice(msg), mp, dt)
+        mp = nqCliPack(slice(msg), mp, 0x0a5d736d as u64, 4 as usize) // "ms]\n"
+        nqHostWriteStdout(&msg[0], mp)
+    }
+    return 0
+}
+
+function nqSiraCmdNewInit(isInit: bool, forceLib: bool, pos1: []u8): int {
+    let nameBuf: [u8; 128]
+    let nameLen: usize = 0 as usize
+    if isInit {
+        let nl: isize = nqHostCwdName(&nameBuf[0], 128 as usize)
+        if nl > 0 as isize { nameLen = nl as usize }
+        else { nameLen = nqCliPack(slice(nameBuf), 0 as usize, 0x707061 as u64, 3 as usize) }
+    } else {
+        if len(pos1) == 0 as usize { return 2 }
+        nameLen = nqCliAppend(slice(nameBuf), 0 as usize, pos1)
+        if nqHostMkdirP(&nameBuf[0]) != 0 { return 1 }
+    }
+    let baseBuf: [u8; 128]
+    let baseLen: usize = 0 as usize
+    if isInit { baseLen = nqCliPack(slice(baseBuf), 0 as usize, 46 as u64, 1 as usize) }
+    else { baseLen = nqCliAppend(slice(baseBuf), 0 as usize, slice(nameBuf, nameLen)) }
+
+    let pSrc: [u8; 256]
+    let psl: usize = nqCliAppend(slice(pSrc), 0 as usize, slice(baseBuf, baseLen))
+    nqCliPack(slice(pSrc), psl, 0x6372732f as u64, 4 as usize)
+    nqHostMkdirP(&pSrc[0])
+
+    let pTests: [u8; 256]
+    let ptl: usize = nqCliAppend(slice(pTests), 0 as usize, slice(baseBuf, baseLen))
+    nqCliPack(slice(pTests), ptl, 0x73747365742f as u64, 6 as usize)
+    nqHostMkdirP(&pTests[0])
+
+    let pMan: [u8; 256]
+    let pml: usize = nqCliAppend(slice(pMan), 0 as usize, slice(baseBuf, baseLen))
+    pml = nqCliPack(slice(pMan), pml, 0x6a6f72702f as u64, 5 as usize)
+    nqCliPack(slice(pMan), pml, 0x6e6f716e2e746365 as u64, 8 as usize)
+
+    let mb: [u8; 256]
+    let mp: usize = nqCliPack(slice(mb), 0 as usize, 0x207463656a6f7270 as u64, 8 as usize) // "project "
+    mp = nqCliPack(slice(mb), mp, 0x616e20200a7b as u64, 6 as usize) // "{\n  na"
+    mp = nqCliPack(slice(mb), mp, 0x22203a656d as u64, 5 as usize) // "me: \""
+    mp = nqCliAppend(slice(mb), mp, slice(nameBuf, nameLen))
+    mp = nqCliPack(slice(mb), mp, 0x657620200a22 as u64, 6 as usize) // "\"\n  ve"
+    mp = nqCliPack(slice(mb), mp, 0x22203a6e6f697372 as u64, 8 as usize) // "rsion: \""
+    mp = nqCliPack(slice(mb), mp, 0x0a22302e312e30 as u64, 7 as usize) // "0.1.0\"\n"
+    mp = nqCliPack(slice(mb), mp, 0x3a657079742020 as u64, 7 as usize) // "  type:"
+    if forceLib { mp = nqCliPack(slice(mb), mp, 0x0a7d0a2262696c22 as u64, 8 as usize) } // " \"lib\"\n}\n" -> wait needs space:
+    else { mp = nqCliPack(slice(mb), mp, 0x0a227070612220 as u64, 7 as usize) } // " \"app\"\n"
+    if forceLib {
+        // overwrite last 8 to ensure " \"lib\"\n}\n"
+        mp = mp - 8 as usize
+        mb[mp] = 32 as u8 mp = mp + 1 as usize
+        mp = nqCliPack(slice(mb), mp, 0x0a7d0a2262696c22 as u64, 8 as usize)
+    } else {
+        mb[mp] = 125 as u8 mb[mp + 1 as usize] = 10 as u8 mp = mp + 2 as usize
+    }
+    if !isInit || nqHostFileExists(&pMan[0]) == 0 {
+        if nqHostWriteFile(&pMan[0], &mb[0], mp) != 0 { return 1 }
+    }
+
+    let pEntry: [u8; 256]
+    let pel: usize = nqCliAppend(slice(pEntry), 0 as usize, slice(baseBuf, baseLen))
+    if forceLib {
+        pel = nqCliPack(slice(pEntry), pel, 0x62696c2f6372732f as u64, 8 as usize)
+        nqCliPack(slice(pEntry), pel, 0x697265716f6e2e as u64, 7 as usize)
+        let lc: [u8; 96]
+        let lp: usize = nqCliPack(slice(lc), 0 as usize, 0x662074726f707865 as u64, 8 as usize) // "export f"
+        lp = nqCliPack(slice(lc), lp, 0x206e6f6974636e75 as u64, 8 as usize) // "unction "
+        lp = nqCliPack(slice(lc), lp, 0x3a6128646461 as u64, 6 as usize) // "add(a:"
+        lp = nqCliPack(slice(lc), lp, 0x62202c746e6920 as u64, 7 as usize) // " int, b"
+        lp = nqCliPack(slice(lc), lp, 0x3a29746e69203a as u64, 7 as usize) // ": int):"
+        lp = nqCliPack(slice(lc), lp, 0x0a7b20746e6920 as u64, 7 as usize) // " int {\n"
+        lp = nqCliPack(slice(lc), lp, 0x72757465722020 as u64, 7 as usize) // "  retur"
+        lp = nqCliPack(slice(lc), lp, 0x0a7d0a622b61206e as u64, 8 as usize) // "n a+b\n}\n"
+        if !isInit || nqHostFileExists(&pEntry[0]) == 0 {
+            if nqHostWriteFile(&pEntry[0], &lc[0], lp) != 0 { return 1 }
+        }
+    } else {
+        pel = nqCliPack(slice(pEntry), pel, 0x69616d2f6372732f as u64, 8 as usize)
+        nqCliPack(slice(pEntry), pel, 0x697265716f6e2e6e as u64, 8 as usize)
+        let mc: [u8; 64]
+        let mcp: usize = nqCliPack(slice(mc), 0 as usize, 0x662074726f707865 as u64, 8 as usize)
+        mcp = nqCliPack(slice(mc), mcp, 0x206e6f6974636e75 as u64, 8 as usize)
+        mcp = nqCliPack(slice(mc), mcp, 0x203a29286e69616d as u64, 8 as usize) // "main(): "
+        mcp = nqCliPack(slice(mc), mcp, 0x7220200a7b20746e as u64, 8 as usize) // "nt {\n  r" -> wait missing 'i':
+        mcp = mcp - 8 as usize
+        mcp = nqCliPack(slice(mc), mcp, 0x207b20746e69 as u64, 6 as usize) // "int { "
+        mcp = nqCliPack(slice(mc), mcp, 0x206e7275746572 as u64, 7 as usize) // "return "
+        mcp = nqCliPack(slice(mc), mcp, 0x0a7d2030 as u64, 4 as usize) // "0 }\n"
+        if !isInit || nqHostFileExists(&pEntry[0]) == 0 {
+            if nqHostWriteFile(&pEntry[0], &mc[0], mcp) != 0 { return 1 }
+        }
+    }
+
+    let pTf: [u8; 256]
+    let ptl2: usize = nqCliAppend(slice(pTf), 0 as usize, slice(baseBuf, baseLen))
+    ptl2 = nqCliPack(slice(pTf), ptl2, 0x622f73747365742f as u64, 8 as usize) // "/tests/b"
+    ptl2 = nqCliPack(slice(pTf), ptl2, 0x747365745f636973 as u64, 8 as usize) // "sic_test" -> "asic_tes" wait:
+    ptl2 = ptl2 - 8 as usize
+    ptl2 = nqCliPack(slice(pTf), ptl2, 0x65745f63697361 as u64, 7 as usize) // "asic_te"
+    ptl2 = nqCliPack(slice(pTf), ptl2, 0x7265716f6e2e7473 as u64, 8 as usize) // "st.noqer"
+    nqCliPack(slice(pTf), ptl2, 0x69 as u64, 1 as usize)
+
+    let tc: [u8; 64]
+    let tcp: usize = nqCliPack(slice(tc), 0 as usize, 0x662074726f707865 as u64, 8 as usize)
+    tcp = nqCliPack(slice(tc), tcp, 0x206e6f6974636e75 as u64, 8 as usize)
+    tcp = nqCliPack(slice(tc), tcp, 0x203a29286e69616d as u64, 8 as usize)
+    tcp = nqCliPack(slice(tc), tcp, 0x207b20746e69 as u64, 6 as usize)
+    tcp = nqCliPack(slice(tc), tcp, 0x206e7275746572 as u64, 7 as usize)
+    tcp = nqCliPack(slice(tc), tcp, 0x0a7d2030 as u64, 4 as usize)
+    if !isInit || nqHostFileExists(&pTf[0]) == 0 {
+        if nqHostWriteFile(&pTf[0], &tc[0], tcp) != 0 { return 1 }
+    }
+
+    let okMsg: [u8; 16]
+    let okP: usize = 0 as usize
+    if isInit {
+        okP = nqCliPack(slice(okMsg), 0 as usize, 0x6c616974696e49 as u64, 7 as usize) // "Initial"
+        okP = nqCliPack(slice(okMsg), okP, 0x2064657a69 as u64, 5 as usize) // "ized "
+    } else {
+        okP = nqCliPack(slice(okMsg), 0 as usize, 0x2064657461657243 as u64, 8 as usize)
+    }
+    nqHostWriteStdout(&okMsg[0], okP)
+    nqHostWriteStdout(&nameBuf[0], nameLen)
+    let nl: [u8; 1]
+    nl[0] = 10 as u8
+    nqHostWriteStdout(&nl[0], 1 as usize)
+    return 0
+}
+
+export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bool): int {
+    if argCount == 0 as usize { return 2 }
+
+    let cmdBuf: [u8; 64]
+    let cmdLen: usize = nqCliArg(argsBuf, 0 as usize, slice(cmdBuf))
+    let cmd: []u8 = slice(cmdBuf, cmdLen)
+
+    if nqCliEqPack(cmd, 0x6f69737265762d2d as u64, 8 as usize, 0x6e as u64, 1 as usize) {
+        let vo: [u8; 32]
+        let vp: usize = nqCliPack(slice(vo), 0 as usize, 0x312e302061726973 as u64, 8 as usize) // "sira 0.1"
+        vp = nqCliPack(slice(vo), vp, 0x6f6e2820362e as u64, 6 as usize) // ".6 (no"
+        vp = nqCliPack(slice(vo), vp, 0x0a2969726571 as u64, 6 as usize) // "qeri)\n"
+        nqHostWriteStdout(&vo[0], vp)
+        return 0
+    }
+
+    if nqCliEqPack(cmd, 0x6574666c65732d2d as u64, 8 as usize, 0x7473 as u64, 2 as usize) ||
+       nqCliEqPack(cmd, 0x74736574666c6573 as u64, 8 as usize, 0 as u64, 0 as usize) {
+        if nqSiraSelfTest() != 0 as isize { return 1 }
+        let so: [u8; 32]
+        let sp: usize = nqCliPack(slice(so), 0 as usize, 0x6c65732061726973 as u64, 8 as usize) // "sira sel"
+        sp = nqCliPack(slice(so), sp, 0x70207473657466 as u64, 7 as usize) // "ftest p"
+        sp = nqCliPack(slice(so), sp, 0x0a6465737361 as u64, 6 as usize) // "assed\n"
+        nqHostWriteStdout(&so[0], sp)
+        return 0
+    }
+
+    if nqCliEqPack(cmd, 0x73746567726174 as u64, 7 as usize, 0 as u64, 0 as usize) { return nqSiraCmdTargets() }
+
+    if nqCliEqPack(cmd, 0x6e61656c63 as u64, 5 as usize, 0 as u64, 0 as usize) {
+        let rm: [u8; 4] nqCliPack(slice(rm), 0 as usize, 0x6d72 as u64, 2 as usize)
+        let rf: [u8; 4] nqCliPack(slice(rf), 0 as usize, 0x66722d as u64, 3 as usize)
+        let tg: [u8; 8] nqCliPack(slice(tg), 0 as usize, 0x746567726174 as u64, 6 as usize)
+        if nqHostFileExists(&tg[0]) != 0 {
+            let rc: int = nqHostExec2(&rm[0], &rf[0], &tg[0])
+            if rc != 0 { return rc }
+        }
+        return 0
+    }
+
+    if nqCliEqPack(cmd, 0x726f74636f64 as u64, 6 as usize, 0 as u64, 0 as usize) {
+        let st: isize = nqSiraSelfTest()
+        let pMan: [u8; 32]
+        nqCliManPath(slice(pMan))
+        let mOk: bool = true
+        if nqHostFileExists(&pMan[0]) != 0 {
+            let mb: [u8; 16384]
+            let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
+            let info: NqSiraManifestInfo
+            if ml <= 0 as isize || nqSiraParseManifest(slice(mb, ml as usize), &info) != 0 as isize { mOk = false }
+        }
+        let kCc: [u8; 4] nqCliPack(slice(kCc), 0 as usize, 0x6363 as u64, 2 as usize)
+        if st == 0 as isize && mOk && nqHostHasTool(&kCc[0]) != 0 {
+            let ok: [u8; 16]
+            let op: usize = nqCliPack(slice(ok), 0 as usize, 0x6f642061726973 as u64, 7 as usize)
+            op = nqCliPack(slice(ok), op, 0x0a4b4f20726f7463 as u64, 8 as usize)
+            nqHostWriteStdout(&ok[0], op)
+            return 0
+        }
+        return 1
+    }
+
+    let targetBuf: [u8; 64]
+    let targetLen: usize = nqCliPack(slice(targetBuf), 0 as usize, 0x78756e696c as u64, 5 as usize)
+    let fmtBuf: [u8; 32]
+    let fmtLen: usize = nqCliPack(slice(fmtBuf), 0 as usize, 0x7a672e726174 as u64, 6 as usize)
+    let pfxBuf: [u8; 256]
+    let hasPfx: bool = false
+    let useShlite: bool = shliteDefault
+    let isRelease: bool = false
+    let forceLib: bool = false
+    let allowUnsafe: bool = false
+    let jsonMode: bool = false
+    let quietMode: bool = false
+    let checkOnly: bool = false
+    let pos1Buf: [u8; 256]
+    let pos1Len: usize = 0 as usize
+    let pos2Buf: [u8; 256]
+    let pos2Len: usize = 0 as usize
+    let nPos: int = 0
+
+    let ai: usize = 1 as usize
+    while ai < argCount {
+        let ab: [u8; 256]
+        let al: usize = nqCliArg(argsBuf, ai, slice(ab))
+        let a: []u8 = slice(ab, al)
+        if nqCliStartsPack(a, 0x7465677261742d2d as u64, 8 as usize, 0x3d as u64, 1 as usize) {
+            let k: usize = 0 as usize
+            while k + 9 as usize < al && k < 63 as usize { targetBuf[k] = ab[k + 9 as usize] k = k + 1 as usize }
+            targetBuf[k] = 0 as u8 targetLen = k
+        } else if nqCliEqPack(a, 0x7465677261742d2d as u64, 8 as usize, 0 as u64, 0 as usize) && ai + 1 as usize < argCount {
+            ai = ai + 1 as usize targetLen = nqCliArg(argsBuf, ai, slice(targetBuf))
+        } else if nqCliStartsPack(a, 0x74616d726f662d2d as u64, 8 as usize, 0x3d as u64, 1 as usize) {
+            let k: usize = 0 as usize
+            while k + 9 as usize < al && k < 31 as usize { fmtBuf[k] = ab[k + 9 as usize] k = k + 1 as usize }
+            fmtBuf[k] = 0 as u8 fmtLen = k
+        } else if nqCliEqPack(a, 0x74616d726f662d2d as u64, 8 as usize, 0 as u64, 0 as usize) && ai + 1 as usize < argCount {
+            ai = ai + 1 as usize fmtLen = nqCliArg(argsBuf, ai, slice(fmtBuf))
+        } else if nqCliEqPack(a, 0x7869666572702d2d as u64, 8 as usize, 0 as u64, 0 as usize) && ai + 1 as usize < argCount {
+            ai = ai + 1 as usize nqCliArg(argsBuf, ai, slice(pfxBuf)) hasPfx = true
+        } else if nqCliEqPack(a, 0x656c69666f72702d as u64, 8 as usize, 0x6574696c68733d as u64, 7 as usize) || nqCliEqPack(a, 0x69666f72702d2d as u64, 7 as usize, 0 as u64, 0 as usize) {
+            // handled below if --profile=shlite (16 bytes)
+        }
+        // Check exact 16-byte --profile=shlite
+        if al == 16 as usize && nqCliStartsPack(a, 0x666f72702d2d as u64, 6 as usize, 0x3d656c69 as u64, 4 as usize) && ab[10] == 115 as u8 {
+            useShlite = true
+        } else if nqCliEqPack(a, 0x7361656c65722d2d as u64, 8 as usize, 0x65 as u64, 1 as usize) { isRelease = true
+        } else if nqCliEqPack(a, 0x62696c2d2d as u64, 5 as usize, 0 as u64, 0 as usize) { forceLib = true
+        } else if nqCliEqPack(a, 0x7070612d2d as u64, 5 as usize, 0 as u64, 0 as usize) { forceLib = false
+        } else if nqCliEqPack(a, 0x656661736e752d2d as u64, 8 as usize, 0 as u64, 0 as usize) { allowUnsafe = true
+        } else if nqCliEqPack(a, 0x6e6f736a2d2d as u64, 6 as usize, 0 as u64, 0 as usize) { jsonMode = true
+        } else if nqCliEqPack(a, 0x74656975712d2d as u64, 7 as usize, 0 as u64, 0 as usize) { quietMode = true
+        } else if nqCliEqPack(a, 0x6b636568632d2d as u64, 7 as usize, 0 as u64, 0 as usize) { checkOnly = true
+        } else if al > 0 as usize && ab[0] != 45 as u8 {
+            if nPos == 0 { pos1Len = nqCliAppend(slice(pos1Buf), 0 as usize, a) nPos = 1 }
+            else if nPos == 1 { pos2Len = nqCliAppend(slice(pos2Buf), 0 as usize, a) nPos = 2 }
+        }
+        ai = ai + 1 as usize
+    }
+
+    if nqCliEqPack(cmd, 0x77656e as u64, 3 as usize, 0 as u64, 0 as usize) {
+        return nqSiraCmdNewInit(false, forceLib, slice(pos1Buf, pos1Len))
+    }
+    if nqCliEqPack(cmd, 0x74696e69 as u64, 4 as usize, 0 as u64, 0 as usize) {
+        return nqSiraCmdNewInit(true, forceLib, slice(pos1Buf, pos1Len))
+    }
+    if nqCliEqPack(cmd, 0x646c697562 as u64, 5 as usize, 0 as u64, 0 as usize) {
+        let art: [u8; 512] let nm: [u8; 128] let vr: [u8; 64] let tid: int = 0
+        return nqSiraBuild(slice(targetBuf, targetLen), useShlite, isRelease, forceLib, allowUnsafe, jsonMode, quietMode, slice(art), slice(nm), slice(vr), &tid)
+    }
+    if nqCliEqPack(cmd, 0x6e7572 as u64, 3 as usize, 0 as u64, 0 as usize) {
+        let art: [u8; 512] let nm: [u8; 128] let vr: [u8; 64] let tid: int = 0
+        if nqSiraBuild(slice(targetBuf, targetLen), useShlite, isRelease, false, allowUnsafe, false, true, slice(art), slice(nm), slice(vr), &tid) != 0 { return 1 }
+        if tid == 1 {
+            let kQ: [u8; 16]
+            let qp: usize = nqCliPack(slice(kQ), 0 as usize, 0x61612d756d6571 as u64, 7 as usize) // "qemu-aa"
+            nqCliPack(slice(kQ), qp, 0x3436686372 as u64, 5 as usize) // "rch64"
+            return nqHostExec1(&kQ[0], &art[0])
+        }
+        return nqHostExec1(&art[0], null)
+    }
+    if nqCliEqPack(cmd, 0x6b63656863 as u64, 5 as usize, 0 as u64, 0 as usize) {
+        let pMain: [u8; 32]
+        let pmp: usize = nqCliPack(slice(pMain), 0 as usize, 0x69616d2f637273 as u64, 7 as usize)
+        nqCliPack(slice(pMain), pmp, 0x697265716f6e2e6e as u64, 8 as usize)
+        let srcBuf: [u8; 262144]
+        let slen: isize = nqHostReadFile(&pMain[0], &srcBuf[0], 262144 as usize)
+        if slen <= 0 as isize { return 1 }
+        let m: int = 1
+        if allowUnsafe { m = 257 }
+        if nqHostCompileSource(m, &srcBuf[0], slen as usize, null, 0 as usize) < 0 as isize { return 1 }
+        return 0
+    }
+    if nqCliEqPack(cmd, 0x74736574 as u64, 4 as usize, 0 as u64, 0 as usize) {
+        let sh: int = 0 let un: int = 0
+        if useShlite { sh = 1 }
+        if allowUnsafe { un = 1 }
+        return nqHostRunTests(sh, un)
+    }
+    if nqCliEqPack(cmd, 0x746d66 as u64, 3 as usize, 0 as u64, 0 as usize) {
+        let pMain: [u8; 32]
+        let pmp: usize = nqCliPack(slice(pMain), 0 as usize, 0x69616d2f637273 as u64, 7 as usize)
+        nqCliPack(slice(pMain), pmp, 0x697265716f6e2e6e as u64, 8 as usize)
+        let ep: *u8 = &pMain[0]
+        if nPos > 0 { ep = &pos1Buf[0] }
+        let srcBuf: [u8; 262144]
+        let slen: isize = nqHostReadFile(ep, &srcBuf[0], 262144 as usize)
+        if slen <= 0 as isize { return 1 }
+        let outBuf: [u8; 262144]
+        let wr: isize = nqHostCompileSource(14, &srcBuf[0], slen as usize, &outBuf[0], 262144 as usize)
+        if wr <= 0 as isize { return 1 }
+        if checkOnly {
+            if wr != slen { return 1 }
+            let ci: usize = 0 as usize
+            while ci < slen as usize { if srcBuf[ci] != outBuf[ci] { return 1 } ci = ci + 1 as usize }
+            return 0
+        }
+        return nqHostWriteFile(ep, &outBuf[0], wr as usize)
+    }
+    if nqCliEqPack(cmd, 0x6567616b636170 as u64, 7 as usize, 0 as u64, 0 as usize) {
+        let art: [u8; 512] let nm: [u8; 128] let vr: [u8; 64] let tid: int = 0
+        if nqSiraBuild(slice(targetBuf, targetLen), useShlite, true, false, allowUnsafe, false, false, slice(art), slice(nm), slice(vr), &tid) != 0 { return 1 }
+        let debCtrl: [u8; 4096]
+        let debLen: isize = 0 as isize
+        let fId: int = 0
+        if nqCliEqPack(slice(fmtBuf, fmtLen), 0x626564 as u64, 3 as usize, 0 as u64, 0 as usize) {
+            fId = 1
+            let pMan: [u8; 32]
+            nqCliManPath(slice(pMan))
+            let mb: [u8; 16384]
+            let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
+            if ml <= 0 as isize { return 1 }
+            debLen = nqSiraEmitDebControl(slice(mb, ml as usize), tid, slice(debCtrl))
+            if debLen <= 0 as isize { return 1 }
+        }
+        let tn: [u8; 8]
+        nqCliPack(slice(tn), 0 as usize, 0x78756e696c as u64, 5 as usize)
+        if tid == 1 { nqCliPack(slice(tn), 0 as usize, 0x34366d7261 as u64, 5 as usize) }
+        return nqHostPackageArchive(fId, &art[0], &nm[0], &vr[0], &tn[0], &debCtrl[0], debLen as usize)
+    }
+    if nqCliEqPack(cmd, 0x646461 as u64, 3 as usize, 0 as u64, 0 as usize) ||
+       nqCliEqPack(cmd, 0x65766f6d6572 as u64, 6 as usize, 0 as u64, 0 as usize) ||
+       nqCliEqPack(cmd, 0x65657274 as u64, 4 as usize, 0 as u64, 0 as usize) ||
+       nqCliEqPack(cmd, 0x657461647075 as u64, 6 as usize, 0 as u64, 0 as usize) ||
+       nqCliEqPack(cmd, 0x6863746566 as u64, 5 as usize, 0 as u64, 0 as usize) {
+        let pMan: [u8; 32] nqCliManPath(slice(pMan))
+        let pLock: [u8; 16]
+        let plp: usize = nqCliPack(slice(pLock), 0 as usize, 0x6c2e697265716f6e as u64, 8 as usize)
+        nqCliPack(slice(pLock), plp, 0x6b636f as u64, 3 as usize)
+        let mb: [u8; 16384]
+        let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
+        if ml <= 0 as isize { return 1 }
+        if nqCliEqPack(cmd, 0x65657274 as u64, 4 as usize, 0 as u64, 0 as usize) {
+            nqHostWriteStdout(&mb[0], ml as usize)
+            return 0
+        }
+        if nqCliEqPack(cmd, 0x646461 as u64, 3 as usize, 0 as u64, 0 as usize) {
+            if nPos == 0 { return 2 }
+            let vp: usize = pos2Len
+            if vp == 0 as usize { vp = nqCliPack(slice(pos2Buf), 0 as usize, 0x302e312e30 as u64, 5 as usize) }
+            let nb: [u8; 16384]
+            let np: usize = nqCliAppend(slice(nb), 0 as usize, slice(mb, ml as usize))
+            np = nqCliPack(slice(nb), np, 0x22207065640a as u64, 6 as usize) // "\ndep \""
+            np = nqCliAppend(slice(nb), np, slice(pos1Buf, pos1Len))
+            np = nqCliPack(slice(nb), np, 0x22203d2022 as u64, 5 as usize) // "\" = \""
+            np = nqCliAppend(slice(nb), np, slice(pos2Buf, vp))
+            nb[np] = 34 as u8 nb[np + 1 as usize] = 10 as u8 np = np + 2 as usize
+            nqHostWriteFile(&pMan[0], &nb[0], np)
+            let lkb: [u8; 256]
+            let lp: usize = nqCliPack(slice(lkb), 0 as usize, 0x716f6e2023 as u64, 5 as usize)
+            lp = nqCliPack(slice(lkb), lp, 0x6b636f6c2e697265 as u64, 8 as usize)
+            lkb[lp] = 10 as u8 lp = lp + 1 as usize
+            lp = nqCliAppend(slice(lkb), lp, slice(pos1Buf, pos1Len))
+            lkb[lp] = 64 as u8 lp = lp + 1 as usize
+            lp = nqCliAppend(slice(lkb), lp, slice(pos2Buf, vp))
+            lkb[lp] = 10 as u8 lp = lp + 1 as usize
+            nqHostWriteFile(&pLock[0], &lkb[0], lp)
+            return 0
+        }
+        let lkb: [u8; 32]
+        let lp: usize = nqCliPack(slice(lkb), 0 as usize, 0x716f6e2023 as u64, 5 as usize)
+        lp = nqCliPack(slice(lkb), lp, 0x0a6b636f6c2e6972 as u64, 8 as usize)
+        nqHostWriteFile(&pLock[0], &lkb[0], lp)
+        return 0
+    }
+    if nqCliEqPack(cmd, 0x6c6c6174736e69 as u64, 7 as usize, 0 as u64, 0 as usize) ||
+       nqCliEqPack(cmd, 0x6c6174736e696e75 as u64, 8 as usize, 0x6c as u64, 1 as usize) {
+        let isInst: bool = nqCliEqPack(cmd, 0x6c6c6174736e69 as u64, 7 as usize, 0 as u64, 0 as usize)
+        if !hasPfx {
+            let hl: isize = nqHostGetEnvHome(&pfxBuf[0], 256 as usize)
+            if hl <= 0 as isize { return 1 }
+            nqCliPack(slice(pfxBuf), hl as usize, 0x6c61636f6c2e2f as u64, 7 as usize)
+        }
+        let binDir: [u8; 512]
+        let pfxLen: usize = 0 as usize
+        while pfxLen < 256 as usize && pfxBuf[pfxLen] != 0 as u8 { pfxLen = pfxLen + 1 as usize }
+        let bp: usize = nqCliAppend(slice(binDir), 0 as usize, slice(pfxBuf, pfxLen))
+        bp = nqCliPack(slice(binDir), bp, 0x6e69622f as u64, 4 as usize)
+        if isInst {
+            let art: [u8; 512] let nm: [u8; 128] let vr: [u8; 64] let tid: int = 0
+            if nqSiraBuild(slice(targetBuf, targetLen), useShlite, true, false, allowUnsafe, false, true, slice(art), slice(nm), slice(vr), &tid) != 0 { return 1 }
+            nqHostMkdirP(&binDir[0])
+            let dst: [u8; 512]
+            let dp: usize = nqCliAppend(slice(dst), 0 as usize, slice(binDir, bp))
+            dst[dp] = 47 as u8 dp = dp + 1 as usize
+            let nl: usize = 0 as usize
+            while nl < 128 as usize && nm[nl] != 0 as u8 { nl = nl + 1 as usize }
+            nqCliAppend(slice(dst), dp, slice(nm, nl))
+            let cp: [u8; 4] nqCliPack(slice(cp), 0 as usize, 0x7063 as u64, 2 as usize)
+            return nqHostExec2(&cp[0], &art[0], &dst[0])
+        } else {
+            let nm: [u8; 128]
+            let nl: usize = nqCliPack(slice(nm), 0 as usize, 0x707061 as u64, 3 as usize)
+            let pMan: [u8; 32] nqCliManPath(slice(pMan))
+            if nqHostFileExists(&pMan[0]) != 0 {
+                let mb: [u8; 16384]
+                let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
+                if ml > 0 as isize { nl = nqCliExtractField(slice(mb, ml as usize), 0x656d616e as u64, 4 as usize, slice(nm), 0x707061 as u64, 3 as usize) }
+            }
+            let dst: [u8; 512]
+            let dp: usize = nqCliAppend(slice(dst), 0 as usize, slice(binDir, bp))
+            dst[dp] = 47 as u8 dp = dp + 1 as usize
+            nqCliAppend(slice(dst), dp, slice(nm, nl))
+            nqHostRemovePath(&dst[0])
+            return 0
+        }
+    }
+    return 2
+}

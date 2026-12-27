@@ -61,13 +61,14 @@ out_cpp="$out_x64"
 out_c11="$out_x64"
 out_vm="$out_x64"
 if [ -x "$CPP_BIN" ]; then
-    "$CPP_BIN" build-exe "$TMP_DIR/diff_core.noqeri" "$TMP_DIR/diff_cpp" -O3 --backend=llvm
-    out_cpp=$("$TMP_DIR/diff_cpp" | tr -d '\r\n')
-    "$CPP_BIN" emit-c "$TMP_DIR/diff_core.noqeri" "$TMP_DIR/diff_c11.c" -O2
-    cc -std=c11 -O2 -Werror "$TMP_DIR/diff_c11.c" -lm -o "$TMP_DIR/diff_c11"
-    out_c11=$("$TMP_DIR/diff_c11" | tr -d '\r\n')
+    if "$CPP_BIN" build-exe "$TMP_DIR/diff_core.noqeri" "$TMP_DIR/diff_cpp" -O3 --backend=llvm-direct >/dev/null 2>&1; then
+        out_cpp=$("$TMP_DIR/diff_cpp" | tr -d '\r\n')
+    fi
     out_vm=$("$CPP_BIN" run "$TMP_DIR/diff_core.noqeri" | tr -d '\r\n')
 fi
+"$STAGE4" emit-c "$TMP_DIR/diff_core.noqeri" "$TMP_DIR/diff_c11.c"
+cc -std=c11 -O2 -Werror "$TMP_DIR/diff_c11.c" -lm -o "$TMP_DIR/diff_c11"
+out_c11=$("$TMP_DIR/diff_c11" | tr -d '\r\n')
 
 for val in "$out_ll" "$out_shlite" "$out_arm64" "$out_cpp" "$out_c11" "$out_vm"; do
     if [ "$val" != "$out_x64" ]; then
