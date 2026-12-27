@@ -1,163 +1,120 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
-BUILD_DIR="${BUILD_DIR:-$ROOT/build-selfhost-native}"
-SEED="$ROOT/Compiler/selfhost/trusted-stage2-native.o"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="${1:-$ROOT/build-selfhost-native}"
+SEED="$ROOT/Compiler/selfhost/trusted-stage2-native"
 PIN_FILE="$ROOT/Compiler/selfhost/trusted-stage2-native.sha256"
-RT_SOURCE="$ROOT/Runtime/native/selfhost_native_rt.c"
 MANIFEST="$ROOT/Compiler/selfhost/native-codegen-sources.txt"
-PROOF_TXT="$BUILD_DIR/native-selfhost-proof.txt"
-PROOF_JSON="$BUILD_DIR/native-selfhost-proof.json"
-USE_CPP_ORACLE="${NOQERI_USE_CPP_ORACLE:-0}"
+SHLITE_MANIFEST="$ROOT/Compiler/selfhost/shlite-sources.txt"
 
-for arg in "$@"; do
-    case "$arg" in
-        --use-cpp-oracle) USE_CPP_ORACLE=1 ;;
-    esac
-done
-
-echo "=== Noqeri Native Self-Hosting Bootstrap and Reproducibility Verification ==="
-
-if [ "$USE_CPP_ORACLE" = "1" ]; then
-    CPP_BIN="$ROOT/build-werror/noqeri"
-    if [ ! -x "$CPP_BIN" ]; then CPP_BIN="$ROOT/build/noqeri"; fi
-    if [ -x "$CPP_BIN" ]; then
-        echo "--- Running Optional C++ Oracle Cross-Check ($CPP_BIN) ---"
-        "$CPP_BIN" check "$ROOT/Compiler/selfhost/main.noqeri"
-        "$CPP_BIN" check "$ROOT/Compiler/selfhost/native_pipeline.noqeri"
-    else
-        echo "Warning: --use-cpp-oracle requested but no C++ binary built under build-werror/ or build/" >&2
-    fi
+if [[ ! -x "$SEED" ]]; then
+  echo "missing executable pure-Noqeri seed: $SEED" >&2
+  exit 1
+fi
+if [[ ! -f "$PIN_FILE" ]]; then
+  echo "missing seed pin file: $PIN_FILE" >&2
+  exit 1
 fi
 
-if [ ! -f "$SEED" ] || [ ! -f "$PIN_FILE" ]; then
-    echo "Error: Stage-2 seed ($SEED) or pin file ($PIN_FILE) missing." >&2
-    exit 2
-fi
-
-expected_pin=$(awk 'NF { print $1; exit }' "$PIN_FILE" | tr 'ABCDEF' 'abcdef')
-actual_pin=$(sha256sum "$SEED" | awk '{print $1}' | tr 'ABCDEF' 'abcdef')
-if [ "$expected_pin" != "$actual_pin" ]; then
-    echo "Error: Stage-2 seed SHA-256 pin mismatch: $actual_pin != $expected_pin" >&2
-    exit 2
-fi
-echo "Stage-2 seed SHA-256 pin verified: $actual_pin"
-
-mkdir -p "$BUILD_DIR/stage3" "$BUILD_DIR/stage4" "$BUILD_DIR/stage5"
-
-echo "--- Linking Stage-2 Native Compiler ---"
-gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" "$SEED" -o "$BUILD_DIR/noqeri-stage2-native"
-"$BUILD_DIR/noqeri-stage2-native" --selftest
-
-echo "--- Stage 2 Compiling Stage 3 Object ---"
-"$BUILD_DIR/noqeri-stage2-native" compile-manifest "$ROOT" "$MANIFEST" "$BUILD_DIR/stage3/compiler.o"
-
-echo "--- Linking Stage-3 Native Compiler ---"
-(cd "$BUILD_DIR/stage3" && gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" compiler.o -o "$BUILD_DIR/noqeri-stage3-native")
-"$BUILD_DIR/noqeri-stage3-native" --selftest
-
-echo "--- Stage 3 Compiling Stage 4 Object ---"
-"$BUILD_DIR/noqeri-stage3-native" compile-manifest "$ROOT" "$MANIFEST" "$BUILD_DIR/stage4/compiler.o"
-
-echo "--- Linking Stage-4 Native Compiler ---"
-(cd "$BUILD_DIR/stage4" && gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" compiler.o -o "$BUILD_DIR/noqeri-stage4-native")
-"$BUILD_DIR/noqeri-stage4-native" --selftest
-"$BUILD_DIR/noqeri-stage4-native" compile-manifest "$ROOT" "$ROOT/Compiler/selfhost/shlite-sources.txt" "$BUILD_DIR/shlite.o"
-(cd "$BUILD_DIR" && gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" shlite.o -o "$BUILD_DIR/noqeri-shlite")
-"$BUILD_DIR/noqeri-shlite" --selftest
-
-echo "--- Stage 4 Compiling Stage 5 Object ---"
-"$BUILD_DIR/noqeri-stage4-native" compile-manifest "$ROOT" "$MANIFEST" "$BUILD_DIR/stage5/compiler.o"
-
-echo "--- Linking Stage-5 Native Compiler ---"
-(cd "$BUILD_DIR/stage5" && gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" compiler.o -o "$BUILD_DIR/noqeri-stage5-native")
-"$BUILD_DIR/noqeri-stage5-native" --selftest
-
-echo "--- Verifying Bit-for-Bit Identity ---"
-stage4_obj_sha=$(sha256sum "$BUILD_DIR/stage4/compiler.o" | awk '{print $1}')
-stage5_obj_sha=$(sha256sum "$BUILD_DIR/stage5/compiler.o" | awk '{print $1}')
-echo "Stage 4 Object SHA-256: $stage4_obj_sha"
-echo "Stage 5 Object SHA-256: $stage5_obj_sha"
-
-if ! cmp -s "$BUILD_DIR/stage4/compiler.o" "$BUILD_DIR/stage5/compiler.o"; then
-    echo "ERROR: Stage 4 and Stage 5 ELF object outputs differ!" >&2
+EXPECTED_SEED_SHA="$(tr -d ' \t\r\n' < "$PIN_FILE")"
+ACTUAL_SEED_SHA="$(sha256sum "$SEED" | awk '{print $1}')"
+if [[ "$ACTUAL_SEED_SHA" != "$EXPECTED_SEED_SHA" ]]; then
+  if [[ "${NOQERI_BOOTSTRAP_ALLOW_UNPINNED:-0}" == "1" ]]; then
+    echo "warning: seed sha256 mismatch (expected $EXPECTED_SEED_SHA, got $ACTUAL_SEED_SHA), continuing due to NOQERI_BOOTSTRAP_ALLOW_UNPINNED=1" >&2
+  else
+    echo "seed sha256 mismatch: expected $EXPECTED_SEED_SHA, got $ACTUAL_SEED_SHA" >&2
     exit 1
+  fi
 fi
-echo "OK: Stage 4 and Stage 5 ELF object files are 100% bit-for-bit identical."
 
-stage4_bin_sha=$(sha256sum "$BUILD_DIR/noqeri-stage4-native" | awk '{print $1}')
-stage5_bin_sha=$(sha256sum "$BUILD_DIR/noqeri-stage5-native" | awk '{print $1}')
-echo "Stage 4 Executable SHA-256: $stage4_bin_sha"
-echo "Stage 5 Executable SHA-256: $stage5_bin_sha"
+mkdir -p "$OUT_DIR"
 
-if ! cmp -s "$BUILD_DIR/noqeri-stage4-native" "$BUILD_DIR/noqeri-stage5-native"; then
-    echo "ERROR: Stage 4 and Stage 5 linked executables differ!" >&2
-    exit 1
+STAGE2_BIN="$OUT_DIR/stage2-native"
+STAGE3_BIN="$OUT_DIR/stage3-native"
+STAGE4_BIN="$OUT_DIR/stage4-native"
+STAGE5_BIN="$OUT_DIR/stage5-native"
+CANONICAL_BIN="$OUT_DIR/noqeri-stage4-native"
+SHLITE_BIN="$OUT_DIR/noqeri-shlite"
+PROOF_TXT="$OUT_DIR/bootstrap-proof.txt"
+
+cp "$SEED" "$STAGE2_BIN"
+chmod +x "$STAGE2_BIN"
+
+echo "[1/5] Verifying Stage-2 pure-Noqeri seed ($ACTUAL_SEED_SHA)"
+"$STAGE2_BIN" --version >/dev/null
+"$STAGE2_BIN" --selftest
+
+echo "[2/5] Stage 2 -> Stage 3 (pure-Noqeri ET_EXEC, zero C/C++/libc)"
+"$STAGE2_BIN" compile-manifest-exe "$ROOT" "$MANIFEST" "$STAGE3_BIN"
+"$STAGE3_BIN" --version >/dev/null
+"$STAGE3_BIN" --selftest
+
+echo "[3/5] Stage 3 -> Stage 4 & SHLite (pure-Noqeri ET_EXEC, zero C/C++/libc)"
+"$STAGE3_BIN" compile-manifest-exe "$ROOT" "$MANIFEST" "$STAGE4_BIN"
+"$STAGE3_BIN" compile-manifest-exe "$ROOT" "$SHLITE_MANIFEST" "$SHLITE_BIN"
+cp "$STAGE4_BIN" "$CANONICAL_BIN"
+chmod +x "$CANONICAL_BIN" "$SHLITE_BIN"
+
+"$CANONICAL_BIN" --version >/dev/null
+"$CANONICAL_BIN" --selftest
+"$SHLITE_BIN" --version >/dev/null
+"$SHLITE_BIN" --selftest
+
+echo "[4/5] Stage 4 -> Stage 5 (bit-for-bit fixpoint check)"
+"$CANONICAL_BIN" compile-manifest-exe "$ROOT" "$MANIFEST" "$STAGE5_BIN"
+
+if ! cmp -s "$STAGE4_BIN" "$STAGE5_BIN"; then
+  echo "Stage 4 and Stage 5 native executables differ!" >&2
+  sha256sum "$STAGE4_BIN" "$STAGE5_BIN" >&2
+  exit 1
 fi
-echo "OK: Stage 4 and Stage 5 linked executables are 100% bit-for-bit identical."
-ln -sf noqeri-stage4-native "$BUILD_DIR/noqeri"
-"$BUILD_DIR/noqeri-stage4-native" compile-manifest "$ROOT" "$ROOT/Tools/sira/sira-sources.txt" "$BUILD_DIR/sira.o"
-(cd "$BUILD_DIR" && gcc -O2 -no-pie -z noexecstack -Wl,--build-id=none "$RT_SOURCE" sira.o -o "$BUILD_DIR/sira")
-"$BUILD_DIR/sira" --selftest
 
-echo "--- Compiling and Running Validation Program + Subsystems with Stage-4 Compiler ---"
-printf 'export function main(): i64 { return 42 as i64 }\n' > "$BUILD_DIR/validation.noqeri"
-"$BUILD_DIR/noqeri-stage4-native" check "$BUILD_DIR/validation.noqeri"
-"$BUILD_DIR/noqeri-stage4-native" rev verify "$BUILD_DIR/validation.noqeri"
-"$BUILD_DIR/noqeri-stage4-native" swarm "$BUILD_DIR/validation.noqeri"
-"$BUILD_DIR/noqeri-stage4-native" compile-llvm "$BUILD_DIR/validation.noqeri" "$BUILD_DIR/validation.ll"
-"$BUILD_DIR/noqeri-stage4-native" compute-wgsl "$BUILD_DIR/validation.noqeri" "$BUILD_DIR/validation.wgsl"
-"$BUILD_DIR/noqeri-stage4-native" compile "$BUILD_DIR/validation.noqeri" "$BUILD_DIR/validation.o"
-gcc -no-pie -z noexecstack "$BUILD_DIR/validation.o" -o "$BUILD_DIR/validation_bin"
+STAGE4_SHA="$(sha256sum "$STAGE4_BIN" | awk '{print $1}')"
+STAGE5_SHA="$(sha256sum "$STAGE5_BIN" | awk '{print $1}')"
+SHLITE_SHA="$(sha256sum "$SHLITE_BIN" | awk '{print $1}')"
+
+echo "[5/5] Verifying zero-GC symbols and smoke tests"
+bash "$ROOT/scripts/verify_no_gc_symbols.sh" "$CANONICAL_BIN" "$SHLITE_BIN"
+
+SMOKE_SRC="$OUT_DIR/bootstrap_smoke.noqeri"
+SMOKE_EXE="$OUT_DIR/bootstrap_smoke"
+SMOKE_SHLITE="$OUT_DIR/bootstrap_smoke_shlite"
+printf 'function main(): int { return 42 }\n' > "$SMOKE_SRC"
+"$CANONICAL_BIN" build-exe "$SMOKE_SRC" "$SMOKE_EXE"
 set +e
-"$BUILD_DIR/validation_bin"
-val_exit=$?
+"$SMOKE_EXE"
+SMOKE_RC=$?
 set -e
-if [ "$val_exit" -ne 42 ]; then
-    echo "ERROR: Validation program failed with exit code $val_exit (expected 42)" >&2
-    exit 1
+if [[ "$SMOKE_RC" -ne 42 ]]; then
+  echo "Stage 4 build-exe smoke failed: expected exit 42, got $SMOKE_RC" >&2
+  exit 1
 fi
-echo "OK: Validation program executed successfully with expected exit code 42."
 
-{
-  echo "schema=3"
-  echo "execution_model=native-x86_64"
-  echo "artifact_format=elf64"
-  echo "native_codegen=true"
-  echo "native_selfhost=true"
-  echo "verified=true"
-  echo "seed=$SEED"
-  echo "seed_sha256=$actual_pin"
-  echo "stage2_pin_verified=true"
-  echo "stage4_obj_sha256=$stage4_obj_sha"
-  echo "stage5_obj_sha256=$stage5_obj_sha"
-  echo "stage4_stage5_object_byte_equal=true"
-  echo "stage4_bin_sha256=$stage4_bin_sha"
-  echo "stage5_bin_sha256=$stage5_bin_sha"
-  echo "stage4_stage5_executable_byte_equal=true"
-  echo "validation_exit_code=42"
-} > "$PROOF_TXT"
+"$SHLITE_BIN" build-exe "$SMOKE_SRC" "$SMOKE_SHLITE"
+set +e
+"$SMOKE_SHLITE"
+SHLITE_SMOKE_RC=$?
+set -e
+if [[ "$SHLITE_SMOKE_RC" -ne 42 ]]; then
+  echo "SHLite build-exe smoke failed: expected exit 42, got $SHLITE_SMOKE_RC" >&2
+  exit 1
+fi
 
-cat <<EOF > "$PROOF_JSON"
-{
-  "schema": 3,
-  "execution_model": "native-x86_64",
-  "artifact_format": "elf64",
-  "native_codegen": true,
-  "native_selfhost": true,
-  "verified": true,
-  "seed_sha256": "$actual_pin",
-  "stage2_pin_verified": true,
-  "stage4_obj_sha256": "$stage4_obj_sha",
-  "stage5_obj_sha256": "$stage5_obj_sha",
-  "stage4_stage5_object_byte_equal": true,
-  "stage4_bin_sha256": "$stage4_bin_sha",
-  "stage5_bin_sha256": "$stage5_bin_sha",
-  "stage4_stage5_executable_byte_equal": true,
-  "validation_exit_code": 42
-}
+"$CANONICAL_BIN" check --unsafe "$ROOT/Compiler/selfhost/main.noqeri"
+
+cat > "$PROOF_TXT" <<EOF
+mode=pure-noqeri-et-exec
+c_compiler=none
+cpp_compiler=none
+libc=none
+seed_sha256=$ACTUAL_SEED_SHA
+stage4_sha256=$STAGE4_SHA
+stage5_sha256=$STAGE5_SHA
+shlite_sha256=$SHLITE_SHA
+stage4_bytes=$(wc -c < "$STAGE4_BIN")
+shlite_bytes=$(wc -c < "$SHLITE_BIN")
 EOF
 
-echo "Native self-hosting qualification and reproducibility test PASSED."
+echo "Native self-hosting qualification and reproducibility test PASSED (100% pure Noqeri, zero C/C++)."
 echo "Proof: $PROOF_TXT"

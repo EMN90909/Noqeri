@@ -53,6 +53,14 @@ function nqShliteCheckAstBuf(source: []u8, nodes: []NqAstNode): isize {
 }
 
 export function nqShliteCompileProgram(source: []u8, output: []u8, emitElf: bool, unsafeAllowed: bool): isize {
+    return nqShliteCompileProgramImpl(source, output, emitElf, false, unsafeAllowed)
+}
+
+export function nqShliteCompileProgramExec(source: []u8, output: []u8, unsafeAllowed: bool): isize {
+    return nqShliteCompileProgramImpl(source, output, true, true, unsafeAllowed)
+}
+
+function nqShliteCompileProgramImpl(source: []u8, output: []u8, emitElf: bool, emitExec: bool, unsafeAllowed: bool): isize {
     if len(source) == 0 as usize { return -901 as isize }
     let fullNodes: [NqAstNode; 16384]
     let subSt: isize = nqShliteCheckAstBuf(source, slice(fullNodes))
@@ -77,5 +85,9 @@ export function nqShliteCompileProgram(source: []u8, output: []u8, emitElf: bool
     nqOptimizerConstantFold(inSlice)
 
     if !emitElf { return 0 as isize }
+    if emitExec {
+        let entryName: [u8; 9] = [110 as u8, 113 as u8, 67 as u8, 108 as u8, 105 as u8, 77 as u8, 97 as u8, 105 as u8, 110 as u8]
+        return nqElfWriteExecutable64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, slice(entryName))
+    }
     return nqElfWriteModule64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, true)
 }

@@ -1,0 +1,474 @@
+module noqeri.compiler.selfhost.rt_pure
+
+// Pure-Noqeri freestanding Linux x86-64 runtime (zero C, zero C++, zero libc).
+// Uses direct Linux syscall stubs emitted by native_x64.noqeri.
+
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_read(fd: i64, buf: *u8, count: usize): isize
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_write(fd: i64, buf: *u8, count: usize): isize
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_open(path: *u8, flags: i64, mode: i64): isize
+@abi("C") extern function nq_sys_close(fd: i64): isize
+@abi("C") extern function nq_sys_lseek(fd: i64, offset: i64, whence: i64): isize
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_mmap(addr: *u8, len: usize, prot: i64, flags: i64, fd: i64, off: i64): *u8
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_munmap(addr: *u8, len: usize): isize
+@abi("C") extern function nq_sys_exit(code: i64): void
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_chmod(path: *u8, mode: i64): isize
+// @tib(own=borrowed, own=borrowed, own=borrowed)
+@abi("C") extern function nq_sys_execve(path: *u8, argv: *u8, envp: *u8): isize
+
+export function nq_rt_arena_alloc(bytes: usize): *u8 {
+    let sz: usize = bytes
+    if sz < 4096 as usize { sz = 4096 as usize }
+    // PROT_READ|PROT_WRITE = 3, MAP_PRIVATE|MAP_ANONYMOUS = 0x22 (34)
+    let p: *u8 = nq_sys_mmap(null, sz, 3 as i64, 34 as i64, -1 as i64, 0 as i64)
+    let raw: isize = p as isize
+    if raw < 0 as isize && raw >= -4095 as isize { nq_sys_exit(137 as i64) }
+    return p
+}
+
+export function nq_rt_arena_mark(): usize {
+    return 0 as usize
+}
+
+export function nq_rt_arena_reset(mark: usize): void {
+}
+
+export function nq_rt_bounds_trap(): void {
+    nq_sys_exit(134 as i64)
+}
+
+export function nqPureAlloc(bytes: usize): *u8 {
+    return nq_rt_arena_alloc(bytes)
+}
+
+export function nqPureCstrLen(p: *u8): usize {
+    if p == null { return 0 as usize }
+    let i: usize = 0 as usize
+    unsafe {
+        while p[i] != 0 as u8 {
+            i = i + 1 as usize
+        }
+    }
+    return i
+}
+
+export function nqPureBytesEq(a: []u8, b: []u8): bool {
+    if len(a) != len(b) { return false }
+    let i: usize = 0 as usize
+    while i < len(a) {
+        if a[i] != b[i] { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+export function nqPureWriteFd(fd: i64, data: []u8): bool {
+    let total: usize = len(data)
+    let off: usize = 0 as usize
+    while off < total {
+        let rem: usize = total - off
+        let ptr: *u8 = &data[off]
+        let n: isize = nq_sys_write(fd, ptr, rem)
+        if n <= 0 as isize { return false }
+        off = off + (n as usize)
+    }
+    return true
+}
+
+export function nqPureWriteI64Fd(fd: i64, val: i64): bool {
+    let buf: [u8; 32]
+    let pos: usize = 31 as usize
+    let neg: bool = val < 0 as i64
+    let v: u64 = val as u64
+    if neg { v = (0 as i64 - val) as u64 }
+    if v == 0 as u64 {
+        buf[pos] = 48 as u8
+        pos = pos - 1 as usize
+    } else {
+        while v > 0 as u64 {
+            let d: u64 = v % 10 as u64
+            buf[pos] = (48 as u64 + d) as u8
+            pos = pos - 1 as usize
+            v = v / 10 as u64
+        }
+    }
+    if neg {
+        buf[pos] = 45 as u8
+        pos = pos - 1 as usize
+    }
+    let start: usize = pos + 1 as usize
+    let count: usize = 32 as usize - start
+    let ptr: *u8 = &buf[start]
+    return nq_sys_write(fd, ptr, count) == count as isize
+}
+
+export function nqPureWriteHexFd(fd: i64, val: u64): bool {
+    let buf: [u8; 20]
+    let pos: usize = 19 as usize
+    let v: u64 = val
+    if v == 0 as u64 {
+        buf[pos] = 48 as u8
+        pos = pos - 1 as usize
+    } else {
+        while v > 0 as u64 {
+            let d: u64 = v % 16 as u64
+            if d < 10 as u64 { buf[pos] = (48 as u64 + d) as u8 }
+            else { buf[pos] = (87 as u64 + d) as u8 }
+            pos = pos - 1 as usize
+            v = v / 16 as u64
+        }
+    }
+    let start: usize = pos + 1 as usize
+    let count: usize = 20 as usize - start
+    let ptr: *u8 = &buf[start]
+    return nq_sys_write(fd, ptr, count) == count as isize
+}
+
+export function nqPureReadFile(path: *u8, outLen: *usize): *u8 {
+    outLen[0] = 0 as usize
+    let fd: isize = nq_sys_open(path, 0 as i64, 0 as i64) // O_RDONLY
+    if fd < 0 as isize { return null }
+    let sz: isize = nq_sys_lseek(fd as i64, 0 as i64, 2 as i64) // SEEK_END
+    if sz <= 0 as isize {
+        nq_sys_close(fd as i64)
+        return null
+    }
+    nq_sys_lseek(fd as i64, 0 as i64, 0 as i64) // SEEK_SET
+    let cap: usize = (sz as usize) + 1 as usize
+    let buf: *u8 = nqPureAlloc(cap)
+    let off: usize = 0 as usize
+    unsafe {
+        while off < sz as usize {
+            let ptr: *u8 = &buf[off]
+            let r: isize = nq_sys_read(fd as i64, ptr, (sz as usize) - off)
+            if r <= 0 as isize { break }
+            off = off + (r as usize)
+        }
+        buf[off] = 0 as u8
+    }
+    nq_sys_close(fd as i64)
+    outLen[0] = off
+    return buf
+}
+
+export function nqPureWriteFile(path: *u8, data: []u8, mode: i64): bool {
+    // O_WRONLY(1) | O_CREAT(64) | O_TRUNC(512) = 577
+    let fd: isize = nq_sys_open(path, 577 as i64, mode)
+    if fd < 0 as isize { return false }
+    let ok: bool = nqPureWriteFd(fd as i64, data)
+    nq_sys_close(fd as i64)
+    if ok && mode != 420 as i64 {
+        nq_sys_chmod(path, mode)
+    }
+    return ok
+}
+
+function nqPureTrimLine(src: []u8, start: usize, end: usize, outStart: *usize, outEnd: *usize): void {
+    let s: usize = start
+    let e: usize = end
+    while s < e && (src[s] == 32 as u8 || src[s] == 9 as u8 || src[s] == 13 as u8) { s = s + 1 as usize }
+    while e > s && (src[e - 1 as usize] == 32 as u8 || src[e - 1 as usize] == 9 as u8 || src[e - 1 as usize] == 13 as u8) { e = e - 1 as usize }
+    outStart[0] = s
+    outEnd[0] = e
+}
+
+function nqPureStartsWith(src: []u8, s: usize, e: usize, pat: []u8): bool {
+    if e - s < len(pat) { return false }
+    let i: usize = 0 as usize
+    while i < len(pat) {
+        if src[s + i] != pat[i] { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqPureHasByte(src: []u8, s: usize, e: usize, ch: u8): bool {
+    let i: usize = s
+    while i < e {
+        if src[i] == ch { return true }
+        i = i + 1 as usize
+    }
+    return false
+}
+
+function nqPureRedundantForwardProto(src: []u8, s: usize, e: usize): bool {
+    let fnPat: [u8; 9] = [102 as u8, 117 as u8, 110 as u8, 99 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8]
+    if !nqPureStartsWith(src, s, e, slice(fnPat)) { return false }
+    if nqPureHasByte(src, s, e, 123 as u8) { return false }
+    return nqPureHasByte(src, s, e, 40 as u8) && nqPureHasByte(src, s, e, 41 as u8)
+}
+
+function nqPureAppendBytes(dst: []u8, dstPos: *usize, src: []u8, s: usize, e: usize): bool {
+    let i: usize = s
+    if dstPos[0] + (e - s) >= len(dst) { return false }
+    while i < e {
+        dst[dstPos[0]] = src[i]
+        dstPos[0] = dstPos[0] + 1 as usize
+        i = i + 1 as usize
+    }
+    return true
+}
+
+export function nqPureBundleManifest(root: *u8, manifestPath: *u8, outLen: *usize): *u8 {
+    outLen[0] = 0 as usize
+    let mLen: usize = 0 as usize
+    let mPtr: *u8 = nqPureReadFile(manifestPath, &mLen)
+    if mPtr == null || mLen == 0 as usize { return null }
+    let mSrc: []u8 = slice(mPtr, mLen)
+
+    let outCap: usize = 8388608 as usize // 8 MiB
+    let outPtr: *u8 = nqPureAlloc(outCap)
+    let out: []u8 = slice(outPtr, outCap)
+    let pos: usize = 0 as usize
+
+    // "module noqeri.compiler.selfhost.bundle\n"
+    let hdr: [u8; 39] = [
+        109 as u8, 111 as u8, 100 as u8, 117 as u8, 108 as u8, 101 as u8, 32 as u8,
+        110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 46 as u8,
+        99 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 114 as u8, 46 as u8,
+        115 as u8, 101 as u8, 108 as u8, 102 as u8, 104 as u8, 111 as u8, 115 as u8, 116 as u8, 46 as u8,
+        98 as u8, 117 as u8, 110 as u8, 100 as u8, 108 as u8, 101 as u8, 10 as u8
+    ]
+    nqPureAppendBytes(out, &pos, slice(hdr), 0 as usize, 39 as usize)
+
+    let modPat: [u8; 7] = [109 as u8, 111 as u8, 100 as u8, 117 as u8, 108 as u8, 101 as u8, 32 as u8]
+    let impPat: [u8; 7] = [105 as u8, 109 as u8, 112 as u8, 111 as u8, 114 as u8, 116 as u8, 32 as u8]
+    let rootLen: usize = nqPureCstrLen(root)
+    let rootSlice: []u8 = slice(root, rootLen)
+
+    let mi: usize = 0 as usize
+    while mi < mLen {
+        let lineEnd: usize = mi
+        while lineEnd < mLen && mSrc[lineEnd] != 10 as u8 { lineEnd = lineEnd + 1 as usize }
+        let rs: usize = 0 as usize
+        let re: usize = 0 as usize
+        nqPureTrimLine(mSrc, mi, lineEnd, &rs, &re)
+        mi = lineEnd + 1 as usize
+        if rs < re && mSrc[rs] != 35 as u8 {
+            let pathBuf: [u8; 4096]
+            let pp: usize = 0 as usize
+            nqPureAppendBytes(slice(pathBuf), &pp, rootSlice, 0 as usize, len(rootSlice))
+            pathBuf[pp] = 47 as u8
+            pp = pp + 1 as usize
+            nqPureAppendBytes(slice(pathBuf), &pp, mSrc, rs, re)
+            pathBuf[pp] = 0 as u8
+
+            let fLen: usize = 0 as usize
+            let fPtr: *u8 = nqPureReadFile(&pathBuf[0], &fLen)
+            if fPtr == null { return null }
+            let fSrc: []u8 = slice(fPtr, fLen)
+            let fi: usize = 0 as usize
+            while fi < fLen {
+                let fe: usize = fi
+                while fe < fLen && fSrc[fe] != 10 as u8 { fe = fe + 1 as usize }
+                let cs: usize = 0 as usize
+                let ce: usize = 0 as usize
+                nqPureTrimLine(fSrc, fi, fe, &cs, &ce)
+                if !nqPureStartsWith(fSrc, cs, ce, slice(modPat)) && !nqPureStartsWith(fSrc, cs, ce, slice(impPat)) && !nqPureRedundantForwardProto(fSrc, cs, ce) {
+                    if !nqPureAppendBytes(out, &pos, fSrc, fi, fe) { return null }
+                    if pos >= outCap { return null }
+                    out[pos] = 10 as u8
+                    pos = pos + 1 as usize
+                }
+                fi = fe + 1 as usize
+            }
+            out[pos] = 10 as u8
+            pos = pos + 1 as usize
+        }
+    }
+    outLen[0] = pos
+    return outPtr
+}
+
+function nqPurePathHash(path: []u8): u64 {
+    let h: u64 = 14695981039346656037 as u64
+    let i: usize = 0 as usize
+    while i < len(path) && path[i] != 0 as u8 {
+        h = (h + (path[i] as u64) + 1 as u64) * (1099511628211 as u64)
+        i = i + 1 as usize
+    }
+    return h
+}
+
+function nqPureCanonicalPath(buf: []u8, n: usize): usize {
+    let segStarts: [usize; 64]
+    let segLens: [usize; 64]
+    let segCount: usize = 0 as usize
+    let abs: bool = n > 0 as usize && buf[0] == 47 as u8
+    let i: usize = 0 as usize
+    while i < n {
+        while i < n && buf[i] == 47 as u8 { i = i + 1 as usize }
+        let s: usize = i
+        while i < n && buf[i] != 47 as u8 { i = i + 1 as usize }
+        let l: usize = i - s
+        if l == 0 as usize {
+        } else if l == 1 as usize && buf[s] == 46 as u8 {
+        } else if l == 2 as usize && buf[s] == 46 as u8 && buf[s + 1 as usize] == 46 as u8 {
+            if segCount > 0 as usize && !(segLens[segCount - 1 as usize] == 2 as usize && buf[segStarts[segCount - 1 as usize]] == 46 as u8 && buf[segStarts[segCount - 1 as usize] + 1 as usize] == 46 as u8) {
+                segCount = segCount - 1 as usize
+            } else if !abs && segCount < 64 as usize {
+                segStarts[segCount] = s
+                segLens[segCount] = l
+                segCount = segCount + 1 as usize
+            }
+        } else if segCount < 64 as usize {
+            segStarts[segCount] = s
+            segLens[segCount] = l
+            segCount = segCount + 1 as usize
+        }
+    }
+    let tmp: [u8; 4096]
+    let wp: usize = 0 as usize
+    if abs {
+        tmp[wp] = 47 as u8
+        wp = wp + 1 as usize
+    }
+    let si: usize = 0 as usize
+    while si < segCount {
+        if si > 0 as usize {
+            tmp[wp] = 47 as u8
+            wp = wp + 1 as usize
+        }
+        let k: usize = 0 as usize
+        while k < segLens[si] {
+            tmp[wp] = buf[segStarts[si] + k]
+            wp = wp + 1 as usize
+            k = k + 1 as usize
+        }
+        si = si + 1 as usize
+    }
+    let wi: usize = 0 as usize
+    while wi < wp {
+        buf[wi] = tmp[wi]
+        wi = wi + 1 as usize
+    }
+    buf[wp] = 0 as u8
+    return wp
+}
+
+function nqPureAppendImportRecursive(path: *u8, out: []u8, pos: *usize, visited: []u64, visitedCount: *usize, depth: int): bool {
+    if depth > 32 || visitedCount[0] >= len(visited) { return false }
+    let pLen: usize = nqPureCstrLen(path)
+    if pLen == 0 as usize { return false }
+    let h: u64 = nqPurePathHash(slice(path, pLen))
+    let vi: usize = 0 as usize
+    while vi < visitedCount[0] {
+        if visited[vi] == h { return true }
+        vi = vi + 1 as usize
+    }
+    visited[visitedCount[0]] = h
+    visitedCount[0] = visitedCount[0] + 1 as usize
+
+    let fLen: usize = 0 as usize
+    let fPtr: *u8 = nqPureReadFile(path, &fLen)
+    if fPtr == null || fLen == 0 as usize { return false }
+    let fSrc: []u8 = slice(fPtr, fLen)
+
+    let pathSlc: []u8 = slice(path, pLen)
+    let dirLen: usize = 0 as usize
+    let si: usize = pLen
+    while si > 0 as usize {
+        si = si - 1 as usize
+        if pathSlc[si] == 47 as u8 {
+            dirLen = si
+            break
+        }
+    }
+
+    let modPat: [u8; 7] = [109 as u8, 111 as u8, 100 as u8, 117 as u8, 108 as u8, 101 as u8, 32 as u8]
+    let impPat: [u8; 7] = [105 as u8, 109 as u8, 112 as u8, 111 as u8, 114 as u8, 116 as u8, 32 as u8]
+
+    let fi: usize = 0 as usize
+    while fi < fLen {
+        let fe: usize = fi
+        while fe < fLen && fSrc[fe] != 10 as u8 { fe = fe + 1 as usize }
+        let cs: usize = 0 as usize
+        let ce: usize = 0 as usize
+        nqPureTrimLine(fSrc, fi, fe, &cs, &ce)
+        if nqPureStartsWith(fSrc, cs, ce, slice(impPat)) {
+            let q1: usize = cs + 7 as usize
+            while q1 < ce && fSrc[q1] != 34 as u8 { q1 = q1 + 1 as usize }
+            if q1 + 1 as usize < ce {
+                let q2: usize = q1 + 1 as usize
+                while q2 < ce && fSrc[q2] != 34 as u8 { q2 = q2 + 1 as usize }
+                if q2 < ce && q2 > q1 + 1 as usize {
+                    let subBuf: [u8; 4096]
+                    let sp: usize = 0 as usize
+                    if dirLen > 0 as usize {
+                        nqPureAppendBytes(slice(subBuf), &sp, pathSlc, 0 as usize, dirLen)
+                        subBuf[sp] = 47 as u8
+                        sp = sp + 1 as usize
+                    }
+                    nqPureAppendBytes(slice(subBuf), &sp, fSrc, q1 + 1 as usize, q2)
+                    sp = nqPureCanonicalPath(slice(subBuf), sp)
+                    if !nqPureAppendImportRecursive(&subBuf[0], out, pos, visited, visitedCount, depth + 1) { return false }
+                }
+            }
+        } else if !nqPureStartsWith(fSrc, cs, ce, slice(modPat)) && !nqPureRedundantForwardProto(fSrc, cs, ce) {
+            if !nqPureAppendBytes(out, pos, fSrc, fi, fe) { return false }
+            if pos[0] >= len(out) { return false }
+            out[pos[0]] = 10 as u8
+            pos[0] = pos[0] + 1 as usize
+        }
+        fi = fe + 1 as usize
+    }
+    if pos[0] >= len(out) { return false }
+    out[pos[0]] = 10 as u8
+    pos[0] = pos[0] + 1 as usize
+    return true
+}
+
+export function nqPureReadWithLocalImports(path: *u8, outLen: *usize): *u8 {
+    let rawLen: usize = 0 as usize
+    let rawPtr: *u8 = nqPureReadFile(path, &rawLen)
+    if rawPtr == null || rawLen == 0 as usize {
+        outLen[0] = 0 as usize
+        return null
+    }
+    let rawSrc: []u8 = slice(rawPtr, rawLen)
+    let impPat: [u8; 7] = [105 as u8, 109 as u8, 112 as u8, 111 as u8, 114 as u8, 116 as u8, 32 as u8]
+    let hasImport: bool = false
+    let ri: usize = 0 as usize
+    while ri < rawLen {
+        let re: usize = ri
+        while re < rawLen && rawSrc[re] != 10 as u8 { re = re + 1 as usize }
+        let cs: usize = 0 as usize
+        let ce: usize = 0 as usize
+        nqPureTrimLine(rawSrc, ri, re, &cs, &ce)
+        if nqPureStartsWith(rawSrc, cs, ce, slice(impPat)) {
+            hasImport = true
+            break
+        }
+        ri = re + 1 as usize
+    }
+    if !hasImport {
+        outLen[0] = rawLen
+        return rawPtr
+    }
+
+    let outCap: usize = 8388608 as usize
+    let outPtr: *u8 = nqPureAlloc(outCap)
+    let out: []u8 = slice(outPtr, outCap)
+    let pos: usize = 0 as usize
+    let hdr: [u8; 39] = [
+        109 as u8, 111 as u8, 100 as u8, 117 as u8, 108 as u8, 101 as u8, 32 as u8,
+        110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 46 as u8,
+        99 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 114 as u8, 46 as u8,
+        115 as u8, 101 as u8, 108 as u8, 102 as u8, 104 as u8, 111 as u8, 115 as u8, 116 as u8, 46 as u8,
+        98 as u8, 117 as u8, 110 as u8, 100 as u8, 108 as u8, 101 as u8, 10 as u8
+    ]
+    nqPureAppendBytes(out, &pos, slice(hdr), 0 as usize, 39 as usize)
+    let visited: [u64; 256]
+    let visitedCount: usize = 0 as usize
+    if !nqPureAppendImportRecursive(path, out, &pos, slice(visited), &visitedCount, 0) {
+        outLen[0] = rawLen
+        return rawPtr
+    }
+    outLen[0] = pos
+    return outPtr
+}

@@ -32,3 +32,5 @@ Compiler/selfhost/elf_writer.noqeri
 Compiler/selfhost/native_x64.noqeri
 Compiler/selfhost/shlite.noqeri
 Compiler/selfhost/shlite_main.noqeri
+Compiler/selfhost/rt_pure.noqeri
+Compiler/selfhost/shlite_cli.noqeri

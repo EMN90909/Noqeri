@@ -131,6 +131,28 @@ function nqCEmitPrint(out: []u8, pos: *usize, argReg: isize, argType: int): bool
     return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
 }
 
+function nqCEmitFloatRangeCast(out: []u8, pos: *usize, leftReg: isize, lo: []u8, hi: []u8): bool {
+    let p0: [u8; 9] = [40 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8]
+    let p1: [u8; 5] = [41 as u8, 32 as u8, 62 as u8, 61 as u8, 32 as u8]
+    let p2: [u8; 11] = [32 as u8, 38 as u8, 38 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8]
+    let p3: [u8; 4] = [41 as u8, 32 as u8, 60 as u8, 32 as u8]
+    let p4: [u8; 20] = [41 as u8, 32 as u8, 63 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8]
+    let p5: [u8; 26] = [41 as u8, 32 as u8, 58 as u8, 32 as u8, 40 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 44 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 48 as u8, 41 as u8, 41 as u8]
+    let p6: [u8; 2] = [59 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(p0, 9 as usize)) { return false }
+    if !nqCEmitReg(out, pos, leftReg) { return false }
+    if !nqCEmitPutStr(out, pos, slice(p1, 5 as usize)) { return false }
+    if !nqCEmitPutStr(out, pos, lo) { return false }
+    if !nqCEmitPutStr(out, pos, slice(p2, 11 as usize)) { return false }
+    if !nqCEmitReg(out, pos, leftReg) { return false }
+    if !nqCEmitPutStr(out, pos, slice(p3, 4 as usize)) { return false }
+    if !nqCEmitPutStr(out, pos, hi) { return false }
+    if !nqCEmitPutStr(out, pos, slice(p4, 20 as usize)) { return false }
+    if !nqCEmitReg(out, pos, leftReg) { return false }
+    if !nqCEmitPutStr(out, pos, slice(p5, 26 as usize)) { return false }
+    return nqCEmitPutStr(out, pos, slice(p6, 2 as usize))
+}
+
 function nqCEmitCast(out: []u8, pos: *usize, ins: *NqNirInstruction, srcIsFloat: bool): bool {
     let tc: int = ins.typeCode
     if !nqCEmitPutPack(out, pos, 8224 as u64, 2 as usize) { return false }
@@ -142,6 +164,36 @@ function nqCEmitCast(out: []u8, pos: *usize, ins: *NqNirInstruction, srcIsFloat:
         return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
     }
     if tc != nqAstTypeFloat() && srcIsFloat {
+        if tc == nqAstTypeI8() {
+            let lo: [u8; 6] = [45 as u8, 49 as u8, 50 as u8, 56 as u8, 46 as u8, 48 as u8]
+            let hi: [u8; 5] = [49 as u8, 50 as u8, 56 as u8, 46 as u8, 48 as u8]
+            return nqCEmitFloatRangeCast(out, pos, ins.left, slice(lo), slice(hi))
+        }
+        if tc == nqAstTypeU8() {
+            let lo: [u8; 3] = [48 as u8, 46 as u8, 48 as u8]
+            let hi: [u8; 5] = [50 as u8, 53 as u8, 54 as u8, 46 as u8, 48 as u8]
+            return nqCEmitFloatRangeCast(out, pos, ins.left, slice(lo), slice(hi))
+        }
+        if tc == nqAstTypeI16() {
+            let lo: [u8; 8] = [45 as u8, 51 as u8, 50 as u8, 55 as u8, 54 as u8, 56 as u8, 46 as u8, 48 as u8]
+            let hi: [u8; 7] = [51 as u8, 50 as u8, 55 as u8, 54 as u8, 56 as u8, 46 as u8, 48 as u8]
+            return nqCEmitFloatRangeCast(out, pos, ins.left, slice(lo), slice(hi))
+        }
+        if tc == nqAstTypeU16() {
+            let lo: [u8; 3] = [48 as u8, 46 as u8, 48 as u8]
+            let hi: [u8; 7] = [54 as u8, 53 as u8, 53 as u8, 51 as u8, 54 as u8, 46 as u8, 48 as u8]
+            return nqCEmitFloatRangeCast(out, pos, ins.left, slice(lo), slice(hi))
+        }
+        if tc == nqAstTypeI32() {
+            let lo: [u8; 13] = [45 as u8, 50 as u8, 49 as u8, 52 as u8, 55 as u8, 52 as u8, 56 as u8, 51 as u8, 54 as u8, 52 as u8, 56 as u8, 46 as u8, 48 as u8]
+            let hi: [u8; 12] = [50 as u8, 49 as u8, 52 as u8, 55 as u8, 52 as u8, 56 as u8, 51 as u8, 54 as u8, 52 as u8, 56 as u8, 46 as u8, 48 as u8]
+            return nqCEmitFloatRangeCast(out, pos, ins.left, slice(lo), slice(hi))
+        }
+        if tc == nqAstTypeU32() {
+            let lo: [u8; 3] = [48 as u8, 46 as u8, 48 as u8]
+            let hi: [u8; 12] = [52 as u8, 50 as u8, 57 as u8, 52 as u8, 57 as u8, 54 as u8, 55 as u8, 50 as u8, 57 as u8, 54 as u8, 46 as u8, 48 as u8]
+            return nqCEmitFloatRangeCast(out, pos, ins.left, slice(lo), slice(hi))
+        }
         if !(nqCEmitPutPack(out, pos, 8385478439673424168 as u64, 8 as usize) && nqCEmitPutPack(out, pos, 2911069637295828521 as u64, 8 as usize)) { return false }
         if !nqCEmitReg(out, pos, ins.left) { return false }
         return nqCEmitPutPack(out, pos, 670505 as u64, 3 as usize)
@@ -497,11 +549,28 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                     source[ins.sourceStart] == 112 as u8 && source[ins.sourceStart + 1 as usize] == 114 as u8 &&
                     source[ins.sourceStart + 2 as usize] == 105 as u8 && source[ins.sourceStart + 3 as usize] == 110 as u8 &&
                     source[ins.sourceStart + 4 as usize] == 116 as u8 && callArgCount == 1 as usize
+                let isSliceCall: bool = ins.sourceEnd - ins.sourceStart == 5 as usize && ins.sourceEnd <= len(source) &&
+                    source[ins.sourceStart] == 115 as u8 && source[ins.sourceStart + 1 as usize] == 108 as u8 &&
+                    source[ins.sourceStart + 2 as usize] == 105 as u8 && source[ins.sourceStart + 3 as usize] == 99 as u8 &&
+                    source[ins.sourceStart + 4 as usize] == 101 as u8 && callArgCount >= 1 as usize
                 if isPrint {
                     let argReg: isize = callArgs[0]
                     let argType: int = nqAstTypeInt()
                     if argReg >= 0 as isize && (argReg as usize) < 4096 as usize { argType = regTypes[argReg as usize] }
                     if !nqCEmitPrint(out, &pos, argReg, argType) { return -961 as isize }
+                    callArgCount = 0 as usize
+                } else if isSliceCall {
+                    let argReg: isize = callArgs[0]
+                    if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && argReg >= 0 as isize && (argReg as usize) < 4096 as usize {
+                        regTypes[ins.dest as usize] = regTypes[argReg as usize]
+                    }
+                    if ins.dest >= 0 as isize {
+                        if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                        if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                        if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
+                        if !nqCEmitReg(out, &pos, argReg) { return -961 as isize }
+                        if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+                    }
                     callArgCount = 0 as usize
                 } else {
                     if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }

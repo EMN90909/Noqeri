@@ -2007,11 +2007,340 @@ function nqX64EmitAvx2AxpyVec32Scale(buf: []u8, pos: *usize, disp: u8): bool {
     return true
 }
 
+function nqX64StrtabEq(strtab: []u8, strLen: usize, nameOff: u32, lit: []u8): bool {
+    let off: usize = nameOff as usize
+    if off == 0 as usize || off + len(lit) >= strLen { return false }
+    let i: usize = 0 as usize
+    while i < len(lit) {
+        if strtab[off + i] != lit[i] { return false }
+        i = i + 1 as usize
+    }
+    return strtab[off + len(lit)] == 0 as u8
+}
+
+function nqX64SyscallNumber(strtab: []u8, strLen: usize, nameOff: u32): int {
+    // Prefix check: "nq_sys_" (110, 113, 95, 115, 121, 115, 95)
+    let off: usize = nameOff as usize
+    if off == 0 as usize || off + 8 as usize >= strLen { return -1 }
+    if strtab[off] != 110 as u8 || strtab[off + 1 as usize] != 113 as u8 || strtab[off + 2 as usize] != 95 as u8 ||
+       strtab[off + 3 as usize] != 115 as u8 || strtab[off + 4 as usize] != 121 as u8 || strtab[off + 5 as usize] != 115 as u8 ||
+       strtab[off + 6 as usize] != 95 as u8 { return -1 }
+    let c0: u8 = strtab[off + 7 as usize]
+    let c1: u8 = strtab[off + 8 as usize]
+    // read(0), write(1), open(2), close(3), lseek(8), mmap(9), munmap(11), access(21), fork(57), execve(59), exit(60), wait4(61), mkdir(83), unlink(87), chmod(90)
+    if c0 == 114 as u8 && c1 == 101 as u8 { return 0 }  // read
+    if c0 == 119 as u8 && c1 == 114 as u8 { return 1 }  // write
+    if c0 == 111 as u8 && c1 == 112 as u8 { return 2 }  // open
+    if c0 == 99 as u8 && c1 == 108 as u8 { return 3 }   // close
+    if c0 == 108 as u8 && c1 == 115 as u8 { return 8 }  // lseek
+    if c0 == 109 as u8 && c1 == 109 as u8 { return 9 }  // mmap
+    if c0 == 109 as u8 && c1 == 117 as u8 { return 11 } // munmap
+    if c0 == 97 as u8 && c1 == 99 as u8 { return 21 }   // access
+    if c0 == 102 as u8 && c1 == 111 as u8 { return 57 } // fork
+    if c0 == 101 as u8 && c1 == 120 as u8 {
+        if off + 9 as usize < strLen && strtab[off + 9 as usize] == 101 as u8 { return 59 } // execve
+        return 60 // exit
+    }
+    if c0 == 119 as u8 && c1 == 97 as u8 { return 61 }  // wait4
+    if c0 == 109 as u8 && c1 == 107 as u8 { return 83 }  // mkdir
+    if c0 == 117 as u8 && c1 == 110 as u8 { return 87 }  // unlink
+    if c0 == 99 as u8 && c1 == 104 as u8 { return 90 }   // chmod
+    return -1
+}
+
+function nqX64EmitSyscallStub(textBuf: []u8, textPos: *usize, sysNr: int): bool {
+    if sysNr == 9 || sysNr == 61 {
+        // mov r10, rcx (49 89 ca)
+        if !nqX64Put8(textBuf, textPos, 0x49 as u8) || !nqX64Put8(textBuf, textPos, 0x89 as u8) || !nqX64Put8(textBuf, textPos, 0xca as u8) { return false }
+    }
+    // mov rax, sysNr (48 c7 c0 <imm32>)
+    if !nqX64Put8(textBuf, textPos, 0x48 as u8) || !nqX64Put8(textBuf, textPos, 0xc7 as u8) || !nqX64Put8(textBuf, textPos, 0xc0 as u8) { return false }
+    if !nqX64PutI32(textBuf, textPos, sysNr as i64) { return false }
+    // syscall; ret (0f 05 c3)
+    return nqX64Put8(textBuf, textPos, 0x0f as u8) && nqX64Put8(textBuf, textPos, 0x05 as u8) && nqX64Put8(textBuf, textPos, 0xc3 as u8)
+}
+
+function nqX64EmitBytes(textBuf: []u8, textPos: *usize, bytes: []u8): bool {
+    let i: usize = 0 as usize
+    while i < len(bytes) {
+        if !nqX64Put8(textBuf, textPos, bytes[i]) { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqX64EmitPrintI64Stub(textBuf: []u8, textPos: *usize): bool {
+    let code: [u8; 95] = [
+        0x53 as u8, 0x48 as u8, 0x83 as u8, 0xec as u8, 0x20 as u8, 0x48 as u8, 0x89 as u8, 0xf8 as u8,
+        0x48 as u8, 0x8d as u8, 0x74 as u8, 0x24 as u8, 0x1f as u8, 0xc6 as u8, 0x06 as u8, 0x0a as u8,
+        0x48 as u8, 0xc7 as u8, 0xc1 as u8, 0x0a as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x45 as u8,
+        0x31 as u8, 0xc0 as u8, 0x48 as u8, 0x85 as u8, 0xc0 as u8, 0x7d as u8, 0x09 as u8, 0x41 as u8,
+        0xb8 as u8, 0x01 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x48 as u8, 0xf7 as u8, 0xd8 as u8,
+        0x48 as u8, 0xff as u8, 0xce as u8, 0x31 as u8, 0xd2 as u8, 0x48 as u8, 0xf7 as u8, 0xf1 as u8,
+        0x80 as u8, 0xc2 as u8, 0x30 as u8, 0x88 as u8, 0x16 as u8, 0x48 as u8, 0x85 as u8, 0xc0 as u8,
+        0x75 as u8, 0xee as u8, 0x45 as u8, 0x85 as u8, 0xc0 as u8, 0x74 as u8, 0x06 as u8, 0x48 as u8,
+        0xff as u8, 0xce as u8, 0xc6 as u8, 0x06 as u8, 0x2d as u8, 0x48 as u8, 0x8d as u8, 0x54 as u8,
+        0x24 as u8, 0x20 as u8, 0x48 as u8, 0x29 as u8, 0xf2 as u8, 0xbf as u8, 0x01 as u8, 0x00 as u8,
+        0x00 as u8, 0x00 as u8, 0xb8 as u8, 0x01 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x0f as u8,
+        0x05 as u8, 0x48 as u8, 0x83 as u8, 0xc4 as u8, 0x20 as u8, 0x5b as u8, 0xc3 as u8
+    ]
+    return nqX64EmitBytes(textBuf, textPos, slice(code))
+}
+
+function nqX64EmitBoundsTrapStub(textBuf: []u8, textPos: *usize): bool {
+    let code: [u8; 12] = [
+        0xbf as u8, 0x86 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0xb8 as u8, 0x3c as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x0f as u8, 0x05 as u8
+    ]
+    return nqX64EmitBytes(textBuf, textPos, slice(code))
+}
+
+function nqX64EmitArenaMarkStub(textBuf: []u8, textPos: *usize): bool {
+    let code: [u8; 3] = [0x31 as u8, 0xc0 as u8, 0xc3 as u8]
+    return nqX64EmitBytes(textBuf, textPos, slice(code))
+}
+
+function nqX64EmitArenaResetStub(textBuf: []u8, textPos: *usize): bool {
+    return nqX64Put8(textBuf, textPos, 0xc3 as u8)
+}
+
+function nqX64EmitArenaAllocStub(textBuf: []u8, textPos: *usize): bool {
+    let code: [u8; 50] = [
+        0x48 as u8, 0x89 as u8, 0xfe as u8, 0x48 as u8, 0x81 as u8, 0xfe as u8, 0x00 as u8, 0x10 as u8,
+        0x00 as u8, 0x00 as u8, 0x73 as u8, 0x07 as u8, 0x48 as u8, 0xc7 as u8, 0xc6 as u8, 0x00 as u8,
+        0x10 as u8, 0x00 as u8, 0x00 as u8, 0x31 as u8, 0xff as u8, 0xba as u8, 0x03 as u8, 0x00 as u8,
+        0x00 as u8, 0x00 as u8, 0x41 as u8, 0xba as u8, 0x22 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x49 as u8, 0xc7 as u8, 0xc0 as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0x45 as u8,
+        0x31 as u8, 0xc9 as u8, 0xb8 as u8, 0x09 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x0f as u8,
+        0x05 as u8, 0xc3 as u8
+    ]
+    return nqX64EmitBytes(textBuf, textPos, slice(code))
+}
+
+function nqElfWriteProgramHeader64(buffer: []u8, offset: usize, pType: u32, pFlags: u32,
+        pOffset: u64, pVaddr: u64, pFilesz: u64, pMemsz: u64, pAlign: u64): bool {
+    if !nqObjectZero(buffer, offset, 56 as usize) { return false }
+    if !nqObjectWriteU32LE(buffer, offset, pType) { return false }
+    if !nqObjectWriteU32LE(buffer, offset + 4 as usize, pFlags) { return false }
+    if !nqObjectWriteU64LE(buffer, offset + 8 as usize, pOffset) { return false }
+    if !nqObjectWriteU64LE(buffer, offset + 16 as usize, pVaddr) { return false }
+    if !nqObjectWriteU64LE(buffer, offset + 24 as usize, pVaddr) { return false }
+    if !nqObjectWriteU64LE(buffer, offset + 32 as usize, pFilesz) { return false }
+    if !nqObjectWriteU64LE(buffer, offset + 40 as usize, pMemsz) { return false }
+    return nqObjectWriteU64LE(buffer, offset + 48 as usize, pAlign)
+}
+
+function nqElfWriteExecHeader64(buffer: []u8, target: int, entryVaddr: u64, phoff: u64, phnum: u16): bool {
+    if !nqObjectZero(buffer, 0 as usize, 64 as usize) { return false }
+    buffer[0] = 0x7f as u8
+    buffer[1] = 69 as u8
+    buffer[2] = 76 as u8
+    buffer[3] = 70 as u8
+    buffer[4] = 2 as u8 // ELFCLASS64
+    buffer[5] = 1 as u8 // little endian
+    buffer[6] = 1 as u8 // EV_CURRENT
+    if !nqObjectWriteU16LE(buffer, 16 as usize, 2 as u16) { return false } // ET_EXEC
+    if !nqObjectWriteU16LE(buffer, 18 as usize, nqElfMachine(target)) { return false }
+    if !nqObjectWriteU32LE(buffer, 20 as usize, 1 as u32) { return false }
+    if !nqObjectWriteU64LE(buffer, 24 as usize, entryVaddr) { return false }
+    if !nqObjectWriteU64LE(buffer, 32 as usize, phoff) { return false }
+    if !nqObjectWriteU16LE(buffer, 52 as usize, 64 as u16) { return false }
+    if !nqObjectWriteU16LE(buffer, 54 as usize, 56 as u16) { return false }
+    return nqObjectWriteU16LE(buffer, 56 as usize, phnum)
+}
+
+function nqElfFinishExecutable64(buffer: []u8, target: int, entrySymName: []u8,
+        textBuf: []u8, textPosIn: usize, rodataBuf: []u8, rodataPos: usize, dataBuf: []u8, dataPos: usize,
+        strtabBuf: []u8, strtabPos: usize, syms: []NqX64Sym, symCount: usize,
+        textRelas: []NqX64Rela, textRelaCountIn: usize, dataRelas: []NqX64Rela, dataRelaCount: usize,
+        lastFnSymIdx: usize): isize {
+    let textPos: usize = textPosIn
+    let textRelaCount: usize = textRelaCountIn
+    let rtPrintLit: [u8; 15] = [110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8, 95 as u8, 105 as u8, 54 as u8, 52 as u8]
+    let rtBoundsLit: [u8; 17] = [110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 98 as u8, 111 as u8, 117 as u8, 110 as u8, 100 as u8, 115 as u8, 95 as u8, 116 as u8, 114 as u8, 97 as u8, 112 as u8]
+    let rtAllocLit: [u8; 17] = [110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 97 as u8, 114 as u8, 101 as u8, 110 as u8, 97 as u8, 95 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8, 99 as u8]
+    let rtMarkLit: [u8; 16] = [110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 97 as u8, 114 as u8, 101 as u8, 110 as u8, 97 as u8, 95 as u8, 109 as u8, 97 as u8, 114 as u8, 107 as u8]
+    let rtResetLit: [u8; 17] = [110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 97 as u8, 114 as u8, 101 as u8, 110 as u8, 97 as u8, 95 as u8, 114 as u8, 101 as u8, 115 as u8, 101 as u8, 116 as u8]
+    let si: usize = 1 as usize
+    while si < symCount {
+        if syms[si].shndx == 0 as u16 {
+            let sysNr: int = nqX64SyscallNumber(strtabBuf, strtabPos, syms[si].nameOff)
+            if sysNr >= 0 {
+                let stubOff: usize = textPos
+                if !nqX64EmitSyscallStub(textBuf, &textPos, sysNr) { return -2 as isize }
+                syms[si].shndx = 1 as u16
+                syms[si].value = stubOff as u64
+                syms[si].size = (textPos - stubOff) as u64
+            } else if nqX64StrtabEq(strtabBuf, strtabPos, syms[si].nameOff, slice(rtPrintLit)) {
+                let stubOff: usize = textPos
+                if !nqX64EmitPrintI64Stub(textBuf, &textPos) { return -2 as isize }
+                syms[si].shndx = 1 as u16
+                syms[si].value = stubOff as u64
+                syms[si].size = (textPos - stubOff) as u64
+            } else if nqX64StrtabEq(strtabBuf, strtabPos, syms[si].nameOff, slice(rtBoundsLit)) {
+                let stubOff: usize = textPos
+                if !nqX64EmitBoundsTrapStub(textBuf, &textPos) { return -2 as isize }
+                syms[si].shndx = 1 as u16
+                syms[si].value = stubOff as u64
+                syms[si].size = (textPos - stubOff) as u64
+            } else if nqX64StrtabEq(strtabBuf, strtabPos, syms[si].nameOff, slice(rtAllocLit)) {
+                let stubOff: usize = textPos
+                if !nqX64EmitArenaAllocStub(textBuf, &textPos) { return -2 as isize }
+                syms[si].shndx = 1 as u16
+                syms[si].value = stubOff as u64
+                syms[si].size = (textPos - stubOff) as u64
+            } else if nqX64StrtabEq(strtabBuf, strtabPos, syms[si].nameOff, slice(rtMarkLit)) {
+                let stubOff: usize = textPos
+                if !nqX64EmitArenaMarkStub(textBuf, &textPos) { return -2 as isize }
+                syms[si].shndx = 1 as u16
+                syms[si].value = stubOff as u64
+                syms[si].size = (textPos - stubOff) as u64
+            } else if nqX64StrtabEq(strtabBuf, strtabPos, syms[si].nameOff, slice(rtResetLit)) {
+                let stubOff: usize = textPos
+                if !nqX64EmitArenaResetStub(textBuf, &textPos) { return -2 as isize }
+                syms[si].shndx = 1 as u16
+                syms[si].value = stubOff as u64
+                syms[si].size = (textPos - stubOff) as u64
+            }
+        }
+        si = si + 1 as usize
+    }
+
+    let ri: usize = 0 as usize
+    while ri < textRelaCount {
+        if syms[textRelas[ri].symIndex as usize].shndx == 0 as u16 { return -40 as isize }
+        ri = ri + 1 as usize
+    }
+    ri = 0 as usize
+    while ri < dataRelaCount {
+        if syms[dataRelas[ri].symIndex as usize].shndx == 0 as u16 { return -40 as isize }
+        ri = ri + 1 as usize
+    }
+
+    let entrySymIdx: isize = -1 as isize
+    if len(entrySymName) > 0 as usize {
+        si = 1 as usize
+        while si < symCount {
+            if syms[si].shndx == 1 as u16 && nqX64StrtabEq(strtabBuf, strtabPos, syms[si].nameOff, entrySymName) {
+                entrySymIdx = si as isize
+                break
+            }
+            si = si + 1 as usize
+        }
+    }
+    if entrySymIdx < 0 as isize { entrySymIdx = lastFnSymIdx as isize }
+
+    let startOff: usize = textPos
+    let startPre: [u8; 13] = [
+        0x48 as u8, 0x8b as u8, 0x3c as u8, 0x24 as u8,
+        0x48 as u8, 0x8d as u8, 0x74 as u8, 0x24 as u8, 0x08 as u8,
+        0x48 as u8, 0x83 as u8, 0xe4 as u8, 0xf0 as u8
+    ]
+    let pi: usize = 0 as usize
+    while pi < 13 as usize {
+        if !nqX64Put8(textBuf, &textPos, startPre[pi]) { return -2 as isize }
+        pi = pi + 1 as usize
+    }
+    if !nqX64Put8(textBuf, &textPos, 0xe8 as u8) { return -2 as isize }
+    if !nqX64AddRela(textRelas, &textRelaCount, textPos as u64, entrySymIdx as u32, 4 as u32, -4 as i64) { return -3 as isize }
+    if !nqX64PutI32(textBuf, &textPos, 0 as i64) { return -2 as isize }
+    let startPost: [u8; 10] = [
+        0x48 as u8, 0x89 as u8, 0xc7 as u8,
+        0xb8 as u8, 0x3c as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x0f as u8, 0x05 as u8
+    ]
+    pi = 0 as usize
+    while pi < 10 as usize {
+        if !nqX64Put8(textBuf, &textPos, startPost[pi]) { return -2 as isize }
+        pi = pi + 1 as usize
+    }
+
+    let baseVaddr: u64 = 4194304 as u64
+    let textStart: usize = 4096 as usize
+    let textVaddr: u64 = baseVaddr + textStart as u64
+    let rodataStart: usize = nqX64AlignUp(textStart + textPos, 16 as usize)
+    let rodataVaddr: u64 = baseVaddr + rodataStart as u64
+    let dataStart: usize = nqX64AlignUp(rodataStart + rodataPos, 4096 as usize)
+    let dataVaddr: u64 = baseVaddr + dataStart as u64
+    let phnum: u16 = 1 as u16
+    let totalBytes: usize = rodataStart + rodataPos
+    if dataPos > 0 as usize {
+        phnum = 2 as u16
+        totalBytes = dataStart + dataPos
+    }
+
+    ri = 0 as usize
+    while ri < textRelaCount {
+        let symIdx: usize = textRelas[ri].symIndex as usize
+        let sv: u64 = textVaddr + syms[symIdx].value
+        if syms[symIdx].shndx == 2 as u16 { sv = rodataVaddr + syms[symIdx].value }
+        else if syms[symIdx].shndx == 3 as u16 { sv = dataVaddr + syms[symIdx].value }
+        let rt: u32 = textRelas[ri].relocType
+        let rOff: usize = textRelas[ri].offset as usize
+        if rt == 2 as u32 || rt == 4 as u32 {
+            let pv: u64 = textVaddr + rOff as u64
+            let val: i64 = (sv as i64) - (pv as i64) + textRelas[ri].addend
+            if !nqX64PatchI32(textBuf, rOff, val) { return -3 as isize }
+        } else if rt == 1 as u32 {
+            let val: i64 = (sv as i64) + textRelas[ri].addend
+            let pTmp: usize = rOff
+            if !nqX64PutI64(textBuf, &pTmp, val) { return -3 as isize }
+        } else { return -3 as isize }
+        ri = ri + 1 as usize
+    }
+
+    ri = 0 as usize
+    while ri < dataRelaCount {
+        let symIdx: usize = dataRelas[ri].symIndex as usize
+        let sv: u64 = textVaddr + syms[symIdx].value
+        if syms[symIdx].shndx == 2 as u16 { sv = rodataVaddr + syms[symIdx].value }
+        else if syms[symIdx].shndx == 3 as u16 { sv = dataVaddr + syms[symIdx].value }
+        let rt: u32 = dataRelas[ri].relocType
+        let rOff: usize = dataRelas[ri].offset as usize
+        if rt == 1 as u32 {
+            let val: i64 = (sv as i64) + dataRelas[ri].addend
+            let pTmp: usize = rOff
+            if !nqX64PutI64(dataBuf, &pTmp, val) { return -3 as isize }
+        } else { return -3 as isize }
+        ri = ri + 1 as usize
+    }
+
+    if len(buffer) < totalBytes { return -2 as isize }
+    if !nqObjectZero(buffer, 0 as usize, totalBytes) { return -2 as isize }
+    if !nqElfWriteExecHeader64(buffer, target, textVaddr + startOff as u64, 64 as u64, phnum) { return -3 as isize }
+    let rxSz: u64 = (rodataStart + rodataPos) as u64
+    if !nqElfWriteProgramHeader64(buffer, 64 as usize, 1 as u32, 5 as u32, 0 as u64, baseVaddr, rxSz, rxSz, 4096 as u64) { return -3 as isize }
+    if dataPos > 0 as usize {
+        if !nqElfWriteProgramHeader64(buffer, 120 as usize, 1 as u32, 6 as u32, dataStart as u64, dataVaddr, dataPos as u64, dataPos as u64, 4096 as u64) { return -3 as isize }
+    }
+    let ci: usize = 0 as usize
+    while ci < textPos { buffer[textStart + ci] = textBuf[ci] ci = ci + 1 as usize }
+    ci = 0 as usize
+    while ci < rodataPos { buffer[rodataStart + ci] = rodataBuf[ci] ci = ci + 1 as usize }
+    ci = 0 as usize
+    while ci < dataPos { buffer[dataStart + ci] = dataBuf[ci] ci = ci + 1 as usize }
+    return totalBytes as isize
+}
+
 // Main multi-function ELF64 object emitter.
 // If entryAsNoqeriEntry is true and len(functions) == 1, exports the single function as "noqeri_entry".
 export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
         functions: []NqNirFunction, instructions: []NqNirInstruction,
         entryAsNoqeriEntry: bool): isize {
+    let empty: [u8; 1]
+    return nqElfWriteModule64Impl(buffer, target, source, functions, instructions, entryAsNoqeriEntry, false, slice(empty, 0 as usize))
+}
+
+export function nqElfWriteExecutable64(buffer: []u8, target: int, source: []u8,
+        functions: []NqNirFunction, instructions: []NqNirInstruction,
+        entrySymName: []u8): isize {
+    return nqElfWriteModule64Impl(buffer, target, source, functions, instructions, false, true, entrySymName)
+}
+
+function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
+        functions: []NqNirFunction, instructions: []NqNirInstruction,
+        entryAsNoqeriEntry: bool, emitExec: bool, entrySymName: []u8): isize {
     if target != nqTargetLinuxX64() { return -1 as isize }
     if len(functions) == 0 as usize { return -1 as isize }
 
@@ -3291,6 +3620,9 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                     if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
                     raxReg = ins.dest
                 }
+                if ins.typeCode == nqAstTypeSlice() && ins.dest >= 0 as isize && (ins.dest as usize) < numRegs {
+                    regIsSlice[ins.dest as usize] = true
+                }
             } else if op == nqNirConstI64() {
                 if ins.dest >= 0 as isize && (ins.dest as usize) < numRegs && regIsConst[ins.dest as usize] {
                     // Materialized on demand via regIsConst/regConstVal without stack traffic.
@@ -4148,8 +4480,8 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
                         if !nqX64EmitStoreRbp(slice(textBuf), &textPos, sDisp - 8 as usize, 0) { return -2 as isize }
                     } else {
                         if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, argR, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
-                        if arity == 2 as usize && (fn.symbol == symNativeMainId || fn.symbol == symNativeMainArm64Id || fn.symbol == symNativeMainDispatchId) {
-                            // rcx = rax (raw pointer from nqNativeMain* sourcePtr/outPtr)
+                        if arity == 2 as usize && !regIsSlice[argR as usize] {
+                            // rcx = rax (raw pointer)
                             if !nqX64EmitMovRR(slice(textBuf), &textPos, 1, 0) { return -2 as isize }
                         } else {
                             // rcx = [rax] (dereference slice descriptor data pointer)
@@ -4407,6 +4739,57 @@ export function nqElfWriteModule64(buffer: []u8, target: int, source: []u8,
 
         syms[fnLocalSymIdx[fIdx]].size = (textPos - fnCodeStart) as u64
         fIdx = fIdx + 1 as usize
+    }
+
+    // Resolve Linux x86-64 syscall stubs in both ET_EXEC and ET_REL
+    let siSys: usize = 1 as usize
+    while siSys < symCount {
+        if syms[siSys].shndx == 0 as u16 {
+            let sysNr: int = nqX64SyscallNumber(slice(strtabBuf), strtabPos, syms[siSys].nameOff)
+            if sysNr >= 0 {
+                let stubOff: usize = textPos
+                if !nqX64EmitSyscallStub(slice(textBuf), &textPos, sysNr) { return -2 as isize }
+                syms[siSys].shndx = 1 as u16
+                syms[siSys].value = stubOff as u64
+                syms[siSys].size = (textPos - stubOff) as u64
+            }
+        }
+        siSys = siSys + 1 as usize
+    }
+
+    if emitExec {
+        return nqElfFinishExecutable64(buffer, target, entrySymName,
+            slice(textBuf), textPos, slice(rodataBuf), rodataPos, slice(dataBuf), dataPos,
+            slice(strtabBuf), strtabPos, slice(syms), symCount,
+            slice(textRelas), textRelaCount, slice(dataRelas), dataRelaCount,
+            fnLocalSymIdx[len(functions) - 1 as usize])
+    }
+
+    // In ET_REL, if nqCliMain is exported, also emit global _start so `ld` needs zero C crt1.o
+    let cliMainLit: [u8; 9] = [110 as u8, 113 as u8, 67 as u8, 108 as u8, 105 as u8, 77 as u8, 97 as u8, 105 as u8, 110 as u8]
+    let startLit: [u8; 6] = [95 as u8, 115 as u8, 116 as u8, 97 as u8, 114 as u8, 116 as u8]
+    let cliSym: isize = -1 as isize
+    siSys = 1 as usize
+    while siSys < symCount {
+        if syms[siSys].shndx == 1 as u16 && nqX64StrtabEq(slice(strtabBuf), strtabPos, syms[siSys].nameOff, slice(cliMainLit)) {
+            cliSym = siSys as isize
+            break
+        }
+        siSys = siSys + 1 as usize
+    }
+    if cliSym >= 0 as isize {
+        let sOff: usize = textPos
+        if !nqX64Put32(slice(textBuf), &textPos, 0x243c8b48 as u32) { return -2 as isize }
+        if !nqX64Put32(slice(textBuf), &textPos, 0x24748d48 as u32) { return -2 as isize }
+        if !nqX64Put32(slice(textBuf), &textPos, 0xe4834808 as u32) { return -2 as isize }
+        if !nqX64Put8(slice(textBuf), &textPos, 0xf0 as u8) { return -2 as isize }
+        if !nqX64Put8(slice(textBuf), &textPos, 0xe8 as u8) { return -2 as isize }
+        if !nqX64AddRela(slice(textRelas), &textRelaCount, textPos as u64, cliSym as u32, 4 as u32, -4 as i64) { return -3 as isize }
+        if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+        if !nqX64Put32(slice(textBuf), &textPos, 0xb8c78948 as u32) { return -2 as isize }
+        if !nqX64Put32(slice(textBuf), &textPos, 0x0000003c as u32) { return -2 as isize }
+        if !nqX64Put8(slice(textBuf), &textPos, 0x0f as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x05 as u8) { return -2 as isize }
+        nqX64AddSym(slice(syms), &symCount, slice(strtabBuf), &strtabPos, slice(startLit), 0x12 as u8, 1 as u16, sOff as u64, (textPos - sOff) as u64, 0 as u64)
     }
 
     // Build .shstrtab: "\0.text\0.rodata\0.data\0.rela.text\0.rela.data\0.symtab\0.strtab\0.shstrtab\0"

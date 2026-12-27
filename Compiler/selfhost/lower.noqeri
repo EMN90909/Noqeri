@@ -1025,6 +1025,7 @@ export function nqLowerFunction(source: []u8, nodes: []NqAstNode, nodeIndex: isi
         if emitted < 0 as isize { return emitted }
         instructions[emitted as usize].symbol = nqNirSymbolId(source, paramName.start, paramName.end)
         instructions[emitted as usize].immediate = parameterIndex as i64
+        instructions[emitted as usize].typeCode = param.typeCode
         instructions[emitted as usize].sourceStart = paramName.start
         instructions[emitted as usize].sourceEnd = paramName.end
         let store: isize = nqLowerEmit(instructions, state, nqNirStore(), nqNirNoValue())
@@ -1068,7 +1069,10 @@ export function nqLowerProgram(source: []u8, nodes: []NqAstNode, first: isize, i
                 savedOwnedSymbols[saveIndex] = nqLowerOwnedSymbol(&state,saveIndex)
                 saveIndex = saveIndex + 1 as usize
             }
+            let savedNextReg: isize = state.nextRegister
+            state.nextRegister = 0 as isize
             let status: isize = nqLowerFunction(source, nodes, cursor, instructions, &state, &functions[functionCount])
+            state.nextRegister = savedNextReg
             state.ownedCount = savedOwnedCount
             let restoreIndex: usize = 0 as usize
             while restoreIndex < savedOwnedCount {

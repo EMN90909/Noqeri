@@ -53,4 +53,6 @@ Tools/sira/cache.noqeri
 Tools/sira/package.noqeri
 Tools/sira/sira_core.noqeri
 Compiler/selfhost/native_pipeline.noqeri
+Compiler/selfhost/rt_pure.noqeri
+Compiler/selfhost/cli_pure.noqeri
 tests/selfhost_native_source_smoke.noqeri

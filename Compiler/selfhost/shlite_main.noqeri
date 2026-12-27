@@ -25,9 +25,11 @@ export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize
     }
     let src: []u8 = slice(sourcePtr, sourceLen)
     let unsafeAllowed: bool = (mode / 256) % 2 == 1
+    let emitExec: bool = (mode / 1024) % 2 == 1
     let emitElf: bool = baseMode == 9
     if emitElf && (outPtr == null || outCap == 0 as usize) { return -901 as isize }
     let out: []u8 = slice(sourcePtr, 1 as usize)
     if emitElf { out = slice(outPtr, outCap) }
+    if emitElf && emitExec { return nqShliteCompileProgramExec(src, out, unsafeAllowed) }
     return nqShliteCompileProgram(src, out, emitElf, unsafeAllowed)
 }
