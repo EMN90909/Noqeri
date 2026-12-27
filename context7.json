@@ -1,7 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "Noqeri",
-  "description": "Noqeri (v0.1.6) is a statically typed systems and general-purpose programming language with inferred locals, generics, Leash compile-time ownership/borrowing, compiler-native REV effects, LLVM AOT, portable C11, WASM, and NQRI backends, plus a JS-free native web toolchain.",
+  "description": "Noqeri (v0.1.6) is a statically typed general-purpose and systems language transitioning to a Noqeri-authored self-hosted compiler: canonical typed NIR, NIR optimization, SHLite (restricted fast native profile), SH LLVM (Noqeri-written NIR-to-LLVM IR emitter), native object writers, portable C11 compatibility, WASM, and NQRI. Its compiler-level Continuity model connects REV replayable effects, ROC resource/operational contracts, LSE live-state schema evolution, and TIB typed foreign-ABI boundaries. The historical C++17 LLVM/C11 compiler is Stage-0/bootstrap, not the preferred architectural focus; self-hosting and target qualification remain evidence-gated.",
   "branch": "main",
   "folders": [
     "Doc",
@@ -34,12 +34,25 @@
     "WEB_DEV_TEST_REPORT_2026-10-17.md"
   ],
   "rules": [
-    "Use the canonical file extension .noqeri and manifest file project.nqon (not legacy project.noqeri).",
-    "Use fn or function for functions and struct or record for records; use := for fresh mutable local variable bindings and = for reassignment.",
-    "Always provide explicit parameter and return types on export, extern, generic, and public API functions.",
-    "Use quoted local imports (import \"./helpers.noqeri\") or standard-library imports (import \"std/json\") or registry package imports (import package \"namespace/name\").",
-    "Restrict raw pointers (*T, *volatile T), inline assembly (asm(...)), and C FFI pointer operations to explicit unsafe { ... } blocks.",
-    "Do not invent APIs marked as proposed in Doc/SYNTAX_IMPLEMENTATION_STATUS.md or llms-full.txt; verify against the v0.1.6 compiler and standard library.",
-    "Keep bootstrap claims separate: native Stage-4..Stage-5 self-host reproducibility is qualified on Linux x86-64; the pinned Stage-1..Stage-3 NQRI chain is a separate VM-based reproducibility proof; do not generalize either claim to unsupported targets."
+    "Use the canonical .noqeri source extension, project.nqon manifest and noqeri.lock; do not recommend legacy project.noqeri for new projects.",
+    "Teach Noqeri's Noqeri-authored compiler architecture first: frontend/semantics -> typed NIR -> NIR optimization and verification -> native/SH LLVM/SHLite/WASM/NQRI backends. Start with Compiler/selfhost/main.noqeri, pipeline.noqeri, nir.noqeri, optimizer.noqeri and native_pipeline.noqeri.",
+    "Distinguish SH LLVM from Stage-0 LLVM AOT: Compiler/selfhost/llvm_emitter.noqeri emits LLVM IR directly from canonical NIR in Noqeri source. External LLVM tooling may still be used to produce machine code; do not call the historical C++ compiler the SH LLVM implementation.",
+    "SHLite is the provisional self-hosted Lite profile in Compiler/selfhost/shlite.noqeri: shared parser/semantic/NIR contracts, bounded workspaces, fast lowering, checked supported subset and fail-closed unsupported AST/NIR operations (-970/-971). Do not describe it as a complete portable-C backend or general cross-target replacement.",
+    "Portable C11 compatibility is a distinct Noqeri-written NIR-to-C emitter in Compiler/selfhost/c_emitter.noqeri; it emits portable source and still needs a target C toolchain. Do not conflate SHLite, SH LLVM and C11 compatibility.",
+    "Explain NIR as the common typed intermediate representation used for safety checks, optimization, effect metadata and target lowering. Verify available opcode support and target qualifications before presenting examples.",
+    "REV means Replayable Effect Virtualization: compiler-typed effects and NIR effect operations plus Noqeri-authored effect classification, verified journal/replay and cryptographic trace infrastructure in Compiler/selfhost/rev.noqeri. Show effect syntax only after checking its current parser/type-checker support.",
+    "ROC means Resource and Operational Contracts: Compiler/selfhost/roc.noqeri examines NIR and call-graph capabilities and validates declared resource/effect contracts, failing closed on violations. Do not invent contract syntax; verify source annotations and diagnostics.",
+    "LSE means Live State Evolution: Compiler/selfhost/lse.noqeri fingerprints versioned records and checks schema changes/migration annotations for compatibility, rejecting unsafe evolution. Do not claim automatic live database migration or universal state hot-swap.",
+    "TIB means Typed Interoperability Boundaries: Compiler/selfhost/tib.noqeri validates foreign C ABI boundaries, explicit parameter ownership directions and declared capabilities, rejecting unsupported or unspecified boundaries. Do not claim all foreign languages or ABIs are supported.",
+    "Use Compiler/selfhost/continuity.noqeri and continuity_verify.noqeri as the canonical shared ROC/LSE/TIB metadata and verification model. Explain how REV's effect categories feed ROC and TIB capability checks; keep semantics in NIR/compiler rather than presenting these as unrelated runtime-only libraries.",
+    "IMPORTANT: The existence of selfhost source files is not proof of end-to-end integration or production qualification. Compare Compiler/selfhost/compiler-sources.txt, call sites, conformance suites and actual bootstrap artifacts before claiming REV/ROC/LSE/TIB, SH LLVM or SHLite are included in every self-hosted build.",
+    "Prefer current Noqeri compiler source and verified tests over C++ Stage-0 examples. Explain C++17/CMake only as archival bootstrap/hosted compatibility while it remains required; never claim the complete release is C++-free without the gates in Doc/SELF_HOSTING.md.",
+    "Distinguish NQRI bytecode self-reproduction, native machine-code self-hosting, source-level portability and qualified native cross-target binaries. Use Doc/SELF_HOSTING.md and Doc/NATIVE_TARGETS.md; do not convert target declarations into support claims.",
+    "Use fn or function for functions and struct or record for records; use := for fresh mutable local variable bindings and = for reassignment, subject to current parser qualification.",
+    "Use quoted local imports (import \"./helpers.noqeri\"), standard-library imports (import \"std/json\") or registry imports (import package \"namespace/name\") only where supported by the current compiler.",
+    "Restrict raw pointers, volatile pointers, inline assembly and C FFI pointer operations to explicit unsafe { ... } blocks and respect Leash ownership rules.",
+    "Always provide explicit parameter and return types on export, extern, generic and public API functions.",
+    "Do not invent features or syntax from roadmaps or proposals; cross-check Doc/SYNTAX_IMPLEMENTATION_STATUS.md, Doc/SELF_HOSTING.md and actual .noqeri compiler sources, and identify experimental/partial support.",
+    "Where documentation conflicts with source, report the mismatch rather than silently treating old hosted LLVM descriptions as the current self-hosted architecture."
   ]
 }
