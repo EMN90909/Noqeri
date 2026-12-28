@@ -104,7 +104,7 @@ struct DiagnosticHelp {
 };
 
 constexpr DiagnosticHelp kDiagnosticHelp[] = {
-    {"NQR-L1001", "Add a closing double quote (\\") to the string."},
+    {"NQR-L1001", "Add a closing double quote (\") to the string."},
     {"NQR-L1002", "Close the comment with */."},
     {"NQR-L1003", "Write at least one hexadecimal digit after 0x, for example 0xFF."},
     {"NQR-P2001", "Write a value or expression here, such as 42, name, or add(1, 2)."},
