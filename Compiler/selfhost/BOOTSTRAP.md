@@ -60,8 +60,8 @@ The Stage-0 C++ backend can already emit Linux x86-64 assembly for supported pro
 The canonical Stage-1 pin currently identifies:
 
 ```text
-sha256 ca495bd3a1bb73a1a0c6e12d20a83b97055fcfd6065ff4dcdef060fbc780e9f1
-bytes  6169133
+sha256 3749b5e021f0636c29f25f45f79a70961c8ee098ea0659044675201eb8083b12
+bytes  6504193
 ```
 
 That exact seed was reproduced by both GCC-built and Clang-built Stage-0 compilers in GitHub Actions run `39585410281`. In the same accepted run, Stage 2 and Stage 3 were byte-identical and both hashed to `7fed1cfc89ae551c3c2eaa5b3309311ddbfe7a075d890e7df5ef06c9e7a0a409`.
