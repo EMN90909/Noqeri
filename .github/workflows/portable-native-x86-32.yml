@@ -32,7 +32,7 @@ jobs:
           set -euo pipefail
           mkdir -p build-32
           for level in O0 O3; do
-            ./build-selfhost-native/noqeri emit-c tests/portable_native_scalar.noqeri "build-32/program-$level.c" "-$level"
+            ./build-selfhost-native/noqeri-stage4-native emit-c tests/portable_native_scalar.noqeri "build-32/program-$level.c" "-$level"
             gcc -m32 -std=c11 -O2 -Wno-unused-function "build-32/program-$level.c" -lm -o "build-32/program-$level"
             file "build-32/program-$level" | grep -F 'ELF 32-bit'
             gcc -std=c11 -O2 -Wno-unused-function "build-32/program-$level.c" -lm -o "build-32/program-$level-64"
