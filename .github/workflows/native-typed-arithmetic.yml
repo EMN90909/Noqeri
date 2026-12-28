@@ -135,24 +135,24 @@ jobs:
             actual="$("build-typed/float-casts-$level")"
             test "$actual" = "$reference"
           done
-          expect_trap() {
-            set +e
-            "$@" >/dev/null 2>&1
-            rc=$?
-            set -e
-            test "$rc" -ne 0
-          }
           for source in tests/native_float_cast_invalid_*.noqeri; do
-            if expect_trap ./build-typed/noqeri run "$source"; then :; else
-              echo "reference accepted invalid cast: $source" >&2
-              exit 1
-            fi
+            python3 - "$source" <<'PY'
+import subprocess, sys
+source = sys.argv[1]
+result = subprocess.run(["./build-typed/noqeri", "run", source],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if result.returncode == 0:
+    raise SystemExit(f"reference accepted invalid cast: {source}")
+PY
             output="build-typed/$(basename "$source" .noqeri)"
             node scripts/native-build.mjs "$source" "$output" --compiler=build-typed/noqeri --opt=-O0
-            if expect_trap "$output"; then :; else
-              echo "native accepted invalid cast: $source" >&2
-              exit 1
-            fi
+            python3 - "$output" "$source" <<'PY'
+import subprocess, sys
+output, source = sys.argv[1:]
+result = subprocess.run([output], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+if result.returncode == 0:
+    raise SystemExit(f"native accepted invalid cast: {source}")
+PY
           done
       - name: Qualify inferred anonymous local records
         shell: bash
