@@ -139,7 +139,7 @@ private:
         for(const auto& t:fn.paramTypes)if(!scalar(t.kind))return bad("non-scalar parameter");
         std::map<std::string,std::size_t> vars;
         for(const auto& p:fn.params)if(!vars.emplace(p,vars.size()).second)return bad("duplicate parameter");
-        for(const auto& i:fn.code)if(i.op==NirOp::Load||i.op==NirOp::Store)vars.emplace(i.text,vars.size());
+        for(const auto& i:fn.code)if(i.op==NirOp::Load||i.op==NirOp::Store||i.op==NirOp::AddressOf)vars.emplace(i.text,vars.size());
         next_=0;
         out_<<"define internal i64 "<<symbol<<"(";
         for(std::size_t n=0;n<fn.params.size();++n)out_<<(n?", ":"")<<"i64 %a"<<n;
@@ -350,6 +350,44 @@ private:
                 case NirOp::Return:{
                     if(i.dest||i.args.size()>1)return bad("invalid return");
                     auto a=i.args.empty()?std::string("0"):read(i.args[0]);out_<<"  ret i64 "<<a<<"\n";continue;
+                }
+                case NirOp::AtomicLoad:{
+                    const auto width=i.width?i.width:8;
+                    if(!i.dest||i.args.size()!=1||!scalar(kind)||(width!=1&&width!=2&&width!=4&&width!=8))
+                        return bad("atomic load shape/type");
+                    const auto address=read(i.args[0]);auto pointer=temp();
+                    out_<<"  "<<pointer<<" = inttoptr i64 "<<address<<" to ptr\n";
+                    const auto bits=static_cast<unsigned>(width*8);auto value=temp();
+                    out_<<"  "<<value<<" = load atomic i"<<bits<<", ptr "<<pointer<<" seq_cst, align "<<width<<"\n";
+                    if(bits<64){auto extended=temp();out_<<"  "<<extended<<" = "<<(signedType(kind)?"sext":"zext")<<" i"<<bits<<" "<<value<<" to i64\n";value=extended;}
+                    store(*i.dest,value);break;
+                }
+                case NirOp::AtomicStore:{
+                    const auto width=i.width?i.width:8;
+                    if(i.dest||i.args.size()!=2||(width!=1&&width!=2&&width!=4&&width!=8))
+                        return bad("atomic store shape/type");
+                    const auto address=read(i.args[0]);auto value=read(i.args[1]);auto pointer=temp();
+                    out_<<"  "<<pointer<<" = inttoptr i64 "<<address<<" to ptr\n";
+                    const auto bits=static_cast<unsigned>(width*8);
+                    if(bits<64){auto narrowed=temp();out_<<"  "<<narrowed<<" = trunc i64 "<<value<<" to i"<<bits<<"\n";value=narrowed;}
+                    out_<<"  store atomic i"<<bits<<" "<<value<<", ptr "<<pointer<<" seq_cst, align "<<width<<"\n";break;
+                }
+                case NirOp::AtomicExchange:{
+                    const auto width=i.width?i.width:8;
+                    if(!i.dest||i.args.size()!=2||!scalar(kind)||(width!=1&&width!=2&&width!=4&&width!=8))
+                        return bad("atomic exchange shape/type");
+                    const auto address=read(i.args[0]);auto value=read(i.args[1]);auto pointer=temp();
+                    out_<<"  "<<pointer<<" = inttoptr i64 "<<address<<" to ptr\n";
+                    const auto bits=static_cast<unsigned>(width*8);
+                    if(bits<64){auto narrowed=temp();out_<<"  "<<narrowed<<" = trunc i64 "<<value<<" to i"<<bits<<"\n";value=narrowed;}
+                    auto prev=temp();
+                    out_<<"  "<<prev<<" = atomicrmw xchg ptr "<<pointer<<", i"<<bits<<" "<<value<<" seq_cst, align "<<width<<"\n";
+                    if(bits<64){auto extended=temp();out_<<"  "<<extended<<" = "<<(signedType(kind)?"sext":"zext")<<" i"<<bits<<" "<<prev<<" to i64\n";prev=extended;}
+                    store(*i.dest,prev);break;
+                }
+                case NirOp::AtomicFence:{
+                    if(!shape(0,false))return bad("atomic fence shape");
+                    out_<<"  fence seq_cst\n";break;
                 }
                 case NirOp::Nop:break;
                 default:return bad("operation outside direct LLVM scalar subset");

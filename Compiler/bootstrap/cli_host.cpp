@@ -4,6 +4,7 @@
 #include "noqeri/gpu_backend.hpp"
 #include "noqeri/rev.hpp"
 #include "noqeri/wasm_backend.hpp"
+#include "noqeri/diagnostic_catalog.inc"
 #include <iomanip>
 #include <locale>
 #include <cmath>
@@ -790,31 +791,11 @@ int main(int argc, char** argv) {
             else if (flag == "--format=nqon") fmt = "nqon";
             else if (flag == "--format" && i + 1 < argc) fmt = argv[++i];
         }
-        struct ExplainEntry { const char* code; const char* title; const char* cause; const char* repair; };
-        static constexpr ExplainEntry kTable[] = {
-            {"NQR-L1001", "unterminated_string", "String literal reached EOF without closing quote", "Add closing '\"' to the string literal"},
-            {"NQR-L1002", "unterminated_comment", "Block comment reached EOF without */", "Close block comment with */"},
-            {"NQR-L1003", "invalid_hex_literal", "Hexadecimal prefix 0x requires at least one hex digit", "Write e.g. 0xFF"},
-            {"NQR-P2000", "syntax_expected_token", "Parser expected a specific delimiter or token", "Check surrounding delimiters (), [], {}, :, =, or :="},
-            {"NQR-P2040", "invalid_align_attribute", "@align attribute requires positive power-of-two bytes", "Use e.g. @align(16) or @align(64)"},
-            {"NQR-P2042", "missing_then_in_conditional", "Conditional expression if ... then ... else requires 'then'", "Write 'if cond then a else b'"},
-            {"NQR-P2043", "invalid_repeat_count", "Fixed repeat array [val; N] requires 1..65536 count", "Supply a constant positive integer count"},
-            {"NQR-T3000", "unknown_type", "Referenced type name is not declared", "Use built-in type or declare a struct/record"},
-            {"NQR-T3001", "assignment_type_mismatch", "Value type cannot be implicitly assigned to target type", "Use explicit 'as' cast or matching type"},
-            {"NQR-T3130", "conditional_branch_mismatch", "'if ... then ... else ...' branches have incompatible types", "Make both branches produce compatible types"},
-            {"NQR-T3131", "invalid_comprehension_source", "Comprehension requires array, slice, or list source", "Supply [T; N], [N]T, []T, or list<T>"},
-            {"NQR-T3132", "immutable_reference_mutation", "Cannot mutate through immutable checked reference &T", "Use '&mut T' for mutable borrowed targets"},
-            {"NQR-L4101", "escaping_local_borrow", "Reference borrowed from function-local storage cannot return", "Return owned value or borrow caller-owned storage"},
-            {"NQR-A4201", "conflicting_alias_mutation", "Cannot mutate storage while a live shared borrow overlaps", "End borrow reads before mutating or clone explicitly"},
-            {"NQR-S3100", "unsafe_required", "Raw pointer, extern, atomic, or asm operation needs unsafe", "Wrap only the raw operation in unsafe { ... }"},
-            {"NQR-S6101", "noalloc_violation", "@noalloc function allocates or calls an allocating helper", "Remove list/comprehension/heap allocation from @noalloc call path"},
-            {"NQR-S6102", "noblock_violation", "@noblock function calls a blocking primitive", "Remove blocking wait/sleep/lock calls from @noblock call path"}
-        };
-        const ExplainEntry* found = nullptr;
-        for (const auto& item : kTable) if (code == item.code) { found = &item; break; }
-        std::string title = found ? found->title : "diagnostic_code";
-        std::string cause = found ? found->cause : "See compiler output and Agent/diagnostics.json for code details.";
-        std::string repair = found ? found->repair : "Consult noqeri check --format=json or Agent/diagnostics.nqon.";
+        code = normalizeDiagnosticCode(std::move(code));
+        const DiagnosticCatalogEntry* found = findDiagnosticCatalogEntry(code);
+        std::string title = std::string(found ? found->title : kDiagnosticFallbackTitle);
+        std::string cause = std::string(found ? found->message : kDiagnosticFallbackMessage);
+        std::string repair = std::string(found ? found->help : kDiagnosticFallbackHelp);
         if (fmt == "json") {
             std::cout << "{\"schema_version\":1,\"code\":\"" << code << "\",\"title\":\"" << title
                       << "\",\"cause\":\"" << cause << "\",\"repair\":\"" << repair << "\"}\n";
