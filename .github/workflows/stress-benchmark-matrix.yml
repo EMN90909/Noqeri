@@ -1,0 +1,60 @@
+name: Stress, Differential Parity & Multi-Arch Benchmark Matrix
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x64-stress:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: stress-x64
+      - name: Pure-Noqeri Stage-4/5 Bootstrap & Zero-GC
+        run: |
+          bash scripts/bootstrap-native.sh
+          cmake -S . -B build-werror -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_WARNINGS_AS_ERRORS=ON
+          cmake --build build-werror --target noqeri --parallel "${NOQERI_BUILD_JOBS}"
+      - name: 24-Target Matrix (NIR, SHLite, SH LLVM, Pure-Noqeri Runtime)
+        run: bash tests/multi_target_matrix_test.sh
+      - name: Differential Parity, ASan/UBSan, REV Determinism & Fuzz Suite
+        run: python3 scripts/stress_differential_suite.py ./build-werror/noqeri
+      - name: Multi-Language Stress Benchmarks
+        run: python3 benchmarks/suite/rebuild_and_benchmark.py --skip-missing --suite all --workloads boot,bandwidth,modulo_heavy,matrix_heavy,sort_heavy,image_heavy
+
+  linux-arm64-stress:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Verify AArch64 Native
+        run: |
+          cmake -S . -B build-arm64 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build-arm64 --target noqeri --parallel 4
+          ./build-arm64/noqeri check examples/smart_irrigation/main.noqeri
+          python3 tests/native_division_matrix.py ./build-arm64/noqeri
+
+  macos-arm64-stress:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Verify macOS ARM64
+        run: |
+          cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build build-macos --target noqeri --parallel 4
+          ./build-macos/noqeri check examples/smart_irrigation/main.noqeri
+
+  windows-x64-stress:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Verify Windows x64 + MCP Stdio
+        run: |
+          cmake -S . -B build-win -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-win --target noqeri noqeri-mcp --config Release --parallel 4
+          ctest --test-dir build-win -C Release -R noqeri-mcp-stdio --output-on-failure

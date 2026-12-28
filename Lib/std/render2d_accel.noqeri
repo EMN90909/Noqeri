@@ -4,7 +4,9 @@ module noqeri.std.render2d_accel
 // Noqeri validates slice bounds before passing a borrowed pointer. Use only
 // ordinary nonvolatile writable memory. For mapped volatile framebuffers,
 // use os_framebuffer.noqeri instead.
+// @tib(own=borrowed)
 extern function nq_graphics_clear_argb32(pixels: *u32, count: usize, color: u32): int
+// @tib(own=borrowed)
 extern function nq_graphics_clear_rows_argb32(pixels: *u32, capacity: usize, width: usize, height: usize, pitch: usize, color: u32): int
 
 export function nqRenderClearAccelerated(pixels: []u32, color: u32): bool {

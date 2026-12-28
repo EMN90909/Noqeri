@@ -1009,6 +1009,79 @@ int main(int argc, char** argv) {
     }
     if (cmd == "stress" || cmd == "--stress") return runStress(argc, argv);
     if (cmd == "bindgen") return runBindgen(argc, argv);
+    if (cmd == "waslor") {
+        std::string sub = argc >= 3 ? argv[2] : "status";
+        std::string targetPath = ".";
+        std::string serverUrl = (std::getenv("WASLOR_URL") && *std::getenv("WASLOR_URL"))
+            ? std::getenv("WASLOR_URL") : "https://waslor.noethric.xyz";
+        std::string token = (std::getenv("WASLOR_TOKEN") && *std::getenv("WASLOR_TOKEN"))
+            ? std::getenv("WASLOR_TOKEN") : "";
+        for (int i = 3; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a.rfind("--url=", 0) == 0) serverUrl = a.substr(6);
+            else if (a == "--url" && i + 1 < argc) serverUrl = argv[++i];
+            else if (a.rfind("--token=", 0) == 0) token = a.substr(8);
+            else if (a == "--token" && i + 1 < argc) token = argv[++i];
+            else if (!a.empty() && a[0] != '-') targetPath = a;
+        }
+        const char* homeEnv = std::getenv("HOME");
+        const char* stateEnv = std::getenv("NOQERI_STATE_DIR");
+        const std::filesystem::path stateDir = (stateEnv && *stateEnv) ? std::filesystem::path(stateEnv)
+            : (std::filesystem::path(homeEnv && *homeEnv ? homeEnv : "/tmp") / ".noqeri");
+        std::filesystem::create_directories(stateDir);
+        const auto authPath = stateDir / "credentials.nqon";
+        if (token.empty() && std::filesystem::is_regular_file(authPath)) {
+            std::ifstream in(authPath);
+            std::string line;
+            while (std::getline(in, line)) {
+                if (line.rfind("waslor_token=", 0) == 0) { token = line.substr(13); break; }
+                if (line.rfind("token=", 0) == 0 && token.empty()) token = line.substr(6);
+            }
+        }
+        if (sub == "build") {
+            if (token.empty()) {
+                std::cerr << "NQR-WASLOR401: missing Waslor authentication token. Run `noqeri mcp --login` or set WASLOR_TOKEN.\n";
+                return 1;
+            }
+            const std::string manifest = std::filesystem::is_regular_file(std::filesystem::path(targetPath) / "project.nqon")
+                ? (std::filesystem::path(targetPath) / "project.nqon").string()
+                : (std::filesystem::is_regular_file(std::filesystem::path(targetPath) / "gantry.nqon")
+                    ? (std::filesystem::path(targetPath) / "gantry.nqon").string() : targetPath);
+            const std::string cmdLine = "curl -sS -f -X POST -H 'Authorization: Bearer " + token +
+                "' -H 'Content-Type: application/json' -d '{\"manifest\":\"" + manifest +
+                "\",\"version\":\"0.1.6\"}' '" + serverUrl + "/api/v1/builds'";
+            Diagnostics d;
+            const auto res = ProcessRunner{}.run("sh", {"-c", cmdLine}, d);
+            if (res.exitCode != 0) {
+                std::cerr << "NQR-WASLOR502: cloud build request failed against " << serverUrl << "\n";
+                return 1;
+            }
+            return 0;
+        }
+        std::cout << "waslor: server=" << serverUrl << " authenticated=" << (token.empty() ? "no" : "yes") << "\n";
+        return 0;
+    }
+    if (cmd == "run" && argc >= 3 && std::string(argv[2]) == "prowl") {
+        std::string serverUrl = (std::getenv("PROWL_URL") && *std::getenv("PROWL_URL"))
+            ? std::getenv("PROWL_URL") : "https://noemcp-tunnel.onrender.com";
+        std::string portOpt = "8765";
+        for (int i = 3; i < argc; ++i) {
+            std::string a = argv[i];
+            if (a.rfind("--url=", 0) == 0) serverUrl = a.substr(6);
+            else if (a == "--url" && i + 1 < argc) serverUrl = argv[++i];
+            else if (a.rfind("--port=", 0) == 0) portOpt = a.substr(7);
+            else if (a == "--port" && i + 1 < argc) portOpt = argv[++i];
+        }
+        const std::string cmdLine = "curl -sS -f -X POST -H 'Content-Type: application/json' -d '{\"port\":" +
+            portOpt + ",\"provider\":\"noqeri\"}' '" + serverUrl + "/api/tunnels'";
+        Diagnostics d;
+        const auto res = ProcessRunner{}.run("sh", {"-c", cmdLine}, d);
+        if (res.exitCode != 0) {
+            std::cerr << "NQR-PROWL502: failed to trigger Prowl endpoint at " << serverUrl << "\n";
+            return 1;
+        }
+        return 0;
+    }
     if (cmd == "mcp") {
         std::string sub = argc >= 3 ? argv[2] : "status";
         if (sub.rfind("--provider", 0) == 0 || sub.rfind("--domain", 0) == 0) sub = "live";
