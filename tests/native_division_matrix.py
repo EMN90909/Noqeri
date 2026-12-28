@@ -8,8 +8,10 @@ print ABI's signed-i64 decimal representation.
 """
 from pathlib import Path
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+COMPILER = sys.argv[1] if len(sys.argv) > 1 else "build-native/noqeri"
 WORK = ROOT / "build-native"
 WORK.mkdir(parents=True, exist_ok=True)
 SOURCE = WORK / "division_property.noqeri"
@@ -64,7 +66,7 @@ SOURCE.write_text("\n".join(lines) + "\n")
 for level in ["-O0", "-O3"]:
     subprocess.run([
         "node", "scripts/native-build.mjs",
-        str(SOURCE), str(OUTPUT), "--compiler=build-native/noqeri",
+        str(SOURCE), str(OUTPUT), f"--compiler={COMPILER}",
         f"--opt={level}",
     ], cwd=ROOT, check=True)
     data = subprocess.run([str(OUTPUT)], cwd=ROOT, check=True,

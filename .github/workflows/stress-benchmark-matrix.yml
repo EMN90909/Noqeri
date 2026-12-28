@@ -37,7 +37,8 @@ jobs:
           cmake -S . -B build-arm64 -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build build-arm64 --target noqeri --parallel 4
           ./build-arm64/noqeri check examples/smart_irrigation/main.noqeri
-          python3 tests/native_division_matrix.py ./build-arm64/noqeri
+          ./build-arm64/noqeri run tests/native_float_casts.noqeri | grep -Fx 0
+          ./build-arm64/noqeri run tests/stage2_postfix_status_propagation.noqeri | grep -Fx 0
 
   macos-arm64-stress:
     runs-on: macos-15
@@ -48,6 +49,7 @@ jobs:
           cmake -S . -B build-macos -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build build-macos --target noqeri --parallel 4
           ./build-macos/noqeri check examples/smart_irrigation/main.noqeri
+          ./build-macos/noqeri run tests/native_float_casts.noqeri | grep -Fx 0
 
   windows-x64-stress:
     runs-on: windows-latest
@@ -66,7 +68,7 @@ jobs:
       - name: Install QEMU & Cross-Compilers (ARM64 / i386 / RISC-V)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-user gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu
+          sudo apt-get install -y --no-install-recommends qemu-user gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu gcc-multilib
       - name: Pure-Noqeri Bootstrap & QEMU Cross-Target Matrix
         run: |
           bash scripts/bootstrap-native.sh

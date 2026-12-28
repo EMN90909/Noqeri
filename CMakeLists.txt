@@ -714,7 +714,7 @@ if(NOQERI_GRAPHICS_PORTABLE_BUILD)
  install(DIRECTORY Platforms/ PC/ Mac/ Android/
   DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/platforms
   FILES_MATCHING PATTERN "*.noqeri")
- install(FILES Brand/noqeri-logo.webp Brand/noqeri-mark.png
+ install(FILES Brand/noqeri-emblem.svg Brand/noqeri-banner.txt
   DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/brand)
  include(cmake/NoqeriPackaging.cmake)
  return()
@@ -1120,7 +1120,7 @@ install(DIRECTORY Database/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Database
 install(DIRECTORY Runtime/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Runtime FILES_MATCHING PATTERN "*.noqeri")
 install(DIRECTORY Parser/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Parser FILES_MATCHING PATTERN "*.noqeri")
 install(DIRECTORY Platforms/ PC/ Mac/ Android/ DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/platforms FILES_MATCHING PATTERN "*.noqeri")
-install(FILES Brand/noqeri-logo.webp Brand/noqeri-mark.png DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/brand)
+install(FILES Brand/noqeri-emblem.svg Brand/noqeri-banner.txt DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/brand)
 
 # Experimental PGAS transport. Kept separate from the compiler and mailbox
 # runtime until native Noqeri FFI linking and security qualification pass.
