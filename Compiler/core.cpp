@@ -10,6 +10,7 @@
 #include <optional>
 #include <chrono>
 #include <cstdlib>
+#include <string_view>
 
 namespace noe {
 namespace {
@@ -97,50 +98,67 @@ std::string jsonQuoted(const std::string& value) {
     out << '"';
     return out.str();
 }
+struct DiagnosticHelp {
+    std::string_view code;
+    std::string_view text;
+};
+
+constexpr DiagnosticHelp kDiagnosticHelp[] = {
+    {"NQR-L1001", "Add a closing double quote (\\") to the string."},
+    {"NQR-L1002", "Close the comment with */."},
+    {"NQR-L1003", "Write at least one hexadecimal digit after 0x, for example 0xFF."},
+    {"NQR-P2001", "Write a value or expression here, such as 42, name, or add(1, 2)."},
+    {"NQR-P2000", "Check the preceding punctuation or closing bracket."},
+    {"NQR-T3000", "Use a built-in type (int, float, bool, string) or declare a record type."},
+    {"NQR-T3002", "Declare this name with let or const before using it, or check the spelling."},
+    {"NQR-T3011", "Check the function name, or declare a function with that name."},
+    {"NQR-T3004", "Use a boolean expression, for example count > 0 or ready == true."},
+    {"NQR-T3005", "Return a value matching the function's declared return type."},
+    {"NQR-T3012", "Pass the number of arguments declared in the function signature."},
+    {"NQR-T3013", "Pass a value of the expected type or convert it explicitly with as."},
+    {"NQR-T3014", "Use let instead of const if this binding must change."},
+    {"NQR-L1000", "Remove this character or replace it with an operator or punctuation supported by Noqeri."},
+    {"NQR-P2004", "Assign to a declared variable or writable field, for example score = 10."},
+    {"NQR-P2010", "Only functions can be exported or external: export function name(...): Type { ... }."},
+    {"NQR-P2011", "Initialize the variable (let count = 0) or state its type (let count: int)."},
+    {"NQR-P2012", "Initialize const immediately, for example const limit = 10."},
+    {"NQR-P2021", "Write function square(x: int) = x * x or annotate the return explicitly."},
+    {"NQR-P2022", "Use for item in values { ... } with an array or slice."},
+    {"NQR-T3001", "Change the initializer to match the declared type; use an explicit as cast for deliberate numeric conversions."},
+    {"NQR-T3003", "Rename one declaration or move it into a different scope."},
+    {"NQR-T3006", "Use numeric operands for arithmetic and bool for logical operators."},
+    {"NQR-T3007", "Replace the operand with int or float, or convert it explicitly."},
+    {"NQR-T3010", "Call a named function, such as print(value), instead of calling this expression."},
+    {"NQR-T3021", "Remove the duplicate declaration or make its parameter and return types match the forward declaration."},
+    {"NQR-T3024", "Check the field spelling and the record declaration."},
+    {"NQR-T3025", "Use an integer index, for example values[0]."},
+    {"NQR-T3026", "Index an array or slice with [index], or use a record field with .name."},
+    {"NQR-T3034", "Start with a nonempty collection such as [1, 2], or give the empty array an explicit type."},
+    {"NQR-T3035", "Use compatible element types such as [1, 2, 3] rather than mixing numbers and strings."},
+    {"NQR-T3057", "Move break inside a repeat, while or for loop."},
+    {"NQR-T3058", "Move continue inside a repeat, while or for loop."},
+    {"NQR-M6000", "Use import \"./helper.noqeri\" for local files or import \"std/list\" for the standard library."},
+    {"NQR-M6002", "Use import \"./helper.noqeri\" for local files or import \"std/list\" for the standard library."},
+    {"NQR-T3060", "Add a return annotation, for example function answer(): int { return 42 }."},
+    {"NQR-T3061", "Add a return annotation, for example function answer(): int { return 42 }."},
+    {"NQR-A4201", "Finish the last read before mutating; otherwise use .clone()/.copy(), move data into a Leash arena, or pass owned data by value."},
+    {"NQR-L4101", "Use caller-owned storage, make an explicit .clone()/.copy(), or place the allocation in a Leash arena whose lifetime covers the result."},
+    {"NQR-L4106", "Use caller-owned storage, make an explicit .clone()/.copy(), or place the allocation in a Leash arena whose lifetime covers the result."},
+    {"NQR-L4108", "Use caller-owned storage, make an explicit .clone()/.copy(), or place the allocation in a Leash arena whose lifetime covers the result."},
+    {"NQR-L4102", "Keep the owner alive, use an explicit .clone()/.copy(), or rebind the value to caller-owned storage."},
+    {"NQR-L4107", "Keep the owner alive, use an explicit .clone()/.copy(), or rebind the value to caller-owned storage."}
+};
+
+std::string_view diagnosticHelpFor(std::string_view code) {
+    for(const auto& entry : kDiagnosticHelp) {
+        if(entry.code == code) return entry.text;
+    }
+    return "Review the highlighted expression and the expected syntax/type; compare it with the matching example in Doc/LANGUAGE_REFERENCE.md.";
+}
 }
 void Diagnostics::error(std::string code,Span span,std::string message,std::string help) {
     if(code.rfind("NOE-",0)==0||code.rfind("RIC-",0)==0)code.replace(0,4,"NQR-");
-    if(help.empty()) {
-        if(code=="NQR-L1001")help="Add a closing double quote (\") to the string.";
-        else if(code=="NQR-L1002")help="Close the comment with */.";
-        else if(code=="NQR-L1003")help="Write at least one hexadecimal digit after 0x, for example 0xFF.";
-        else if(code=="NQR-P2001")help="Write a value or expression here, such as 42, name, or add(1, 2).";
-        else if(code=="NQR-P2000")help="Check the preceding punctuation or closing bracket.";
-        else if(code=="NQR-T3000")help="Use a built-in type (int, float, bool, string) or declare a record type.";
-        else if(code=="NQR-T3002")help="Declare this name with let or const before using it, or check the spelling.";
-        else if(code=="NQR-T3011")help="Check the function name, or declare a function with that name.";
-        else if(code=="NQR-T3004")help="Use a boolean expression, for example count > 0 or ready == true.";
-        else if(code=="NQR-T3005")help="Return a value matching the function's declared return type.";
-        else if(code=="NQR-T3012")help="Pass the number of arguments declared in the function signature.";
-        else if(code=="NQR-T3013")help="Pass a value of the expected type or convert it explicitly with as.";
-        else if(code=="NQR-T3014")help="Use let instead of const if this binding must change.";
-        else if(code=="NQR-L1000")help="Remove this character or replace it with an operator or punctuation supported by Noqeri.";
-        else if(code=="NQR-P2004")help="Assign to a declared variable or writable field, for example score = 10.";
-        else if(code=="NQR-P2010")help="Only functions can be exported or external: export function name(...): Type { ... }.";
-        else if(code=="NQR-P2011")help="Initialize the variable (let count = 0) or state its type (let count: int).";
-        else if(code=="NQR-P2012")help="Initialize const immediately, for example const limit = 10.";
-        else if(code=="NQR-P2021")help="Write function square(x: int) = x * x or annotate the return explicitly.";
-        else if(code=="NQR-P2022")help="Use for item in values { ... } with an array or slice.";
-        else if(code=="NQR-T3001")help="Change the initializer to match the declared type; use an explicit as cast for deliberate numeric conversions.";
-        else if(code=="NQR-T3003")help="Rename one declaration or move it into a different scope.";
-        else if(code=="NQR-T3006")help="Use numeric operands for arithmetic and bool for logical operators.";
-        else if(code=="NQR-T3007")help="Replace the operand with int or float, or convert it explicitly.";
-        else if(code=="NQR-T3010")help="Call a named function, such as print(value), instead of calling this expression.";
-        else if(code=="NQR-T3021")help="Remove the duplicate declaration or make its parameter and return types match the forward declaration.";
-        else if(code=="NQR-T3024")help="Check the field spelling and the record declaration.";
-        else if(code=="NQR-T3025")help="Use an integer index, for example values[0].";
-        else if(code=="NQR-T3026")help="Index an array or slice with [index], or use a record field with .name.";
-        else if(code=="NQR-T3034")help="Start with a nonempty collection such as [1, 2], or give the empty array an explicit type.";
-        else if(code=="NQR-T3035")help="Use compatible element types such as [1, 2, 3] rather than mixing numbers and strings.";
-        else if(code=="NQR-T3057")help="Move break inside a repeat, while or for loop.";
-        else if(code=="NQR-T3058")help="Move continue inside a repeat, while or for loop.";
-        else if(code=="NQR-M6000"||code=="NQR-M6002")help="Use import \"./helper.noqeri\" for local files or import \"std/list\" for the standard library.";
-        else if(code=="NQR-T3060"||code=="NQR-T3061")help="Add a return annotation, for example function answer(): int { return 42 }.";
-        else if(code=="NQR-A4201")help="Finish the last read before mutating; otherwise use .clone()/.copy(), move data into a Leash arena, or pass owned data by value.";
-        else if(code=="NQR-L4101"||code=="NQR-L4106"||code=="NQR-L4108")help="Use caller-owned storage, make an explicit .clone()/.copy(), or place the allocation in a Leash arena whose lifetime covers the result.";
-        else if(code=="NQR-L4102"||code=="NQR-L4107")help="Keep the owner alive, use an explicit .clone()/.copy(), or rebind the value to caller-owned storage.";
-        else help="Review the highlighted expression and the expected syntax/type; compare it with the matching example in Doc/LANGUAGE_REFERENCE.md.";
-    }
+    if(help.empty())help=std::string(diagnosticHelpFor(code));
     items_.push_back({std::move(code),std::move(message),span,std::move(help)});
 }
 void Diagnostics::print(const std::string& fallbackSourceName) const {
