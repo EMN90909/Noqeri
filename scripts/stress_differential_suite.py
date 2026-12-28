@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Noqeri Differential Parity, Stress, Security (ASan/UBSan), REV & Fuzz Suite."""
-import hashlib
+"""Noqeri Differential Parity, Stress, Security (ASan/UBSan), REV, Waslor/Prowl E2E & Fuzz Suite."""
+import http.server
 import json
 import os
 import pathlib
@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -16,8 +17,55 @@ NOQERI = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "build-werror
 SELFHOST = ROOT / "build-selfhost-native" / "noqeri-stage4-native"
 SHLITE = ROOT / "build-selfhost-native" / "noqeri-shlite"
 
-def run(cmd, check=True, timeout=60):
-    return subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=check, timeout=timeout)
+def run(cmd, check=True, timeout=60, env=None):
+    return subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True, check=check, timeout=timeout, env=env)
+
+def check_waslor_prowl_e2e():
+    if not SELFHOST.exists():
+        return [("waslor_prowl_e2e", "SKIP", "noqeri-stage4-native missing")]
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            _ = self.rfile.read(length)
+            auth = self.headers.get("Authorization", "")
+            if auth != "Bearer nq_test_token_016":
+                self.send_response(401)
+                self.end_headers()
+                self.wfile.write(b'{"error":"unauthorized"}')
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            if self.path == "/api/v1/builds":
+                self.wfile.write(b'{"id":"build-016","status":"succeeded","version":"0.1.6","artifact":"https://waslor.noethric.xyz/artifacts/build-016.tar.gz"}')
+            elif self.path == "/api/v1/tunnels":
+                self.wfile.write(b'{"tunnel":{"id":"tun-016","endpoint_url":"https://noemcp-tunnel.onrender.com/tun016/mcp","state":"active"}}')
+            else:
+                self.wfile.write(b'{"ok":true}')
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        env = dict(os.environ)
+        env["WASLOR_URL"] = f"http://127.0.0.1:{port}"
+        env["WASLOR_TOKEN"] = "nq_test_token_016"
+        env["PROWL_URL"] = f"http://127.0.0.1:{port}"
+        env["PROWL_TOKEN"] = "nq_test_token_016"
+        w = run([str(SELFHOST), "waslor", "build"], env=env)
+        w_data = json.loads(w.stdout)
+        assert w_data["status"] == "succeeded" and w_data["version"] == "0.1.6", w.stdout
+        p = run([str(SELFHOST), "run", "prowl"], env=env)
+        p_data = json.loads(p.stdout)
+        assert "endpoint_url" in p_data.get("tunnel", {}), p.stdout
+        return [("waslor_build_e2e", "PASS", w_data["id"]), ("prowl_run_e2e", "PASS", p_data["tunnel"]["endpoint_url"])]
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 def check_differential_traps():
     results = []
@@ -39,7 +87,7 @@ def check_differential_traps():
             results.append((f"native_float_casts_{opt}", "PASS", "0"))
 
     # 3. Division matrix (INT64_MIN / -1, u64)
-    p = run(["python3", "tests/native_division_matrix.py", str(NOQERI)])
+    run(["python3", "tests/native_division_matrix.py", str(NOQERI)])
     results.append(("native_division_matrix", "PASS", "376/376"))
 
     # 4. Narrow arithmetic (-O0 / -O3)
@@ -91,6 +139,21 @@ def check_differential_traps():
                 assert p.returncode >= 0, f"selfhost crashed with signal {-p.returncode} on fuzz_{i}"
         results.append(("parser_nir_fuzz_25", "PASS", "0 crashes"))
 
+    # 8. Cold vs warm compile timing on Selfhost NIR + SHLite
+    if SELFHOST.exists() and SHLITE.exists():
+        with tempfile.TemporaryDirectory() as td:
+            obj1 = pathlib.Path(td) / "cold.o"
+            obj2 = pathlib.Path(td) / "warm.o"
+            t0 = time.perf_counter()
+            run([str(SELFHOST), "compile", "benchmarks/suite/bench_modulo.noqeri", str(obj1)])
+            t1 = time.perf_counter()
+            run([str(SHLITE), "compile", "benchmarks/suite/bench_modulo.noqeri", str(obj2)])
+            t2 = time.perf_counter()
+            results.append(("selfhost_nir_compile_ms", "PASS", f"{(t1-t0)*1000:.2f}ms"))
+            results.append(("shlite_compile_ms", "PASS", f"{(t2-t1)*1000:.2f}ms"))
+
+    # 9. Pure-Noqeri Waslor & Prowl CLI E2E
+    results.extend(check_waslor_prowl_e2e())
     return results
 
 if __name__ == "__main__":

@@ -4,6 +4,7 @@ module noqeri.std.render3d_accel
 // noqeri_graphics_fastpath library as render2d_accel.noqeri. All buffer
 // geometry is checked before passing the borrowed pointer to the native ABI.
 // No GPU driver or JavaScript participates in this clear.
+// @tib(own=borrowed)
 extern function nq_graphics_clear_argb32(values: *u32, count: usize, fill: u32): int
 
 export function nqDepthClearAccelerated(depth: []u32, width: usize, height: usize): bool {

@@ -23,7 +23,7 @@ jobs:
           cmake --build build-werror --target noqeri --parallel "${NOQERI_BUILD_JOBS}"
       - name: 24-Target Matrix (NIR, SHLite, SH LLVM, Pure-Noqeri Runtime)
         run: bash tests/multi_target_matrix_test.sh
-      - name: Differential Parity, ASan/UBSan, REV Determinism & Fuzz Suite
+      - name: Differential Parity, ASan/UBSan, REV, Waslor/Prowl E2E & Fuzz Suite
         run: python3 scripts/stress_differential_suite.py ./build-werror/noqeri
       - name: Multi-Language Stress Benchmarks
         run: python3 benchmarks/suite/rebuild_and_benchmark.py --skip-missing --suite all --workloads boot,bandwidth,modulo_heavy,matrix_heavy,sort_heavy,image_heavy
@@ -58,3 +58,17 @@ jobs:
           cmake -S . -B build-win -DCMAKE_BUILD_TYPE=Release
           cmake --build build-win --target noqeri noqeri-mcp --config Release --parallel 4
           ctest --test-dir build-win -C Release -R noqeri-mcp-stdio --output-on-failure
+
+  qemu-cross-target-stress:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU & Cross-Compilers (ARM64 / i386 / RISC-V)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-user gcc-aarch64-linux-gnu gcc-riscv64-linux-gnu
+      - name: Pure-Noqeri Bootstrap & QEMU Cross-Target Matrix
+        run: |
+          bash scripts/bootstrap-native.sh
+          bash tests/multi_target_matrix_test.sh
+          bash tests/selfhost_rev_arm64_test.sh

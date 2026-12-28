@@ -887,7 +887,12 @@ function nqSemanticStatement(source: []u8, nodes: []NqAstNode, nodeIndex: isize,
             functions[fi as usize].returnElementSymbol = nodes[node.left as usize].elementTypeSymbol
             return nqSemanticOk()
         }
-        if !nqSemanticReturnValid(actual, context.currentReturnCode) { return nqSemanticInvalidReturn() }
+        if !nqSemanticReturnValid(actual, context.currentReturnCode) {
+            let retExpr: *NqAstNode = &nodes[node.left as usize]
+            let isIntLit: bool = actual == nqAstTypeInt() && nqCompilerTypeIsInteger(context.currentReturnCode) &&
+                (retExpr.tag == nqAstInteger() || (retExpr.tag == nqAstUnary() && retExpr.left >= 0 as isize && nodes[retExpr.left as usize].tag == nqAstInteger()))
+            if !isIntLit { return nqSemanticInvalidReturn() }
+        }
         return nqSemanticOk()
     }
     if node.tag == nqAstThrow() {
