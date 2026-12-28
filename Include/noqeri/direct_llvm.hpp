@@ -211,6 +211,19 @@ private:
                         auto fp=temp();out_<<"  "<<fp<<" = bitcast i64 "<<a<<" to double\n";
                         if(kind==TypeKind::Bool){auto cmp=temp();out_<<"  "<<cmp<<" = fcmp one double "<<fp<<", 0.0\n";store(*i.dest,boolean(cmp));}
                         else{
+                            const char* lo="-9223372036854775808.0";
+                            const char* hi="9223372036854775808.0";
+                            if(kind==TypeKind::I8){lo="-128.0";hi="128.0";}
+                            else if(kind==TypeKind::U8){lo="0.0";hi="256.0";}
+                            else if(kind==TypeKind::I16){lo="-32768.0";hi="32768.0";}
+                            else if(kind==TypeKind::U16){lo="0.0";hi="65536.0";}
+                            else if(kind==TypeKind::I32){lo="-2147483648.0";hi="2147483648.0";}
+                            else if(kind==TypeKind::U32){lo="0.0";hi="4294967296.0";}
+                            else if(kind==TypeKind::U64||kind==TypeKind::Usize){lo="0.0";hi="18446744073709551616.0";}
+                            auto okLo=temp();out_<<"  "<<okLo<<" = fcmp oge double "<<fp<<", "<<lo<<"\n";
+                            auto okHi=temp();out_<<"  "<<okHi<<" = fcmp olt double "<<fp<<", "<<hi<<"\n";
+                            auto inRng=temp();out_<<"  "<<inRng<<" = and i1 "<<okLo<<", "<<okHi<<"\n";
+                            guard(inRng);
                             auto iv=temp();out_<<"  "<<iv<<" = "<<(unsignedType(kind)?"fptoui":"fptosi")<<" double "<<fp<<" to i64\n";
                             if(kind==TypeKind::I8||kind==TypeKind::I16||kind==TypeKind::I32||kind==TypeKind::U8||kind==TypeKind::U16||kind==TypeKind::U32){
                                 const unsigned bits=(kind==TypeKind::I8||kind==TypeKind::U8)?8:(kind==TypeKind::I16||kind==TypeKind::U16)?16:32;

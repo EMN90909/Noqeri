@@ -28,6 +28,7 @@ jobs:
       - name: Build the complete checked compiler and NQRI VM
         run: |
           set -euo pipefail
+          bash scripts/bootstrap-native.sh
           cmake -S . -B build-beginner-list -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=OFF
           cmake --build build-beginner-list --target noqeri noqeri-nqri --parallel 2
       - name: Original beginner syntax executes without list APIs or imports
