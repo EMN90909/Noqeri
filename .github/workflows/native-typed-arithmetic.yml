@@ -135,14 +135,22 @@ jobs:
             actual="$("build-typed/float-casts-$level")"
             test "$actual" = "$reference"
           done
+          expect_trap() {
+            set +e
+            "$@" >/dev/null 2>&1
+            rc=$?
+            set -e
+            test "$rc" -ne 0
+          }
           for source in tests/native_float_cast_invalid_*.noqeri; do
-            if ./build-typed/noqeri run "$source" >/dev/null 2>&1; then
-              echo "reference failed to reject invalid cast: $source" >&2
+            if expect_trap ./build-typed/noqeri run "$source"; then :; else
+              echo "reference accepted invalid cast: $source" >&2
               exit 1
             fi
-            node scripts/native-build.mjs "$source" "build-typed/$(basename "$source" .noqeri)" --compiler=build-typed/noqeri --opt=-O0
-            if (ulimit -c 0; "build-typed/$(basename "$source" .noqeri)" >/dev/null 2>&1); then
-              echo "native failed to trap invalid cast: $source" >&2
+            output="build-typed/$(basename "$source" .noqeri)"
+            node scripts/native-build.mjs "$source" "$output" --compiler=build-typed/noqeri --opt=-O0
+            if expect_trap "$output"; then :; else
+              echo "native accepted invalid cast: $source" >&2
               exit 1
             fi
           done
