@@ -1,6 +1,8 @@
 // Native mailer provider registration: checked portable-C emission only.
+// @tib(own=borrowed)
 extern function noemailerNetConnect(host: *u8, n: usize, port: u32, timeout: int): isize
 extern function noemailerNetClose(handle: usize): int
+// @tib(own=borrowed)
 extern function noemailerQueueOpen(path: *u8, n: usize): isize
 extern function noemailerQueueClose(handle: usize): int
 extern function noemailerServiceRun(): int

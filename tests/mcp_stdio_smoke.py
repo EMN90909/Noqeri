@@ -39,9 +39,11 @@ def main():
         env = os.environ.copy()
         env["NOQERI_MCP_WORKSPACE"] = temp
         if "NOQERI_COMPILER" not in env:
-            candidate = binary.parent / ("noqeri.exe" if os.name == "nt" else "noqeri")
-            if candidate.exists():
-                env["NOQERI_COMPILER"] = str(candidate)
+            for name in (("noqeri.exe", "noqeri-cpp-oracle.exe") if os.name == "nt" else ("noqeri", "noqeri-cpp-oracle")):
+                candidate = binary.parent / name
+                if candidate.exists():
+                    env["NOQERI_COMPILER"] = str(candidate)
+                    break
         proc = subprocess.Popen([str(binary), *sys.argv[3:]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         try:
             initialize = send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})["result"]

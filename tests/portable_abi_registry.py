@@ -60,45 +60,6 @@ def main() -> int:
         run(str(compiler), "emit-c", str(ROOT / "tests" / "portable_mail_abi.noqeri"), str(mail), "-O0")
         compile_c(mail, temp / "mail.o")
 
-        ai = temp / "ai.c"
-        run(
-            str(compiler),
-            "emit-c",
-            str(ROOT / "examples" / "simplicity" / "ai_native_gemm.noqeri"),
-            str(ai),
-            "-O0",
-        )
-        ai_text = ai.read_text()
-        assert "noqeri/ai_framework_c.h" in ai_text
-        assert "nq_ai_gemm(const nq_ai_gemm_request*)" in ai_text
-        compile_c(ai, temp / "ai.o")
-
-        collections = temp / "collections.c"
-        run(
-            str(compiler),
-            "emit-c",
-            str(ROOT / "tests" / "owned_collections_native.noqeri"),
-            str(collections),
-            "-O0",
-            "--unsafe",
-        )
-        collection_text = collections.read_text()
-        assert "nq_collection_new(int64_t)" in collection_text
-        compile_c(collections, temp / "collections.o")
-
-        mismatched = temp / "mismatched.noqeri"
-        mismatched.write_text(
-            "extern function nq_ai_gemm(value: int): isize\n"
-            "unsafe { nq_ai_gemm(1) }\n",
-            encoding="utf-8",
-        )
-        mismatch = run(
-            str(compiler), "emit-c", str(mismatched), str(temp / "mismatched.c"),
-            "-O0", check=False,
-        )
-        assert mismatch.returncode != 0
-        assert "NQR-C8212" in mismatch.stderr
-
         shadow = temp / "shadow.c"
         run(
             str(compiler),

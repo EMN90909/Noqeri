@@ -2534,6 +2534,20 @@ int main(int argc, char** argv) {
 #endif
                 compileArgs.emplace_back("-c");
             }
+            bool hasSharedRuntime = false;
+            for (const auto& lib : requiredLibs) {
+                const auto candidateA = exeDir / ("lib" + lib + ".a");
+                const auto candidateLib = exeDir / "../lib" / ("lib" + lib + ".a");
+                if (!std::filesystem::is_regular_file(candidateA) && !std::filesystem::is_regular_file(candidateLib)) {
+                    std::string dashLib = lib;
+                    std::replace(dashLib.begin(), dashLib.end(), '_', '-');
+                    if (std::filesystem::is_regular_file(exeDir / ("lib" + dashLib + ".so")) ||
+                        std::filesystem::is_regular_file(exeDir / "../lib" / ("lib" + dashLib + ".so"))) {
+                        hasSharedRuntime = true;
+                        break;
+                    }
+                }
+            }
             if (isExe) {
                 if (options.freestanding) {
                     compileArgs.emplace_back("-nostdlib");
@@ -2546,7 +2560,7 @@ int main(int argc, char** argv) {
 #endif
                     if (!options.linkerScript.empty()) compileArgs.emplace_back("-Wl,-T," + options.linkerScript.string());
 #endif
-                } else if (options.staticLink) compileArgs.emplace_back("-static");
+                } else if (options.staticLink && !hasSharedRuntime) compileArgs.emplace_back("-static");
 #if defined(__APPLE__)
                 compileArgs.emplace_back("-Wl,-dead_strip");
 #elif !defined(_WIN32)
@@ -2629,9 +2643,19 @@ int main(int argc, char** argv) {
                 for (const auto& lib : requiredLibs) {
                     const auto candidateA = exeDir / ("lib" + lib + ".a");
                     const auto candidateLib = exeDir / "../lib" / ("lib" + lib + ".a");
+                    std::string dashLib = lib;
+                    std::replace(dashLib.begin(), dashLib.end(), '_', '-');
+                    const auto candidateSo = exeDir / ("lib" + dashLib + ".so");
+                    const auto candidateLibSo = exeDir / "../lib" / ("lib" + dashLib + ".so");
                     if (std::filesystem::is_regular_file(candidateA)) compileArgs.push_back(candidateA.string());
                     else if (std::filesystem::is_regular_file(candidateLib)) compileArgs.push_back(candidateLib.string());
-                    else compileArgs.push_back("-l" + lib);
+                    else if (std::filesystem::is_regular_file(candidateSo)) {
+                        compileArgs.push_back(candidateSo.string());
+                        compileArgs.push_back("-Wl,-rpath," + exeDir.string());
+                    } else if (std::filesystem::is_regular_file(candidateLibSo)) {
+                        compileArgs.push_back(candidateLibSo.string());
+                        compileArgs.push_back("-Wl,-rpath," + (exeDir / "../lib").string());
+                    } else compileArgs.push_back("-l" + lib);
                 }
                 if (needsStdCpp) compileArgs.emplace_back("-lstdc++");
 #if !defined(_WIN32)

@@ -17,8 +17,10 @@ OUTPUT = WORK / "division_property"
 MASK = (1 << 64) - 1
 
 
-def printed(value: int) -> str:
+def printed(value: int, kind: str = "i64") -> str:
     value &= MASK
+    if kind == "u64":
+        return str(value)
     return str(value if value < (1 << 63) else value - (1 << 64))
 
 
@@ -57,7 +59,7 @@ for values, divisors, kind in [
             lines.append(f"print({name} / {as_literal(d, kind)})")
             lines.append(f"print({name} % {as_literal(d, kind)})")
             quotient = (n // d if kind == "u64" else truncdiv(n, d))
-            expected.extend([printed(quotient), printed(n - quotient * d)])
+            expected.extend([printed(quotient, kind), printed(n - quotient * d, kind)])
 SOURCE.write_text("\n".join(lines) + "\n")
 for level in ["-O0", "-O3"]:
     subprocess.run([

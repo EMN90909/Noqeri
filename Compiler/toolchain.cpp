@@ -988,8 +988,7 @@ bool UnifiedAotBackend::emit(const NirProgram& program, const std::filesystem::p
     // the stable noqeri_entry ABI. Keep ordinary AOT executables unchanged,
     // but allow generated C/assembly to be linked into that harness without
     // a duplicate main symbol.
-    const bool externalMain=std::getenv("NOQERI_EXTERNAL_MAIN")!=nullptr;
-    if(externalMain&&!options.directLlvm) args.emplace_back("-Dmain=noqeri_generated_main");
+    if(!options.directLlvm) args.emplace_back("-Dmain=noqeri_generated_main");
     if(!options.directLlvm) {
         if(const auto include=sdkIncludeDirectory()) {
             args.emplace_back("-I");
@@ -1247,7 +1246,20 @@ bool LoomLinker::link(const std::vector<std::filesystem::path>& objects,const st
 }
 
 std::vector<std::string> PortableCBackend::requiredLibraries(const NirProgram& program) {
-    (void)program;
+    bool needsAbi = false;
+    auto scanFn = [&](const NirFunction& fn) {
+        for (const auto& ins : fn.code) {
+            if (ins.op == NirOp::Call || ins.op == NirOp::EffectCall) {
+                if (ins.text.rfind("httpServer", 0) == 0 || ins.text.rfind("webSocket", 0) == 0 ||
+                    ins.text.rfind("websocket", 0) == 0 || ins.text.rfind("nq_", 0) == 0) {
+                    needsAbi = true;
+                }
+            }
+        }
+    };
+    scanFn(program.entry);
+    for (const auto& fn : program.functions) scanFn(fn);
+    if (needsAbi) return {"noqeri_abi"};
     return {};
 }
 

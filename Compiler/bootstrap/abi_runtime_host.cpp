@@ -14,6 +14,9 @@
 #if !defined(_WIN32)
 #include <unistd.h>
 #include <sys/file.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #define host_open(path, flags, mode) open(path, flags, mode)
 #define host_read read
 #define host_write write
@@ -654,3 +657,273 @@ std::optional<NirValue> callAbiFunction(const noqeri_abi* abi,const std::string&
 }
 extern "C" uint32_t noqeri_abi_version(void){return NOQERI_ABI_VERSION;}
 extern "C" int32_t noqeri_run_source(const char* source,const noqeri_abi* abi,noqeri_abi_error* error){if(!source){if(error){error->code=1;error->message="source must not be null";}return 1;}auto result=noe::compileSource(source);if(result.diagnostics.hasErrors()){if(error){error->code=2;error->message="source failed to compile";}return 2;}int status=noe::Interpreter(abi).run(result.nir);if(status!=0&&error){error->code=3;error->message="runtime execution failed";}return status==0?0:3;}
+
+#if !defined(_WIN32)
+namespace {
+uint32_t wsRotl(uint32_t v, int n) { return (v << n) | (v >> (32 - n)); }
+
+std::array<uint8_t, 20> wsSha1(const std::string& input) {
+    uint32_t h0 = 0x67452301u, h1 = 0xEFCDAB89u, h2 = 0x98BADCFEu, h3 = 0x10325476u, h4 = 0xC3D2E1F0u;
+    std::vector<uint8_t> msg(input.begin(), input.end());
+    uint64_t bitLen = static_cast<uint64_t>(msg.size()) * 8u;
+    msg.push_back(0x80u);
+    while ((msg.size() % 64u) != 56u) msg.push_back(0);
+    for (int i = 7; i >= 0; --i) msg.push_back(static_cast<uint8_t>((bitLen >> (i * 8)) & 0xFFu));
+    for (size_t off = 0; off < msg.size(); off += 64) {
+        uint32_t w[80]{};
+        for (int i = 0; i < 16; ++i) {
+            w[i] = (static_cast<uint32_t>(msg[off + i * 4]) << 24) |
+                   (static_cast<uint32_t>(msg[off + i * 4 + 1]) << 16) |
+                   (static_cast<uint32_t>(msg[off + i * 4 + 2]) << 8) |
+                   static_cast<uint32_t>(msg[off + i * 4 + 3]);
+        }
+        for (int i = 16; i < 80; ++i) w[i] = wsRotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
+        for (int i = 0; i < 80; ++i) {
+            uint32_t f = 0, k = 0;
+            if (i < 20) { f = (b & c) | ((~b) & d); k = 0x5A827999u; }
+            else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
+            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
+            else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
+            uint32_t temp = wsRotl(a, 5) + f + e + k + w[i];
+            e = d; d = c; c = wsRotl(b, 30); b = a; a = temp;
+        }
+        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
+    }
+    std::array<uint8_t, 20> out{};
+    const uint32_t hs[5] = {h0, h1, h2, h3, h4};
+    for (int i = 0; i < 5; ++i) {
+        out[i * 4 + 0] = static_cast<uint8_t>((hs[i] >> 24) & 0xFFu);
+        out[i * 4 + 1] = static_cast<uint8_t>((hs[i] >> 16) & 0xFFu);
+        out[i * 4 + 2] = static_cast<uint8_t>((hs[i] >> 8) & 0xFFu);
+        out[i * 4 + 3] = static_cast<uint8_t>(hs[i] & 0xFFu);
+    }
+    return out;
+}
+
+std::string wsBase64(const uint8_t* data, size_t len) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < len; i += 3) {
+        uint32_t b = static_cast<uint32_t>(data[i]) << 16;
+        if (i + 1 < len) b |= static_cast<uint32_t>(data[i + 1]) << 8;
+        if (i + 2 < len) b |= static_cast<uint32_t>(data[i + 2]);
+        out.push_back(tbl[(b >> 18) & 0x3F]);
+        out.push_back(tbl[(b >> 12) & 0x3F]);
+        out.push_back((i + 1 < len) ? tbl[(b >> 6) & 0x3F] : '=');
+        out.push_back((i + 2 < len) ? tbl[b & 0x3F] : '=');
+    }
+    return out;
+}
+
+bool sockWriteAll(int fd, const void* buf, size_t len) {
+    const uint8_t* p = static_cast<const uint8_t*>(buf);
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = ::send(fd, p + sent, len - sent, 0);
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+bool sockReadExact(int fd, void* buf, size_t len) {
+    uint8_t* p = static_cast<uint8_t*>(buf);
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = ::recv(fd, p + got, len - got, 0);
+        if (n <= 0) return false;
+        got += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+std::string sockReadHeaders(int fd) {
+    std::string data;
+    char ch = 0;
+    while (data.size() < 16384) {
+        ssize_t n = ::recv(fd, &ch, 1, 0);
+        if (n <= 0) break;
+        data.push_back(ch);
+        if (data.size() >= 4 && data.compare(data.size() - 4, 4, "\r\n\r\n") == 0) break;
+    }
+    return data;
+}
+} // namespace
+#endif
+
+extern "C" intptr_t httpServerListen(const char* address, uint32_t port) {
+#if !defined(_WIN32)
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int opt = 1;
+    ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+    addr.sin_addr.s_addr = (address && address[0]) ? ::inet_addr(address) : htonl(INADDR_ANY);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || ::listen(fd, 16) != 0) {
+        ::close(fd);
+        return -1;
+    }
+    return static_cast<intptr_t>(fd);
+#else
+    (void)address; (void)port;
+    return -1;
+#endif
+}
+
+extern "C" intptr_t httpServerAccept(uintptr_t server) {
+#if !defined(_WIN32)
+    return static_cast<intptr_t>(::accept(static_cast<int>(server), nullptr, nullptr));
+#else
+    (void)server;
+    return -1;
+#endif
+}
+
+extern "C" intptr_t httpServerRespondTyped(uintptr_t client, int64_t status, const char* contentType, const char* body) {
+#if !defined(_WIN32)
+    int fd = static_cast<int>(client);
+    (void)sockReadHeaders(fd);
+    std::string ct = contentType ? contentType : "text/plain";
+    std::string b = body ? body : "";
+    std::ostringstream oss;
+    oss << "HTTP/1.1 " << status << " OK\r\n"
+        << "Content-Type: " << ct << "\r\n"
+        << "Content-Length: " << b.size() << "\r\n"
+        << "Connection: close\r\n\r\n" << b;
+    std::string resp = oss.str();
+    bool ok = sockWriteAll(fd, resp.data(), resp.size());
+    ::close(fd);
+    return ok ? 0 : -1;
+#else
+    (void)client; (void)status; (void)contentType; (void)body;
+    return -1;
+#endif
+}
+
+extern "C" void httpServerClose(uintptr_t handle) {
+#if !defined(_WIN32)
+    ::close(static_cast<int>(handle));
+#else
+    (void)handle;
+#endif
+}
+
+extern "C" intptr_t websocketUpgrade(uintptr_t client, const char* path, const char* protocol) {
+#if !defined(_WIN32)
+    (void)path; (void)protocol;
+    int fd = static_cast<int>(client);
+    std::string req = sockReadHeaders(fd);
+    std::string key;
+    std::istringstream iss(req);
+    std::string line;
+    while (std::getline(iss, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string lower = line;
+        for (char& c : lower) {
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        }
+        if (lower.rfind("sec-websocket-key:", 0) == 0) {
+            size_t pos = line.find(':');
+            if (pos != std::string::npos) {
+                key = line.substr(pos + 1);
+                size_t first = key.find_first_not_of(" \t");
+                key = (first == std::string::npos) ? "" : key.substr(first);
+            }
+        }
+    }
+    if (key.empty()) return -1;
+    auto digest = wsSha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    std::string accept = wsBase64(digest.data(), digest.size());
+    std::string resp = "HTTP/1.1 101 Switching Protocols\r\n"
+                       "Upgrade: websocket\r\n"
+                       "Connection: Upgrade\r\n"
+                       "Sec-WebSocket-Accept: " + accept + "\r\n\r\n";
+    if (!sockWriteAll(fd, resp.data(), resp.size())) return -1;
+    return static_cast<intptr_t>(fd);
+#else
+    (void)client; (void)path; (void)protocol;
+    return -1;
+#endif
+}
+
+extern "C" intptr_t websocketSendText(uintptr_t socket, const char* text) {
+#if !defined(_WIN32)
+    int fd = static_cast<int>(socket);
+    std::string s = text ? text : "";
+    std::vector<uint8_t> frame;
+    frame.push_back(0x81u);
+    if (s.size() < 126u) {
+        frame.push_back(static_cast<uint8_t>(s.size()));
+    } else if (s.size() <= 65535u) {
+        frame.push_back(126u);
+        frame.push_back(static_cast<uint8_t>((s.size() >> 8) & 0xFFu));
+        frame.push_back(static_cast<uint8_t>(s.size() & 0xFFu));
+    } else {
+        frame.push_back(127u);
+        uint64_t len = static_cast<uint64_t>(s.size());
+        for (int i = 7; i >= 0; --i) frame.push_back(static_cast<uint8_t>((len >> (i * 8)) & 0xFFu));
+    }
+    frame.insert(frame.end(), s.begin(), s.end());
+    return sockWriteAll(fd, frame.data(), frame.size()) ? static_cast<intptr_t>(s.size()) : -1;
+#else
+    (void)socket; (void)text;
+    return -1;
+#endif
+}
+
+extern "C" const char* websocketReceiveText(uintptr_t socket) {
+#if !defined(_WIN32)
+    int fd = static_cast<int>(socket);
+    uint8_t hdr[2]{};
+    if (!sockReadExact(fd, hdr, 2)) return "";
+    uint64_t len = hdr[1] & 0x7Fu;
+    if (len == 126u) {
+        uint8_t ext[2]{};
+        if (!sockReadExact(fd, ext, 2)) return "";
+        len = (static_cast<uint64_t>(ext[0]) << 8) | ext[1];
+    } else if (len == 127u) {
+        uint8_t ext[8]{};
+        if (!sockReadExact(fd, ext, 8)) return "";
+        len = 0;
+        for (int i = 0; i < 8; ++i) len = (len << 8) | ext[i];
+    }
+    uint8_t mask[4]{};
+    bool masked = (hdr[1] & 0x80u) != 0;
+    if (masked && !sockReadExact(fd, mask, 4)) return "";
+    if (len > (1u << 20)) return "";
+    static thread_local std::string lastPayload;
+    lastPayload.resize(static_cast<size_t>(len));
+    if (len > 0 && !sockReadExact(fd, &lastPayload[0], static_cast<size_t>(len))) return "";
+    if (masked) {
+        for (size_t i = 0; i < static_cast<size_t>(len); ++i) lastPayload[i] = static_cast<char>(static_cast<uint8_t>(lastPayload[i]) ^ mask[i % 4]);
+    }
+    return lastPayload.c_str();
+#else
+    (void)socket;
+    return "";
+#endif
+}
+
+extern "C" intptr_t websocketClose(uintptr_t socket, int64_t code, const char* reason) {
+#if !defined(_WIN32)
+    int fd = static_cast<int>(socket);
+    std::string r = reason ? reason : "";
+    std::vector<uint8_t> frame;
+    frame.push_back(0x88u);
+    size_t plen = 2 + r.size();
+    if (plen > 125) plen = 125;
+    frame.push_back(static_cast<uint8_t>(plen));
+    frame.push_back(static_cast<uint8_t>((code >> 8) & 0xFF));
+    frame.push_back(static_cast<uint8_t>(code & 0xFF));
+    for (size_t i = 2; i < plen; ++i) frame.push_back(static_cast<uint8_t>(r[i - 2]));
+    sockWriteAll(fd, frame.data(), frame.size());
+    ::close(fd);
+    return 0;
+#else
+    (void)socket; (void)code; (void)reason;
+    return -1;
+#endif
+}

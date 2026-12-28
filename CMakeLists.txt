@@ -274,6 +274,8 @@ if(BUILD_TESTING)
   add_test(NAME noqeri-mcp-stdio
    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mcp_stdio_smoke.py
            $<TARGET_FILE:noqeri-mcp> ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(noqeri-mcp-stdio PROPERTIES ENVIRONMENT
+   "NOQERI_COMPILER=$<TARGET_FILE:noqeri-cpp-oracle>")
  endif()
 endif()
 # The AOT bundler embeds the dual-licensed bootstrap runtime when producing a standalone

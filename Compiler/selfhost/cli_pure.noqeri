@@ -2,6 +2,7 @@ module noqeri.compiler.selfhost.cli_pure
 import "rt_pure.noqeri"
 import "native_pipeline.noqeri"
 import "diagnostic_catalog.noqeri"
+import "targets.noqeri"
 
 // Pure-Noqeri CLI entry point for full Selfhost NIR compiler (zero C, zero C++).
 
@@ -307,6 +308,14 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     if nqCliEq8(cmd, 31078114590226533 as u64, 7 as usize) {
         return nqCliExplain(argc, argv)
     }
+    // "targets"
+    let tgtCmdPat: [u8; 7] = [116 as u8, 97 as u8, 114 as u8, 103 as u8, 101 as u8, 116 as u8, 115 as u8]
+    if nqPureBytesEq(cmd, slice(tgtCmdPat)) {
+        let tBuf: [u8; 2048]
+        let tLen: usize = nqMatrixTargetList(slice(tBuf))
+        nqPureWriteFd(1 as i64, slice(tBuf, tLen))
+        return 0 as i64
+    }
 
     let pos: [i64; 8]
     let npos: i64 = 0 as i64
@@ -314,6 +323,7 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     let isCheckFlag: bool = false
     let chkPat: [u8; 7] = [45 as u8, 45 as u8, 99 as u8, 104 as u8, 101 as u8, 99 as u8, 107 as u8]
     let fsPat: [u8; 14] = [45 as u8, 45 as u8, 102 as u8, 114 as u8, 101 as u8, 101 as u8, 115 as u8, 116 as u8, 97 as u8, 110 as u8, 100 as u8, 105 as u8, 110 as u8, 103 as u8]
+    let tgtFlagPat: [u8; 8] = [45 as u8, 45 as u8, 116 as u8, 97 as u8, 114 as u8, 103 as u8, 101 as u8, 116 as u8]
     let ai: i64 = argStart
     while ai < argc {
         let argPtr: *u8 = nqCliArg(argv, ai)
@@ -326,8 +336,19 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
             isCheckFlag = true
         } else if nqCliEq8(aslc, 28461 as u64, 2 as usize) {
             // "-o"
-        } else if nqPureBytesEq(aslc, slice(fsPat)) || nqCliEq8(aslc, 27987181939379501 as u64, 8 as usize) || nqCliEq8(aslc, 507419553069 as u64, 5 as usize) {
+        } else if nqPureBytesEq(aslc, slice(fsPat)) || nqCliEq8(aslc, 27987181939379501 as u64, 8 as usize) || nqCliEq8(aslc, 508508122413 as u64, 5 as usize) {
             // "--freestanding" | "--static" | "--rev"
+        } else if nqPureBytesEq(aslc, slice(tgtFlagPat)) && ai + 1 as i64 < argc {
+            ai = ai + 1 as i64
+            let tp: *u8 = nqCliArg(argv, ai)
+            let tl: usize = nqPureCstrLen(tp)
+            let tid: int = nqMatrixTargetResolve(slice(tp, tl))
+            if tid < 0 { return 2 as i64 }
+            flags = (flags % 65536) + tid * 65536
+        } else if argLen > 9 as usize && aslc[0] == 45 as u8 && aslc[1] == 45 as u8 && aslc[2] == 116 as u8 && aslc[3] == 97 as u8 && aslc[4] == 114 as u8 && aslc[5] == 103 as u8 && aslc[6] == 101 as u8 && aslc[7] == 116 as u8 && aslc[8] == 61 as u8 {
+            let tid: int = nqMatrixTargetResolve(slice(&aslc[9], argLen - 9 as usize))
+            if tid < 0 { return 2 as i64 }
+            flags = (flags % 65536) + tid * 65536
         } else if npos < 8 as i64 {
             pos[npos as usize] = ai
             npos = npos + 1 as i64

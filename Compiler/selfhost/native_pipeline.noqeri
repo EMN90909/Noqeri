@@ -136,7 +136,7 @@ export function nqNativeMainCompileArm64(sourcePtr: *u8, sourceLen: usize, outPt
     return nqCompileProgramToArm64Elf64(src, out, false)
 }
 
-function nqNativeFinishPipeline(baseMode: int, emitExec: bool, src: []u8, out: []u8,
+function nqNativeFinishPipeline(baseMode: int, emitExec: bool, matrixTid: int, src: []u8, out: []u8,
     fnSlice: []NqNirFunction, inSlice: []NqNirInstruction): isize {
     let leashSummary: NqLeashSummary
     let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
@@ -168,7 +168,7 @@ function nqNativeFinishPipeline(baseMode: int, emitExec: bool, src: []u8, out: [
     if baseMode == 1 { return 0 as isize }
 
     if len(out) == 0 as usize { return -901 as isize }
-    if baseMode == 2 { return nqLlvmEmitModule(src, fnSlice, inSlice, out) }
+    if baseMode == 2 { return nqLlvmEmitModuleForTarget(src, fnSlice, inSlice, out, matrixTid) }
     if baseMode == 3 { return nqSparkEmitWgsl(src, fnSlice, inSlice, out) }
     if baseMode == 6 {
         if emitExec {
@@ -178,7 +178,7 @@ function nqNativeFinishPipeline(baseMode: int, emitExec: bool, src: []u8, out: [
         return nqElfWriteModule64(out, nqTargetLinuxX64(), src, fnSlice, inSlice, false)
     }
     if baseMode == 7 { return nqArm64WriteModule64(out, nqTargetLinuxArm64(), src, fnSlice, inSlice, false) }
-    if baseMode == 11 { return nqCEmitModule(src, fnSlice, inSlice, out) }
+    if baseMode == 11 { return nqCEmitModuleForTarget(src, fnSlice, inSlice, out, matrixTid) }
     return -905 as isize
 }
 
@@ -196,7 +196,7 @@ function nqNativeMainDispatchSmall(mode: int, src: []u8, out: []u8): isize {
     let status: isize = nqPipelineCompileToNir(src, targetId, debugMode, unsafeAllowed,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
-    return nqNativeFinishPipeline(baseMode, emitExec, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
+    return nqNativeFinishPipeline(baseMode, emitExec, (mode / 65536) % 32, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
 }
 
 function nqNativeMainDispatchMedium(mode: int, src: []u8, out: []u8): isize {
@@ -213,7 +213,7 @@ function nqNativeMainDispatchMedium(mode: int, src: []u8, out: []u8): isize {
     let status: isize = nqPipelineCompileToNir(src, targetId, debugMode, unsafeAllowed,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
-    return nqNativeFinishPipeline(baseMode, emitExec, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
+    return nqNativeFinishPipeline(baseMode, emitExec, (mode / 65536) % 32, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
 }
 
 function nqNativeMainDispatchLarge(mode: int, src: []u8, out: []u8): isize {
@@ -230,7 +230,7 @@ function nqNativeMainDispatchLarge(mode: int, src: []u8, out: []u8): isize {
     let status: isize = nqPipelineCompileToNir(src, targetId, debugMode, unsafeAllowed,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
-    return nqNativeFinishPipeline(baseMode, emitExec, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
+    return nqNativeFinishPipeline(baseMode, emitExec, (mode / 65536) % 32, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
 }
 
 // Unified raw-pointer dispatcher for pure-Noqeri check, LLVM IR, WGSL, REV, Swarm, x64/arm64 ELF, and SHLite modes:

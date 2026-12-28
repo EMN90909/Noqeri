@@ -1,6 +1,7 @@
 module noqeri.compiler.selfhost.llvm_emitter
 import "nir.noqeri"
 import "ast.noqeri"
+import "targets.noqeri"
 
 // Pure-Noqeri Selfhost LLVM IR emitter over NIR.
 // Emits standard LLVM IR with Leash !alias.scope metadata and REV asm sideeffect
@@ -971,9 +972,23 @@ function nqLlEmitExternDecls(out: []u8, pos: *usize, source: []u8, functions: []
     return true
 }
 
-export function nqLlvmEmitModule(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8): isize {
+export function nqLlvmEmitModuleForTarget(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8, targetId: int): isize {
     if len(functions) == 0 as usize { return -960 as isize }
     let pos: usize = 0 as usize
+
+    if targetId >= 0 && targetId < nqMatrixTargetCount() {
+        let dlPre: [u8; 20] = [116 as u8, 97 as u8, 114 as u8, 103 as u8, 101 as u8, 116 as u8, 32 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 108 as u8, 97 as u8, 121 as u8, 111 as u8, 117 as u8, 116 as u8, 32 as u8, 61 as u8, 32 as u8]
+        let trPre: [u8; 16] = [116 as u8, 97 as u8, 114 as u8, 103 as u8, 101 as u8, 116 as u8, 32 as u8, 116 as u8, 114 as u8, 105 as u8, 112 as u8, 108 as u8, 101 as u8, 32 as u8, 61 as u8, 32 as u8]
+        let qnl: [u8; 2] = [34 as u8, 10 as u8]
+        if !nqLlPutBytes(out, &pos, slice(dlPre)) { return -961 as isize }
+        if !nqLlPut8(out, &pos, 34 as u8) { return -961 as isize }
+        if !nqMatrixTargetEmitDataLayout(targetId, out, &pos) { return -961 as isize }
+        if !nqLlPutBytes(out, &pos, slice(qnl)) { return -961 as isize }
+        if !nqLlPutBytes(out, &pos, slice(trPre)) { return -961 as isize }
+        if !nqLlPut8(out, &pos, 34 as u8) { return -961 as isize }
+        if !nqMatrixTargetEmitTriple(targetId, out, &pos) { return -961 as isize }
+        if !nqLlPutBytes(out, &pos, slice(qnl)) { return -961 as isize }
+    }
 
     if !nqLlEmitHeader(out, &pos) { return -961 as isize }
     if !nqLlEmitExternDecls(out, &pos, source, functions, instructions) { return -961 as isize }
@@ -994,4 +1009,8 @@ export function nqLlvmEmitModule(source: []u8, functions: []NqNirFunction, instr
        !nqLlPutPack(out, &pos, 0x2221202c30217b21 as u64, 8 as usize) ||
        !nqLlPutPack(out, &pos, 0xa7d22676572 as u64, 6 as usize) { return -961 as isize }
     return pos as isize
+}
+
+export function nqLlvmEmitModule(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8): isize {
+    return nqLlvmEmitModuleForTarget(source, functions, instructions, out, 0)
 }

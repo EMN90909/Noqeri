@@ -207,7 +207,9 @@ jobs:
         with:
           node-version: '22'
       - name: Build Noqeri compiler
-        run: cmake -S Noqeri -B Noqeri/build -DBUILD_TESTING=OFF && cmake --build Noqeri/build --target noqeri -j4
+        run: |
+          cmake -S Noqeri -B Noqeri/build -DBUILD_TESTING=OFF && cmake --build Noqeri/build --target noqeri -j4
+          (cd Noqeri && bash scripts/bootstrap-native.sh)
       - name: Run Cross-Repository REV End-to-End Chain
         run: bash Noqeri/tests/rev_e2e_chain.sh
 

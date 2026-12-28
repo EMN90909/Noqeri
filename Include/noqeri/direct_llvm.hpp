@@ -138,7 +138,13 @@ private:
         if(!entry&&!scalar(fn.resultType.kind)&&fn.resultType.kind!=TypeKind::Void)return bad("non-scalar return type");
         for(const auto& t:fn.paramTypes)if(!scalar(t.kind))return bad("non-scalar parameter");
         std::map<std::string,std::size_t> vars;
-        for(const auto& p:fn.params)if(!vars.emplace(p,vars.size()).second)return bad("duplicate parameter");
+        std::map<std::string,TypeKind> varKinds;
+        std::vector<TypeKind> regKinds(fn.nextReg);
+        for(Reg r=0;r<fn.nextReg;++r)regKinds[r]=fn.registerTypes[r].kind;
+        for(std::size_t n=0;n<fn.params.size();++n){
+            if(!vars.emplace(fn.params[n],vars.size()).second)return bad("duplicate parameter");
+            varKinds[fn.params[n]]=fn.paramTypes[n].kind;
+        }
         for(const auto& i:fn.code)if(i.op==NirOp::Load||i.op==NirOp::Store||i.op==NirOp::AddressOf)vars.emplace(i.text,vars.size());
         next_=0;
         out_<<"define internal i64 "<<symbol<<"(";
@@ -151,14 +157,26 @@ private:
         for(std::size_t pc=0;pc<fn.code.size();++pc){
             const auto& i=fn.code[pc];const auto kind=i.type.kind;
             if(i.dest&&*i.dest>=fn.nextReg)return bad("invalid destination");
+            if(i.dest&&kind!=TypeKind::Unknown)regKinds[*i.dest]=kind;
             for(auto r:i.args)if(r>=fn.nextReg||!scalar(fn.registerTypes[r].kind))return bad("invalid or non-scalar operand");
             auto shape=[&](std::size_t n,bool dest){return i.args.size()==n&&i.dest.has_value()==dest;};
             auto result=[&](std::size_t n){return shape(n,true)&&scalar(kind);};
             out_<<"p"<<pc<<":\n";
+            const auto normalizeScalar=[&](TypeKind k,std::string val)->std::string{
+                if(k==TypeKind::Bool)return boolean(truth(val));
+                if(k==TypeKind::I8||k==TypeKind::I16||k==TypeKind::I32||k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32){
+                    const unsigned bits=(k==TypeKind::I8||k==TypeKind::U8)?8:(k==TypeKind::I16||k==TypeKind::U16)?16:32;
+                    const bool isSig=(k==TypeKind::I8||k==TypeKind::I16||k==TypeKind::I32);
+                    auto n=temp();out_<<"  "<<n<<" = trunc i64 "<<val<<" to i"<<bits<<"\n";
+                    auto e=temp();out_<<"  "<<e<<" = "<<(isSig?"sext":"zext")<<" i"<<bits<<" "<<n<<" to i64\n";
+                    return e;
+                }
+                return val;
+            };
             switch(i.op){
                 case NirOp::Const:{
                     if(!shape(0,true))return bad("constant shape");
-                    if(auto v=std::get_if<std::int64_t>(&i.literal);v&&scalar(kind))store(*i.dest,std::to_string(*v));
+                    if(auto v=std::get_if<std::int64_t>(&i.literal);v&&scalar(kind))store(*i.dest,normalizeScalar(kind,std::to_string(*v)));
                     else if(auto v=std::get_if<bool>(&i.literal);v&&kind==TypeKind::Bool)store(*i.dest,*v?"1":"0");
                     else if(auto v=std::get_if<double>(&i.literal);v&&isFloat(kind)){
                         std::uint64_t bits=0;std::memcpy(&bits,v,sizeof(bits));
@@ -169,11 +187,13 @@ private:
                 }
                 case NirOp::Load:{
                     if(!result(0))return bad("load shape/type");
+                    if(auto it=varKinds.find(i.text);it!=varKinds.end()&&it->second!=TypeKind::Unknown)regKinds[*i.dest]=it->second;
                     auto v="%v"+std::to_string(vars.at(i.text));auto ok=temp();out_<<"  "<<ok<<" = load i1, ptr "<<v<<"_ok\n";guard(ok);
                     auto t=temp();out_<<"  "<<t<<" = load i64, ptr "<<v<<"\n";store(*i.dest,t);break;
                 }
                 case NirOp::Store:{
                     if(!shape(1,false))return bad("store shape");
+                    if(regKinds[i.args[0]]!=TypeKind::Unknown)varKinds[i.text]=regKinds[i.args[0]];
                     auto a=read(i.args[0]);auto v="%v"+std::to_string(vars.at(i.text));out_<<"  store i64 "<<a<<", ptr "<<v<<"\n  store i1 true, ptr "<<v<<"_ok\n";break;
                 }
                 case NirOp::Cast:{
@@ -217,7 +237,7 @@ private:
                         auto fp=temp();out_<<"  "<<fp<<" = bitcast i64 "<<a<<" to double\n";
                         auto neg=temp();out_<<"  "<<neg<<" = fneg double "<<fp<<"\n";
                         out_<<"  "<<t<<" = bitcast double "<<neg<<" to i64\n";
-                    }else if(i.text=="-")out_<<"  "<<t<<" = sub i64 0, "<<a<<"\n";
+                    }else if(i.text=="-"){out_<<"  "<<t<<" = sub i64 0, "<<a<<"\n";t=normalizeScalar(kind,t);}
                     else if(i.text=="!"){out_<<"  "<<t<<" = icmp eq i64 "<<a<<", 0\n";t=boolean(t);}
                     else return bad("unsupported unary operator");
                     store(*i.dest,t);break;
@@ -226,7 +246,8 @@ private:
                     if(!result(2))return bad("binary shape/type");
                     const auto a=read(i.args[0]),b=read(i.args[1]);auto t=temp();
                     const auto& op=i.text;
-                    const auto lhsKind=fn.registerTypes[i.args[0]].kind;
+                    const auto lhsKind=regKinds[i.args[0]];
+                    const auto rhsKind=regKinds[i.args[1]];
                     if(isFloat(lhsKind)){
                         auto fa=temp();out_<<"  "<<fa<<" = bitcast i64 "<<a<<" to double\n";
                         auto fb=temp();out_<<"  "<<fb<<" = bitcast i64 "<<b<<" to double\n";
@@ -240,15 +261,18 @@ private:
                         }else return bad("unsupported float binary operator "+op);
                         store(*i.dest,t);break;
                     }
-                    const bool isUns=unsignedType(lhsKind);
-                    if(op=="+"||op=="-"||op=="*")out_<<"  "<<t<<" = "<<(op=="+"?"add":op=="-"?"sub":"mul")<<" i64 "<<a<<", "<<b<<"\n";
+                    const bool isUns=unsignedType(lhsKind)||unsignedType(rhsKind);
+                    if(isUns&&op!="=="&&op!="!="&&op!="<"&&op!="<="&&op!=">"&&op!=">="&&!unsignedType(regKinds[*i.dest]))regKinds[*i.dest]=TypeKind::U64;
+                    if(op=="+"||op=="-"||op=="*"){out_<<"  "<<t<<" = "<<(op=="+"?"add":op=="-"?"sub":"mul")<<" i64 "<<a<<", "<<b<<"\n";t=normalizeScalar(kind,t);}
                     else if(op=="/"||op=="%"){
                         auto nz=temp();out_<<"  "<<nz<<" = icmp ne i64 "<<b<<", 0\n";guard(nz);
                         const char* inst=(op=="/")?(isUns?"udiv":"sdiv"):(isUns?"urem":"srem");
                         out_<<"  "<<t<<" = "<<inst<<" i64 "<<a<<", "<<b<<"\n";
+                        t=normalizeScalar(kind,t);
                     }else if(op=="&"||op=="|"||op=="^"||op=="<<"||op==">>"){
                         const char* inst=op=="&"?"and":op=="|"?"or":op=="^"?"xor":op=="<<"?"shl":(isUns?"lshr":"ashr");
                         out_<<"  "<<t<<" = "<<inst<<" i64 "<<a<<", "<<b<<"\n";
+                        t=normalizeScalar(kind,t);
                     }else if(op=="=="||op=="!="||op=="<"||op=="<="||op==">"||op==">="){
                         const auto prefix=isUns?"u":"s";
                         const std::string pred=op=="=="?"eq":op=="!="?"ne":std::string(prefix)+(op=="<"?"lt":op=="<="?"le":op==">"?"gt":"ge");

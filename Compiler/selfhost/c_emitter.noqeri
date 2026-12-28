@@ -1,6 +1,7 @@
 module noqeri.compiler.selfhost.c_emitter
 import "nir.noqeri"
 import "ast.noqeri"
+import "targets.noqeri"
 
 // Pure-Noqeri Portable C11 Backend Emitter (`emit-c`) from canonical NIR.
 
@@ -96,6 +97,58 @@ function nqCEmitFnName(out: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFunct
     }
     if !nqCEmitPutPack(out, pos, 104927768572270 as u64, 6 as usize) { return false }
     return nqCEmitPutU64(out, pos, fnInfo.symbol)
+}
+
+function nqCEmitIsListSym(sym: u64): bool {
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 110 as u8, 101 as u8, 119 as u8]), 0 as usize, 11 as usize) { return true }
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 97 as u8, 112 as u8, 112 as u8, 101 as u8, 110 as u8, 100 as u8]), 0 as usize, 14 as usize) { return true }
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 108 as u8, 101 as u8, 110 as u8, 103 as u8, 116 as u8, 104 as u8]), 0 as usize, 14 as usize) { return true }
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 97 as u8, 116 as u8]), 0 as usize, 10 as usize) { return true }
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 115 as u8, 101 as u8, 116 as u8]), 0 as usize, 11 as usize) { return true }
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 112 as u8, 111 as u8, 112 as u8]), 0 as usize, 11 as usize) { return true }
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 99 as u8, 108 as u8, 101 as u8, 97 as u8, 114 as u8]), 0 as usize, 13 as usize) { return true }
+    if sym == nqNirSymbolId(slice([110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 99 as u8, 108 as u8, 111 as u8, 115 as u8, 101 as u8]), 0 as usize, 13 as usize) { return true }
+    return false
+}
+
+function nqCEmitListSymName(out: []u8, pos: *usize, sym: u64): bool {
+    let sNew: [u8; 11] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 110 as u8, 101 as u8, 119 as u8]
+    if sym == nqNirSymbolId(slice(sNew), 0 as usize, 11 as usize) { return nqCEmitPutStr(out, pos, slice(sNew)) }
+    let sApp: [u8; 14] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 97 as u8, 112 as u8, 112 as u8, 101 as u8, 110 as u8, 100 as u8]
+    if sym == nqNirSymbolId(slice(sApp), 0 as usize, 14 as usize) { return nqCEmitPutStr(out, pos, slice(sApp)) }
+    let sLen: [u8; 14] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 108 as u8, 101 as u8, 110 as u8, 103 as u8, 116 as u8, 104 as u8]
+    if sym == nqNirSymbolId(slice(sLen), 0 as usize, 14 as usize) { return nqCEmitPutStr(out, pos, slice(sLen)) }
+    let sAt: [u8; 10] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 97 as u8, 116 as u8]
+    if sym == nqNirSymbolId(slice(sAt), 0 as usize, 10 as usize) { return nqCEmitPutStr(out, pos, slice(sAt)) }
+    let sSet: [u8; 11] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 115 as u8, 101 as u8, 116 as u8]
+    if sym == nqNirSymbolId(slice(sSet), 0 as usize, 11 as usize) { return nqCEmitPutStr(out, pos, slice(sSet)) }
+    let sPop: [u8; 11] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 112 as u8, 111 as u8, 112 as u8]
+    if sym == nqNirSymbolId(slice(sPop), 0 as usize, 11 as usize) { return nqCEmitPutStr(out, pos, slice(sPop)) }
+    let sClr: [u8; 13] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 99 as u8, 108 as u8, 101 as u8, 97 as u8, 114 as u8]
+    if sym == nqNirSymbolId(slice(sClr), 0 as usize, 13 as usize) { return nqCEmitPutStr(out, pos, slice(sClr)) }
+    let sCls: [u8; 13] = [110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 99 as u8, 108 as u8, 111 as u8, 115 as u8, 101 as u8]
+    return nqCEmitPutStr(out, pos, slice(sCls))
+}
+
+function nqCEmitListHelpers(out: []u8, pos: *usize): bool {
+    let lh0: [u8; 69] = [116 as u8, 121 as u8, 112 as u8, 101 as u8, 100 as u8, 101 as u8, 102 as u8, 32 as u8, 115 as u8, 116 as u8, 114 as u8, 117 as u8, 99 as u8, 116 as u8, 32 as u8, 123 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 59 as u8, 32 as u8, 115 as u8, 105 as u8, 122 as u8, 101 as u8, 95 as u8, 116 as u8, 32 as u8, 108 as u8, 101 as u8, 110 as u8, 59 as u8, 32 as u8, 115 as u8, 105 as u8, 122 as u8, 101 as u8, 95 as u8, 116 as u8, 32 as u8, 99 as u8, 97 as u8, 112 as u8, 59 as u8, 32 as u8, 125 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 59 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh0)) { return false }
+    let lh1: [u8; 141] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 110 as u8, 101 as u8, 119 as u8, 40 as u8, 118 as u8, 111 as u8, 105 as u8, 100 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 99 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8, 99 as u8, 40 as u8, 49 as u8, 44 as u8, 32 as u8, 115 as u8, 105 as u8, 122 as u8, 101 as u8, 111 as u8, 102 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 41 as u8, 41 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 33 as u8, 108 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 108 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh1)) { return false }
+    let lh2: [u8; 319] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 97 as u8, 112 as u8, 112 as u8, 101 as u8, 110 as u8, 100 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 104 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 118 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 104 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 33 as u8, 108 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 32 as u8, 62 as u8, 61 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 99 as u8, 97 as u8, 112 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 115 as u8, 105 as u8, 122 as u8, 101 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 99 as u8, 32 as u8, 61 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 99 as u8, 97 as u8, 112 as u8, 32 as u8, 63 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 99 as u8, 97 as u8, 112 as u8, 32 as u8, 42 as u8, 32 as u8, 50 as u8, 32 as u8, 58 as u8, 32 as u8, 56 as u8, 59 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 110 as u8, 100 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 114 as u8, 101 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8, 99 as u8, 40 as u8, 108 as u8, 45 as u8, 62 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 44 as u8, 32 as u8, 110 as u8, 99 as u8, 32 as u8, 42 as u8, 32 as u8, 115 as u8, 105 as u8, 122 as u8, 101 as u8, 111 as u8, 102 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 41 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 33 as u8, 110 as u8, 100 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 32 as u8, 61 as u8, 32 as u8, 110 as u8, 100 as u8, 59 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 99 as u8, 97 as u8, 112 as u8, 32 as u8, 61 as u8, 32 as u8, 110 as u8, 99 as u8, 59 as u8, 32 as u8, 125 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 91 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 43 as u8, 43 as u8, 93 as u8, 32 as u8, 61 as u8, 32 as u8, 118 as u8, 59 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 48 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh2)) { return false }
+    let lh3: [u8; 118] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 108 as u8, 101 as u8, 110 as u8, 103 as u8, 116 as u8, 104 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 104 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 104 as u8, 59 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 108 as u8, 32 as u8, 63 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 32 as u8, 58 as u8, 32 as u8, 48 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh3)) { return false }
+    let lh4: [u8; 169] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 97 as u8, 116 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 104 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 105 as u8, 100 as u8, 120 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 104 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 33 as u8, 108 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 105 as u8, 100 as u8, 120 as u8, 32 as u8, 60 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 115 as u8, 105 as u8, 122 as u8, 101 as u8, 95 as u8, 116 as u8, 41 as u8, 105 as u8, 100 as u8, 120 as u8, 32 as u8, 62 as u8, 61 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 91 as u8, 105 as u8, 100 as u8, 120 as u8, 93 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh4)) { return false }
+    let lh5: [u8; 188] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 115 as u8, 101 as u8, 116 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 104 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 105 as u8, 100 as u8, 120 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 118 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 104 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 33 as u8, 108 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 105 as u8, 100 as u8, 120 as u8, 32 as u8, 60 as u8, 32 as u8, 48 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 40 as u8, 115 as u8, 105 as u8, 122 as u8, 101 as u8, 95 as u8, 116 as u8, 41 as u8, 105 as u8, 100 as u8, 120 as u8, 32 as u8, 62 as u8, 61 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 91 as u8, 105 as u8, 100 as u8, 120 as u8, 93 as u8, 32 as u8, 61 as u8, 32 as u8, 118 as u8, 59 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 48 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh5)) { return false }
+    let lh6: [u8; 141] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 112 as u8, 111 as u8, 112 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 104 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 104 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 33 as u8, 108 as u8, 32 as u8, 124 as u8, 124 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 32 as u8, 61 as u8, 61 as u8, 32 as u8, 48 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 91 as u8, 45 as u8, 45 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 93 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh6)) { return false }
+    let lh7: [u8; 114] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 99 as u8, 108 as u8, 101 as u8, 97 as u8, 114 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 104 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 104 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 108 as u8, 41 as u8, 32 as u8, 108 as u8, 45 as u8, 62 as u8, 108 as u8, 101 as u8, 110 as u8, 32 as u8, 61 as u8, 32 as u8, 48 as u8, 59 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 48 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    if !nqCEmitPutStr(out, pos, slice(lh7)) { return false }
+    let lh8: [u8; 130] = [115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 99 as u8, 108 as u8, 111 as u8, 115 as u8, 101 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 104 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 108 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 110 as u8, 113 as u8, 95 as u8, 108 as u8, 105 as u8, 115 as u8, 116 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 104 as u8, 59 as u8, 32 as u8, 105 as u8, 102 as u8, 32 as u8, 40 as u8, 108 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 102 as u8, 114 as u8, 101 as u8, 101 as u8, 40 as u8, 108 as u8, 45 as u8, 62 as u8, 100 as u8, 97 as u8, 116 as u8, 97 as u8, 41 as u8, 59 as u8, 32 as u8, 102 as u8, 114 as u8, 101 as u8, 101 as u8, 40 as u8, 108 as u8, 41 as u8, 59 as u8, 32 as u8, 125 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 48 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8]
+    return nqCEmitPutStr(out, pos, slice(lh8))
 }
 
 function nqCEmitCheckedHelpers(out: []u8, pos: *usize): bool {
@@ -229,11 +282,41 @@ function nqCEmitFloatBinary(out: []u8, pos: *usize, ins: *NqNirInstruction): boo
     return nqCEmitPutPack(out, pos, 171649321 as u64, 4 as usize)
 }
 
-export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8): isize {
+export function nqCEmitModuleForTarget(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8, targetId: int): isize {
     if len(functions) == 0 as usize || len(out) == 0 as usize { return -960 as isize }
     let pos: usize = 0 as usize
+    if targetId >= 0 && targetId < nqMatrixTargetCount() {
+        let hdr0: [u8; 18] = [47 as u8, 42 as u8, 32 as u8, 110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 45 as u8, 116 as u8, 97 as u8, 114 as u8, 103 as u8, 101 as u8, 116 as u8, 58 as u8, 32 as u8]
+        let hdr1: [u8; 8] = [32 as u8, 116 as u8, 114 as u8, 105 as u8, 112 as u8, 108 as u8, 101 as u8, 61 as u8]
+        let hdr2: [u8; 29] = [32 as u8, 42 as u8, 47 as u8, 10 as u8, 35 as u8, 100 as u8, 101 as u8, 102 as u8, 105 as u8, 110 as u8, 101 as u8, 32 as u8, 78 as u8, 79 as u8, 81 as u8, 69 as u8, 82 as u8, 73 as u8, 95 as u8, 84 as u8, 65 as u8, 82 as u8, 71 as u8, 69 as u8, 84 as u8, 95 as u8, 66 as u8, 73 as u8, 84 as u8]
+        let hdr3: [u8; 2] = [83 as u8, 32 as u8]
+        if !nqCEmitPutStr(out, &pos, slice(hdr0)) { return -961 as isize }
+        if !nqMatrixTargetEmitName(targetId, out, &pos) { return -961 as isize }
+        if !nqCEmitPutStr(out, &pos, slice(hdr1)) { return -961 as isize }
+        if !nqMatrixTargetEmitTriple(targetId, out, &pos) { return -961 as isize }
+        if !nqCEmitPutStr(out, &pos, slice(hdr2)) { return -961 as isize }
+        if !nqCEmitPutStr(out, &pos, slice(hdr3)) { return -961 as isize }
+        if !nqCEmitPutI64(out, &pos, nqMatrixTargetBits(targetId) as i64) { return -961 as isize }
+        if !nqCEmitPut8(out, &pos, 10 as u8) { return -961 as isize }
+    }
     if !(nqCEmitPutPack(out, &pos, 7306093603886885155 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 8389759036009167904 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 7164779656409671726 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 8391116640559068524 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 2524899158271158628 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 2334382437353877097 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 3342349787725067068 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 7810207576629067368 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 8247343519700968565 as u64, 8 as usize) && nqCEmitPutPack(out, &pos, 2883366943157865 as u64, 7 as usize)) { return -961 as isize }
     if !nqCEmitCheckedHelpers(out, &pos) { return -961 as isize }
+    // static int64_t nq_make_slice(int64_t d, int64_t n) { int64_t *s = (int64_t *)malloc(16); if (!s) abort(); s[0] = d; s[1] = n; return (int64_t)(uintptr_t)s; }
+    let slcH: [u8; 138] = [
+        115 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 99 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8,
+        110 as u8, 113 as u8, 95 as u8, 109 as u8, 97 as u8, 107 as u8, 101 as u8, 95 as u8, 115 as u8, 108 as u8, 105 as u8, 99 as u8, 101 as u8, 40 as u8,
+        105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 100 as u8, 44 as u8, 32 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 110 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8,
+        105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 115 as u8, 32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8, 42 as u8, 41 as u8, 109 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8, 99 as u8, 40 as u8, 49 as u8, 54 as u8, 41 as u8, 59 as u8, 32 as u8,
+        105 as u8, 102 as u8, 32 as u8, 40 as u8, 33 as u8, 115 as u8, 41 as u8, 32 as u8, 97 as u8, 98 as u8, 111 as u8, 114 as u8, 116 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8,
+        115 as u8, 91 as u8, 48 as u8, 93 as u8, 32 as u8, 61 as u8, 32 as u8, 100 as u8, 59 as u8, 32 as u8, 115 as u8, 91 as u8, 49 as u8, 93 as u8, 32 as u8, 61 as u8, 32 as u8, 110 as u8, 59 as u8, 32 as u8,
+        114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8
+    ]
+    let slcH2: [u8; 25] = [
+        52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 115 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8
+    ]
+    if !nqCEmitPutStr(out, &pos, slice(slcH, 138 as usize)) { return -961 as isize }
+    if !nqCEmitPutStr(out, &pos, slice(slcH2, 20 as usize)) { return -961 as isize }
+    if !nqCEmitListHelpers(out, &pos) { return -961 as isize }
 
     let hasEntry: bool = false
     let fi: usize = 0 as usize
@@ -257,6 +340,95 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
         }
         if !nqCEmitPutStr(out, &pos, slice([41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
         fi = fi + 1 as usize
+    }
+
+    // Emit extern prototypes for any external/unknown Call targets
+    let extNames: [u64; 256]
+    let extStarts: [usize; 256]
+    let extEnds: [usize; 256]
+    let extCount: usize = 0 as usize
+    let eArgCount: usize = 0 as usize
+    let ei: usize = 0 as usize
+    while ei < len(instructions) {
+        let eins: *NqNirInstruction = &instructions[ei]
+        if eins.opcode == nqNirCallArg() {
+            eArgCount = eArgCount + 1 as usize
+        } else if eins.opcode == nqNirCall() {
+            let curArgs: usize = eArgCount
+            eArgCount = 0 as usize
+            let eHasName: bool = eins.sourceEnd > eins.sourceStart && eins.sourceEnd <= len(source)
+            let eSkip: bool = false
+            if eHasName {
+                let nlen: usize = eins.sourceEnd - eins.sourceStart
+                if source[eins.sourceStart] == 91 as u8 { eSkip = true }
+                else if nlen == 5 as usize && source[eins.sourceStart] == 112 as u8 && source[eins.sourceStart + 1 as usize] == 114 as u8 && source[eins.sourceStart + 2 as usize] == 105 as u8 && source[eins.sourceStart + 3 as usize] == 110 as u8 && source[eins.sourceStart + 4 as usize] == 116 as u8 { eSkip = true }
+                else if nlen == 5 as usize && source[eins.sourceStart] == 115 as u8 && source[eins.sourceStart + 1 as usize] == 108 as u8 && source[eins.sourceStart + 2 as usize] == 105 as u8 && source[eins.sourceStart + 3 as usize] == 99 as u8 && source[eins.sourceStart + 4 as usize] == 101 as u8 { eSkip = true }
+                else if nlen == 3 as usize && source[eins.sourceStart] == 108 as u8 && source[eins.sourceStart + 1 as usize] == 101 as u8 && source[eins.sourceStart + 2 as usize] == 110 as u8 { eSkip = true }
+            }
+            if !eSkip {
+                let fchk: usize = 0 as usize
+                while fchk < len(functions) {
+                    let fInfo: *NqNirFunction = &functions[fchk]
+                    if eHasName && fInfo.nameEnd > fInfo.nameStart && (fInfo.nameEnd - fInfo.nameStart) == (eins.sourceEnd - eins.sourceStart) {
+                        let m: bool = true
+                        let mk: usize = 0 as usize
+                        while mk < (eins.sourceEnd - eins.sourceStart) {
+                            if source[fInfo.nameStart + mk] != source[eins.sourceStart + mk] { m = false break }
+                            mk = mk + 1 as usize
+                        }
+                        if m { eSkip = true break }
+                    } else if !eHasName && fInfo.symbol == eins.symbol {
+                        eSkip = true
+                        break
+                    }
+                    fchk = fchk + 1 as usize
+                }
+            }
+            if !eSkip {
+                let dchk: usize = 0 as usize
+                while dchk < extCount {
+                    if eHasName && extEnds[dchk] > extStarts[dchk] && (extEnds[dchk] - extStarts[dchk]) == (eins.sourceEnd - eins.sourceStart) {
+                        let dm: bool = true
+                        let dk: usize = 0 as usize
+                        while dk < (eins.sourceEnd - eins.sourceStart) {
+                            if source[extStarts[dchk] + dk] != source[eins.sourceStart + dk] { dm = false break }
+                            dk = dk + 1 as usize
+                        }
+                        if dm { eSkip = true break }
+                    } else if !eHasName && extEnds[dchk] == 0 as usize && extNames[dchk] == eins.symbol {
+                        eSkip = true
+                        break
+                    }
+                    dchk = dchk + 1 as usize
+                }
+            }
+            if !eSkip && extCount < 256 as usize {
+                extNames[extCount] = eins.symbol
+                if eHasName { extStarts[extCount] = eins.sourceStart extEnds[extCount] = eins.sourceEnd }
+                else { extStarts[extCount] = 0 as usize extEnds[extCount] = 0 as usize }
+                extCount = extCount + 1 as usize
+                if !nqCEmitPutStr(out, &pos, slice([105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 32 as u8])) { return -961 as isize }
+                if eHasName {
+                    if !nqCEmitPutRange(out, &pos, source, eins.sourceStart, eins.sourceEnd) { return -961 as isize }
+                } else {
+                    if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 102 as u8, 110 as u8, 95 as u8])) { return -961 as isize }
+                    if !nqCEmitPutU64(out, &pos, eins.symbol) { return -961 as isize }
+                }
+                if !nqCEmitPut8(out, &pos, 40 as u8) { return -961 as isize }
+                if curArgs == 0 as usize {
+                    if !nqCEmitPutStr(out, &pos, slice([118 as u8, 111 as u8, 105 as u8, 100 as u8])) { return -961 as isize }
+                } else {
+                    let epi: usize = 0 as usize
+                    while epi < curArgs {
+                        if epi > 0 as usize && !nqCEmitPutStr(out, &pos, slice([44 as u8, 32 as u8])) { return -961 as isize }
+                        if !nqCEmitPutStr(out, &pos, slice([105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8])) { return -961 as isize }
+                        epi = epi + 1 as usize
+                    }
+                }
+                if !nqCEmitPutStr(out, &pos, slice([41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+            }
+        }
+        ei = ei + 1 as usize
     }
 
     fi = 0 as usize
@@ -313,11 +485,15 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
         }
 
         let regTypes: [int; 4096]
+        let regArrayLen: [i64; 4096]
         let rti: usize = 0 as usize
-        while rti < 4096 as usize { regTypes[rti] = nqAstTypeInt() rti = rti + 1 as usize }
+        while rti < 4096 as usize { regTypes[rti] = nqAstTypeInt() regArrayLen[rti] = 0 as i64 rti = rti + 1 as usize }
         let symTypes: [int; 512]
+        let symArrayLen: [i64; 64]
         let sti: usize = 0 as usize
         while sti < 512 as usize { symTypes[sti] = nqAstTypeInt() sti = sti + 1 as usize }
+        sti = 0 as usize
+        while sti < 64 as usize { symArrayLen[sti] = 0 as i64 sti = sti + 1 as usize }
 
         let callArgs: [isize; 16]
         let callArgCount: usize = 0 as usize
@@ -382,6 +558,7 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
             } else if op == nqNirMove() {
                 if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
                     regTypes[ins.dest as usize] = regTypes[ins.left as usize]
+                    regArrayLen[ins.dest as usize] = regArrayLen[ins.left as usize]
                 }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
@@ -487,11 +664,17 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 }
             } else if op >= nqNirEq() && op <= nqNirGe() {
                 if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize { regTypes[ins.dest as usize] = nqAstTypeBool() }
-                let isFloatCmp: bool = ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize && regTypes[ins.left as usize] == nqAstTypeFloat()
+                let lType: int = nqAstTypeInt()
+                let rType: int = nqAstTypeInt()
+                if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize { lType = regTypes[ins.left as usize] }
+                if ins.right >= 0 as isize && (ins.right as usize) < 4096 as usize { rType = regTypes[ins.right as usize] }
+                let isFloatCmp: bool = lType == nqAstTypeFloat()
+                let isUnsCmp: bool = !isFloatCmp && (((ins.flags / nqNirFlagUnsigned()) % 2 as u32 == 1 as u32) || lType == nqAstTypeU8() || lType == nqAstTypeU16() || lType == nqAstTypeU32() || lType == nqAstTypeU64() || lType == nqAstTypeUsize() || rType == nqAstTypeU8() || rType == nqAstTypeU16() || rType == nqAstTypeU32() || rType == nqAstTypeU64() || rType == nqAstTypeUsize())
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8], 7 as usize)) { return -961 as isize } }
+                else if isUnsCmp { if !nqCEmitPutStr(out, &pos, slice([40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8], 10 as usize)) { return -961 as isize } }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
                 if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([41 as u8], 1 as usize)) { return -961 as isize } }
                 if op == nqNirEq() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
@@ -501,6 +684,7 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 else if op == nqNirGt() { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 62 as u8, 32 as u8])) { return -961 as isize } }
                 else { if !nqCEmitPutStr(out, &pos, slice([32 as u8, 62 as u8, 61 as u8, 32 as u8])) { return -961 as isize } }
                 if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 105 as u8, 50 as u8, 102 as u8, 40 as u8], 7 as usize)) { return -961 as isize } }
+                else if isUnsCmp { if !nqCEmitPutStr(out, &pos, slice([40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8], 10 as usize)) { return -961 as isize } }
                 if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
                 if isFloatCmp { if !nqCEmitPutStr(out, &pos, slice([41 as u8], 1 as usize)) { return -961 as isize } }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
@@ -508,7 +692,10 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize {
                     let sidx: usize = 0 as usize
                     while sidx < symCount && syms[sidx] != ins.symbol { sidx = sidx + 1 as usize }
-                    if sidx < symCount { regTypes[ins.dest as usize] = symTypes[sidx] }
+                    if sidx < symCount {
+                        regTypes[ins.dest as usize] = symTypes[sidx]
+                        if sidx < 64 as usize { regArrayLen[ins.dest as usize] = symArrayLen[sidx] }
+                    }
                     else if ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
                 }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
@@ -520,7 +707,10 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 if ins.left >= 0 as isize && (ins.left as usize) < 4096 as usize {
                     let sidx: usize = 0 as usize
                     while sidx < symCount && syms[sidx] != ins.symbol { sidx = sidx + 1 as usize }
-                    if sidx < symCount { symTypes[sidx] = regTypes[ins.left as usize] }
+                    if sidx < symCount {
+                        symTypes[sidx] = regTypes[ins.left as usize]
+                        if sidx < 64 as usize { symArrayLen[sidx] = regArrayLen[ins.left as usize] }
+                    }
                 }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitVar(out, &pos, ins.symbol) { return -961 as isize }
@@ -553,25 +743,84 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                     source[ins.sourceStart] == 115 as u8 && source[ins.sourceStart + 1 as usize] == 108 as u8 &&
                     source[ins.sourceStart + 2 as usize] == 105 as u8 && source[ins.sourceStart + 3 as usize] == 99 as u8 &&
                     source[ins.sourceStart + 4 as usize] == 101 as u8 && callArgCount >= 1 as usize
+                let isLenCall: bool = ins.sourceEnd - ins.sourceStart == 3 as usize && ins.sourceEnd <= len(source) &&
+                    source[ins.sourceStart] == 108 as u8 && source[ins.sourceStart + 1 as usize] == 101 as u8 &&
+                    source[ins.sourceStart + 2 as usize] == 110 as u8 && callArgCount == 1 as usize
                 if isPrint {
                     let argReg: isize = callArgs[0]
                     let argType: int = nqAstTypeInt()
                     if argReg >= 0 as isize && (argReg as usize) < 4096 as usize { argType = regTypes[argReg as usize] }
                     if !nqCEmitPrint(out, &pos, argReg, argType) { return -961 as isize }
                     callArgCount = 0 as usize
+                } else if isLenCall {
+                    let argReg: isize = callArgs[0]
+                    if ins.dest >= 0 as isize {
+                        let aLen: i64 = 0 as i64
+                        if argReg >= 0 as isize && (argReg as usize) < 4096 as usize { aLen = regArrayLen[argReg as usize] }
+                        if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                        if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                        if aLen > 0 as i64 {
+                            if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
+                            if !nqCEmitPutI64(out, &pos, aLen) { return -961 as isize }
+                            if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+                        } else {
+                            if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
+                            if !nqCEmitReg(out, &pos, argReg) { return -961 as isize }
+                            if !nqCEmitPutStr(out, &pos, slice([41 as u8, 91 as u8, 49 as u8, 93 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                        }
+                    }
+                    callArgCount = 0 as usize
                 } else if isSliceCall {
                     let argReg: isize = callArgs[0]
+                    let aLen: i64 = 0 as i64
+                    if argReg >= 0 as isize && (argReg as usize) < 4096 as usize { aLen = regArrayLen[argReg as usize] }
                     if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && argReg >= 0 as isize && (argReg as usize) < 4096 as usize {
                         regTypes[ins.dest as usize] = regTypes[argReg as usize]
                     }
                     if ins.dest >= 0 as isize {
                         if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                         if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
-                        if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
-                        if !nqCEmitReg(out, &pos, argReg) { return -961 as isize }
-                        if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+                        if callArgCount >= 2 as usize {
+                            if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 109 as u8, 97 as u8, 107 as u8, 101 as u8, 95 as u8, 115 as u8, 108 as u8, 105 as u8, 99 as u8, 101 as u8, 40 as u8])) { return -961 as isize }
+                            if !nqCEmitReg(out, &pos, argReg) { return -961 as isize }
+                            if !nqCEmitPutStr(out, &pos, slice([44 as u8, 32 as u8])) { return -961 as isize }
+                            if !nqCEmitReg(out, &pos, callArgs[1]) { return -961 as isize }
+                            if !nqCEmitPutStr(out, &pos, slice([41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                        } else if aLen > 0 as i64 {
+                            if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 109 as u8, 97 as u8, 107 as u8, 101 as u8, 95 as u8, 115 as u8, 108 as u8, 105 as u8, 99 as u8, 101 as u8, 40 as u8])) { return -961 as isize }
+                            if !nqCEmitReg(out, &pos, argReg) { return -961 as isize }
+                            if !nqCEmitPutStr(out, &pos, slice([44 as u8, 32 as u8])) { return -961 as isize }
+                            if !nqCEmitPutI64(out, &pos, aLen) { return -961 as isize }
+                            if !nqCEmitPutStr(out, &pos, slice([41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                        } else {
+                            if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
+                            if !nqCEmitReg(out, &pos, argReg) { return -961 as isize }
+                            if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+                        }
                     }
                     callArgCount = 0 as usize
+                } else if callArgCount == 0 as usize && ins.sourceEnd > ins.sourceStart && ins.sourceStart < len(source) && source[ins.sourceStart] == 91 as u8 {
+                    let arrLen: i64 = 1 as i64
+                    let sp: usize = ins.sourceStart
+                    while sp < ins.sourceEnd && source[sp] != 59 as u8 { sp = sp + 1 as usize }
+                    if sp < ins.sourceEnd {
+                        sp = sp + 1 as usize
+                        while sp < ins.sourceEnd && (source[sp] == 32 as u8 || source[sp] == 9 as u8) { sp = sp + 1 as usize }
+                        let parsed: i64 = 0 as i64
+                        while sp < ins.sourceEnd && source[sp] >= 48 as u8 && source[sp] <= 57 as u8 {
+                            parsed = parsed * 10 as i64 + (source[sp] - 48 as u8) as i64
+                            sp = sp + 1 as usize
+                        }
+                        if parsed > 0 as i64 { arrLen = parsed }
+                    }
+                    if ins.dest >= 0 as isize {
+                        if (ins.dest as usize) < 4096 as usize { regArrayLen[ins.dest as usize] = arrLen }
+                        if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                        if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                        if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 99 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8, 99 as u8, 40 as u8])) { return -961 as isize }
+                        if !nqCEmitPutI64(out, &pos, arrLen) { return -961 as isize }
+                        if !nqCEmitPutStr(out, &pos, slice([44 as u8, 32 as u8, 56 as u8, 41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                    }
                 } else {
                     if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
                     if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
@@ -581,6 +830,8 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                     }
                     if ins.sourceEnd > ins.sourceStart && ins.sourceEnd <= len(source) {
                         if !nqCEmitPutRange(out, &pos, source, ins.sourceStart, ins.sourceEnd) { return -961 as isize }
+                    } else if nqCEmitIsListSym(ins.symbol) {
+                        if !nqCEmitListSymName(out, &pos, ins.symbol) { return -961 as isize }
                     } else {
                         if !nqCEmitPutStr(out, &pos, slice([110 as u8, 113 as u8, 95 as u8, 102 as u8, 110 as u8, 95 as u8])) { return -961 as isize }
                         if !nqCEmitPutU64(out, &pos, ins.symbol) { return -961 as isize }
@@ -604,32 +855,87 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
                 }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirStackAlloc() {
+                if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize { regArrayLen[ins.dest as usize] = ins.immediate }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 99 as u8, 97 as u8, 108 as u8, 108 as u8, 111 as u8, 99 as u8, 40 as u8])) { return -961 as isize }
                 if !nqCEmitPutI64(out, &pos, ins.immediate) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([44 as u8, 32 as u8, 56 as u8, 41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirPtrAdd() {
+                let pScale: i64 = ins.width as i64
+                if pScale <= 0 as i64 { pScale = 8 as i64 }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 43 as u8, 32 as u8, 56 as u8, 32 as u8, 42 as u8, 32 as u8])) { return -961 as isize }
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 43 as u8, 32 as u8])) { return -961 as isize }
+                if !nqCEmitPutI64(out, &pos, pScale) { return -961 as isize }
+                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 42 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirLoadMemory() {
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 42 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                if ins.width == 1 as usize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 42 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 56 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                } else if ins.width == 2 as usize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 42 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 49 as u8, 54 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                } else if ins.width == 4 as usize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 42 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 51 as u8, 50 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                } else {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 42 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
             } else if op == nqNirStoreMemory() {
-                if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 42 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                if ins.width == 1 as usize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 42 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 56 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                } else if ins.width == 2 as usize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 42 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 49 as u8, 54 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                } else if ins.width == 4 as usize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 42 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 51 as u8, 50 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                } else {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8, 42 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8])) { return -961 as isize }
+                }
                 if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8])) { return -961 as isize }
                 if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
                 if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
-            } else if op == nqNirEffectCall() || op == nqNirMakeSlice() || op == nqNirSliceData() || op == nqNirSliceLen() || op == nqNirAddr() || op == nqNirPhi() {
+            } else if op == nqNirMakeSlice() {
+                if ins.dest >= 0 as isize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 110 as u8, 113 as u8, 95 as u8, 109 as u8, 97 as u8, 107 as u8, 101 as u8, 95 as u8, 115 as u8, 108 as u8, 105 as u8, 99 as u8, 101 as u8, 40 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([44 as u8, 32 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.right) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                }
+            } else if op == nqNirSliceData() {
+                if ins.dest >= 0 as isize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([41 as u8, 91 as u8, 48 as u8, 93 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                }
+            } else if op == nqNirSliceLen() {
+                if ins.dest >= 0 as isize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 42 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.left) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([41 as u8, 91 as u8, 49 as u8, 93 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
+                }
+            } else if op == nqNirAddr() {
+                if ins.dest >= 0 as isize {
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
+                    if !nqCEmitReg(out, &pos, ins.dest) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([32 as u8, 61 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 54 as u8, 52 as u8, 95 as u8, 116 as u8, 41 as u8, 40 as u8, 117 as u8, 105 as u8, 110 as u8, 116 as u8, 112 as u8, 116 as u8, 114 as u8, 95 as u8, 116 as u8, 41 as u8, 38 as u8])) { return -961 as isize }
+                    if !nqCEmitVar(out, &pos, ins.symbol) { return -961 as isize }
+                    if !nqCEmitPutStr(out, &pos, slice([59 as u8, 10 as u8])) { return -961 as isize }
+                }
+            } else if op == nqNirEffectCall() || op == nqNirPhi() {
                 // Supported structural/effect markers
             } else if op == nqNirLoad() || op == nqNirAtomicLoad() {
                 if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }
@@ -659,4 +965,8 @@ export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instruct
         if !nqCEmitPutStr(out, &pos, slice([105 as u8, 110 as u8, 116 as u8, 32 as u8, 109 as u8, 97 as u8, 105 as u8, 110 as u8, 40 as u8, 118 as u8, 111 as u8, 105 as u8, 100 as u8, 41 as u8, 32 as u8, 123 as u8, 32 as u8, 114 as u8, 101 as u8, 116 as u8, 117 as u8, 114 as u8, 110 as u8, 32 as u8, 40 as u8, 105 as u8, 110 as u8, 116 as u8, 41 as u8, 110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 95 as u8, 101 as u8, 110 as u8, 116 as u8, 114 as u8, 121 as u8, 40 as u8, 41 as u8, 59 as u8, 32 as u8, 125 as u8, 10 as u8])) { return -961 as isize }
     }
     return pos as isize
+}
+
+export function nqCEmitModule(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8): isize {
+    return nqCEmitModuleForTarget(source, functions, instructions, out, 0)
 }
