@@ -1,5 +1,6 @@
 name: Publish v0.1.6 verified SDK installers
-# Release source is pinned to the corrected v0.1.6 build commit.
+# SDK source is pinned to the corrected v0.1.6 build commit (distinct from the existing tag).
+# The asset provenance records the exact source; do not silently retarget public tags.
 on:
   push:
     branches: [main]
@@ -29,7 +30,7 @@ jobs:
         with:
           ref: ca853df7a6155d0518ecc395fa38881e5335da09
           persist-credentials: true
-      - name: Ensure exact release tag and SDK version
+      - name: Ensure exact corrected source and SDK version
         shell: bash
         run: |
           set -euo pipefail
@@ -74,12 +75,52 @@ jobs:
           mkdir -p dist
           python3 scripts/distribution.py bundle --binary "stage/bin/noqeri$(test "${{ matrix.os }}" = windows && printf .exe || true)" --version 0.1.6.0 --os "${{ matrix.os }}" --cpu "${{ matrix.cpu }}" --source-commit "$(git rev-parse HEAD)" --qualification executed --smoke-evidence compiler-smoke.log --gpu-backend wgsl-emitter --sdk-root stage --license LICENSE --output dist
           find dist -type f -maxdepth 4 -print
+      - name: Verify extracted SDK and record artifact checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="${{ matrix.os }}-${{ matrix.cpu }}"
+          base="noqeri-sdk-v0.1.6.0-$target"
+          bundle_dir="dist/$target"
+          ext=""
+          if [[ "${{ matrix.os }}" == windows ]]; then ext=".exe"; fi
+          mkdir -p extracted
+          tar -xzf "$bundle_dir/$base.tar.gz" -C extracted
+          sdk="$PWD/extracted/$base"
+          "$sdk/bin/noqeri${ext}" --version | tee -a compiler-smoke.log
+          "$sdk/bin/noqeri${ext}" check examples/hello.noqeri >> compiler-smoke.log 2>&1
+          "$sdk/bin/noqeri-nqri${ext}" --selftest >> compiler-smoke.log 2>&1
+          python3 - "$bundle_dir" "$base" <<'PY'
+          import hashlib, json, pathlib, sys, zipfile
+          root, base = pathlib.Path(sys.argv[1]), sys.argv[2]
+          with zipfile.ZipFile(root / (base + ".zip")) as z:
+              if z.testzip() is not None:
+                  raise SystemExit("ZIP CRC verification failed")
+          fragment = json.loads((root / "fragment.json").read_text())
+          assert fragment["source_commit"] == "ca853df7a6155d0518ecc395fa38881e5335da09"
+          assert {a["filename"] for a in fragment["assets"]} == {base + ".tar.gz", base + ".zip"}
+          checksums = []
+          for asset in fragment["assets"]:
+              path = root / asset["filename"]
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              if digest != asset["sha256"] or path.stat().st_size != asset["bytes"]:
+                  raise SystemExit("SDK digest or size mismatch: " + path.name)
+              checksums.append(f"{digest}  {path.name}")
+          (root / (base + ".sha256")).write_text("\n".join(checksums) + "\n")
+          (root / (base + "-provenance.json")).write_text(json.dumps(fragment, indent=2) + "\n")
+          PY
       - name: Publish only verified archive files to existing GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mapfile -d '' files < <(find "dist/${{ matrix.os }}-${{ matrix.cpu }}" -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.sha256' -o -name '*SHA256*' \) -print0)
-          if (( ${#files[@]} == 0 )); then echo "No archives to publish" >&2; exit 1; fi
+          target="${{ matrix.os }}-${{ matrix.cpu }}"
+          base="noqeri-sdk-v0.1.6.0-$target"
+          bundle_dir="dist/$target"
+          # Explicit names work on macOS's Bash 3.2 and reject absent assets.
+          files=("$bundle_dir/$base.tar.gz" "$bundle_dir/$base.zip" "$bundle_dir/$base.sha256" "$bundle_dir/$base-provenance.json")
+          for file in "${files[@]}"; do
+            test -s "$file" || { echo "Missing verified asset: $file" >&2; exit 1; }
+          done
           gh release upload v0.1.6 "${files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
