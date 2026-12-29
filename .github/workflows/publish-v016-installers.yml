@@ -8,7 +8,7 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: publish-v0.1.6-installers
+  group: publish-v0.1.6-installers-corrected
   cancel-in-progress: false
 jobs:
   package:
