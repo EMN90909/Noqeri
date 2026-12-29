@@ -10,7 +10,7 @@ const THEME_KEYS = new Set(['primary','background','surface','text','muted','bor
 const OPS = {'||':1,'&&':2,'==':3,'!=':3,'<':4,'>':4,'<=':4,'>=':4,'+':5,'-':5,'*':6,'/':6,'%':6};
 const isIdent = x => /^[A-Za-z_][A-Za-z_0-9]*$/.test(x) && !BAD.has(x);
 export function isViewSource(source) {
-  return /(?:^|\n)\s*(?:view\s*\{|component\s+[A-Za-z_]|on\.mount\b|import\s+(?:js|wasm)\s+|function\s+[A-Za-z_]|load\s+[A-Za-z_]|subscribe\s+[A-Za-z_]|persist\s+[A-Za-z_]|island\s+[A-Za-z_]|route\s+\"|motion\s+[A-Za-z_]|timeline\s+[A-Za-z_])/m.test(source);
+  return /(?:^|\n)\s*(?:view\s*\{|component\s+[A-Za-z_]|on\.mount\b|import\s+(?:js|wasm)\s+|function\s+[A-Za-z_]|load\s+[A-Za-z_]|subscribe\s+[A-Za-z_]|persist\s+[A-Za-z_]|island\s+[A-Za-z_]|route\s+\"|motion\s+[A-Za-z_]|timeline\s+[A-Za-z_]|notify\.)/m.test(source);
 }
 function tokenize(source) {
   if (typeof source !== 'string' || source.length > 1024 * 1024) throw Error('Noqeri view: source must be at most 1 MiB');
@@ -92,6 +92,7 @@ export function parseView(source) {
     need('}');return actions;
   };
   const components=[],functions=[],states=[],loads=[],subscriptions=[],imports=[],wasmImports=[],islands=[],mounts=[],routes=[],motions=[],timelines=[];
+  const usesNotify=tokens.some(token=>token.kind==='id'&&token.value==='notify');
   let view=null,theme=null;
   function children(){
     return nest(()=>{
@@ -288,12 +289,12 @@ export function parseView(source) {
   }
   for(const motion of motions)if(motion.trigger==='timeline'&&!allocated.has(motion.name))
     fail('timeline motion is missing a timeline: '+motion.name);
-  return {imports,wasmImports,islands,states,loads,subscriptions,components,functions,view,mounts,routes,theme,motions,timelines};
+  return {imports,wasmImports,islands,states,loads,subscriptions,components,functions,view,mounts,routes,theme,motions,timelines,usesNotify};
 }
-export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) {
+export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs',pushPublicKey=null}={}) {
   const ast=parseView(source);
   if(typeof runtimeImport!=='string'||!/^\.{1,2}\//.test(runtimeImport)||runtimeImport.includes('\\')||runtimeImport.includes('\n'))throw Error('Invalid runtime module import');
-  const bindings=new Set([...ast.imports.map(x=>x.alias),...ast.states.map(x=>x.name),...ast.loads.map(x=>x.name),...ast.subscriptions.map(x=>x.name),...ast.components.map(x=>x.name),...ast.functions.map(x=>x.name),...(ast.routes.length?['navigate']:[])]);
+  const bindings=new Set([...ast.imports.map(x=>x.alias),...ast.states.map(x=>x.name),...ast.loads.map(x=>x.name),...ast.subscriptions.map(x=>x.name),...ast.components.map(x=>x.name),...ast.functions.map(x=>x.name),...(ast.routes.length?['navigate']:[]),...(ast.usesNotify?['notify']:[])]);
   const aliases=new Set(ast.imports.map(x=>x.alias));
   const resource=new Set([...ast.loads,...ast.subscriptions].map(x=>x.name));
   const mutable=new Set(ast.states.filter(x=>x.mutable).map(x=>x.name));
@@ -307,12 +308,16 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
       function base(n){return n.kind==='name'?n.name:n.kind==='member'||n.kind==='call'?base(n.kind==='call'?n.callee:n.object):null}
       const root=base(e);
       if(aliases.has(root))return jsExpr(e.object,local)+'['+JSON.stringify(e.name)+']';
+      if(root==='notify'){
+        if(!['supported','permission','request','register','subscribe','unsubscribe','subscription','enabled','state','send'].includes(e.name))throw Error('Noqeri view: unsupported notify method '+e.name);
+        return jsExpr(e.object,local)+'.'+e.name;
+      }
       if(resource.has(root)||(local.has(root)&&(root==='input'||root==='form')))return '__member('+jsExpr(e.object,local)+','+JSON.stringify(e.name)+')';
       throw Error('Noqeri view: property access requires imported library or loaded resource');
     }
     if(e.kind==='call'){
       function root(n){return n.kind==='name'?n.name:n.kind==='member'?root(n.object):n.kind==='call'?root(n.callee):null}
-      if(!aliases.has(root(e.callee))&&!(e.callee.kind==='name'&&(ast.components.some(c=>c.name===e.callee.name)||ast.functions.some(f=>f.name===e.callee.name)||(ast.routes.length&&e.callee.name==='navigate'))))throw Error('Noqeri view: call requires imported library, function or component');
+      if(!aliases.has(root(e.callee))&&root(e.callee)!=='notify'&&!(e.callee.kind==='name'&&(ast.components.some(c=>c.name===e.callee.name)||ast.functions.some(f=>f.name===e.callee.name)||(ast.routes.length&&e.callee.name==='navigate'))))throw Error('Noqeri view: call requires imported library, function or component');
       return jsExpr(e.callee,local)+'('+e.args.map(a=>jsExpr(a,local)).join(',')+')';
     }
     throw Error('Noqeri view: unsupported expression');
@@ -348,8 +353,9 @@ export function compileView(source,{runtimeImport='./__noqeri/runtime.mjs'}={}) 
     const source=imp.kind==='js'?imp.specifier:'./'+imp.specifier+'.mjs';
     lines.push('import * as '+imp.alias+' from '+JSON.stringify(source)+';');
   }
-  lines.push('import { element as __h, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+(ast.islands.length?', mountWasmIsland as __mountWasmIsland':'')+' } from '+JSON.stringify(runtimeImport)+';');
+  lines.push('import { element as __h, createApp as __createApp, safeMember as __member, createRouter as __createRouter, inputEvent as __inputEvent, formFields as __formFields, readStored as __readStored, saveStored as __saveStored'+(ast.motions.length?', createMotion as __createMotion':'')+(ast.islands.length?', mountWasmIsland as __mountWasmIsland':'')+(ast.usesNotify?', createNotify as __createNotify':'')+' } from '+JSON.stringify(runtimeImport)+';');
   for(const state of ast.states)lines.push((state.mutable?'let ':'const ')+state.name+' = '+(state.persistent?'__readStored('+JSON.stringify(state.name)+','+jsExpr(state.value)+')':jsExpr(state.value))+';');
+  if(ast.usesNotify)lines.push('const notify=__createNotify({publicKey:'+JSON.stringify(pushPublicKey)+'});');
   for(const res of ast.loads)lines.push('let '+res.name+' = {loading:true,data:null,error:null};');
   for(const res of ast.subscriptions)lines.push('let '+res.name+' = {connected:false,data:null,error:null};');
   lines.push('let __schedule = ()=>{};');
