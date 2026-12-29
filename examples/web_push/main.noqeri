@@ -1,0 +1,6 @@
+view {
+  h1 { "Noqeri Web Push" }
+  p { "Permission is requested only after a user action." }
+  button on.click { notify.request() } { "Enable notifications" }
+  button on.click { notify.subscribe() } { "Subscribe this browser" }
+}
