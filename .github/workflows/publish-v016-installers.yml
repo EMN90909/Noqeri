@@ -16,12 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {runner: ubuntu-24.04, os: linux, cpu: x86_64}
-          - {runner: ubuntu-24.04-arm, os: linux, cpu: arm64}
-          - {runner: windows-2022, os: windows, cpu: x86_64}
-          - {runner: macos-15, os: macos, cpu: arm64}
-          - {runner: macos-15-intel, os: macos, cpu: x86_64}
+        # A one-off recovery push can rebuild only the last missing target.
+        # Normal pushes and workflow_dispatch still build every platform.
+        include: ${{ fromJSON(github.event_name == 'push' && contains(github.event.head_commit.message, '[sdk-intel-only]') && '[{"runner":"macos-15-intel","os":"macos","cpu":"x86_64"}]' || '[{"runner":"ubuntu-24.04","os":"linux","cpu":"x86_64"},{"runner":"ubuntu-24.04-arm","os":"linux","cpu":"arm64"},{"runner":"windows-2022","os":"windows","cpu":"x86_64"},{"runner":"macos-15","os":"macos","cpu":"arm64"},{"runner":"macos-15-intel","os":"macos","cpu":"x86_64"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     steps:
@@ -37,8 +34,21 @@ jobs:
           test "$(git rev-parse HEAD)" = "ca853df7a6155d0518ecc395fa38881e5335da09"
           grep -Eq '^project\(noqeri VERSION 0\.1\.6(\.0)? ' CMakeLists.txt
       - uses: ./.github/actions/setup-build
+        if: matrix.runner != 'macos-15-intel'
         with:
           cache-key-prefix: publish-v016
+      - name: Use preinstalled Intel macOS build tools (no optional Homebrew upgrades)
+        if: matrix.runner == 'macos-15-intel'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          cmake --version
+          xcrun --find clang++
+          jobs="$(sysctl -n hw.ncpu)"
+          [[ "$jobs" =~ ^[1-9][0-9]*$ ]]
+          echo "NOQERI_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"
+          echo "NOQERI_USE_CCACHE=OFF" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -48,7 +58,7 @@ jobs:
           set -euo pipefail
           GEN_ARGS=""
           if command -v ninja >/dev/null 2>&1; then GEN_ARGS="-G Ninja"; fi
-          cmake -S . -B build-release $GEN_ARGS -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF -DNOQERI_THINLTO=OFF -DNOQERI_STATIC_RUNTIME=ON
+          cmake -S . -B build-release $GEN_ARGS -DNOQERI_USE_CCACHE="${NOQERI_USE_CCACHE:-ON}" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF -DNOQERI_THINLTO=OFF -DNOQERI_STATIC_RUNTIME=ON
           cmake --build build-release --config Release --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel "${NOQERI_BUILD_JOBS:-2}"
           cmake --install build-release --config Release --prefix stage
       - name: Smoke test real SDK executables
