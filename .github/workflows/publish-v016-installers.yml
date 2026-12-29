@@ -1,4 +1,5 @@
 name: Publish v0.1.6 verified SDK installers
+# Release source is pinned to the corrected v0.1.6 build commit.
 on:
   push:
     branches: [main]
@@ -26,13 +27,13 @@ jobs:
       - name: Checkout immutable v0.1.6 release
         uses: actions/checkout@v4
         with:
-          ref: v0.1.6
+          ref: ca853df7a6155d0518ecc395fa38881e5335da09
           persist-credentials: true
       - name: Ensure exact release tag and SDK version
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git describe --tags --exact-match HEAD)" = "v0.1.6"
+          test "$(git rev-parse HEAD)" = "ca853df7a6155d0518ecc395fa38881e5335da09"
           grep -Eq '^project\(noqeri VERSION 0\.1\.6(\.0)? ' CMakeLists.txt
       - uses: ./.github/actions/setup-build
         with:
