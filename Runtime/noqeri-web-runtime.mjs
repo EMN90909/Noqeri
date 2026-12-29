@@ -636,3 +636,67 @@ export function createMotion(root,definitions=[],sequences=[]) {
     }
   };
 }
+
+
+// Opt-in Web Push capability. Permission is never requested during initialization.
+const pushBase64=value=>{
+  if(typeof value!=='string'||!value)return null;
+  const normalized=value.replace(/-/g,'+').replace(/_/g,'/');
+  if(!/^[A-Za-z0-9+/]+={0,2}$/.test(normalized))throw Error('Invalid Noqeri VAPID public key');
+  const padded=normalized+'='.repeat((4-normalized.length%4)%4);
+  const bytes=atob(padded);const output=new Uint8Array(bytes.length);
+  for(let i=0;i<bytes.length;i++)output[i]=bytes.charCodeAt(i);
+  return output;
+};
+const pushPath=value=>{
+  if(typeof value!=='string'||!/^\/(?!\/)[A-Za-z0-9._~!$&'()*+,;=:@%/-]{1,512}$/.test(value)||value.includes('..'))
+    throw Error('Noqeri push endpoint must be a same-origin path');
+  return value;
+};
+const securePushContext=()=>{
+  if(typeof isSecureContext==='boolean')return isSecureContext;
+  const protocol=globalThis.location?.protocol;
+  return protocol==='https:'||protocol==='http:'&&globalThis.location?.hostname==='localhost';
+};
+export function createNotify({publicKey=null,serviceWorkerUrl='noqeri-push-sw.js',scope='/',backendEndpoint=null}={}){
+  let registration=null,subscription=null;
+  const supported=()=>Boolean(securePushContext()&&typeof Notification!=='undefined'&&typeof navigator!=='undefined'&&navigator.serviceWorker&&'PushManager' in globalThis);
+  const permission=()=>!supported()?'unsupported':Notification.permission;
+  const state=()=>({supported:supported(),permission:permission(),subscribed:Boolean(subscription)});
+  const register=async()=>{
+    if(!supported())throw Error('Web Push requires HTTPS, localhost, and a supported browser');
+    if(!registration)registration=await navigator.serviceWorker.register(serviceWorkerUrl,{scope});
+    return registration;
+  };
+  const current=async()=>{const reg=await register();subscription=await reg.pushManager.getSubscription();return subscription?subscription.toJSON():null};
+  return Object.freeze({
+    supported,
+    permission,
+    request:async()=>{if(!supported())return 'unsupported';return Notification.requestPermission()},
+    register,
+    subscription:async()=>{const value=await current();return value},
+    subscribe:async()=>{
+      if(!supported())throw Error('Web Push is unsupported in this browser or context');
+      if(Notification.permission!=='granted')throw Error('Notification permission must be granted before subscribing');
+      const reg=await register();
+      const key=pushBase64(publicKey);
+      subscription=await reg.pushManager.subscribe({userVisibleOnly:true,...(key?{applicationServerKey:key}:{})});
+      if(backendEndpoint)await sendSubscription(backendEndpoint,subscription);
+      return subscription.toJSON();
+    },
+    unsubscribe:async()=>{const reg=await register();const currentSub=subscription||await reg.pushManager.getSubscription();if(!currentSub)return false;const result=await currentSub.unsubscribe();subscription=null;return result},
+    enabled:()=>Boolean(supported()&&Notification.permission==='granted'&&subscription),
+    state,
+    send:async(endpoint,pushSubscription=null)=>sendSubscription(endpoint,pushSubscription||subscription)
+  });
+}
+async function sendSubscription(endpoint,pushSubscription){
+  const path=pushPath(endpoint);
+  const value=pushSubscription?.toJSON?.()||pushSubscription;
+  if(!value||typeof value.endpoint!=='string'||!/^https:\/\//.test(value.endpoint)||!value.keys||typeof value.keys.p256dh!=='string'||typeof value.keys.auth!=='string')
+    throw Error('Invalid PushSubscription payload');
+  const response=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({endpoint:value.endpoint,expirationTime:value.expirationTime??null,keys:{p256dh:value.keys.p256dh,auth:value.keys.auth}})});
+  if(!response.ok)throw Error('Push subscription endpoint returned HTTP '+response.status);
+  return true;
+}
+export const pushServiceWorkerSource="'use strict';\\nconst maxText=4096;\\nconst text=(value,fallback='')=>typeof value==='string'&&value.length<=maxText?value:fallback;\\nconst safeUrl=(value)=>{\\n  if(typeof value!=='string'||value.length>2048)return '/';\\n  try{const url=new URL(value,self.location.origin);if(url.origin!==self.location.origin)return '/';return url.href}catch{return '/'}\\n};\\nconst readPayload=(event)=>{\\n  try{\\n    const raw=event.data?.json?.();\\n    if(raw&&typeof raw==='object'&&!Array.isArray(raw))return raw;\\n  }catch{}\\n  try{\\n    const raw=event.data?.text?.();\\n    if(raw){const parsed=JSON.parse(raw);if(parsed&&typeof parsed==='object'&&!Array.isArray(parsed))return parsed;return {body:String(raw)}}\\n  }catch{}\\n  return {};\\n};\\nself.addEventListener('push',event=>{\\n  const payload=readPayload(event);\\n  const title=text(payload.title,'Aroeno notification');\\n  const options={\\n    body:text(payload.body,''),\\n    icon:text(payload.icon,'/icons/icon-192.png'),\\n    badge:text(payload.badge,'/icons/badge.png'),\\n    image:text(payload.image,''),\\n    data:{url:safeUrl(payload.url),value:payload.data&&typeof payload.data==='object'?payload.data:{}}\\n  };\\n  if(!options.image)delete options.image;\\n  event.waitUntil(self.registration.showNotification(title,options));\\n});\\nself.addEventListener('notificationclick',event=>{\\n  event.notification.close();\\n  const target=safeUrl(event.notification?.data?.url||'/');\\n  event.waitUntil((async()=>{\\n    const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});\\n    for(const client of windows){\\n      if(client.url===target&&'focus' in client)return client.focus();\\n      if('navigate' in client&&client.url.startsWith(self.location.origin)){await client.navigate(target);return client.focus();}\\n    }\\n    if(self.clients.openWindow)return self.clients.openWindow(target);\\n  })());\\n});";
