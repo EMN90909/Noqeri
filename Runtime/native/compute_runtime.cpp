@@ -10,8 +10,10 @@
 #include <chrono>
 #include <mutex>
 #include <new>
-#if defined(_MSC_VER)
+#if defined(_WIN32)
 #include <malloc.h>
+#endif
+#if defined(_MSC_VER)
 #include <intrin.h>
 #endif
 struct nq_compute_event { std::atomic<size_t> references{1}; std::mutex mutex; std::condition_variable condition; bool signaled=false; };
@@ -19,14 +21,14 @@ struct nq_compute_event { std::atomic<size_t> references{1}; std::mutex mutex; s
 extern "C" nq_compute_feature_mask nq_compute_cpu_features(void){return noe::compute::detail::cpuFeatures();}
 extern "C" void *nq_compute_aligned_alloc(size_t alignment,size_t bytes){
     if(alignment<sizeof(void*)||(alignment&(alignment-1))||!bytes)return nullptr;
-#if defined(_MSC_VER)
+#if defined(_WIN32)
     return _aligned_malloc(bytes,alignment);
 #else
     void *p=nullptr;return posix_memalign(&p,alignment,bytes)==0?p:nullptr;
 #endif
 }
 extern "C" void nq_compute_aligned_free(void *p){
-#if defined(_MSC_VER)
+#if defined(_WIN32)
     _aligned_free(p);
 #else
     std::free(p);
