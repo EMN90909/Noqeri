@@ -3,7 +3,7 @@
 import {lstat, mkdir, readFile, readdir, realpath, copyFile, writeFile} from 'node:fs/promises'
 import {resolve,relative,join,dirname,extname,sep} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {renderToHtml} from './noqeri-web-runtime.mjs'
+import {renderToHtml,pushServiceWorkerSource} from './noqeri-web-runtime.mjs'
 import {compileView,isViewSource,parseView} from './web-view-compiler.mjs'
 import {compileWeb} from './web-compiler.mjs'
 import {compileTheme} from './noqeri-web-theme.mjs'
@@ -33,6 +33,8 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  }
  const main=join(input,'main.noqeri'),mainAst=viewAst.get(main);
  if(!mainAst||(mainAst.view===null&&!mainAst.routes.length))throw Error('Noqeri view project requires main.noqeri containing a view or route')
+ const usesNotify=[...viewAst.values()].some(ast=>ast.usesNotify);
+ const pushPublicKey=process.env.NOQERI_WEB_PUSH_PUBLIC_KEY??null;
  const htmlFiles=all.filter(p=>/\.(?:html|htm)$/.test(p))
  const outputPaths=new Set();
  for(const file of all){
@@ -40,7 +42,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   if(outputPaths.has(target))throw Error('duplicate output asset: '+target)
   outputPaths.add(target)
  }
- if(outputPaths.has('__noqeri/runtime.mjs')||outputPaths.has('__noqeri/theme.css')||outputPaths.has('__noqeri/manifest.json'))throw Error('reserved Noqeri framework output path')
+ if(outputPaths.has('__noqeri/runtime.mjs')||outputPaths.has('__noqeri/theme.css')||outputPaths.has('__noqeri/manifest.json')||outputPaths.has('noqeri-push-sw.js'))throw Error('reserved Noqeri framework output path')
  const mapFile=join(input,'web.importmap.json')
  let importmap=null
  if(all.includes(mapFile)){
@@ -104,7 +106,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    if(checkSource&&!viewAst.has(file))await checkSource(file,new TextEncoder().encode(sourceText))
    const result=relative(dirname(rel.replace(/\.noqeri$/,'.mjs')),'__noqeri/runtime.mjs').replaceAll('\\','/')
    const runtimeImport=result.startsWith('.')?result:'./'+result
-   const compiled=viewAst.has(file)?compileView(sourceText,{runtimeImport}):compileWeb(sourceText)
+   const compiled=viewAst.has(file)?compileView(sourceText,{runtimeImport,pushPublicKey}):compileWeb(sourceText)
    await writeFile(destination.replace(/\.noqeri$/,'.mjs'),compiled)
   }else if(file.endsWith('.html')||file.endsWith('.htm')){
    let html=await readFile(file,'utf8')
@@ -130,6 +132,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
   await Promise.all(all.slice(offset,offset+batchSize).map(emitAsset));
  await mkdir(join(output,'__noqeri'),{recursive:true})
  await copyFile(fileURLToPath(new URL('./noqeri-web-runtime.mjs',import.meta.url)),join(output,'__noqeri/runtime.mjs'));
+ if(usesNotify)await writeFile(join(output,'noqeri-push-sw.js'),pushServiceWorkerSource+'\n');
  await writeFile(join(output,'__noqeri/theme.css'),compileTheme(mainAst.theme));
  const wasmIslands=mainAst.islands.map(island=>{
   const wasm=mainAst.wasmImports.find(item=>item.alias===island.module);
@@ -137,7 +140,7 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
  });
  await writeFile(join(output,'__noqeri/manifest.json'),JSON.stringify({
   schema:1,framework:'noqeri-web',rendering:'ssr-hydrate',server:'native-noqeri',
-  javascript:'explicit-interop',wasm_islands:wasmIslands,routes:mainAst.routes.map(route=>route.path)
+  javascript:'explicit-interop',web_push:usesNotify,wasm_islands:wasmIslands,routes:mainAst.routes.map(route=>route.path)
  },null,2)+'\n');
  if(usesNativeUI){
   const ui=await readFile(fileURLToPath(new URL('../Lib/web/ui.noqeri',import.meta.url)),'utf8');
@@ -176,5 +179,5 @@ export async function buildViewProject({source,out,checkSource=null}={}) {
    routePages++;
   }
  }
- return {files:all.length+(htmlFiles.length?0:1)+3+(usesNativeUI?1:0)+routePages,html:Math.max(1,htmlFiles.length)+routePages,compiled:entries.size,views:viewAst.size,wasmIslands:wasmIslands.length,source:input,output}
+ return {files:all.length+(htmlFiles.length?0:1)+3+(usesNativeUI?1:0)+(usesNotify?1:0)+routePages,html:Math.max(1,htmlFiles.length)+routePages,compiled:entries.size,views:viewAst.size,webPush:usesNotify,wasmIslands:wasmIslands.length,source:input,output}
 }
