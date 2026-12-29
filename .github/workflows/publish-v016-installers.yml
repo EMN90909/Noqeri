@@ -1,0 +1,80 @@
+name: Publish v0.1.6 verified SDK installers
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-v016-installers.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-v0.1.6-installers
+  cancel-in-progress: false
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, os: linux, cpu: x86_64}
+          - {runner: ubuntu-24.04-arm, os: linux, cpu: arm64}
+          - {runner: windows-2022, os: windows, cpu: x86_64}
+          - {runner: macos-15, os: macos, cpu: arm64}
+          - {runner: macos-15-intel, os: macos, cpu: x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout immutable v0.1.6 release
+        uses: actions/checkout@v4
+        with:
+          ref: v0.1.6
+          persist-credentials: true
+      - name: Ensure exact release tag and SDK version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git describe --tags --exact-match HEAD)" = "v0.1.6"
+          grep -Eq '^project\(noqeri VERSION 0\.1\.6(\.0)? ' CMakeLists.txt
+      - uses: ./.github/actions/setup-build
+        with:
+          cache-key-prefix: publish-v016
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build complete native SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          GEN_ARGS=""
+          if command -v ninja >/dev/null 2>&1; then GEN_ARGS="-G Ninja"; fi
+          cmake -S . -B build-release $GEN_ARGS -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_THINLTO=ON -DNOQERI_STATIC_RUNTIME=ON
+          cmake --build build-release --config Release --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel "${NOQERI_BUILD_JOBS:-2}"
+          cmake --install build-release --config Release --prefix stage
+      - name: Smoke test real SDK executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          ext=""
+          if [[ "${{ matrix.os }}" == windows ]]; then ext=".exe"; fi
+          stage/bin/noqeri${ext} --version | tee compiler-smoke.log
+          stage/bin/noqeri${ext} check examples/hello.noqeri >> compiler-smoke.log 2>&1
+          stage/bin/noqeri-nqri${ext} --selftest >> compiler-smoke.log 2>&1
+          test -s stage/bin/noqeri-pkg${ext}
+          test -s stage/bin/noqeri-mcp${ext}
+          test -s stage/share/noqeri/SDK.md
+          test -d stage/include/noqeri
+      - name: Create SDK archives and SHA-256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python3 scripts/distribution.py bundle --binary "stage/bin/noqeri$(test "${{ matrix.os }}" = windows && printf .exe || true)" --version 0.1.6.0 --os "${{ matrix.os }}" --cpu "${{ matrix.cpu }}" --source-commit "$(git rev-parse HEAD)" --qualification executed --smoke-evidence compiler-smoke.log --gpu-backend wgsl-emitter --sdk-root stage --license LICENSE --output dist
+          find dist -type f -maxdepth 4 -print
+      - name: Publish only verified archive files to existing GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find "dist/${{ matrix.os }}-${{ matrix.cpu }}" -type f \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.sha256' -o -name '*SHA256*' \) -print0)
+          if (( ${#files[@]} == 0 )); then echo "No archives to publish" >&2; exit 1; fi
+          gh release upload v0.1.6 "${files[@]}" --repo "${GITHUB_REPOSITORY}" --clobber
