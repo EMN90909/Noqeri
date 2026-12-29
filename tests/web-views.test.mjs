@@ -228,3 +228,25 @@ test('WASM island syntax fails closed for remote modules, unsafe selectors and u
  assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland missing on "#x"\nview { p { "x" } }'),/must reference/);
  assert.throws(()=>parseView('import wasm "./x.wasm" as x\nisland x on ".card"\nview { p { "x" } }'),/safe #id/);
 });
+
+
+test('notify capability compiles only when used and emits a service worker',()=>fixture(async dir=>{
+ const src=join(dir,'src'),dist=join(dir,'dist'); await mkdir(src)
+ await writeFile(join(src,'main.noqeri'),'view { button on.click { notify.request() } { "Enable notifications" } }')
+ const result=await buildWebProject({source:src,out:dist})
+ assert.equal(result.webPush,true)
+ assert.match(await readFile(join(dist,'main.mjs'),'utf8'),/createNotify/)
+ assert.match(await readFile(join(dist,'noqeri-push-sw.js'),'utf8'),/notificationclick/)
+ const manifest=JSON.parse(await readFile(join(dist,'__noqeri/manifest.json'),'utf8'))
+ assert.equal(manifest.web_push,true)
+}))
+
+test('projects without notify do not receive push runtime output',()=>fixture(async dir=>{
+ const src=join(dir,'src'),dist=join(dir,'dist'); await mkdir(src)
+ await writeFile(join(src,'main.noqeri'),'view { p { "No push" } }')
+ const result=await buildWebProject({source:src,out:dist})
+ assert.equal(result.webPush,false)
+ await assert.rejects(readFile(join(dist,'noqeri-push-sw.js')))
+ const manifest=JSON.parse(await readFile(join(dist,'__noqeri/manifest.json'),'utf8'))
+ assert.equal(manifest.web_push,false)
+}))
