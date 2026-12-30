@@ -18,6 +18,9 @@ jobs:
         run: |
           build-selfhost-native/noqeri-stage4-native build-exe --unsafe tests/nir_analysis_hardening.noqeri -o /tmp/nir-analysis
           /tmp/nir-analysis
+          g++ -std=c++17 -O2 Runtime/native/nqri_vm.cpp -o /tmp/noqeri-nqri
+          NOQERI_NQRI_BIN=/tmp/noqeri-nqri bash tests/nir_manifest_unsafe_test.sh
+          bash tests/nir_interprocedural_lifetime_test.sh
           python3 tests/nir_optimizer_differential.py --compiler "$PWD/build-selfhost-native/noqeri-stage4-native" --lite "$PWD/build-selfhost-native/noqeri-shlite" --clang clang
       - name: Standalone SH Lite and real cross-backend execution
         env:
@@ -41,10 +44,22 @@ jobs:
           test "$(qemu-aarch64 /tmp/nir-arm64)" = "$(printf '42\n16')"
           "$S" build-exe tests/nir_platform_execution.noqeri -o /tmp/nir-x64
           test "$(/tmp/nir-x64)" = "$(printf '42\n16')"
+          for target in linux-64 linux-arm64 windows-64 macos-64 macos-arm64 freebsd-64 android-64 android-x64; do
+            "$S" compile --target="$target" tests/nir_native_leaf.noqeri -o "target-fixtures/$target-leaf.o"
+            file "target-fixtures/$target-leaf.o"
+          done
+          "$S" compile-llvm --target=cortex-m3 tests/nir_native_leaf.noqeri -o target-fixtures/cortex-m3.ll
+          grep -Fx 'target triple = "thumbv7m-none-eabi"' target-fixtures/cortex-m3.ll
+          if "$S" compile --target=cortex-m3 tests/nir_native_leaf.noqeri /tmp/unsupported.o; then exit 1; fi
+          if "$S" compile --target=windows-64 tests/nir_platform_execution.noqeri /tmp/unsupported.o; then exit 1; fi
       - uses: actions/upload-artifact@v4
         with:
           name: nir-target-fixtures
           path: target-fixtures
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nir-candidate-compiler
+          path: build-selfhost-native/noqeri-stage4-native
   execute-generated-programs:
     needs: bootstrap-and-emit
     strategy:
@@ -77,4 +92,103 @@ jobs:
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
       - name: Execute both generated programs on target hardware
-        run: python tests/nir_platform_execution.py --target "${{ matrix.target }}" --artifacts target-fixtures
+        run: |
+          python tests/nir_platform_execution.py --target "${{ matrix.target }}" --artifacts target-fixtures
+          python tests/nir_native_leaf_test.py --target "${{ matrix.target }}" --object "target-fixtures/${{ matrix.target }}-leaf.o"
+  freebsd-native-leaf:
+    needs: bootstrap-and-emit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nir-target-fixtures
+          path: target-fixtures
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b
+        with:
+          release: '14.4'
+          usesh: true
+          run: |
+            set -eu
+            uname -a
+            cc tests/nir_native_leaf_host.c target-fixtures/freebsd-64-leaf.o -o /tmp/nir-freebsd
+            test "$(/tmp/nir-freebsd)" = "$(printf '46\n113')"
+            echo "EXECUTED DIRECT NIR NATIVE LEAF FreeBSD x86-64"
+  android-native-leaf:
+    needs: bootstrap-and-emit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nir-target-fixtures
+          path: target-fixtures
+      - name: Link Android NDK x86-64 and execute in Android emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          ndk="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-}}"
+          test -n "$ndk"
+          "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang" tests/nir_native_leaf_host.c target-fixtures/android-x64-leaf.o -o /tmp/nir-android
+          test -e /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          sdkmanager "system-images;android-30;google_apis;x86_64" "emulator" "platform-tools"
+          printf 'no\n' | avdmanager create avd --force -n nq-test -k "system-images;android-30;google_apis;x86_64"
+          "$ANDROID_HOME/emulator/emulator" -avd nq-test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          timeout 180 adb wait-for-device
+          for attempt in $(seq 1 60); do
+            [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break
+            sleep 5
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell getprop ro.product.cpu.abi
+          adb push /tmp/nir-android /data/local/tmp/nir-android
+          adb shell chmod 755 /data/local/tmp/nir-android
+          test "$(adb shell /data/local/tmp/nir-android | tr -d '\r')" = "$(printf '46\n113')"
+          echo "EXECUTED DIRECT NIR NATIVE LEAF Android x86-64 emulator"
+  embedded-cortex-m3-llvm:
+    needs: bootstrap-and-emit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nir-target-fixtures
+          path: target-fixtures
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends clang gcc-arm-none-eabi qemu-system-arm libnewlib-dev
+      - name: Execute freestanding Cortex-M3 LLVM output under system emulation
+        run: |
+          clang --target=thumbv7m-none-eabi -mcpu=cortex-m3 -mthumb -O2 -c target-fixtures/cortex-m3.ll -o /tmp/nq-cortex.o
+          arm-none-eabi-gcc -mcpu=cortex-m3 -mthumb -Os -ffreestanding -nostdlib -T tests/nir_cortex_m3.ld tests/nir_cortex_m3_start.c /tmp/nq-cortex.o -lgcc -o /tmp/nq-cortex.elf
+          arm-none-eabi-readelf -h /tmp/nq-cortex.elf | grep -q ARM
+          timeout 30 qemu-system-arm -M mps2-an385 -cpu cortex-m3 -kernel /tmp/nq-cortex.elf -semihosting-config enable=on,target=native -nographic -monitor none -serial none 2>&1 | tee /tmp/cortex.log
+          grep -Fq 'NIR LLVM Cortex-M3 PASS' /tmp/cortex.log
+  same-host-benchmark:
+    needs: bootstrap-and-emit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nir-candidate-compiler
+          path: candidate
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang
+      - name: Build exact comparison revisions and benchmark on one runner
+        run: |
+          chmod +x candidate/noqeri-stage4-native
+          git fetch --depth 1 origin b3aa0cd32c7bbf1dcc2bc3504f6cbb410e45bcb4 45fe57046171f8f61986b037174e652d6b1b6b69
+          git worktree add --detach /tmp/noqeri-main-bench b3aa0cd32c7bbf1dcc2bc3504f6cbb410e45bcb4
+          git worktree add --detach /tmp/noqeri-before-bench 45fe57046171f8f61986b037174e652d6b1b6b69
+          bash /tmp/noqeri-main-bench/scripts/bootstrap-native.sh /tmp/main-compiler
+          bash /tmp/noqeri-before-bench/scripts/bootstrap-native.sh /tmp/before-compiler
+          python3 tests/nir_same_host_benchmark.py --main /tmp/main-compiler/noqeri-stage4-native --pre-hardening /tmp/before-compiler/noqeri-stage4-native --candidate "$PWD/candidate/noqeri-stage4-native" --out nir-benchmark.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nir-same-host-benchmark
+          path: nir-benchmark.json

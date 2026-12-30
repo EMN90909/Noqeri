@@ -43,8 +43,8 @@ jobs:
           set -euo pipefail
           mkdir -p build-owned/qualification
           ./build-owned/noqeri bootstrap-seed Compiler/selfhost/main.noqeri build-owned/qualification/stage1.nqri
-          ./build-owned/noqeri-nqri compile-manifest build-owned/qualification/stage1.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-owned/qualification/stage2.nqri 3
-          ./build-owned/noqeri-nqri compile-manifest build-owned/qualification/stage2.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-owned/qualification/stage3.nqri 3
+          ./build-owned/noqeri-nqri compile-manifest --unsafe build-owned/qualification/stage1.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-owned/qualification/stage2.nqri 3
+          ./build-owned/noqeri-nqri compile-manifest --unsafe build-owned/qualification/stage2.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-owned/qualification/stage3.nqri 3
           cmp build-owned/qualification/stage2.nqri build-owned/qualification/stage3.nqri
           ./build-owned/noqeri-nqri compile build-owned/qualification/stage2.nqri tests/inferred_return_executable.noqeri build-owned/qualification/inference.nqri 3
           test "$(./build-owned/noqeri-nqri build-owned/qualification/inference.nqri verify)" = "0"

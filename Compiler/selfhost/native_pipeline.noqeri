@@ -4,6 +4,7 @@ import "native_analysis.noqeri"
 import "elf_writer.noqeri"
 import "native_x64.noqeri"
 import "native_arm64.noqeri"
+import "native_leaf_object.noqeri"
 import "ast.noqeri"
 import "nir.noqeri"
 import "targets.noqeri"
@@ -174,6 +175,10 @@ function nqNativeFinishPipeline(baseMode: int, emitExec: bool, matrixTid: int, s
     if baseMode == 2 { return nqLlvmEmitModuleForTarget(src, fnSlice, inSlice, out, matrixTid) }
     if baseMode == 3 { return nqSparkEmitWgsl(src, fnSlice, inSlice, out) }
     if baseMode == 6 {
+        if matrixTid == 4 || matrixTid == 12 || matrixTid == 25 || matrixTid == 16 || matrixTid == 20 || matrixTid == 26 {
+            if emitExec { return -905 as isize }
+            return nqNativeLeafObject(out,src,fnSlice,inSlice,matrixTid)
+        }
         if emitExec {
             let entryName: [u8; 9] = [110 as u8, 113 as u8, 67 as u8, 108 as u8, 105 as u8, 77 as u8, 97 as u8, 105 as u8, 110 as u8]
             return nqElfWriteExecutable64(out, nqTargetLinuxX64(), src, fnSlice, inSlice, slice(entryName))
@@ -196,7 +201,7 @@ function nqNativeMainDispatchSmall(mode: int, src: []u8, out: []u8): isize {
     let instructions: [NqNirInstruction; 32768]
     let functions: [NqNirFunction; 1024]
     let result: NqCompileResult
-    let status: isize = nqNativeAnalyzeAndOptimize(src, targetId, debugMode, unsafeAllowed,
+    let status: isize = nqNativeAnalyzeAndOptimizeInternal(src, targetId, debugMode, unsafeAllowed, (mode / 2048) % 2 == 1,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
     return nqNativeFinishPipeline(baseMode, emitExec, (mode / 65536) % 32, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
@@ -213,7 +218,7 @@ function nqNativeMainDispatchMedium(mode: int, src: []u8, out: []u8): isize {
     let instructions: [NqNirInstruction; 98304]
     let functions: [NqNirFunction; 2048]
     let result: NqCompileResult
-    let status: isize = nqNativeAnalyzeAndOptimize(src, targetId, debugMode, unsafeAllowed,
+    let status: isize = nqNativeAnalyzeAndOptimizeInternal(src, targetId, debugMode, unsafeAllowed, (mode / 2048) % 2 == 1,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
     return nqNativeFinishPipeline(baseMode, emitExec, (mode / 65536) % 32, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
@@ -230,7 +235,7 @@ function nqNativeMainDispatchLarge(mode: int, src: []u8, out: []u8): isize {
     let instructions: [NqNirInstruction; 262144]
     let functions: [NqNirFunction; 8192]
     let result: NqCompileResult
-    let status: isize = nqNativeAnalyzeAndOptimize(src, targetId, debugMode, unsafeAllowed,
+    let status: isize = nqNativeAnalyzeAndOptimizeInternal(src, targetId, debugMode, unsafeAllowed, (mode / 2048) % 2 == 1,
         slice(nodes), slice(instructions), slice(functions), &result)
     if status < 0 as isize { return status }
     return nqNativeFinishPipeline(baseMode, emitExec, (mode / 65536) % 32, src, out, slice(functions, result.functionCount), slice(instructions, result.instructionCount))
@@ -246,11 +251,14 @@ function nqNativeMainDispatchLarge(mode: int, src: []u8, out: []u8): isize {
 export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
     let baseMode: int = mode % 16
     let matrix: int = (mode / 65536) % 32
+    if (mode / 2048) % 2 == 1 && (baseMode != 6 || (mode / 256) % 2 != 1 || (mode / 1024) % 2 != 1 || matrix != 0) { return -905 as isize }
     if baseMode == 6 && matrix == 24 && (mode / 1024) % 2 == 0 {
         // Explicit AArch64 target uses the real native ELF emitter.
         return nqNativeMainDispatch(mode + 1, sourcePtr, sourceLen, outPtr, outCap)
     }
-    if (baseMode == 6 || baseMode == 8 || baseMode == 9) && matrix != 0 { return -905 as isize }
+    if (baseMode == 8 || baseMode == 9) && matrix != 0 { return -905 as isize }
+    if baseMode == 6 && matrix != 0 && matrix != 4 && matrix != 12 && matrix != 25 &&
+            matrix != 16 && matrix != 20 && matrix != 26 { return -905 as isize }
     if baseMode == 7 && matrix != 0 && matrix != 24 { return -905 as isize }
     if baseMode == 10 { return nqRevSelfTest() }
     if baseMode == 12 { return nqContinuitySelfTest() }

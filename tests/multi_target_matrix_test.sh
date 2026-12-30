@@ -25,7 +25,7 @@ EOF
 "$SHLITE" targets > "$TMP_DIR/lite_targets.txt"
 grep -Fxq "linux-64" "$TMP_DIR/lite_targets.txt"
 test "$(wc -l < "$TMP_DIR/lite_targets.txt")" -eq 1
-test "$(wc -l < "$TMP_DIR/sh_targets.txt")" -eq 26
+test "$(wc -l < "$TMP_DIR/sh_targets.txt")" -eq 28
 
 # Verify pure-Noqeri runtime module checks under both Selfhost NIR and SHLite
 "$SELFHOST" check "$ROOT/Runtime/noqeri/target_rt.noqeri"

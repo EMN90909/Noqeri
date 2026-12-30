@@ -1,0 +1,5 @@
+// Direct native scalar normal-return leaf; no calls, allocation or FFI.
+export function nq_leaf(a: u64, b: u64): u64 {
+    if a > b { return a * 3 as u64 + b * 5 as u64 }
+    return a * 7 as u64 + b * 11 as u64
+}

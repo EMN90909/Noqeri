@@ -1,0 +1,371 @@
+{
+  "host": {
+    "platform": "Linux-6.18.64-x86_64-with-glibc2.41",
+    "machine": "x86_64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpu_count": 9
+  },
+  "method": "one warmup; shuffled paired executable runs; median wall time including startup; three compile repetitions; exact checksum parity",
+  "compiler_versions": {
+    "gcc": "gcc (Debian 14.2.0-19) 14.2.0",
+    "llvm": "llvmlite LLVM 22.1.0 O3 + GCC link (local)"
+  },
+  "workloads": {
+    "modulo_heavy": {
+      "candidate-nir": {
+        "compile_median_s": 0.10487969500002237,
+        "checksum": 49799997983,
+        "binary_bytes": 17288,
+        "samples_s": [
+          0.026295757000070807,
+          0.026600767999980235,
+          0.027181627000004482,
+          0.029923121000024366,
+          0.022670596000011756
+        ],
+        "exec_median_s": 0.026600767999980235,
+        "native_object_sha256": "09f342799f2402e331f59f04d798911905d0fe2c11776a9cf440973c9b323da9",
+        "final_native_object_sha256": "09f342799f2402e331f59f04d798911905d0fe2c11776a9cf440973c9b323da9"
+      },
+      "pre-hardening-nir": {
+        "compile_median_s": 0.09693935799998599,
+        "checksum": 49799997983,
+        "binary_bytes": 17288,
+        "samples_s": [
+          0.0255314770000723,
+          0.028597811000054207,
+          0.024093440000001465,
+          0.02346774499994808,
+          0.028152427000009084
+        ],
+        "exec_median_s": 0.0255314770000723
+      },
+      "candidate-llvm-O3": {
+        "compile_median_s": 0.22034817400003703,
+        "checksum": 49799997983,
+        "binary_bytes": 21600,
+        "samples_s": [
+          0.10063849699997718,
+          0.09157446699998673,
+          0.08586496399993848,
+          0.09934060299997327,
+          0.11257089299999734
+        ],
+        "exec_median_s": 0.09934060299997327
+      },
+      "gcc-O3": {
+        "compile_median_s": 0.04795261800006756,
+        "checksum": 49799997983,
+        "binary_bytes": 16064,
+        "samples_s": [
+          0.09063102299990078,
+          0.07274878800001261,
+          0.07657438100000036,
+          0.08163521900007709,
+          0.07402504599997428
+        ],
+        "exec_median_s": 0.07657438100000036
+      },
+      "main-nir": {
+        "compile_median_s": 0.08663852300003327,
+        "checksum": 49799997983,
+        "binary_bytes": 17280,
+        "samples_s": [
+          0.025517275999959566,
+          0.029849071000057847,
+          0.02273415100000875,
+          0.031195643000046402,
+          0.027885974000014357
+        ],
+        "exec_median_s": 0.027885974000014357,
+        "native_object_sha256": "09f342799f2402e331f59f04d798911905d0fe2c11776a9cf440973c9b323da9"
+      }
+    },
+    "matrix_heavy": {
+      "candidate-nir": {
+        "compile_median_s": 0.09803946300007738,
+        "checksum": 317867008256,
+        "binary_bytes": 21432,
+        "samples_s": [
+          0.028514058000041587,
+          0.03949576200000138,
+          0.03183628499994029,
+          0.05554681500007064,
+          0.038791670999899
+        ],
+        "exec_median_s": 0.038791670999899,
+        "native_object_sha256": "a9b932a2ac43e9a1808b2c97b387f0dcbe72e7d0b6339be0acd4685177ff6309",
+        "final_native_object_sha256": "a9b932a2ac43e9a1808b2c97b387f0dcbe72e7d0b6339be0acd4685177ff6309"
+      },
+      "gcc-O3": {
+        "compile_median_s": 0.06934821400000146,
+        "checksum": 317867008256,
+        "binary_bytes": 16216,
+        "samples_s": [
+          0.02231177500004833,
+          0.02596054700006789,
+          0.026083076999952937,
+          0.022780773000022236,
+          0.022555021000016495
+        ],
+        "exec_median_s": 0.022780773000022236
+      },
+      "main-nir": {
+        "compile_median_s": 0.10603595899999618,
+        "checksum": 317867008256,
+        "binary_bytes": 21424,
+        "samples_s": [
+          0.03090693100000408,
+          0.0330492040000081,
+          0.028705065999929502,
+          0.03246484999999666,
+          0.028771232000053715
+        ],
+        "exec_median_s": 0.03090693100000408,
+        "native_object_sha256": "a9b932a2ac43e9a1808b2c97b387f0dcbe72e7d0b6339be0acd4685177ff6309"
+      },
+      "pre-hardening-nir": {
+        "compile_median_s": 0.10583592799991948,
+        "checksum": 317867008256,
+        "binary_bytes": 21432,
+        "samples_s": [
+          0.028321243000050345,
+          0.061312505999921996,
+          0.035660701999972844,
+          0.031140069999992193,
+          0.035481256000025496
+        ],
+        "exec_median_s": 0.035481256000025496
+      },
+      "candidate-llvm-O3": {
+        "compile_median_s": 0.22361356800001886,
+        "checksum": 317867008256,
+        "binary_bytes": 21632,
+        "samples_s": [
+          0.04730543200003012,
+          0.045941288999983954,
+          0.05199878700000227,
+          0.06327573400005804,
+          0.05115872499993657
+        ],
+        "exec_median_s": 0.05115872499993657
+      }
+    },
+    "sort_heavy": {
+      "main-nir": {
+        "compile_median_s": 0.09838030800005981,
+        "checksum": 2135401616236,
+        "binary_bytes": 17264,
+        "samples_s": [
+          0.022868250999977136,
+          0.020850618999929793,
+          0.0339840810000851,
+          0.021628674999988107,
+          0.03035021699997742
+        ],
+        "exec_median_s": 0.022868250999977136,
+        "native_object_sha256": "f636169d0d543642f62bc0b1eaa42d0d1f5a7c937d48e1157cfb17c77284a31a"
+      },
+      "gcc-O3": {
+        "compile_median_s": 0.05686076200004209,
+        "checksum": 2135401616236,
+        "binary_bytes": 16056,
+        "samples_s": [
+          0.007686872000022049,
+          0.00788855500002228,
+          0.006962742000041544,
+          0.008055582999986655,
+          0.0074470629999723315
+        ],
+        "exec_median_s": 0.007686872000022049
+      },
+      "candidate-nir": {
+        "compile_median_s": 0.10035538399995403,
+        "checksum": 2135401616236,
+        "binary_bytes": 17272,
+        "samples_s": [
+          0.02709616599997844,
+          0.022852964999970027,
+          0.031058133999977144,
+          0.022894016000009287,
+          0.02862363799999912
+        ],
+        "exec_median_s": 0.02709616599997844,
+        "native_object_sha256": "f636169d0d543642f62bc0b1eaa42d0d1f5a7c937d48e1157cfb17c77284a31a",
+        "final_native_object_sha256": "f636169d0d543642f62bc0b1eaa42d0d1f5a7c937d48e1157cfb17c77284a31a"
+      },
+      "candidate-llvm-O3": {
+        "compile_median_s": 0.2962519129999919,
+        "checksum": 2135401616236,
+        "binary_bytes": 17496,
+        "samples_s": [
+          0.00964813400003095,
+          0.011384961999965526,
+          0.01381466400005138,
+          0.010867301000075713,
+          0.011550650999993195
+        ],
+        "exec_median_s": 0.011384961999965526
+      },
+      "pre-hardening-nir": {
+        "compile_median_s": 0.09885543600000801,
+        "checksum": 2135401616236,
+        "binary_bytes": 17280,
+        "samples_s": [
+          0.01909437100005107,
+          0.014653629999997975,
+          0.016453216000059,
+          0.014901902000019618,
+          0.01762148399996022
+        ],
+        "exec_median_s": 0.016453216000059
+      }
+    },
+    "image_heavy": {
+      "candidate-nir": {
+        "compile_median_s": 0.1356579179999926,
+        "checksum": 8796092497920,
+        "binary_bytes": 17336,
+        "samples_s": [
+          0.004074534999972457,
+          0.00355292400001872,
+          0.004316853000091214,
+          0.003098432000001594,
+          0.004238267999994605
+        ],
+        "exec_median_s": 0.004074534999972457,
+        "native_object_sha256": "b80d25b319d0014ed52f2eb866f79cb8b169e4507a2dcef028e59f03d070bb27",
+        "final_native_object_sha256": "b80d25b319d0014ed52f2eb866f79cb8b169e4507a2dcef028e59f03d070bb27"
+      },
+      "pre-hardening-nir": {
+        "compile_median_s": 0.09578673999988041,
+        "checksum": 8796092497920,
+        "binary_bytes": 17336,
+        "samples_s": [
+          0.004778632000011385,
+          0.003799753999942368,
+          0.0034926100000802762,
+          0.0037563649999583504,
+          0.003904854999973395
+        ],
+        "exec_median_s": 0.003799753999942368
+      },
+      "candidate-llvm-O3": {
+        "compile_median_s": 0.2059597710001526,
+        "checksum": 8796092497920,
+        "binary_bytes": 21632,
+        "samples_s": [
+          0.005193524999981491,
+          0.006122654000023431,
+          0.005165278999925249,
+          0.005900114999917605,
+          0.006900158999997075
+        ],
+        "exec_median_s": 0.005900114999917605
+      },
+      "main-nir": {
+        "compile_median_s": 0.1055696280001257,
+        "checksum": 8796092497920,
+        "binary_bytes": 17328,
+        "samples_s": [
+          0.003925895999941531,
+          0.0035004069999331477,
+          0.0041703069999812215,
+          0.0036277550000249903,
+          0.00452949299994998
+        ],
+        "exec_median_s": 0.003925895999941531,
+        "native_object_sha256": "b80d25b319d0014ed52f2eb866f79cb8b169e4507a2dcef028e59f03d070bb27"
+      },
+      "gcc-O3": {
+        "compile_median_s": 0.06959379599993554,
+        "checksum": 8796092497920,
+        "binary_bytes": 16160,
+        "samples_s": [
+          0.004046233999929427,
+          0.0038681350000615566,
+          0.004061065999962921,
+          0.003663522000010744,
+          0.00841636599989215
+        ],
+        "exec_median_s": 0.004046233999929427
+      }
+    },
+    "bandwidth": {
+      "candidate-llvm-O3": {
+        "compile_median_s": 0.25566154499995264,
+        "checksum": 12578678168,
+        "binary_bytes": 21632,
+        "samples_s": [
+          0.055429966000019704,
+          0.04594916999997167,
+          0.07483652500002336,
+          0.05309530400006679,
+          0.045082087999958276
+        ],
+        "exec_median_s": 0.05309530400006679
+      },
+      "pre-hardening-nir": {
+        "compile_median_s": 0.11158297899987701,
+        "checksum": 12578678168,
+        "binary_bytes": 17336,
+        "samples_s": [
+          0.031204409999986638,
+          0.03337725899996258,
+          0.027193685000042933,
+          0.027712265999980445,
+          0.027859739999939848
+        ],
+        "exec_median_s": 0.027859739999939848
+      },
+      "candidate-nir": {
+        "compile_median_s": 0.10141561399996135,
+        "checksum": 12578678168,
+        "binary_bytes": 17336,
+        "samples_s": [
+          0.025974742000016704,
+          0.02754982600004041,
+          0.03002107200006776,
+          0.029984698000021126,
+          0.0315782190000391
+        ],
+        "exec_median_s": 0.029984698000021126,
+        "native_object_sha256": "b5fb3dcf3b0f35ec32d005b07dd5f3a6e1aa5708006ce7a4cf77cbf4d8fb6da5",
+        "final_native_object_sha256": "b5fb3dcf3b0f35ec32d005b07dd5f3a6e1aa5708006ce7a4cf77cbf4d8fb6da5"
+      },
+      "main-nir": {
+        "compile_median_s": 0.0886186089999228,
+        "checksum": 12578678168,
+        "binary_bytes": 17328,
+        "samples_s": [
+          0.02638103799995406,
+          0.029998812999906477,
+          0.025048522000020057,
+          0.028586608999944474,
+          0.02510928200001672
+        ],
+        "exec_median_s": 0.02638103799995406,
+        "native_object_sha256": "b5fb3dcf3b0f35ec32d005b07dd5f3a6e1aa5708006ce7a4cf77cbf4d8fb6da5"
+      },
+      "gcc-O3": {
+        "compile_median_s": 0.07480864900003326,
+        "checksum": 12578678168,
+        "binary_bytes": 16160,
+        "samples_s": [
+          0.03458223600000565,
+          0.034387231999971846,
+          0.04333061300008012,
+          0.0372019400000454,
+          0.03676128400002199
+        ],
+        "exec_median_s": 0.03676128400002199
+      }
+    }
+  },
+  "provenance": {
+    "main_source": "b3aa0cd32c7bbf1dcc2bc3504f6cbb410e45bcb4",
+    "pre_hardening_source": "45fe57046171f8f61986b037174e652d6b1b6b69",
+    "candidate_note": "local pre-Cortex-M3 descriptor build; exact final candidate native objects separately matched main byte-for-byte for every measured workload",
+    "candidate_compiler_sha256": "5ea47d87eb16ee6cde5bafeecd2d98179fb3d6e9b5a64722632776328bf97884"
+  }
+}

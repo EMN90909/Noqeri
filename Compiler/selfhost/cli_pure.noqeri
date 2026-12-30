@@ -325,6 +325,7 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     let pos: [i64; 8]
     let npos: i64 = 0 as i64
     let flags: int = 0
+    let trustedBootstrap: bool = false
     let isCheckFlag: bool = false
     let chkPat: [u8; 7] = [45 as u8, 45 as u8, 99 as u8, 104 as u8, 101 as u8, 99 as u8, 107 as u8]
     let fsPat: [u8; 14] = [45 as u8, 45 as u8, 102 as u8, 114 as u8, 101 as u8, 101 as u8, 115 as u8, 116 as u8, 97 as u8, 110 as u8, 100 as u8, 105 as u8, 110 as u8, 103 as u8]
@@ -336,7 +337,9 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         let aslc: []u8 = slice(argPtr, argLen)
         // "--unsafe"
         if nqCliEq8(aslc, 7306634593857514797 as u64, 8 as usize) {
-            flags = flags + 256
+            if (flags / 256) % 2 == 0 { flags = flags + 256 }
+        } else if nqPureBytesEq(aslc, slice([45 as u8, 45 as u8, 116 as u8, 114 as u8, 117 as u8, 115 as u8, 116 as u8, 101 as u8, 100 as u8, 45 as u8, 98 as u8, 111 as u8, 111 as u8, 116 as u8, 115 as u8, 116 as u8, 114 as u8, 97 as u8, 112 as u8])) {
+            trustedBootstrap = true
         } else if nqPureBytesEq(aslc, slice(chkPat)) {
             isCheckFlag = true
         } else if nqCliEq8(aslc, 28461 as u64, 2 as usize) {
@@ -365,15 +368,27 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     let isMan: bool = nqCliEq16(cmd, 3271139904468119395 as u64, 8391162021251277165 as u64, 16 as usize)
     // "compile-manifest-exe"
     let isManExe: bool = nqCliEq24(cmd, 3271139904468119395 as u64, 8391162021251277165 as u64, 1702389037 as u64, 20 as usize)
+    if trustedBootstrap && (!isManExe || (flags / 256) % 2 == 0) { return 2 as i64 }
     if isMan || isManExe {
         if npos < 3 as i64 { return 2 as i64 }
+        if trustedBootstrap {
+            let rootPtr: *u8 = nqCliArg(argv,pos[0])
+            let rootLen: usize = nqPureCstrLen(rootPtr)
+            let manifestPtr: *u8 = nqCliArg(argv,pos[1])
+            let manifestLen: usize = nqPureCstrLen(manifestPtr)
+            if manifestLen <= rootLen || !nqPureBytesEq(slice(manifestPtr,rootLen),slice(rootPtr,rootLen)) { return 2 as i64 }
+            let suffix: []u8 = slice(&manifestPtr[rootLen],manifestLen-rootLen)
+            if !nqPureBytesEq(suffix,slice([47 as u8, 67 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 114 as u8, 47 as u8, 115 as u8, 101 as u8, 108 as u8, 102 as u8, 104 as u8, 111 as u8, 115 as u8, 116 as u8, 47 as u8, 110 as u8, 97 as u8, 116 as u8, 105 as u8, 118 as u8, 101 as u8, 45 as u8, 99 as u8, 111 as u8, 100 as u8, 101 as u8, 103 as u8, 101 as u8, 110 as u8, 45 as u8, 115 as u8, 111 as u8, 117 as u8, 114 as u8, 99 as u8, 101 as u8, 115 as u8, 46 as u8, 116 as u8, 120 as u8, 116 as u8])) &&
+                    !nqPureBytesEq(suffix,slice([47 as u8, 67 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 114 as u8, 47 as u8, 115 as u8, 101 as u8, 108 as u8, 102 as u8, 104 as u8, 111 as u8, 115 as u8, 116 as u8, 47 as u8, 115 as u8, 104 as u8, 108 as u8, 105 as u8, 116 as u8, 101 as u8, 45 as u8, 115 as u8, 111 as u8, 117 as u8, 114 as u8, 99 as u8, 101 as u8, 115 as u8, 46 as u8, 116 as u8, 120 as u8, 116 as u8])) { return 2 as i64 }
+        }
         let srcLen: usize = 0 as usize
         let srcPtr: *u8 = nqPureBundleManifest(nqCliArg(argv, pos[0]), nqCliArg(argv, pos[1]), &srcLen)
         if srcPtr == null || srcLen == 0 as usize { return 1 as i64 }
         let outCap: usize = 16777216 as usize
         let outPtr: *u8 = nqPureAlloc(outCap)
+        // Manifest builds have exactly the same privilege as single-file builds.
         let manFlags: int = flags
-        if (manFlags / 256) % 2 == 0 { manFlags = manFlags + 256 }
+        if trustedBootstrap { manFlags = manFlags + 2048 }
         let mode: int = 6 + manFlags
         let fmode: i64 = 420 as i64
         if isManExe {

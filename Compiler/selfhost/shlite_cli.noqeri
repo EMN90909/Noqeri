@@ -71,7 +71,7 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         let argLen: usize = nqPureCstrLen(argPtr)
         let aslc: []u8 = slice(argPtr, argLen)
         if nqPureBytesEq(aslc, slice(flagUnsafe)) {
-            flags = flags + 256
+            if (flags / 256) % 2 == 0 { flags = flags + 256 }
         } else if nqPureBytesEq(aslc, slice(flagDashO)) || nqPureBytesEq(aslc, slice(flagFreestanding)) || nqPureBytesEq(aslc, slice(flagStatic)) || nqPureBytesEq(aslc, slice(flagRev)) {
         } else if nqPureBytesEq(aslc, slice(flagTarget)) && ai + 1 as i64 < argc {
             ai = ai + 1 as i64
@@ -98,8 +98,8 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         if srcPtr == null || srcLen == 0 as usize { return 1 as i64 }
         let outCap: usize = 8388608 as usize
         let outPtr: *u8 = nqPureAlloc(outCap)
+        // Manifest builds have exactly the same privilege as single-file builds.
         let manFlags: int = flags
-        if (manFlags / 256) % 2 == 0 { manFlags = manFlags + 256 }
         let mode: int = 9 + manFlags
         let fileMode: i64 = 420 as i64
         if nqPureBytesEq(cmd, slice(cmdCompileManifestExe)) {

@@ -52,3 +52,7 @@ ARM64, Windows x64, Intel macOS and Apple Silicon. The workflow has read-only
 permissions and does not publish anything. A passing job is required before
 claiming that specific target executed. FreeBSD, OpenBSD, Android, microcontroller
 and further architecture execution remain unqualified by this workflow.
+
+Follow-up work on manifest privilege, conservative interprocedural lifetimes,
+direct native scalar target objects and separate execution/benchmark gates is
+documented in [NIR follow-up qualification](NIR_FOLLOWUP_QUALIFICATION.md).

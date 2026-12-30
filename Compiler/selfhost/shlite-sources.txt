@@ -21,6 +21,7 @@ Compiler/selfhost/lower.noqeri
 Compiler/selfhost/optimizer.noqeri
 Compiler/selfhost/targets.noqeri
 Compiler/selfhost/leash.noqeri
+Compiler/selfhost/leash_interproc.noqeri
 Compiler/selfhost/etch.noqeri
 Compiler/selfhost/loom.noqeri
 Compiler/selfhost/continuity.noqeri

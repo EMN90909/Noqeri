@@ -22,6 +22,7 @@ Compiler/selfhost/lower.noqeri
 Compiler/selfhost/optimizer.noqeri
 Compiler/selfhost/targets.noqeri
 Compiler/selfhost/leash.noqeri
+Compiler/selfhost/leash_interproc.noqeri
 Compiler/selfhost/etch.noqeri
 Compiler/selfhost/loom.noqeri
 Compiler/selfhost/swarm.noqeri
@@ -46,6 +47,7 @@ Compiler/selfhost/main.noqeri
 Compiler/selfhost/elf_writer.noqeri
 Compiler/selfhost/native_x64.noqeri
 Compiler/selfhost/native_arm64.noqeri
+Compiler/selfhost/native_leaf_object.noqeri
 Compiler/selfhost/native_analysis.noqeri
 Compiler/selfhost/shlite.noqeri
 Tools/sira/targets.noqeri

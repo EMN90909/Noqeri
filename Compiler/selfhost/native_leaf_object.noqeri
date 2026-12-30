@@ -1,0 +1,195 @@
+module noqeri.compiler.selfhost.native_leaf_object
+import "nir.noqeri"
+import "ast.noqeri"
+import "targets.noqeri"
+import "object_formats.noqeri"
+import "native_x64.noqeri"
+import "native_arm64.noqeri"
+import "rt_pure.noqeri"
+
+// Direct native cross-OS *leaf* qualification, not a complete OS backend.
+// Preserve real NIR machine instructions from the ELF emitter and repackage
+// one relocation-free scalar symbol into the destination object format.
+// Runtime calls, foreign relocations, aggregate ABI and unwinding fail closed.
+function nqLeafRead32(b: []u8, p: usize): u32 {
+    if !nqObjectRangeValid(b,p,4 as usize) { return 0 as u32 }
+    return b[p] as u32 + (b[p+1 as usize] as u32)*256 as u32 +
+        (b[p+2 as usize] as u32)*65536 as u32 + (b[p+3 as usize] as u32)*16777216 as u32
+}
+function nqLeafRead64(b: []u8,p: usize): u64 {
+    return nqLeafRead32(b,p) as u64 + (nqLeafRead32(b,p+4 as usize) as u64)*4294967296 as u64
+}
+function nqLeafCopy(dst: []u8, off: usize, src: []u8): bool {
+    if !nqObjectRangeValid(dst,off,len(src)) { return false }
+    let i: usize = 0 as usize
+    while i < len(src) { dst[off+i] = src[i] i = i+1 as usize }
+    return true
+}
+function nqLeafNameMatches(names: []u8, offset: usize, name: []u8): bool {
+    if !nqObjectRangeValid(names,offset,len(name)+1 as usize) { return false }
+    let i: usize = 0 as usize
+    while i < len(name) { if names[offset+i] != name[i] { return false } i=i+1 as usize }
+    return names[offset+len(name)] == 0 as u8
+}
+function nqLeafSubset(functions: []NqNirFunction, instructions: []NqNirInstruction): bool {
+    if len(functions) != 1 as usize || functions[0].symbol == 4294967296 as u64 ||
+            functions[0].parameterCount > 4 as usize { return false }
+    let pc: usize = 0 as usize
+    while pc < len(instructions) {
+        let ins: *NqNirInstruction = &instructions[pc]
+        let op: int = ins.opcode
+        if ins.typeCode == nqAstTypeFloat() || ins.typeCode == nqAstTypePointer() ||
+                ins.typeCode == nqAstTypeSlice() || ins.typeCode == nqAstTypeArray() ||
+                ins.typeCode == nqAstTypeRecord() || ins.typeCode == nqAstTypeString() { return false }
+        if op == nqNirParameter() && ins.typeCode != nqAstTypeInt() && ins.typeCode != nqAstTypeI64() && ins.typeCode != nqAstTypeU64() { return false }
+        if op != nqNirNop() && op != nqNirConstI64() && op != nqNirParameter() &&
+                op != nqNirStore() && op != nqNirLoad() && op != nqNirMove() &&
+                !nqNirIsPureArithmetic(op) && op != nqNirNeg() && op != nqNirNot() &&
+                op != nqNirLabel() && op != nqNirJump() && op != nqNirBranch() && op != nqNirReturn() &&
+                op != nqNirOverflowCheck() && op != nqNirCast() { return false }
+        pc=pc+1 as usize
+    }
+    return true
+}
+function nqLeafCoff(out: []u8, code: []u8, name: []u8): isize {
+    // Win64 -> SysV register adapter, preserving rdi/rsi and 16-byte
+    // call alignment. Integer-only normal return, no unwind qualification.
+    let adapter: [u8;30] = [87 as u8,86 as u8,72 as u8,131 as u8,236 as u8,8 as u8,
+        72 as u8,137 as u8,207 as u8,72 as u8,137 as u8,214 as u8,
+        76 as u8,137 as u8,194 as u8,76 as u8,137 as u8,201 as u8,
+        232 as u8,7 as u8,0 as u8,0 as u8,0 as u8,
+        72 as u8,131 as u8,196 as u8,8 as u8,94 as u8,95 as u8,195 as u8]
+    let raw: usize=64 as usize
+    let codeBytes: usize=len(code)+len(adapter)
+    let sym: usize=raw+codeBytes
+    let strings: usize=sym+18 as usize
+    let total: usize=strings+4 as usize+len(name)+1 as usize
+    if !nqObjectRangeValid(out,0 as usize,total) || total > 4294967295 as usize { return -905 as isize }
+    if !nqObjectZero(out,0 as usize,total) { return -905 as isize }
+    nqObjectWriteU16LE(out,0 as usize,34404 as u16)
+    nqObjectWriteU16LE(out,2 as usize,1 as u16)
+    nqObjectWriteU32LE(out,8 as usize,sym as u32)
+    nqObjectWriteU32LE(out,12 as usize,1 as u32)
+    nqLeafCopy(out,20 as usize,slice([46 as u8,116 as u8,101 as u8,120 as u8,116 as u8]))
+    nqObjectWriteU32LE(out,36 as usize,codeBytes as u32)
+    nqObjectWriteU32LE(out,40 as usize,raw as u32)
+    nqObjectWriteU32LE(out,56 as usize,1615855648 as u32)
+    nqLeafCopy(out,raw,slice(adapter))
+    nqLeafCopy(out,raw+len(adapter),code)
+    nqObjectWriteU32LE(out,sym+4 as usize,4 as u32)
+    nqObjectWriteU16LE(out,sym+12 as usize,1 as u16)
+    nqObjectWriteU16LE(out,sym+14 as usize,32 as u16)
+    out[sym+16 as usize]=2 as u8
+    nqObjectWriteU32LE(out,strings,(4 as usize+len(name)+1 as usize) as u32)
+    nqLeafCopy(out,strings+4 as usize,name)
+    return total as isize
+}
+function nqLeafMacho(out: []u8, code: []u8, name: []u8, arm: bool): isize {
+    let raw: usize=240 as usize
+    let sym: usize=nqObjectAlignUp(raw+len(code),8 as usize)
+    let strings: usize=sym+16 as usize
+    let total: usize=strings+len(name)+3 as usize
+    if !nqObjectRangeValid(out,0 as usize,total) || total>4294967295 as usize { return -905 as isize }
+    if !nqObjectZero(out,0 as usize,total) { return -905 as isize }
+    let cpu: u32=16777223 as u32
+    let subtype: u32=3 as u32
+    if arm { cpu=16777228 as u32 subtype=0 as u32 }
+    nqObjectWriteU32LE(out,0 as usize,4277009103 as u32) // MH_MAGIC_64
+    nqObjectWriteU32LE(out,4 as usize,cpu)
+    nqObjectWriteU32LE(out,8 as usize,subtype)
+    nqObjectWriteU32LE(out,12 as usize,1 as u32)
+    nqObjectWriteU32LE(out,16 as usize,3 as u32)
+    nqObjectWriteU32LE(out,20 as usize,200 as u32)
+    // LC_SEGMENT_64 + one __TEXT,__text section.
+    nqObjectWriteU32LE(out,32 as usize,25 as u32)
+    nqObjectWriteU32LE(out,36 as usize,152 as u32)
+    nqObjectWriteU64LE(out,64 as usize,len(code) as u64)
+    nqObjectWriteU64LE(out,72 as usize,raw as u64)
+    nqObjectWriteU64LE(out,80 as usize,len(code) as u64)
+    nqObjectWriteU32LE(out,88 as usize,7 as u32)
+    nqObjectWriteU32LE(out,92 as usize,5 as u32)
+    nqObjectWriteU32LE(out,96 as usize,1 as u32)
+    nqLeafCopy(out,104 as usize,slice([95 as u8,95 as u8,116 as u8,101 as u8,120 as u8,116 as u8]))
+    nqLeafCopy(out,120 as usize,slice([95 as u8,95 as u8,84 as u8,69 as u8,88 as u8,84 as u8]))
+    nqObjectWriteU64LE(out,144 as usize,len(code) as u64)
+    nqObjectWriteU32LE(out,152 as usize,raw as u32)
+    nqObjectWriteU32LE(out,156 as usize,4 as u32)
+    nqObjectWriteU32LE(out,168 as usize,2147484672 as u32)
+    // LC_SYMTAB and explicit macOS 11.0 platform load command.
+    nqObjectWriteU32LE(out,184 as usize,2 as u32)
+    nqObjectWriteU32LE(out,188 as usize,24 as u32)
+    nqObjectWriteU32LE(out,192 as usize,sym as u32)
+    nqObjectWriteU32LE(out,196 as usize,1 as u32)
+    nqObjectWriteU32LE(out,200 as usize,strings as u32)
+    nqObjectWriteU32LE(out,204 as usize,(len(name)+3 as usize) as u32)
+    nqObjectWriteU32LE(out,208 as usize,50 as u32)
+    nqObjectWriteU32LE(out,212 as usize,24 as u32)
+    nqObjectWriteU32LE(out,216 as usize,1 as u32)
+    nqObjectWriteU32LE(out,220 as usize,720896 as u32)
+    nqLeafCopy(out,raw,code)
+    nqObjectWriteU32LE(out,sym,1 as u32)
+    out[sym+4 as usize]=15 as u8
+    out[sym+5 as usize]=1 as u8
+    out[strings+1 as usize]=95 as u8
+    nqLeafCopy(out,strings+2 as usize,name)
+    return total as isize
+}
+function nqLeafPackElf(out: []u8, elf: []u8, name: []u8, matrix: int, arm: bool): isize {
+    // Exact layouts of the two audited native ELF emitters, not a general ELF converter.
+    let text: usize=nqLeafRead64(elf,152 as usize) as usize
+    let textSize: usize=nqLeafRead64(elf,160 as usize) as usize
+    let symHeader: usize=448 as usize
+    let namesHeader: usize=512 as usize
+    if arm { symHeader=256 as usize namesHeader=320 as usize }
+    if arm {
+        if nqLeafRead64(elf,224 as usize)!=0 as u64 { return -905 as isize }
+    } else {
+        if nqLeafRead64(elf,352 as usize)!=0 as u64 || nqLeafRead64(elf,416 as usize)!=0 as u64 ||
+                nqLeafRead64(elf,224 as usize)!=0 as u64 || nqLeafRead64(elf,288 as usize)!=0 as u64 { return -905 as isize }
+    }
+    let syms: usize=nqLeafRead64(elf,symHeader+24 as usize) as usize
+    let symSize: usize=nqLeafRead64(elf,symHeader+32 as usize) as usize
+    let names: usize=nqLeafRead64(elf,namesHeader+24 as usize) as usize
+    let namesSize: usize=nqLeafRead64(elf,namesHeader+32 as usize) as usize
+    if !nqObjectRangeValid(elf,text,textSize) || !nqObjectRangeValid(elf,syms,symSize) ||
+            !nqObjectRangeValid(elf,names,namesSize) || namesSize==0 as usize { return -905 as isize }
+    let nameData: []u8=slice(&elf[names],namesSize)
+    let i: usize=0 as usize
+    while i+24 as usize<=symSize {
+        let pos: usize=syms+i
+        if nqLeafNameMatches(nameData,nqLeafRead32(elf,pos) as usize,name) &&
+                elf[pos+6 as usize]==1 as u8 && elf[pos+7 as usize]==0 as u8 {
+            let value: usize=nqLeafRead64(elf,pos+8 as usize) as usize
+            let size: usize=nqLeafRead64(elf,pos+16 as usize) as usize
+            if size==0 as usize || value>textSize || size>textSize-value { return -905 as isize }
+            let code: []u8=slice(&elf[text+value],size)
+            if matrix==4 { return nqLeafCoff(out,code,name) }
+            if matrix==12 || matrix==25 { return nqLeafMacho(out,code,name,arm) }
+        }
+        i=i+24 as usize
+    }
+    return -905 as isize
+}
+export function nqNativeLeafObject(out: []u8, source: []u8, functions: []NqNirFunction,
+        instructions: []NqNirInstruction, matrix: int): isize {
+    if !nqLeafSubset(functions,instructions) { return -905 as isize }
+    if functions[0].nameEnd<=functions[0].nameStart || functions[0].nameEnd>len(source) { return -905 as isize }
+    let name: []u8=slice(&source[functions[0].nameStart],functions[0].nameEnd-functions[0].nameStart)
+    let arm: bool=matrix==25 || matrix==20
+    // FreeBSD/Android use ELF relocatable objects; their scalar calling
+    // conventions match the corresponding Linux machine emitter.
+    if matrix==16 || matrix==26 { return nqElfWriteModule64(out,nqTargetLinuxX64(),source,functions,instructions,false) }
+    if matrix==20 { return nqArm64WriteModule64(out,nqTargetLinuxArm64(),source,functions,instructions,false) }
+    let cap: usize=8388608 as usize
+    let ptr: *u8=nq_sys_mmap(null,cap,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize=ptr as isize
+    if ptr==null || (raw<0 as isize && raw>=-4095 as isize) { return -905 as isize }
+    let b: []u8=slice(ptr,cap)
+    let written: isize=0 as isize
+    if arm { written=nqArm64WriteModule64(b,nqTargetLinuxArm64(),source,functions,instructions,false) }
+    else { written=nqElfWriteModule64(b,nqTargetLinuxX64(),source,functions,instructions,false) }
+    let result: isize=written
+    if written>0 as isize && (written as usize)<=cap { result=nqLeafPackElf(out,slice(ptr,written as usize),name,matrix,arm) }
+    nq_sys_munmap(ptr,cap)
+    return result
+}

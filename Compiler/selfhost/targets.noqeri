@@ -94,14 +94,14 @@ function nqTgtStartsWith(a: []u8, p: []u8): bool {
     return true
 }
 
-export function nqMatrixTargetCount(): int { return 26 }
+export function nqMatrixTargetCount(): int { return 28 }
 
 // The legacy descriptors are not 24 working machine backends. Hosted
 // LLVM/C emitters currently have no qualified 8/16-bit ABI, and modern macOS
 // has no supported 32-bit user-space ABI.
 export function nqMatrixTargetHostedEmission(tid: int): bool {
     if tid < 0 || tid >= nqMatrixTargetCount() { return false }
-    if tid == 24 || tid == 25 { return true }
+    if tid == 24 || tid == 25 || tid == 26 || tid == 27 { return true }
     let width: int = tid % 4
     if width >= 2 { return false }
     if tid / 4 == 3 && width == 1 { return false }
@@ -111,12 +111,14 @@ export function nqMatrixTargetHostedEmission(tid: int): bool {
 export function nqMatrixTargetOsId(tid: int): int {
     if tid == 24 { return 0 }
     if tid == 25 { return 3 }
+    if tid == 26 { return 5 }
     if tid < 0 || tid >= 24 { return 0 }
     return tid / 4
 }
 
 export function nqMatrixTargetWidthId(tid: int): int {
-    if tid == 24 || tid == 25 { return 0 }
+    if tid == 24 || tid == 25 || tid == 26 { return 0 }
+    if tid == 27 { return 1 }
     if tid < 0 || tid >= 24 { return 0 }
     return tid % 4
 }
@@ -130,6 +132,7 @@ export function nqMatrixTargetBits(tid: int): int {
 }
 
 export function nqMatrixTargetResolve(spec: []u8): int {
+    if len(spec)==9 as usize && nqTgtStartsWith(spec,slice([99 as u8, 111 as u8, 114 as u8, 116 as u8, 101 as u8, 120 as u8, 45 as u8, 109 as u8, 51 as u8])) { return 27 }
     let pLinux: [u8; 6] = [108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8]
     let pWin: [u8; 8] = [119 as u8, 105 as u8, 110 as u8, 100 as u8, 111 as u8, 119 as u8, 115 as u8, 45 as u8]
     let pObsd: [u8; 8] = [111 as u8, 112 as u8, 101 as u8, 110 as u8, 98 as u8, 115 as u8, 100 as u8, 45 as u8]
@@ -148,6 +151,7 @@ export function nqMatrixTargetResolve(spec: []u8): int {
     else { return -1 }
 
     let remLen: usize = len(spec) - off
+    if osId==5 && remLen==3 as usize && spec[off]==120 as u8 && spec[off+1 as usize]==54 as u8 && spec[off+2 as usize]==52 as u8 { return 26 }
     if remLen == 5 as usize && spec[off] == 97 as u8 && spec[off + 1 as usize] == 114 as u8 &&
             spec[off + 2 as usize] == 109 as u8 && spec[off + 3 as usize] == 54 as u8 && spec[off + 4 as usize] == 52 as u8 {
         if osId == 0 { return 24 }
@@ -163,6 +167,8 @@ export function nqMatrixTargetResolve(spec: []u8): int {
 }
 
 export function nqMatrixTargetEmitName(tid: int, out: []u8, pos: *usize): bool {
+    if tid==27 { return nqTgtPutSlice(out,pos,slice([99 as u8, 111 as u8, 114 as u8, 116 as u8, 101 as u8, 120 as u8, 45 as u8, 109 as u8, 51 as u8])) }
+    if tid==26 { return nqTgtPutSlice(out,pos,slice([97 as u8, 110 as u8, 100 as u8, 114 as u8, 111 as u8, 105 as u8, 100 as u8, 45 as u8, 120 as u8, 54 as u8, 52 as u8])) }
     if tid == 24 { return nqTgtPutSlice(out, pos, slice([108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8, 97 as u8, 114 as u8, 109 as u8, 54 as u8, 52 as u8])) }
     if tid == 25 { return nqTgtPutSlice(out, pos, slice([109 as u8, 97 as u8, 99 as u8, 111 as u8, 115 as u8, 45 as u8, 97 as u8, 114 as u8, 109 as u8, 54 as u8, 52 as u8])) }
     let osId: int = nqMatrixTargetOsId(tid)
@@ -200,6 +206,8 @@ export function nqMatrixTargetEmitName(tid: int, out: []u8, pos: *usize): bool {
 }
 
 export function nqMatrixTargetEmitTriple(tid: int, out: []u8, pos: *usize): bool {
+    if tid==27 { return nqTgtPutSlice(out,pos,slice([116 as u8, 104 as u8, 117 as u8, 109 as u8, 98 as u8, 118 as u8, 55 as u8, 109 as u8, 45 as u8, 110 as u8, 111 as u8, 110 as u8, 101 as u8, 45 as u8, 101 as u8, 97 as u8, 98 as u8, 105 as u8])) }
+    if tid==26 { return nqTgtPutSlice(out,pos,slice([120 as u8, 56 as u8, 54 as u8, 95 as u8, 54 as u8, 52 as u8, 45 as u8, 108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8, 97 as u8, 110 as u8, 100 as u8, 114 as u8, 111 as u8, 105 as u8, 100 as u8])) }
     if tid == 24 { return nqTgtPutSlice(out, pos, slice([97 as u8, 97 as u8, 114 as u8, 99 as u8, 104 as u8, 54 as u8, 52 as u8, 45 as u8, 117 as u8, 110 as u8, 107 as u8, 110 as u8, 111 as u8, 119 as u8, 110 as u8, 45 as u8, 108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8, 103 as u8, 110 as u8, 117 as u8])) }
     if tid == 25 { return nqTgtPutSlice(out, pos, slice([97 as u8, 114 as u8, 109 as u8, 54 as u8, 52 as u8, 45 as u8, 97 as u8, 112 as u8, 112 as u8, 108 as u8, 101 as u8, 45 as u8, 100 as u8, 97 as u8, 114 as u8, 119 as u8, 105 as u8, 110 as u8])) }
     let osId: int = nqMatrixTargetOsId(tid)
@@ -247,6 +255,7 @@ export function nqMatrixTargetEmitTriple(tid: int, out: []u8, pos: *usize): bool
 }
 
 export function nqMatrixTargetEmitDataLayout(tid: int, out: []u8, pos: *usize): bool {
+    if tid==27 { return nqTgtPutSlice(out,pos,slice([101 as u8, 45 as u8, 109 as u8, 58 as u8, 101 as u8, 45 as u8, 112 as u8, 58 as u8, 51 as u8, 50 as u8, 58 as u8, 51 as u8, 50 as u8, 45 as u8, 105 as u8, 54 as u8, 52 as u8, 58 as u8, 54 as u8, 52 as u8, 45 as u8, 118 as u8, 49 as u8, 50 as u8, 56 as u8, 58 as u8, 54 as u8, 52 as u8, 58 as u8, 49 as u8, 50 as u8, 56 as u8, 45 as u8, 97 as u8, 58 as u8, 48 as u8, 58 as u8, 51 as u8, 50 as u8, 45 as u8, 110 as u8, 51 as u8, 50 as u8, 45 as u8, 83 as u8, 54 as u8, 52 as u8])) }
     if tid == 24 || tid == 20 { return nqTgtPutSlice(out, pos, slice([101 as u8, 45 as u8, 109 as u8, 58 as u8, 101 as u8, 45 as u8, 105 as u8, 54 as u8, 52 as u8, 58 as u8, 54 as u8, 52 as u8, 45 as u8, 105 as u8, 49 as u8, 50 as u8, 56 as u8, 58 as u8, 49 as u8, 50 as u8, 56 as u8, 45 as u8, 110 as u8, 51 as u8, 50 as u8, 58 as u8, 54 as u8, 52 as u8, 45 as u8, 83 as u8, 49 as u8, 50 as u8, 56 as u8])) }
     if tid == 25 { return nqTgtPutSlice(out, pos, slice([101 as u8, 45 as u8, 109 as u8, 58 as u8, 111 as u8, 45 as u8, 105 as u8, 54 as u8, 52 as u8, 58 as u8, 54 as u8, 52 as u8, 45 as u8, 105 as u8, 49 as u8, 50 as u8, 56 as u8, 58 as u8, 49 as u8, 50 as u8, 56 as u8, 45 as u8, 110 as u8, 51 as u8, 50 as u8, 58 as u8, 54 as u8, 52 as u8, 45 as u8, 83 as u8, 49 as u8, 50 as u8, 56 as u8])) }
     let osId: int = nqMatrixTargetOsId(tid)

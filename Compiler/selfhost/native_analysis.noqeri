@@ -1,6 +1,7 @@
 module noqeri.compiler.selfhost.native_analysis
 import "pipeline.noqeri"
 import "leash.noqeri"
+import "leash_interproc.noqeri"
 import "rt_pure.noqeri"
 import "backend.noqeri"
 
@@ -37,6 +38,13 @@ export function nqNativeOptimizeSized(instructions: []NqNirInstruction, level: i
 
 export function nqNativeAnalyzeAndOptimize(source: []u8, target: int, debug: bool, unsafeAllowed: bool,
         nodes: []NqAstNode, instructions: []NqNirInstruction, functions: []NqNirFunction, out: *NqCompileResult): isize {
+    return nqNativeAnalyzeAndOptimizeInternal(source,target,debug,unsafeAllowed,false,nodes,instructions,functions,out)
+}
+
+// This separate entry is used only by the explicitly trusted, pinned native
+// compiler bootstrap. Ordinary --unsafe still runs the lifetime gate.
+export function nqNativeAnalyzeAndOptimizeInternal(source: []u8, target: int, debug: bool, unsafeAllowed: bool,
+        trustedBootstrap: bool, nodes: []NqAstNode, instructions: []NqNirInstruction, functions: []NqNirFunction, out: *NqCompileResult): isize {
     // Always validate the original NIR before any pass has a chance to erase
     // evidence, and verify the rewritten NIR again before code generation.
     let status: isize = nqPipelineCompileToNir(source, target, true, unsafeAllowed, nodes, instructions, functions, out)
@@ -46,6 +54,10 @@ export function nqNativeAnalyzeAndOptimize(source: []u8, target: int, debug: boo
     let summary: NqLeashSummary
     let leash: isize = nqLeashVerifyProgram(fns, active, &summary)
     if leash < 0 as isize { out.status = leash return leash }
+    if !trustedBootstrap || !unsafeAllowed {
+        let interproc: isize = nqLeashVerifyInterprocedural(fns,active,unsafeAllowed)
+        if interproc < 0 as isize { out.status = interproc return interproc }
+    }
     if debug { return 0 as isize }
     let changed: isize = nqNativeOptimizeSized(active, nqOptLevelSpeed())
     if changed < 0 as isize { out.status = changed return changed }
