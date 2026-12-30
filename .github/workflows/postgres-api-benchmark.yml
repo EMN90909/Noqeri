@@ -1,0 +1,68 @@
+name: Noqeri PostgreSQL API throughput and memory
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tests/native_web_postgres_benchmark.py'
+      - '.github/workflows/postgres-api-benchmark.yml'
+permissions:
+  contents: read
+concurrency:
+  group: noqeri-postgres-api-benchmark-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  postgres-api:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: bench_password
+          POSTGRES_USER: bench_user
+          POSTGRES_DB: noqeri_bench
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U bench_user -d noqeri_bench"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
+    env:
+      DATABASE_URL: postgresql://bench_user:bench_password@127.0.0.1:5432/noqeri_bench
+    steps:
+      - name: Checkout exact tested Noqeri source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install native PostgreSQL client and build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libpq-dev postgresql-client cmake ninja-build g++ pkg-config
+      - name: Build actual native web compiler and server with libpq
+        run: |
+          cmake -S . -B build-pg-api -G Ninja -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_WEB_SQL_DRIVERS=ON
+          cmake --build build-pg-api --target noqeri-web --parallel 2
+          ./build-pg-api/noqeri-web drivers | tee pg-drivers.txt
+          grep -q 'postgresql: compiled' pg-drivers.txt
+      - name: Execute live PostgreSQL API load and peak RSS measurement
+        run: python3 tests/native_web_postgres_benchmark.py ./build-pg-api/noqeri-web benchmark-results
+      - name: Display benchmark summary
+        if: always()
+        run: |
+          if test -f benchmark-results/summary.md; then
+            cat benchmark-results/summary.md
+            cat benchmark-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Benchmark did not complete. Inspect the server log and failure step.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload real performance and diagnostic evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: noqeri-postgresql-api-metrics
+          path: |
+            benchmark-results/
+            pg-drivers.txt
+          if-no-files-found: warn
