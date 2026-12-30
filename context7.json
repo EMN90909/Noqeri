@@ -13,6 +13,7 @@
   ],
   "excludeFolders": [
     "InternalDocs",
+    "Doc/experiments",
     "Changes.MD",
     "build",
     "benchmarks",
@@ -28,7 +29,7 @@
     "LEGAL.md",
     "LICENSES.md",
     "TODO.md",
-    "changes.txt",
+    "legacy-changes.txt",
     "RELEASE_VERIFICATION_2026-10-17.md",
     "RELEASE_VERIFICATION_2026-10-18.md",
     "WEB_DEV_TEST_REPORT_2026-10-17.md"

@@ -58,7 +58,7 @@ These are *source implementations awaiting compiler and execution verification*.
 
 ## General-language stability versus optional game-development readiness
 
-**Noqeri 0.7.0 is a general-purpose language version.** Its stable release requires verified compiler bootstrap, usable native execution, type/memory/optimizer correctness, regression suites, distribution evidence and platform-specific tests as specified in [the general-purpose qualification report](RELEASE_VERIFICATION_2026-10-18.md). The language **does not require a complete 3D game engine** to be useful or to reach general-purpose stability.
+**Noqeri 0.7.0 is a general-purpose language version.** Its stable release requires verified compiler bootstrap, usable native execution, type/memory/optimizer correctness, regression suites, distribution evidence and platform-specific tests as specified in [the general-purpose qualification report](development/RELEASE_VERIFICATION_2026-10-18.md). The language **does not require a complete 3D game engine** to be useful or to reach general-purpose stability.
 
 The **separate 3D-game-ready claim** requires a real Noqeri executable to open a window, render a textured rotating cube, handle keyboard/mouse input and exit cleanly. Do not advertise that claim until native graphics/input, tests and GPU-driver evidence exist.
 
@@ -72,8 +72,8 @@ Measure successful first-run rate, time to first displayed frame, and 95th-perce
 
 ## Additional documents
 
-- [Engineering strategy review](GAME_PRODUCT_PLAN_0_7.md)
-- [Layered architecture](GAME_ARCHITECTURE.md)
+- [Engineering strategy review](experiments/GAME_PRODUCT_PLAN_0_7.md)
+- [Layered architecture](architecture/GAME_ARCHITECTURE.md)
 - [SDK API contract](GAME_SDK_API.md)
 - [Build and testing guide](GAME_BUILD_GUIDE.md)
 - [Platform matrix](GAME_PLATFORM_MATRIX.md)
@@ -81,4 +81,4 @@ Measure successful first-run rate, time to first displayed frame, and 95th-perce
 
 ## Follow-up verification (2026-10-18)
 
-OBJ validator regression testing now includes rejection of concave, non-planar and self-intersecting faces, malformed limits and convex polygon triangulation. The focused asset/release scripts reported 8/8 tests passing on the local preview subset. Native Noqeri compilation and GPU rendering are still not verified. See [current release verification](RELEASE_VERIFICATION_2026-10-18.md) for exact scope and blockers.
+OBJ validator regression testing now includes rejection of concave, non-planar and self-intersecting faces, malformed limits and convex polygon triangulation. The focused asset/release scripts reported 8/8 tests passing on the local preview subset. Native Noqeri compilation and GPU rendering are still not verified. See [current release verification](development/RELEASE_VERIFICATION_2026-10-18.md) for exact scope and blockers.

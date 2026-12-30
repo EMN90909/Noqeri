@@ -14,7 +14,7 @@ Leash enforces memory safety primarily at compile time (`LeashVerifier`, `Lexica
 
 ## 2. Security Guarantees & Real Edge Cases
 
-Leash eliminates spatial and temporal memory bugs in safe Noqeri code (removing whole classes of buffer overflows, use-after-free bugs, and data races), **but no compile-time borrow checker is a silver bullet for every threat**:
+Leash aims to prevent spatial and temporal memory bugs in supported safe Noqeri code. The verifiers and regressions demonstrate specific checked cases, not a proof of arbitrary-program memory safety, data-race freedom or complete interprocedural provenance. The C++ verifier and self-hosted NIR verifier have different qualification boundaries; see [Guarantee status](GUARANTEE_STATUS.md). In particular:
 
 1. **`unsafe` / FFI / Raw Pointers & `InlineAsm`:** Any code dropping into raw pointers (`*T`, `*volatile T`), C FFI (`extern`), or `NirOp::InlineAsm` steps outside Leash's static proof boundary. Treat those blocks as a small, audited trust boundary—validate lengths, bounds, and lifetimes before crossing into raw C or assembly.
 2. **Integer Overflow & Arithmetic Wraparound:** Memory safety is not arithmetic safety. Unchecked index math or size calculations passed into allocations or slices can still wrap or underflow if bounds are not checked—especially on untrusted inputs like external network payloads or large CSV/TSV/NQSV files.

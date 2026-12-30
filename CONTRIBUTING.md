@@ -10,8 +10,12 @@ Keep the language contract, compiler, tests and documentation synchronized.
 4. Run the platform-appropriate release script before opening a pull request.
 5. Update `Doc/` and `Grammar/` when user-visible syntax or semantics change.
 
-Compiler implementation lives in `Compiler/bootstrap/` until a self-hosted noqeri compiler replaces the bootstrap. Public API changes belong in `Include/noqeri/`. Grammar changes must update `Grammar/noqeri.grammar.md`, tests and the language reference together.
+New compiler analysis and optimization belongs in `Compiler/selfhost/` (Noqeri). The C++ bootstrap/reference implementation is not the preferred path for new analysis. Public API changes belong in `Include/noqeri/`. Grammar changes must update `Grammar/noqeri.grammar.md`, tests and the language reference together.
 
 Do not create empty placeholder modules. A new file must implement, test, configure or document a real responsibility.
 
-Public naming is `noqeri`, `.noqeri`, `project.noqeri`, `noqeri.lock`, and the `noqeri` executable.
+Public naming is `noqeri`, `.noqeri`, `project.nqon`, `noqeri.lock`, and the `noqeri` executable.
+
+## Verification and evidence
+
+See [development guide](Doc/development/README.md), [guarantee status](Doc/GUARANTEE_STATUS.md), and [benchmark protocol](benchmarks/README.md). Every safety change needs a positive control and a specific negative regression through supported compilation paths. Keep failures visible; do not weaken a gate just to make CI pass.

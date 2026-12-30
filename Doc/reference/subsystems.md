@@ -131,4 +131,4 @@ noqeri compute-run kernel.noqeri vec_add 1024 input_a.csv input_b.csv
 noqeri shader shader.noqeri frag.wgsl --stage=fragment
 ```
 
-See [GPU Shader v3](../GPU_SHADER_V3.md) and [GPU OS Rendering](../GPU_OS_RENDERING.md) for graphics and GPU firmware details.
+See [GPU Shader v3](../GPU_SHADER_V3.md) and [GPU OS Rendering](../architecture/GPU_OS_RENDERING.md) for graphics and GPU firmware details.

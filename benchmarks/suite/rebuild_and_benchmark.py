@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 import argparse
+import hashlib
+import datetime
 import json
 import os
 import platform
@@ -110,6 +112,23 @@ def tool_exists(name_or_path):
     return shutil.which(name_or_path) is not None
 
 
+def command_version(tool):
+    if not tool_exists(tool):
+        return None
+    flag = "version" if os.path.basename(tool) in ("go", "zig") else "--version"
+    try:
+        result = subprocess.run([tool, flag], capture_output=True, text=True, timeout=10)
+        return (result.stdout or result.stderr).strip().splitlines()[0] if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, IndexError):
+        return None
+
+
+def fingerprint(path):
+    if not os.path.isfile(path):
+        return None
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
 def collect_environment_info():
     cpu_model = platform.processor() or "unknown"
     try:
@@ -130,6 +149,14 @@ def collect_environment_info():
         "noqeri_cpp_size_bytes": os.path.getsize(NOQERI_BIN) if os.path.exists(NOQERI_BIN) else None,
         "noqeri_selfhost_size_bytes": os.path.getsize(NOQERI_SELFHOST_BIN) if os.path.exists(NOQERI_SELFHOST_BIN) else None,
     }
+    info.update({
+        "utc_timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "git_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT_DIR, text=True).strip(),
+        "git_dirty": bool(subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=ROOT_DIR, text=True).strip()),
+        "runner": {k: os.environ.get(k) for k in ("RUNNER_OS", "RUNNER_ARCH", "ImageOS", "ImageVersion", "GITHUB_RUN_ID", "GITHUB_SHA")},
+        "tool_versions": {tool: command_version(tool) for tool in ("gcc", "g++", "rustc", "go", "node", "python3", "nim", ZIG_BIN, CLANG_BIN, NOQERI_BIN, NOQERI_SELFHOST_BIN, NOQERI_SHLITE_BIN)},
+        "compiler_sha256": {name: fingerprint(path) for name, path in (("legacy", NOQERI_BIN), ("selfhost", NOQERI_SELFHOST_BIN), ("shlite", NOQERI_SHLITE_BIN))},
+    })
     return info
 
 
@@ -352,7 +379,8 @@ EXTENDED_WORKLOADS = [
 
 def measure_compile(spec):
     if not spec["compile_steps"]:
-        return None, None
+        return None, None, []
+    samples = []
     compile_times = []
     compile_rss_samples = []
     total_iters = COMPILE_WARMUPS + COMPILE_RUNS
@@ -362,39 +390,43 @@ def measure_compile(spec):
                 os.remove(p)
         total_wall = 0.0
         peak_rss = 0
+        step_samples = []
         for cmd, env in spec["compile_steps"]:
             _, wall_s, rss_kb = run_measured(cmd, env=env)
             total_wall += wall_s
+            step_samples.append({"argv": cmd, "wall_seconds": wall_s, "maxrss_kb": rss_kb})
             if rss_kb > peak_rss:
                 peak_rss = rss_kb
+        samples.append({"warmup": idx < COMPILE_WARMUPS, "wall_seconds": total_wall, "maxrss_kb": peak_rss, "steps": step_samples})
         if idx >= COMPILE_WARMUPS:
             compile_times.append(total_wall)
             compile_rss_samples.append(peak_rss)
-    return statistics.median(compile_times), int(statistics.median(compile_rss_samples))
+    return statistics.median(compile_times), int(statistics.median(compile_rss_samples)), samples
 
 
 def measure_exec(spec, expected_checksum, use_wall=False):
     warmups = spec.get("warmups", EXEC_WARMUPS)
     runs = spec.get("runs", EXEC_RUNS)
-    for _ in range(warmups):
-        out, wall_s, _ = run_measured(spec["run_cmd"])
-        cs, _ = parse_exec_output(out, wall_s)
-        if use_wall and cs is None:
-            cs = 0
-        if cs != expected_checksum:
-            raise RuntimeError(f"Checksum mismatch on warmup for {spec['label']}: {cs} != {expected_checksum}")
     times = []
     rss_list = []
-    last_cs = None
-    for _ in range(runs):
+    samples = []
+    for idx in range(warmups + runs):
         out, wall_s, rss_kb = run_measured(spec["run_cmd"])
         cs, elapsed = parse_exec_output(out, wall_s)
-        if use_wall and cs is None:
+        if use_wall and cs is None and not out.strip():
             cs = 0
-        times.append(wall_s if use_wall else elapsed)
-        rss_list.append(rss_kb)
-        last_cs = cs
-    return statistics.median(times), int(statistics.median(rss_list)), last_cs
+        if cs != expected_checksum:
+            raise RuntimeError(f"Checksum mismatch in {spec['label']} sample {idx}: {cs} != {expected_checksum}")
+        if elapsed <= 0 or wall_s <= 0:
+            raise RuntimeError(f"Invalid timing in {spec['label']} sample {idx}")
+        measured = wall_s if use_wall else elapsed
+        samples.append({"warmup": idx < warmups, "wall_seconds": wall_s,
+                        "reported_seconds": elapsed, "selected_seconds": measured,
+                        "maxrss_kb": rss_kb, "checksum": cs, "stdout": out})
+        if idx >= warmups:
+            times.append(measured)
+            rss_list.append(rss_kb)
+    return statistics.median(times), int(statistics.median(rss_list)), expected_checksum, samples
 
 
 def main():
@@ -403,6 +435,7 @@ def main():
     parser.add_argument("--suite", choices=["standard", "extended", "all"], default="all", help="Which workloads to run")
     parser.add_argument("--workloads", default="", help="Optional comma-separated workload names")
     parser.add_argument("--skip-missing", action="store_true", help="Skip benchmark specs whose compiler/runtime binary is not installed")
+    parser.add_argument("--implementation", action="append", default=[], help="Exact implementation label; repeat to select multiple")
     args = parser.parse_args()
 
     ensure_harness_rss()
@@ -416,7 +449,13 @@ def main():
     print(f"Compile: {COMPILE_WARMUPS} warmup + {COMPILE_RUNS} runs (median) | Exec: {EXEC_WARMUPS} warmups + {EXEC_RUNS} runs (median) | RAM: kernel ru_maxrss", flush=True)
     print("=" * 116, flush=True)
 
-    report = {"noqeri_version": nq_ver, "environment": env_info, "workloads": {}}
+    report = {"schema_version": 2, "noqeri_version": nq_ver, "environment": env_info,
+              "methodology": {"compile_warmups": COMPILE_WARMUPS, "compile_runs": COMPILE_RUNS,
+                              "exec_warmups_default": EXEC_WARMUPS, "exec_runs_default": EXEC_RUNS,
+                              "timing": "kernel/process reported seconds except boot uses process wall seconds; both recorded",
+                              "rss": "wait4 ru_maxrss in KiB; median per-process peak; compile peak=max across sequential steps",
+                              "aggregation": "median, all checksums validated", "argv": sys.argv[1:]},
+              "workload_metadata": {}, "workloads": {}}
     selected = (
         WORKLOADS if args.suite == "standard"
         else EXTENDED_WORKLOADS if args.suite == "extended"
@@ -426,7 +465,17 @@ def main():
         wanted = {w.strip() for w in args.workloads.split(",") if w.strip()}
         selected = [w for w in (WORKLOADS + EXTENDED_WORKLOADS) if w[1] in wanted]
 
+    if not selected:
+        parser.error("no requested workloads matched")
+    if args.implementation:
+        known = {spec["label"] for stem, name, _, _ in selected for spec in build_specs(stem, name)}
+        unknown = set(args.implementation) - known
+        if unknown:
+            parser.error(f"unknown implementation labels: {sorted(unknown)}")
+
     for src_stem, name, description, expected_cs in selected:
+        report["workload_metadata"][name] = {"description": description, "expected_checksum": expected_cs,
+                                             "sources_sha256": {p: fingerprint(os.path.join(SCRIPT_DIR, p)) for p in sorted(os.listdir(SCRIPT_DIR)) if p.startswith(f"bench_{src_stem}.")}}
         print(f"\n### Workload: {name.upper()} ({description})", flush=True)
         print(f"Expected Checksum: {expected_cs}", flush=True)
         print(
@@ -438,6 +487,8 @@ def main():
 
         rows = []
         for spec in build_specs(src_stem, name):
+            if args.implementation and spec["label"] not in args.implementation:
+                continue
             missing = [req for req in spec.get("requires", []) if not tool_exists(req)]
             if missing:
                 if args.skip_missing:
@@ -445,8 +496,8 @@ def main():
                     rows.append({"implementation": spec["label"], "status": f"SKIPPED (missing {', '.join(missing)})"})
                     continue
                 raise RuntimeError(f"Missing required tool(s) for {spec['label']}: {', '.join(missing)}")
-            comp_s, comp_kb = measure_compile(spec)
-            exec_s, exec_kb, cs = measure_exec(spec, expected_cs, use_wall=(name == "boot"))
+            comp_s, comp_kb, compile_samples = measure_compile(spec)
+            exec_s, exec_kb, cs, exec_samples = measure_exec(spec, expected_cs, use_wall=(name == "boot"))
             bin_path = spec.get("binary")
             bin_bytes = os.path.getsize(bin_path) if (bin_path and os.path.exists(bin_path)) else None
             bin_kb_str = f"{bin_bytes / 1024.0:.1f}" if bin_bytes is not None else "—"
@@ -470,6 +521,13 @@ def main():
                 "binary_bytes": bin_bytes,
                 "checksum": cs,
                 "status": status,
+                "run_argv": spec["run_cmd"],
+                "compile_argv": [{"argv": cmd, "overrides": {"NOQERI_EXTERNAL_MAIN": env["NOQERI_EXTERNAL_MAIN"]} if env and "NOQERI_EXTERNAL_MAIN" in env else {}} for cmd, env in (spec["compile_steps"] or [])],
+                "compile_samples": compile_samples,
+                "execution_samples": exec_samples,
+                "exec_warmups": spec.get("warmups", EXEC_WARMUPS),
+                "exec_runs": spec.get("runs", EXEC_RUNS),
+                "artifact_sha256": fingerprint(bin_path) if bin_path else None,
             }
             if bw_gbs is not None:
                 row["bandwidth_gbs"] = round(bw_gbs, 2)

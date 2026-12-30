@@ -8,5 +8,5 @@
   - `Tools/sira/package.noqeri`: Native `DEBIAN/control` metadata generator.
   - `Tools/sira/sira_core.noqeri`: Unified dispatcher (`baseMode == 15` in `Compiler/selfhost/native_pipeline.noqeri`) and `nqSiraSelfTest`.
 - Added `Runtime/native/sira_cli.h` minimal OS/process shim in `Runtime/native/selfhost_native_rt.c` supporting `sira` and `noqeri` unified commands: `new`, `init`, `build`, `run`, `check`, `test`, `fmt`, `clean`, `targets`, `doctor`, `package` (`tar.gz` & `deb`), `add`/`remove`/`tree`/`update`/`fetch`, `install`/`uninstall`, `--selftest`.
-- Added documentation (`Doc/SIRA.md`, `Doc/SIRA_TARGETS.md`, `Doc/SIRA_PACKAGING.md`, `Doc/SIRA_MANIFEST.md`) and end-to-end test suite (`tests/sira/sira_test.sh`).
+- Added documentation (`Doc/SIRA.md`, `Doc/SIRA_TARGETS.md`, `Doc/specifications/SIRA_PACKAGING.md`, `Doc/specifications/SIRA_MANIFEST.md`) and end-to-end test suite (`tests/sira/sira_test.sh`).
 - Audited `Compiler/portable_c_backend.cpp`: confirmed `noqeri-stage4-native emit-c tests/portable_native_scalar.noqeri` returns `-963`, so `Compiler/portable_c_backend.cpp` remains retained for `.github/workflows/portable-native-c.yml`.

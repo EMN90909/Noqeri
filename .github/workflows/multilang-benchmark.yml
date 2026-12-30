@@ -9,6 +9,7 @@ on:
       - 'Runtime/**'
       - 'Include/**'
       - 'benchmarks/**'
+      - 'tests/benchmark_evidence_test.py'
       - 'CMakeLists.txt'
       - '.github/workflows/multilang-benchmark.yml'
 
@@ -31,8 +32,10 @@ jobs:
           echo /opt/zig-linux-x86_64-0.13.0 >> "$GITHUB_PATH"
       - name: Bootstrap self-hosted native compiler (Stage-4)
         run: bash scripts/bootstrap-native.sh
-      - name: Verify equivalent benchmark workloads
-        run: python3 benchmarks/suite/verify_workload_equivalence.py
+      - name: Verify benchmark evidence contract and equivalent workloads
+        run: |
+          python3 tests/benchmark_evidence_test.py
+          python3 benchmarks/suite/verify_workload_equivalence.py
       - name: Run Noqeri versus other languages
         env:
           NOQERI_BIN: /nonexistent-cpp-retired

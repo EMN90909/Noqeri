@@ -1,0 +1,1984 @@
+{
+  "schema_version": 2,
+  "noqeri_version": "noqeri",
+  "environment": {
+    "os": "Linux 6.18.64",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpu_count": 9,
+    "noqeri_cpp_bin": "/nonexistent",
+    "noqeri_selfhost_bin": "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+    "noqeri_cpp_size_bytes": null,
+    "noqeri_selfhost_size_bytes": 2010576,
+    "utc_timestamp": "2026-12-30T19:18:09.606867+00:00",
+    "git_commit": "e47171803985bf419bd6e3a4cfe496e39514d75d",
+    "git_dirty": true,
+    "runner": {
+      "RUNNER_OS": null,
+      "RUNNER_ARCH": null,
+      "ImageOS": null,
+      "ImageVersion": null,
+      "GITHUB_RUN_ID": null,
+      "GITHUB_SHA": null
+    },
+    "tool_versions": {
+      "gcc": "gcc (Debian 14.2.0-19) 14.2.0",
+      "g++": "g++ (Debian 14.2.0-19) 14.2.0",
+      "rustc": null,
+      "go": null,
+      "node": "v24.24.0",
+      "python3": "Python 3.12.16",
+      "nim": null,
+      "/home/antigravity/tools/zig": null,
+      "clang": null,
+      "/nonexistent": null,
+      "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native": "noqeri",
+      "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite": "noqeri-shlite 0.1.6"
+    },
+    "compiler_sha256": {
+      "legacy": null,
+      "selfhost": "821a55433d111511dd29a7aa01786426ae1790e529b78a98d55cf7a0f69ff709",
+      "shlite": "5e9bebacf580c039abbc56c6905ca47976b9340b2f0f39b8f9b8c23cf6e0b19d"
+    }
+  },
+  "methodology": {
+    "compile_warmups": 1,
+    "compile_runs": 3,
+    "exec_warmups_default": 2,
+    "exec_runs_default": 5,
+    "timing": "kernel/process reported seconds except boot uses process wall seconds; both recorded",
+    "rss": "wait4 ru_maxrss in KiB; median per-process peak; compile peak=max across sequential steps",
+    "aggregation": "median, all checksums validated",
+    "argv": [
+      "--workloads",
+      "modulo,sorting,boot",
+      "--implementation",
+      "C (gcc -O3)",
+      "--implementation",
+      "Noqeri (Selfhost NIR)",
+      "--implementation",
+      "Noqeri (SH Lite)",
+      "--json",
+      "/tmp/noqeri-cleanup-benchmark.json"
+    ]
+  },
+  "workload_metadata": {
+    "modulo": {
+      "description": "10,000,000 iteration modulo arithmetic",
+      "expected_checksum": 4979997198,
+      "sources_sha256": {
+        "bench_modulo.c": "0219f09a73b0f54b4bac9f4759a37671486483fb845f318c095be5ac144840c4",
+        "bench_modulo.cpp": "31895bc4789c0488162e364a865dbdc742694309e08aca5d053546992063d0f5",
+        "bench_modulo.go": "a570a7af65ea0c2f1801ae439a8713830578f5d10d4330f2543430dce8fb0bff",
+        "bench_modulo.js": "a5fe768c33235565d14ef6cebb9efcb1ccb978836371321fa909637fd7cb3078",
+        "bench_modulo.nim": "953715a2ca1ea4fb949b26439eb0f3da9e97cbaaa1ee5d5c7caad26a2585e3e8",
+        "bench_modulo.noqeri": "f5b83e310b10d491e47656c0967d589a1a102de7d2d5ce129c62f98f2c988cd3",
+        "bench_modulo.py": "91f90d1d51c937b968347e1cfecef33d066daf1ba2348532ad16194ed74ce6c2",
+        "bench_modulo.rs": "ae829450d3e1d3003cb2af6eaa8c34865f73dc8a05fd3270ad933f1ef31860f0",
+        "bench_modulo.zig": "20c3a7808d7dbe8f6556060a0ee3e23f446c83951bdfd82a9e71a68f78781797"
+      }
+    },
+    "sorting": {
+      "description": "2,000-element insertion sort with full order check & weighted checksum",
+      "expected_checksum": 132721688901,
+      "sources_sha256": {
+        "bench_sort.c": "f3d7f7f7ba5acffe826f44ae65a664b8c493c9448156a57b5d67e0a3d41e8fcc",
+        "bench_sort.cpp": "9626330ddb0eb222c6cdb368ebb42d712f54ecbae5a19c08840992cb90043464",
+        "bench_sort.go": "36691d431b13e5637538a1d7aebcf3e7c8a95913062892e15f4664bae274095f",
+        "bench_sort.js": "04ce7ddf31baa78cb5f519e28b1d979016fe6e26f96d8cec43a30fb7d13f3649",
+        "bench_sort.nim": "aa30818ff8b611704816b8b572960ce76758478f11273f4cd7376a3bf6b88be0",
+        "bench_sort.noqeri": "fdb2135219338c0a8e6751ffc044fad3d757cf92f7ae4cfc420e8bb1e5a7d3bc",
+        "bench_sort.py": "863764c35676db939b6ca551073ed0c2b62653dcb5545b5c4c63eb65d4ee16e5",
+        "bench_sort.rs": "f29c29d8454ab80f829f7e84d6a59f0237ee6e3fb756338fc199ee5498399d6a",
+        "bench_sort.zig": "dfc6a6b4af3850fa49aed6fc9a2bc32b710734f643d807dfeb508fc653bf9ccb"
+      }
+    },
+    "boot": {
+      "description": "Cold-start process warmup/boot time & baseline RSS",
+      "expected_checksum": 0,
+      "sources_sha256": {
+        "bench_boot.c": "f9ce254bd608d6fbc27fd9ddf83ebd6ca9acd0519a7d5facc7265ab1b5e03864",
+        "bench_boot.cpp": "057d64806af69d4c1df64533757aaa342384abce5fd4a1479af1a3af26a3bb4f",
+        "bench_boot.go": "2982f74951a4bcda9a7889b5ac8982f414d5c1df83ad768d6c73af55fe5f793b",
+        "bench_boot.js": "af2460165ad580a253fa63a2b40470b177d0940780b7430441a011858073f678",
+        "bench_boot.nim": "d51ced8adea2fc4e937931ff351eecd1cc872ecd2c2678cc905c5fca27bbba16",
+        "bench_boot.noqeri": "d765776f3d902ae251cec8f3bedfae252136f4ceaebf7e7adc949584da7ee20c",
+        "bench_boot.py": "d680cc0fe9337c3759a7fcc7cf00e79d9cc2c95266954ae5d8278130e1807ca0",
+        "bench_boot.rs": "ff591b770555d4e011ecc9ada875629b747fa27939bf4102a3253f11282fc7d3",
+        "bench_boot.zig": "f0fd28520c67b83be8f54c102c9c18524d1335227fc0bea5858834ca09be274a"
+      }
+    }
+  },
+  "workloads": {
+    "modulo": [
+      {
+        "implementation": "C (gcc -O3)",
+        "exec_seconds": 0.006783,
+        "exec_maxrss_kb": 512,
+        "compile_seconds": 0.049564,
+        "compile_maxrss_kb": 18816,
+        "binary_bytes": 16056,
+        "checksum": 4979997198,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/c_modulo"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "gcc",
+              "-O3",
+              "-march=native",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.c",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/c_modulo"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.04842,
+            "maxrss_kb": 18816,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_modulo"
+                ],
+                "wall_seconds": 0.04842,
+                "maxrss_kb": 18816
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.049564,
+            "maxrss_kb": 18816,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_modulo"
+                ],
+                "wall_seconds": 0.049564,
+                "maxrss_kb": 18816
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.045983,
+            "maxrss_kb": 18816,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_modulo"
+                ],
+                "wall_seconds": 0.045983,
+                "maxrss_kb": 18816
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.049862,
+            "maxrss_kb": 18816,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_modulo"
+                ],
+                "wall_seconds": 0.049862,
+                "maxrss_kb": 18816
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.006788,
+            "reported_seconds": 0.006098,
+            "selected_seconds": 0.006098,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "C\tmodulo\t4979997198\t0.006098"
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.006887,
+            "reported_seconds": 0.006177,
+            "selected_seconds": 0.006177,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "C\tmodulo\t4979997198\t0.006177"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.007981,
+            "reported_seconds": 0.007247,
+            "selected_seconds": 0.007247,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "C\tmodulo\t4979997198\t0.007247"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.007467,
+            "reported_seconds": 0.006626,
+            "selected_seconds": 0.006626,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "C\tmodulo\t4979997198\t0.006626"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.008707,
+            "reported_seconds": 0.008069,
+            "selected_seconds": 0.008069,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "C\tmodulo\t4979997198\t0.008069"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.007522,
+            "reported_seconds": 0.006783,
+            "selected_seconds": 0.006783,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "C\tmodulo\t4979997198\t0.006783"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.00704,
+            "reported_seconds": 0.00637,
+            "selected_seconds": 0.00637,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "C\tmodulo\t4979997198\t0.006370"
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "db5c25598602856519e32774c993e99e5154a755e8ce242a300eabc520e3860e"
+      },
+      {
+        "implementation": "Noqeri (Selfhost NIR)",
+        "exec_seconds": 0.002296,
+        "exec_maxrss_kb": 512,
+        "compile_seconds": 0.087059,
+        "compile_maxrss_kb": 19584,
+        "binary_bytes": 17424,
+        "checksum": 4979997198,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+              "compile",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o"
+            ],
+            "overrides": {}
+          },
+          {
+            "argv": [
+              "gcc",
+              "-O2",
+              "-no-pie",
+              "-z",
+              "noexecstack",
+              "-DNQ_APP_BENCH_TIMED",
+              "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o",
+              "-lpthread",
+              "-lm",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.085117,
+            "maxrss_kb": 19712,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o"
+                ],
+                "wall_seconds": 0.001072,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost"
+                ],
+                "wall_seconds": 0.084045,
+                "maxrss_kb": 19712
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.10596599999999999,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o"
+                ],
+                "wall_seconds": 0.000704,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost"
+                ],
+                "wall_seconds": 0.105262,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.08705900000000001,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o"
+                ],
+                "wall_seconds": 0.000824,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost"
+                ],
+                "wall_seconds": 0.086235,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.084734,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o"
+                ],
+                "wall_seconds": 0.000724,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_selfhost"
+                ],
+                "wall_seconds": 0.08401,
+                "maxrss_kb": 19584
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.002988,
+            "reported_seconds": 0.002151,
+            "selected_seconds": 0.002151,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002151"
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.003378,
+            "reported_seconds": 0.002612,
+            "selected_seconds": 0.002612,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002612"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.003124,
+            "reported_seconds": 0.002393,
+            "selected_seconds": 0.002393,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002393"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.003151,
+            "reported_seconds": 0.002557,
+            "selected_seconds": 0.002557,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002557"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002862,
+            "reported_seconds": 0.002161,
+            "selected_seconds": 0.002161,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002161"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002729,
+            "reported_seconds": 0.00207,
+            "selected_seconds": 0.00207,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002070"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002891,
+            "reported_seconds": 0.002296,
+            "selected_seconds": 0.002296,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002296"
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "c24e6fd3ea9878d721b07c1904429983e5b90117307d99b2d4d18d4635acc162"
+      },
+      {
+        "implementation": "Noqeri (SH Lite)",
+        "exec_seconds": 0.002238,
+        "exec_maxrss_kb": 512,
+        "compile_seconds": 0.082889,
+        "compile_maxrss_kb": 19584,
+        "binary_bytes": 17424,
+        "checksum": 4979997198,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+              "compile",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o"
+            ],
+            "overrides": {}
+          },
+          {
+            "argv": [
+              "gcc",
+              "-O2",
+              "-no-pie",
+              "-z",
+              "noexecstack",
+              "-DNQ_APP_BENCH_TIMED",
+              "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o",
+              "-lpthread",
+              "-lm",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.078648,
+            "maxrss_kb": 19456,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o"
+                ],
+                "wall_seconds": 0.000841,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite"
+                ],
+                "wall_seconds": 0.077807,
+                "maxrss_kb": 19456
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.082889,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o"
+                ],
+                "wall_seconds": 0.000713,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite"
+                ],
+                "wall_seconds": 0.082176,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.089921,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o"
+                ],
+                "wall_seconds": 0.000756,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite"
+                ],
+                "wall_seconds": 0.089165,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.07986599999999999,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_modulo.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o"
+                ],
+                "wall_seconds": 0.000747,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_modulo_shlite"
+                ],
+                "wall_seconds": 0.079119,
+                "maxrss_kb": 19584
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.003117,
+            "reported_seconds": 0.002291,
+            "selected_seconds": 0.002291,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002291"
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.003073,
+            "reported_seconds": 0.002394,
+            "selected_seconds": 0.002394,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002394"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002756,
+            "reported_seconds": 0.002108,
+            "selected_seconds": 0.002108,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002108"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.003225,
+            "reported_seconds": 0.002486,
+            "selected_seconds": 0.002486,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002486"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002849,
+            "reported_seconds": 0.002238,
+            "selected_seconds": 0.002238,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002238"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.00319,
+            "reported_seconds": 0.002471,
+            "selected_seconds": 0.002471,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002471"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002779,
+            "reported_seconds": 0.002134,
+            "selected_seconds": 0.002134,
+            "maxrss_kb": 512,
+            "checksum": 4979997198,
+            "stdout": "4979997198\t0.002134"
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "6812a3aee538813e7ca9bc678726aaa356d93c1d9a5d883dac536a1f80242f2c"
+      }
+    ],
+    "sorting": [
+      {
+        "implementation": "C (gcc -O3)",
+        "exec_seconds": 0.000358,
+        "exec_maxrss_kb": 512,
+        "compile_seconds": 0.051343,
+        "compile_maxrss_kb": 19968,
+        "binary_bytes": 16208,
+        "checksum": 132721688901,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/c_sorting"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "gcc",
+              "-O3",
+              "-march=native",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.c",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/c_sorting"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.052521,
+            "maxrss_kb": 19968,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_sorting"
+                ],
+                "wall_seconds": 0.052521,
+                "maxrss_kb": 19968
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.051343,
+            "maxrss_kb": 19968,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_sorting"
+                ],
+                "wall_seconds": 0.051343,
+                "maxrss_kb": 19968
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.053865,
+            "maxrss_kb": 19968,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_sorting"
+                ],
+                "wall_seconds": 0.053865,
+                "maxrss_kb": 19968
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.050508,
+            "maxrss_kb": 19968,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_sorting"
+                ],
+                "wall_seconds": 0.050508,
+                "maxrss_kb": 19968
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.001297,
+            "reported_seconds": 0.000298,
+            "selected_seconds": 0.000298,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "C\tsorting\t132721688901\t0.000298"
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.001302,
+            "reported_seconds": 0.000345,
+            "selected_seconds": 0.000345,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "C\tsorting\t132721688901\t0.000345"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.001152,
+            "reported_seconds": 0.000323,
+            "selected_seconds": 0.000323,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "C\tsorting\t132721688901\t0.000323"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000957,
+            "reported_seconds": 0.000297,
+            "selected_seconds": 0.000297,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "C\tsorting\t132721688901\t0.000297"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.009058,
+            "reported_seconds": 0.00824,
+            "selected_seconds": 0.00824,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "C\tsorting\t132721688901\t0.008240"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.001056,
+            "reported_seconds": 0.000404,
+            "selected_seconds": 0.000404,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "C\tsorting\t132721688901\t0.000404"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.001047,
+            "reported_seconds": 0.000358,
+            "selected_seconds": 0.000358,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "C\tsorting\t132721688901\t0.000358"
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "e765da08e4eca4dc31ca622948b1df6eb8f7c1980b6241e6db229f410f5029d8"
+      },
+      {
+        "implementation": "Noqeri (Selfhost NIR)",
+        "exec_seconds": 0.001342,
+        "exec_maxrss_kb": 640,
+        "compile_seconds": 0.096176,
+        "compile_maxrss_kb": 19584,
+        "binary_bytes": 17416,
+        "checksum": 132721688901,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+              "compile",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o"
+            ],
+            "overrides": {}
+          },
+          {
+            "argv": [
+              "gcc",
+              "-O2",
+              "-no-pie",
+              "-z",
+              "noexecstack",
+              "-DNQ_APP_BENCH_TIMED",
+              "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o",
+              "-lpthread",
+              "-lm",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.090602,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o"
+                ],
+                "wall_seconds": 0.001355,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost"
+                ],
+                "wall_seconds": 0.089247,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.10321,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o"
+                ],
+                "wall_seconds": 0.001341,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost"
+                ],
+                "wall_seconds": 0.101869,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.096176,
+            "maxrss_kb": 19712,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o"
+                ],
+                "wall_seconds": 0.001659,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost"
+                ],
+                "wall_seconds": 0.094517,
+                "maxrss_kb": 19712
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.085234,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o"
+                ],
+                "wall_seconds": 0.001399,
+                "maxrss_kb": 1964
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_selfhost"
+                ],
+                "wall_seconds": 0.083835,
+                "maxrss_kb": 19584
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.002237,
+            "reported_seconds": 0.001504,
+            "selected_seconds": 0.001504,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001504"
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.001998,
+            "reported_seconds": 0.001262,
+            "selected_seconds": 0.001262,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001262"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002218,
+            "reported_seconds": 0.001563,
+            "selected_seconds": 0.001563,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001563"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002109,
+            "reported_seconds": 0.00147,
+            "selected_seconds": 0.00147,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001470"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.001903,
+            "reported_seconds": 0.001329,
+            "selected_seconds": 0.001329,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001329"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002177,
+            "reported_seconds": 0.001342,
+            "selected_seconds": 0.001342,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001342"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002227,
+            "reported_seconds": 0.001306,
+            "selected_seconds": 0.001306,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001306"
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "4e46bd3044692db545afd1845c7e10d9aa5fe6d12a12dbdf9bd9e04dd3fa551c"
+      },
+      {
+        "implementation": "Noqeri (SH Lite)",
+        "exec_seconds": 0.001519,
+        "exec_maxrss_kb": 640,
+        "compile_seconds": 0.080851,
+        "compile_maxrss_kb": 19584,
+        "binary_bytes": 17408,
+        "checksum": 132721688901,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+              "compile",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o"
+            ],
+            "overrides": {}
+          },
+          {
+            "argv": [
+              "gcc",
+              "-O2",
+              "-no-pie",
+              "-z",
+              "noexecstack",
+              "-DNQ_APP_BENCH_TIMED",
+              "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o",
+              "-lpthread",
+              "-lm",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.082056,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o"
+                ],
+                "wall_seconds": 0.001545,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite"
+                ],
+                "wall_seconds": 0.080511,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.080851,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o"
+                ],
+                "wall_seconds": 0.001349,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite"
+                ],
+                "wall_seconds": 0.079502,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.079921,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o"
+                ],
+                "wall_seconds": 0.001338,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite"
+                ],
+                "wall_seconds": 0.078583,
+                "maxrss_kb": 19584
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.08903,
+            "maxrss_kb": 19584,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "compile",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_sort.noqeri",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o"
+                ],
+                "wall_seconds": 0.0015,
+                "maxrss_kb": 1592
+              },
+              {
+                "argv": [
+                  "gcc",
+                  "-O2",
+                  "-no-pie",
+                  "-z",
+                  "noexecstack",
+                  "-DNQ_APP_BENCH_TIMED",
+                  "/tmp/noqeri-cleanup/Runtime/native/selfhost_app_rt.c",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite.o",
+                  "-lpthread",
+                  "-lm",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_sorting_shlite"
+                ],
+                "wall_seconds": 0.08753,
+                "maxrss_kb": 19584
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.002298,
+            "reported_seconds": 0.00154,
+            "selected_seconds": 0.00154,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001540"
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.001974,
+            "reported_seconds": 0.001284,
+            "selected_seconds": 0.001284,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001284"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002239,
+            "reported_seconds": 0.001519,
+            "selected_seconds": 0.001519,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001519"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002278,
+            "reported_seconds": 0.001576,
+            "selected_seconds": 0.001576,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001576"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.001931,
+            "reported_seconds": 0.00132,
+            "selected_seconds": 0.00132,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001320"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.002261,
+            "reported_seconds": 0.001655,
+            "selected_seconds": 0.001655,
+            "maxrss_kb": 640,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001655"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.001963,
+            "reported_seconds": 0.001292,
+            "selected_seconds": 0.001292,
+            "maxrss_kb": 512,
+            "checksum": 132721688901,
+            "stdout": "132721688901\t0.001292"
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "6054c1063b4ddf975c0d6cf5c8a5cc7e27acfffd08a2743867cececc50c2574a"
+      }
+    ],
+    "boot": [
+      {
+        "implementation": "C (gcc -O3)",
+        "exec_seconds": 0.000662,
+        "exec_maxrss_kb": 384,
+        "compile_seconds": 0.037247,
+        "compile_maxrss_kb": 15616,
+        "binary_bytes": 15960,
+        "checksum": 0,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/c_boot"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "gcc",
+              "-O3",
+              "-march=native",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.c",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/c_boot"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.049635,
+            "maxrss_kb": 15616,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_boot"
+                ],
+                "wall_seconds": 0.049635,
+                "maxrss_kb": 15616
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.048371,
+            "maxrss_kb": 15616,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_boot"
+                ],
+                "wall_seconds": 0.048371,
+                "maxrss_kb": 15616
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.034036,
+            "maxrss_kb": 15616,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_boot"
+                ],
+                "wall_seconds": 0.034036,
+                "maxrss_kb": 15616
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.037247,
+            "maxrss_kb": 15616,
+            "steps": [
+              {
+                "argv": [
+                  "gcc",
+                  "-O3",
+                  "-march=native",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.c",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/c_boot"
+                ],
+                "wall_seconds": 0.037247,
+                "maxrss_kb": 15616
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.000802,
+            "reported_seconds": 1e-06,
+            "selected_seconds": 0.000802,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": "C\tboot\t0\t0.000001"
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.000633,
+            "reported_seconds": 1e-06,
+            "selected_seconds": 0.000633,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": "C\tboot\t0\t0.000001"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000662,
+            "reported_seconds": 1e-06,
+            "selected_seconds": 0.000662,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": "C\tboot\t0\t0.000001"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000612,
+            "reported_seconds": 1e-06,
+            "selected_seconds": 0.000612,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": "C\tboot\t0\t0.000001"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000669,
+            "reported_seconds": 1e-06,
+            "selected_seconds": 0.000669,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": "C\tboot\t0\t0.000001"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000543,
+            "reported_seconds": 1e-06,
+            "selected_seconds": 0.000543,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": "C\tboot\t0\t0.000001"
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000725,
+            "reported_seconds": 1e-06,
+            "selected_seconds": 0.000725,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": "C\tboot\t0\t0.000001"
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "e53be133477e3f7465f5eaac8ccb320880295b104f6d026667bbc765b1714313"
+      },
+      {
+        "implementation": "Noqeri (Selfhost NIR)",
+        "exec_seconds": 0.000145,
+        "exec_maxrss_kb": 384,
+        "compile_seconds": 0.000439,
+        "compile_maxrss_kb": 1708,
+        "binary_bytes": 4192,
+        "checksum": 0,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_selfhost"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+              "build-exe",
+              "--freestanding",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_selfhost"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.000566,
+            "maxrss_kb": 1836,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_selfhost"
+                ],
+                "wall_seconds": 0.000566,
+                "maxrss_kb": 1836
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000522,
+            "maxrss_kb": 1708,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_selfhost"
+                ],
+                "wall_seconds": 0.000522,
+                "maxrss_kb": 1708
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000433,
+            "maxrss_kb": 1836,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_selfhost"
+                ],
+                "wall_seconds": 0.000433,
+                "maxrss_kb": 1836
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000439,
+            "maxrss_kb": 1708,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-stage4-native",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_selfhost"
+                ],
+                "wall_seconds": 0.000439,
+                "maxrss_kb": 1708
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.000117,
+            "reported_seconds": 0.000117,
+            "selected_seconds": 0.000117,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.000147,
+            "reported_seconds": 0.000147,
+            "selected_seconds": 0.000147,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000145,
+            "reported_seconds": 0.000145,
+            "selected_seconds": 0.000145,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000148,
+            "reported_seconds": 0.000148,
+            "selected_seconds": 0.000148,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000193,
+            "reported_seconds": 0.000193,
+            "selected_seconds": 0.000193,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000135,
+            "reported_seconds": 0.000135,
+            "selected_seconds": 0.000135,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000134,
+            "reported_seconds": 0.000134,
+            "selected_seconds": 0.000134,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "d7d5711ae15a9a5d99dd6d1cecd721aebc67f70a716dff1ac29bcf8cfcc3f872"
+      },
+      {
+        "implementation": "Noqeri (SH Lite)",
+        "exec_seconds": 0.000145,
+        "exec_maxrss_kb": 384,
+        "compile_seconds": 0.000631,
+        "compile_maxrss_kb": 1464,
+        "binary_bytes": 4192,
+        "checksum": 0,
+        "status": "PASS",
+        "run_argv": [
+          "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_shlite"
+        ],
+        "compile_argv": [
+          {
+            "argv": [
+              "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+              "build-exe",
+              "--freestanding",
+              "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+              "-o",
+              "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_shlite"
+            ],
+            "overrides": {}
+          }
+        ],
+        "compile_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.000899,
+            "maxrss_kb": 1464,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_shlite"
+                ],
+                "wall_seconds": 0.000899,
+                "maxrss_kb": 1464
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.001015,
+            "maxrss_kb": 1464,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_shlite"
+                ],
+                "wall_seconds": 0.001015,
+                "maxrss_kb": 1464
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000631,
+            "maxrss_kb": 1464,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_shlite"
+                ],
+                "wall_seconds": 0.000631,
+                "maxrss_kb": 1464
+              }
+            ]
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000472,
+            "maxrss_kb": 1464,
+            "steps": [
+              {
+                "argv": [
+                  "/tmp/noqeri-cleanup/build-selfhost-native/noqeri-shlite",
+                  "build-exe",
+                  "--freestanding",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/bench_boot.noqeri",
+                  "-o",
+                  "/tmp/noqeri-cleanup/benchmarks/suite/noqeri_boot_shlite"
+                ],
+                "wall_seconds": 0.000472,
+                "maxrss_kb": 1464
+              }
+            ]
+          }
+        ],
+        "execution_samples": [
+          {
+            "warmup": true,
+            "wall_seconds": 0.00024,
+            "reported_seconds": 0.00024,
+            "selected_seconds": 0.00024,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": true,
+            "wall_seconds": 0.000262,
+            "reported_seconds": 0.000262,
+            "selected_seconds": 0.000262,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000145,
+            "reported_seconds": 0.000145,
+            "selected_seconds": 0.000145,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000139,
+            "reported_seconds": 0.000139,
+            "selected_seconds": 0.000139,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000131,
+            "reported_seconds": 0.000131,
+            "selected_seconds": 0.000131,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000223,
+            "reported_seconds": 0.000223,
+            "selected_seconds": 0.000223,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          },
+          {
+            "warmup": false,
+            "wall_seconds": 0.000175,
+            "reported_seconds": 0.000175,
+            "selected_seconds": 0.000175,
+            "maxrss_kb": 384,
+            "checksum": 0,
+            "stdout": ""
+          }
+        ],
+        "exec_warmups": 2,
+        "exec_runs": 5,
+        "artifact_sha256": "d7d5711ae15a9a5d99dd6d1cecd721aebc67f70a716dff1ac29bcf8cfcc3f872"
+      }
+    ]
+  }
+}

@@ -19,7 +19,7 @@ remain backward compatible.
 ## Expanded matrix numerical layer
 
 The additional bounded matrix operations and native-AOT C ABI are documented
-in [AI_MATRIX_ADVANCED.md](AI_MATRIX_ADVANCED.md). The layer includes stable
+in [AI_MATRIX_ADVANCED.md](experiments/AI_MATRIX_ADVANCED.md). The layer includes stable
 probability reductions, GELU, layer normalization, matrix solving and
 Cholesky decomposition. Existing transformer-training limits are unchanged.
 
@@ -120,7 +120,7 @@ the **same corpus, seed, optimizer, step target, model shape and
 training hyperparameters**. Changing those fields rejects the
 checkpoint. No Noqeri compiler or syntax changes are necessary.
 
-The [physical GPU qualification instructions](AI_GPU_HARDWARE_QUALIFICATION.md) describe the independent GPU-only regression, selected device provenance, how to register a dedicated runner, and how to interpret GitHub artifacts. Hardware has not been verified merely by successfully compiling the SDK.
+The [physical GPU qualification instructions](experiments/AI_GPU_HARDWARE_QUALIFICATION.md) describe the independent GPU-only regression, selected device provenance, how to register a dedicated runner, and how to interpret GitHub artifacts. Hardware has not been verified merely by successfully compiling the SDK.
 
 ## Accelerator support and evidence limits
 

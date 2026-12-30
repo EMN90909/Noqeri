@@ -68,4 +68,4 @@ node Tools/nqonl.mjs format data.nqonl > canonical.nqonl
 node --test tests/nqonl.test.mjs
 ```
 
-The reference is JavaScript, independent of the compiler. Native C++ and pure Noqeri streaming APIs are not yet supplied. See [NQON](NQON.md) and [NQNX](NQNX.md).
+The reference is JavaScript, independent of the compiler. Native C++ and pure Noqeri streaming APIs are not yet supplied. See [NQON](NQON.md) and [NQNX](specifications/NQNX.md).

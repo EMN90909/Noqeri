@@ -14,7 +14,7 @@ client navigation and imperative Web Animations API controls. Those features
 cannot be implemented in a browser with literally no client code; the native
 SSR path provides the server-side equivalent where applicable.
 
-A separate bounded web-view frontend now builds a `main.noqeri` view application to standard browser ES modules, with reactive state, components, local UI wrappers and explicit JS imports. This is not the typed Stage-2 NIR backend. Run `node --test tests/web-views.test.mjs tests/web-project.test.mjs tests/web-compiler.test.mjs` and see [WEB_VIEWS_V1.md](WEB_VIEWS_V1.md) for scope and restrictions.
+A separate bounded web-view frontend now builds a `main.noqeri` view application to standard browser ES modules, with reactive state, components, local UI wrappers and explicit JS imports. This is not the typed Stage-2 NIR backend. Run `node --test tests/web-views.test.mjs tests/web-project.test.mjs tests/web-compiler.test.mjs` and see [WEB_VIEWS_V1.md](../WEB_VIEWS_V1.md) for scope and restrictions.
 
 # Web development status
 

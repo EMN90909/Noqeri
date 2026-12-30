@@ -60,7 +60,7 @@ training test fails. It does **not** quietly switch to a CPU backend.
 ## Run via GitHub Actions
 
 The manual workflow is
-[`.github/workflows/ai-gpu-hardware.yml`](../.github/workflows/ai-gpu-hardware.yml).
+[`.github/workflows/ai-gpu-hardware.yml`](../../.github/workflows/ai-gpu-hardware.yml).
 
 1. In the Noqeri repository, open **Settings → Actions → Runners → New
    self-hosted runner**. Select Linux/x64. Follow the GitHub-provided

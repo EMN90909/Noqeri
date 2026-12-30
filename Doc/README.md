@@ -2,13 +2,22 @@
 
 <p align="center"><img src="_static/noqeri-logo.webp" alt="noqeri logo" width="420"></p>
 
-> **Current Version:** `0.1.6` (`main`) · **Edition:** `2026` · **ABI:** `v2` · **License:** `MIT OR Apache-2.0`
+> **Documentation baseline:** `0.1.6` series · **Edition:** `2026` · **ABI:** `v2` · **License:** `MIT OR Apache-2.0`
 
 Noqeri is a statically typed, general-purpose systems and application programming language designed for readable code, compile-time memory safety (**Leash**), explicit systems control, and JavaScript-free native web applications.
 
 Public documentation is organized below so you can learn the language, look up exact syntax and standard-library APIs, and configure the toolchain without reading compiler internals. (Compiler-internal design notes live in [`InternalDocs/`](../InternalDocs/).)
 
 ---
+
+## Browse by responsibility
+
+- [Architecture](architecture/README.md) — compiler and subsystem design.
+- [Specifications](specifications/README.md) — syntax, formats, ABI and contracts.
+- [Experiments](experiments/README.md) — prototypes and historical measurements.
+- [Development](development/README.md) — build, testing and contribution guides.
+- [Guarantee status](GUARANTEE_STATUS.md) — verified scopes, open limitations and evidence.
+- [Benchmark methodology](../benchmarks/README.md) — commands, hardware and raw results.
 
 ## 1. Learn Noqeri
 
@@ -33,7 +42,7 @@ Public documentation is organized below so you can learn the language, look up e
 ## 3. Standard Library Reference
 
 - [Standard Library Index](reference/stdlib.md) — Categorized reference for all `Lib/std/*`, `Lib/security/*`, `Lib/web/*`, `Lib/ai/*`, and `Lib/test/*` modules.
-- [Typed Scalar Lists](TYPED_SCALAR_LISTS.md) — Owned `list<T>` semantics and `std/list` descriptors.
+- [Typed Scalar Lists](specifications/TYPED_SCALAR_LISTS.md) — Owned `list<T>` semantics and `std/list` descriptors.
 - [Stage-2 Owned Results](STAGE2_OWNED_RESULTS.md) — `TypedResult<T, E>`, `Outcome<T>`, and error propagation.
 
 ## 4. Toolchain, CLI & Editors

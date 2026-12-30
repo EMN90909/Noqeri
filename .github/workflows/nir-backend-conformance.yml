@@ -13,6 +13,10 @@ on:
       - 'tests/nir_cross_backend_conformance.sh'
       - 'tests/selfhost_rev_arm64_test.sh'
       - 'tests/shlite_conformance_test.sh'
+      - 'tests/compiler_adversarial.py'
+      - 'tests/nir_optimizer_differential.py'
+      - 'tests/nir_analysis_hardening.noqeri'
+      - 'tests/continuity/**'
       - '.github/workflows/nir-backend-conformance.yml'
   pull_request:
     branches: [main]
@@ -25,6 +29,10 @@ on:
       - 'tests/nir_cross_backend_conformance.sh'
       - 'tests/selfhost_rev_arm64_test.sh'
       - 'tests/shlite_conformance_test.sh'
+      - 'tests/compiler_adversarial.py'
+      - 'tests/nir_optimizer_differential.py'
+      - 'tests/nir_analysis_hardening.noqeri'
+      - 'tests/continuity/**'
       - '.github/workflows/nir-backend-conformance.yml'
 
 permissions:
@@ -70,3 +78,13 @@ jobs:
           NOQERI_SHLITE_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-shlite
           NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
         run: bash tests/shlite_conformance_test.sh
+      - name: Adversarial safety contracts and independent-oracle differential corpus
+        run: |
+          S="$PWD/build-selfhost-native/noqeri-stage4-native"
+          L="$PWD/build-selfhost-native/noqeri-shlite"
+          "$S" build-exe --unsafe tests/nir_analysis_hardening.noqeri -o /tmp/nir-analysis
+          /tmp/nir-analysis
+          python3 tests/compiler_adversarial.py --compiler "$S" --lite "$L"
+          for seed in 9137 20261230; do
+            python3 tests/nir_optimizer_differential.py --compiler "$S" --lite "$L" --clang clang --seed "$seed"
+          done

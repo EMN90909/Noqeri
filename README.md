@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A general-purpose language with simple syntax and explicit systems control.</strong><br>
-  Statically typed. C++-bootstrapped. Growing toward a Noqeri-owned compiler.
+  Statically typed. Noqeri-authored self-hosted NIR compiler, with historical C++ bootstrap/reference tooling.
 </p>
 
 <p align="center">
@@ -28,8 +28,7 @@
 
 Noqeri is an evolving **statically typed, general-purpose programming language** developed by [Noethric](https://noethric.xyz). It combines inferred local variables and a compact application-oriented syntax with lower-level capabilities such as fixed-width integers, pointers, slices, atomics, native interfaces and explicit compiler targets.
 
-This repository contains the working **C++17 hosted compiler**, the native
-Noqeri self-host compiler qualified on Linux x86-64, the NQRI virtual machine,
+This repository contains the **Noqeri-authored native self-host compiler** qualified on Linux x86-64, restricted SH Lite, NIR-to-LLVM and C11 emitters, the historical C++17 bootstrap/reference compiler, the NQRI virtual machine,
 libraries, test infrastructure and additional web, graphics and distributed-
 computing subsystems. The hosted compiler and qualified targets are intended
 for production use when built and tested on a supported platform. Native
@@ -37,6 +36,12 @@ self-hosting is qualified only within the documented Linux x86-64 Stage-4 to
 Stage-5 reproducibility scope; it must not be generalized to other targets.
 Experimental subsystems are marked below and in their documentation. It is
 available under **MIT OR Apache-2.0**; see [licensing](LICENSES.md).
+
+## Start here
+
+- [Documentation by responsibility](Doc/README.md): architecture, specifications, experiments and development.
+- [What is actually verified](Doc/GUARANTEE_STATUS.md): current guarantees, evidence and limitations.
+- [Reproducible benchmarks](benchmarks/README.md): methodology, raw samples and commands.
 
 ## AI Framework (experimental add-on)
 
@@ -82,7 +87,7 @@ noqeri ai transformer evaluate tuned.nqtf corpus.txt
 ```
 
 See [AI training and native integration](Doc/AI_FRAMEWORK.md) and
-[advanced matrix API](Doc/AI_MATRIX_ADVANCED.md). The trainer is still a
+[advanced matrix API](Doc/experiments/AI_MATRIX_ADVANCED.md). The trainer is still a
 bounded single-head research implementation rather than full LLM pretraining.
 
 See [AI and language-model patch guide](Doc/AI_PATCH_V0_1_4.md). Post-tag
@@ -213,11 +218,11 @@ name = demo
 version = "0.1.0"
 ```
 
-NQON is a separate text data format, **not** the compiled bytecode format. Read [NQON's specification](Doc/NQON.md), [NQONL streaming records](Doc/NQONL.md), the [NQNX binary layout](Doc/NQNX.md), or [Getting started](Doc/GETTING_STARTED.md). The local [§11 benchmark gate](Doc/BENCHMARK_GATE.md) performs the required five-run median check without GitHub Actions.
+NQON is a separate text data format, **not** the compiled bytecode format. Read [NQON's specification](Doc/NQON.md), [NQONL streaming records](Doc/NQONL.md), the [NQNX binary layout](Doc/specifications/NQNX.md), or [Getting started](Doc/GETTING_STARTED.md). The local [§11 benchmark gate](Doc/BENCHMARK_GATE.md) performs the required five-run median check without GitHub Actions.
 
 ## Web, database, WebSocket and AI hardening
 
-The [October 2026 framework hardening matrix](Doc/FRAMEWORK_HARDENING_2026_10.md)
+The [October 2026 framework hardening matrix](Doc/development/FRAMEWORK_HARDENING_2026_10.md)
 documents improved session expiry, concurrent rendering, TLS reverse-proxy
 origin validation, typed SQL results, fragmented WebSocket message reassembly,
 native tensor update safety, and real-browser security regression tests.
@@ -316,7 +321,7 @@ The native web toolchain builds static sites and server-rendered applications fr
 ./build/noqeri web serve-app examples/native_web_fullstack 8080 /tmp/app-state.nqkv
 ```
 
-These native paths emit HTML/CSS and server responses without Node.js, JavaScript, or `.mjs` files. Declared motion, scroll effects and document page transitions lower to CSS/browser primitives with reduced-motion handling; ordinary links remain the fallback. `build-app` also emits `noqeri-application.json` for a native window/WebView host. The optional `build-client` and `NOQERI_WEB_REACTIVE=1` paths add bounded async loads, WebSockets, hydration, in-place route reconciliation and imperative Web Animations API control. The HTML-first view frontend also supports explicit local WASM islands for compute-heavy browser work while retaining native SSR. See [Web frontend architecture](Doc/WEB_FRONTEND.md) · [Web Views](Doc/WEB_VIEWS_V1.md) · [Motion](Doc/WEB_MOTION.md), [native web](Doc/WEB_NATIVE.md), and [web implementation status](Doc/WEB_PROJECT_STATUS.md).
+These native paths emit HTML/CSS and server responses without Node.js, JavaScript, or `.mjs` files. Declared motion, scroll effects and document page transitions lower to CSS/browser primitives with reduced-motion handling; ordinary links remain the fallback. `build-app` also emits `noqeri-application.json` for a native window/WebView host. The optional `build-client` and `NOQERI_WEB_REACTIVE=1` paths add bounded async loads, WebSockets, hydration, in-place route reconciliation and imperative Web Animations API control. The HTML-first view frontend also supports explicit local WASM islands for compute-heavy browser work while retaining native SSR. See [Web frontend architecture](Doc/WEB_FRONTEND.md) · [Web Views](Doc/WEB_VIEWS_V1.md) · [Motion](Doc/WEB_MOTION.md), [native web](Doc/WEB_NATIVE.md), and [web implementation status](Doc/experiments/WEB_PROJECT_STATUS.md).
 
 </details>
 
@@ -390,7 +395,7 @@ Noqeri uses a small family of formats for source code, structured data and machi
 | `.nqnx` | **NQNX · Noqeri Neural eXchange** | A model and tensor exchange format for moving machine-learning models between Noqeri tools and compatible workflows, serving a role in the same space as ONNX. |
 | `.nqsv` | **NQSV · Noqeri Separated Values** | A tabular data format for rows and fields, intended for datasets and data exchange in CSV-style workflows. |
 
-These formats have distinct roles: NQON handles structured objects, NQONL handles streams of those records, NQNX targets model exchange, and NQSV targets tabular data. See the [NQON specification](Doc/NQON.md), [NQONL specification](Doc/NQONL.md), and [NQNX format documentation](Doc/NQNX.md).
+These formats have distinct roles: NQON handles structured objects, NQONL handles streams of those records, NQNX targets model exchange, and NQSV targets tabular data. See the [NQON specification](Doc/NQON.md), [NQONL specification](Doc/NQONL.md), and [NQNX format documentation](Doc/specifications/NQNX.md).
 
 ## Testing and release evidence
 

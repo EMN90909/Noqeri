@@ -79,4 +79,4 @@ Instead of stitching competing micro-routers, caches, and ORMs together, `noqeri
 - **Auth & Sessions:** `AuthSession`, `verifySession`, `requireAuth`
 - **Background Queue:** `QueueJob`, `enqueueJob`, `completeJob`
 - **Zero-JS SSR UI:** `Lib/web/ui.noqeri` (`PageHeader`, `Card`, `TextField`, `Button`, `Badge`, `Notice`)
-- **Machine-Readable SDK Reference:** [`Doc/WEB_SDK.nqonl`](WEB_SDK.nqonl)
+- **Machine-Readable SDK Reference:** [`Doc/WEB_SDK.nqonl`](../WEB_SDK.nqonl)

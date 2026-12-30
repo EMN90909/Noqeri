@@ -2,7 +2,7 @@
 
 For cross-OS CPU architecture support, the graphics-only CMake build,
 WGSL compiler verification, Android NDK targets and GPU hardware-qualification
-limits, see [Graphics platform support](GRAPHICS_PLATFORM_SUPPORT.md).
+limits, see [Graphics platform support](../GRAPHICS_PLATFORM_SUPPORT.md).
 
 This is the first **executable** Noqeri-authored graphics integration, not a
 claim that Noqeri ships a custom GPU driver or complete game engine.
@@ -44,7 +44,7 @@ The compiler still rejects loops, mutable state, arbitrary host calls,
 pointers, FFI, unsupported types and stages. Compute shader workgroup size
 is configurable with `--workgroup-size=32|64|128|256`. The WebGPU browser
 adapter reads that generated workgroup size and checks the adapter's hardware
-limits. See [Shader v2 details and examples](GPU_SHADER_V2.md).
+limits. See [Shader v2 details and examples](../GPU_SHADER_V2.md).
 
 CI compiles both Noqeri source examples to WGSL and validates the generated
 programs using the **Naga WGSL frontend and shader validator**, not just
@@ -157,7 +157,7 @@ flipping, permissions, input and lifecycle management.
   GPU driver qualification, and production 3D scene support.
   Experimental checked native CPU triangles, depth testing, projection,
   WebGPU vertex shaders and depth-attachment hosting are documented in
-  [RENDER3D_QUALIFICATION.md](RENDER3D_QUALIFICATION.md).
+  [RENDER3D_QUALIFICATION.md](../RENDER3D_QUALIFICATION.md).
 - Robust window resize, high-DPI scaling, swapchain recovery,
   presentation pacing and driver/device-loss recovery
 
@@ -169,8 +169,8 @@ Noqeri also provides a restricted, x86-64 simulator-only profile for
 firmware experiments with bounded volatile register operations, polling,
 toy mailbox execution and checksum-verified offline development artifacts.
 This **does not** program a physical GPU or generate vendor GPU microcode.
-See [GPU firmware development](GPU_FIRMWARE_DEVELOPMENT.md) and the
-[3D rendering qualification](RENDER3D_QUALIFICATION.md).
+See [GPU firmware development](../GPU_FIRMWARE_DEVELOPMENT.md) and the
+[3D rendering qualification](../RENDER3D_QUALIFICATION.md).
 
 ## Crisp, lightweight desktop presentation
 
