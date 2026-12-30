@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6.1 — 2026-12-30 (portable SDK patch)
+
+- Correct the release provenance: build from the exact commit tagged by the new release, without changing the original v0.1.6 tag.
+- Package and execute the hosted SDK on Linux x86-64/ARM64, Windows x86-64, and macOS Intel/Apple Silicon. Publish only after the whole matrix and archive checksum verification succeed.
+- Keep the Noqeri language version at 0.1.6 and ABI v2; this is a compiler/SDK patch, not a new language or platform-signing qualification.
+
 ## 0.1.6 — 2026-12-24 (REV language core, Stashes and qualification gates)
 
 - Promote REV effect declarations, `uses` capabilities and typed effect calls into the compiler AST, type checker and NIR rather than treating them as runtime-only metadata.

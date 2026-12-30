@@ -962,7 +962,7 @@ int main(int argc, char** argv) {
     }
 
     if (argc >= 2 && strcmp(argv[1], "--version") == 0) {
-        printf("noqeri 0.1.6 (%s)\n", shlite_default ? "shlite-nir" : "selfhost-nir");
+        printf("noqeri 0.1.6.1 (%s)\n", shlite_default ? "shlite-nir" : "selfhost-nir");
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "targets") == 0) {

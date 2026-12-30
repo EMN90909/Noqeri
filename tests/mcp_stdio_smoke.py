@@ -48,7 +48,7 @@ def main():
         try:
             initialize = send(proc, {"jsonrpc": "2.0", "id": 1, "method": "initialize"})["result"]
             assert initialize["serverInfo"]["name"] == "noqeri-mcp"
-            assert initialize["serverInfo"]["version"] == "0.1.6"
+            assert initialize["serverInfo"]["version"] == "0.1.6.1"
             tools = send(proc, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]
             tool_names = {tool["name"] for tool in tools}
             assert {

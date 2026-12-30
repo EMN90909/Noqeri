@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.6 hosted compiler" src="https://img.shields.io/badge/version-0.1.6%20hosted%20compiler-16A34A"></a>
+  <a href="https://github.com/EMN90909/Noqeri/blob/main/CHANGELOG.md"><img alt="Version 0.1.6.1 hosted compiler" src="https://img.shields.io/badge/version-0.1.6.1%20hosted%20compiler-16A34A"></a>
   <a href="LICENSE"><img alt="MIT or Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2563EB"></a>
   <a href="Doc/PRODUCTION_READINESS.md"><img alt="Production-oriented hosted compiler" src="https://img.shields.io/badge/readiness-hosted%20production-16A34A"></a>
 </p>
@@ -556,7 +556,7 @@ Reproduced locally with [`benchmarks/suite/rebuild_and_benchmark.sh`](benchmarks
 
 ## Project status
 
-**Current hosted compiler: `0.1.6`.** The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. This is a production-oriented pre-1.0 compiler release; native self-hosting, GPU execution, distributed failover and some platform packages remain separately qualified and must not be inferred from the hosted compiler claim.
+**Current hosted compiler: `0.1.6.1` (language `0.1.6`).** The version is declared by `CMakeLists.txt`, `Include/noqeri/version.hpp` and `project.nqon`. This is a production-oriented pre-1.0 compiler release; native self-hosting, GPU execution, distributed failover and some platform packages remain separately qualified and must not be inferred from the hosted compiler claim.
 
 Current priorities include native Stage-2 compiler parity, broader conformance and portability evidence, qualified GPU/graphics execution, secure distributed recovery and completed Registry/NoeSQL integration. These are tracked as separate qualification areas; they do not change the production status of the hosted compiler on its supported targets.
 

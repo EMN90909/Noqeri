@@ -1,0 +1,222 @@
+name: Publish v0.1.6.1 verified portable SDKs
+# Publish only after all five exact-source builds pass; leave v0.1.6 untouched.
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish-v0161-sdk.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-v0.1.6.1-sdk
+  cancel-in-progress: false
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, os: linux, cpu: x86_64}
+          - {runner: ubuntu-24.04-arm, os: linux, cpu: arm64}
+          - {runner: windows-2022, os: windows, cpu: x86_64}
+          - {runner: macos-15, os: macos, cpu: arm64}
+          - {runner: macos-15-intel, os: macos, cpu: x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Ensure exact corrected source and SDK version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          grep -Eq '^project\(noqeri VERSION 0\.1\.6\.1 ' CMakeLists.txt
+      - uses: ./.github/actions/setup-build
+        if: matrix.runner != 'macos-15-intel'
+        with:
+          cache-key-prefix: publish-v0161
+      - name: Use preinstalled Intel macOS build tools (no optional Homebrew upgrades)
+        if: matrix.runner == 'macos-15-intel'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          cmake --version
+          xcrun --find clang++
+          jobs="$(sysctl -n hw.ncpu)"
+          [[ "$jobs" =~ ^[1-9][0-9]*$ ]]
+          echo "NOQERI_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"
+          echo "NOQERI_USE_CCACHE=OFF" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build complete native SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          GEN_ARGS=""
+          if command -v ninja >/dev/null 2>&1; then GEN_ARGS="-G Ninja"; fi
+          cmake -S . -B build-release $GEN_ARGS -DNOQERI_USE_CCACHE="${NOQERI_USE_CCACHE:-ON}" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DNOQERI_GRAPHICS_PORTABLE_BUILD=ON -DNOQERI_ENABLE_SDL2=OFF -DNOQERI_WEB_SQL_DRIVERS=OFF -DNOQERI_THINLTO=OFF -DNOQERI_STATIC_RUNTIME=ON
+          cmake --build build-release --config Release --target noqeri noqeri-nqri noqeri-web noqeri-pkg noqeri-mcp noqeri_abi noqeri_leash_runtime noqeri_owned_collections noqeri_compute_runtime noqeri_graphics_fastpath --parallel "${NOQERI_BUILD_JOBS:-2}"
+          cmake --install build-release --config Release --prefix stage
+      - name: Smoke test real SDK executables
+        shell: bash
+        run: |
+          set -euo pipefail
+          ext=""
+          if [[ "${{ matrix.os }}" == windows ]]; then ext=".exe"; fi
+          compiler="$(find stage -type f -name "noqeri-cpp-oracle${ext}" -print -quit)"
+          test -n "${compiler}" && test -x "${compiler}"
+          bin_dir="$(dirname "${compiler}")"
+          cp "${compiler}" "${bin_dir}/noqeri${ext}"
+          "${bin_dir}/noqeri${ext}" --version | tee compiler-smoke.log
+          "${bin_dir}/noqeri${ext}" check examples/hello.noqeri >> compiler-smoke.log 2>&1
+          "${bin_dir}/noqeri-nqri${ext}" --selftest >> compiler-smoke.log 2>&1
+          test -s "${bin_dir}/noqeri-pkg${ext}"
+          test -s "${bin_dir}/noqeri-mcp${ext}"
+          test -f "$(find stage -type f -name SDK.md -print -quit)"
+          test -d "$(find stage -type d -path '*/include/noqeri' -print -quit)"
+      - name: Create SDK archives and SHA-256 manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          python3 scripts/distribution.py bundle --binary "stage/bin/noqeri$(test "${{ matrix.os }}" = windows && printf .exe || true)" --version 0.1.6.1 --os "${{ matrix.os }}" --cpu "${{ matrix.cpu }}" --source-commit "$(git rev-parse HEAD)" --qualification executed --smoke-evidence compiler-smoke.log --gpu-backend wgsl-emitter --sdk-root stage --license LICENSE --output dist
+          find dist -type f -maxdepth 4 -print
+      - name: Verify extracted SDK and record artifact checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="${{ matrix.os }}-${{ matrix.cpu }}"
+          base="noqeri-sdk-v0.1.6.1-$target"
+          bundle_dir="dist/$target"
+          ext=""
+          if [[ "${{ matrix.os }}" == windows ]]; then ext=".exe"; fi
+          mkdir -p extracted
+          tar -xzf "$bundle_dir/$base.tar.gz" -C extracted
+          sdk="$PWD/extracted/$base"
+          "$sdk/bin/noqeri${ext}" --version | tee -a compiler-smoke.log
+          "$sdk/bin/noqeri${ext}" --version | tr -d '\r' | grep -Fx "noqeri 0.1.6.1"
+          "$sdk/bin/noqeri${ext}" --version | tr -d '\r' | grep -Fx "language=0.1.6"
+          "$sdk/bin/noqeri${ext}" check examples/hello.noqeri >> compiler-smoke.log 2>&1
+          "$sdk/bin/noqeri-nqri${ext}" --selftest >> compiler-smoke.log 2>&1
+          python3 - "$bundle_dir" "$base" <<'PY'
+          import hashlib, json, os, pathlib, sys, zipfile
+          root, base = pathlib.Path(sys.argv[1]), sys.argv[2]
+          with zipfile.ZipFile(root / (base + ".zip")) as z:
+              if z.testzip() is not None:
+                  raise SystemExit("ZIP CRC verification failed")
+          fragment = json.loads((root / "fragment.json").read_text())
+          assert fragment["source_commit"] == os.environ["GITHUB_SHA"]
+          assert fragment["version"] == "0.1.6.1" and fragment["qualification"] == "executed"
+          assert {a["filename"] for a in fragment["assets"]} == {base + ".tar.gz", base + ".zip"}
+          checksums = []
+          for asset in fragment["assets"]:
+              path = root / asset["filename"]
+              digest = hashlib.sha256(path.read_bytes()).hexdigest()
+              if digest != asset["sha256"] or path.stat().st_size != asset["bytes"]:
+                  raise SystemExit("SDK digest or size mismatch: " + path.name)
+              checksums.append(f"{digest}  {path.name}")
+          (root / (base + ".sha256")).write_text("\n".join(checksums) + "\n")
+          (root / (base + "-provenance.json")).write_text(json.dumps(fragment, indent=2) + "\n")
+          PY
+
+      - name: Upload verified per-platform SDKs for aggregation
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.os }}-${{ matrix.cpu }}
+          path: dist/${{ matrix.os }}-${{ matrix.cpu }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+      - name: Verify complete exact-source matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 scripts/distribution.py combine --input dist --version 0.1.6.1 --source-commit "$GITHUB_SHA" --stable --require linux-x86_64,linux-arm64,windows-x86_64,macos-arm64,macos-x86_64
+          python3 - <<'PYTHON'
+          import hashlib, json
+          from pathlib import Path
+          root = Path("dist")
+          expected = ["linux-x86_64","linux-arm64","windows-x86_64","macos-arm64","macos-x86_64"]
+          manifest = json.loads((root/"release-manifest.json").read_text())
+          assert len(manifest["targets"]) == len(expected)
+          output = Path("publish-assets")
+          output.mkdir()
+          for target in expected:
+              base = "noqeri-sdk-v0.1.6.1-" + target
+              directory = root/target
+              for suffix in (".tar.gz", ".zip", ".sha256", "-provenance.json"):
+                  file = directory/(base+suffix)
+                  assert file.is_file() and file.stat().st_size > 0
+                  (output/file.name).write_bytes(file.read_bytes())
+              raw = json.loads((directory/"fragment.json").read_text())
+              assert json.loads((directory/(base+"-provenance.json")).read_text()) == raw
+              lines = (directory/(base+".sha256")).read_text().splitlines()
+              assert {tuple(line.split()) for line in lines} == {(a["sha256"],a["filename"]) for a in raw["assets"]}
+          assert len(list(output.iterdir())) == 20
+          # Release assets are flat; make the release index use their actual names.
+          for target in manifest["targets"]:
+              for asset in target["assets"]:
+                  asset["path"] = asset["filename"]
+          (output/"release-manifest.json").write_text(json.dumps(manifest, indent=2)+"\n")
+          (output/"SHA256SUMS").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(output.iterdir())))
+          PYTHON
+      - name: Publish immutable patch release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.6.1
+          # The release must not replace any published tag or existing release.
+          existing="$(git ls-remote --tags origin "refs/tags/$tag")"
+          test -z "$existing"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite" >&2
+            exit 1
+          fi
+          cat > release-notes.md <<EOF
+          Corrected portable SDK patch for Noqeri v0.1.6. The original release and tag are unchanged.
+
+          Source commit: $GITHUB_SHA
+          Compiler/SDK: 0.1.6.1. Language: 0.1.6; ABI: v2.
+          Five executed targets: Linux x86-64 and ARM64; Windows x86-64; macOS Intel and Apple Silicon.
+          Each has verified ZIP and TAR.GZ archives, SHA-256 checksums and source provenance.
+          These are portable hosted SDKs, not signed native installers or qualification of every native self-hosted target.
+          EOF
+          gh release create "$tag" publish-assets/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Noqeri v0.1.6.1 (portable SDK patch)" --notes-file release-notes.md --draft
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish,assets > draft.json
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          r = json.load(open("draft.json"))
+          assert r["isDraft"] and r["targetCommitish"] == os.environ["GITHUB_SHA"]
+          expected = {p.name:p.stat().st_size for p in Path("publish-assets").iterdir()}
+          actual = {a["name"]:a["size"] for a in r["assets"]}
+          assert actual == expected, (actual, expected)
+          PYTHON
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"
+          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,url,assets --jq '{published:(.isDraft|not),url,asset_count:(.assets|length)}'

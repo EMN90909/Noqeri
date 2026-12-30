@@ -8,7 +8,7 @@ duplicating them in a second project.
 ## Current status
 
 The repository now ships a dependency-free native `noqeri-mcp` stdio daemon for
-Noqeri v0.1.6.
+Noqeri v0.1.6.1 (language v0.1.6).
 It is the local MCP server for AI tools: it can expose the language reference,
 discover the complete `Lib/` tree, search versioned documentation, scaffold an
 app or web project, write bounded files, and invoke the compiler's explicit
