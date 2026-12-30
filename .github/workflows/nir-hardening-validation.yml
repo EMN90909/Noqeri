@@ -134,11 +134,16 @@ jobs:
           "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android24-clang" tests/nir_native_leaf_host.c target-fixtures/android-x64-leaf.o -o /tmp/nir-android
           test -e /dev/kvm
           sudo chmod a+rw /dev/kvm
-          sdkmanager "system-images;android-30;google_apis;x86_64" "emulator" "platform-tools"
-          printf 'no\n' | avdmanager create avd --force -n nq-test -k "system-images;android-30;google_apis;x86_64"
+          # The hosted Ubuntu image includes these tools but does not put them on PATH.
+          sdk_tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          test -x "$sdk_tools/sdkmanager"
+          test -x "$sdk_tools/avdmanager"
+          "$sdk_tools/sdkmanager" --sdk_root="$ANDROID_HOME" "system-images;android-30;google_apis;x86_64" "emulator" "platform-tools"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          printf 'no\n' | "$sdk_tools/avdmanager" create avd --force -n nq-test -k "system-images;android-30;google_apis;x86_64"
           "$ANDROID_HOME/emulator/emulator" -avd nq-test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
           pid=$!
-          trap 'kill "$pid" || true' EXIT
+          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 100 /tmp/emulator.log; fi; kill "$pid" || true; exit "$rc"' EXIT
           timeout 180 adb wait-for-device
           for attempt in $(seq 1 60); do
             [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break
