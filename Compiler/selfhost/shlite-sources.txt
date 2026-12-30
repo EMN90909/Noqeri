@@ -22,6 +22,13 @@ Compiler/selfhost/optimizer.noqeri
 Compiler/selfhost/targets.noqeri
 Compiler/selfhost/leash.noqeri
 Compiler/selfhost/etch.noqeri
+Compiler/selfhost/loom.noqeri
+Compiler/selfhost/continuity.noqeri
+Compiler/selfhost/rev.noqeri
+Compiler/selfhost/roc.noqeri
+Compiler/selfhost/lse.noqeri
+Compiler/selfhost/tib.noqeri
+Compiler/selfhost/continuity_verify.noqeri
 Compiler/selfhost/object_formats.noqeri
 Compiler/selfhost/abi.noqeri
 Compiler/selfhost/backend.noqeri
@@ -30,6 +37,7 @@ Compiler/selfhost/security.noqeri
 Compiler/selfhost/pipeline.noqeri
 Compiler/selfhost/elf_writer.noqeri
 Compiler/selfhost/native_x64.noqeri
+Compiler/selfhost/native_analysis.noqeri
 Compiler/selfhost/shlite.noqeri
 Compiler/selfhost/shlite_main.noqeri
 Compiler/selfhost/rt_pure.noqeri

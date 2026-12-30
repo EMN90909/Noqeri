@@ -20,11 +20,12 @@ function main(): int {
 }
 EOF
 
-# Verify target list parity between Selfhost NIR and SHLite
+# Native SHLite advertises only its executable target; full targets are descriptors.
 "$SELFHOST" targets > "$TMP_DIR/sh_targets.txt"
 "$SHLITE" targets > "$TMP_DIR/lite_targets.txt"
-diff -u "$TMP_DIR/sh_targets.txt" "$TMP_DIR/lite_targets.txt"
-test "$(wc -l < "$TMP_DIR/sh_targets.txt")" -eq 24
+grep -Fxq "linux-64" "$TMP_DIR/lite_targets.txt"
+test "$(wc -l < "$TMP_DIR/lite_targets.txt")" -eq 1
+test "$(wc -l < "$TMP_DIR/sh_targets.txt")" -eq 26
 
 # Verify pure-Noqeri runtime module checks under both Selfhost NIR and SHLite
 "$SELFHOST" check "$ROOT/Runtime/noqeri/target_rt.noqeri"
@@ -41,24 +42,43 @@ for os in "${OSES[@]}"; do
     cfile="$TMP_DIR/${spec}.c"
     obj="$TMP_DIR/${spec}.o"
 
-    # SH LLVM
+    if [[ "$bits" = 16 || "$bits" = 8 || "$spec" = macos-32 ]]; then
+      if "$SELFHOST" compile-llvm "--target=${spec}" "$SRC" -o "$ll"; then exit 1; fi
+      if "$SELFHOST" emit-c "--target=${spec}" "$SRC" -o "$cfile"; then exit 1; fi
+      echo "UNQUALIFIED ABI (rejected): $spec"
+      continue
+    fi
+    # SH LLVM (emission, not execution)
     "$SELFHOST" compile-llvm "--target=${spec}" "$SRC" -o "$ll"
     grep -q "^target datalayout = " "$ll"
-    grep -q "^target triple = " "$ll"
+    test "$(grep -c "^target triple = " "$ll")" -eq 1
 
     # Pure-Noqeri C11
     "$SELFHOST" emit-c "--target=${spec}" "$SRC" -o "$cfile"
     grep -q "noqeri-target: ${spec} triple=" "$cfile"
     grep -q "#define NOQERI_TARGET_BITS ${bits}" "$cfile"
 
-    # SHLite
-    "$SHLITE" check "--target=${spec}" "$SRC"
-    "$SHLITE" compile "--target=${spec}" "$SRC" -o "$obj"
-    test -s "$obj"
+    # Reject silently mislabeled native objects.
+    if [[ "$spec" = linux-64 ]]; then
+      "$SHLITE" compile "--target=${spec}" "$SRC" -o "$obj"
+      readelf -h "$obj" | grep -q 'X86-64'
+    else
+      if "$SHLITE" compile "--target=${spec}" "$SRC" -o "$obj"; then exit 1; fi
+    fi
 
     count=$((count + 1))
   done
 done
+
+for spec in linux-arm64 macos-arm64; do
+  "$SELFHOST" compile-llvm "--target=${spec}" "$SRC" -o "$TMP_DIR/$spec.ll"
+  test "$(grep -c '^target triple = ' "$TMP_DIR/$spec.ll")" -eq 1
+  grep -Eq '^target triple = "(aarch64|arm64)-' "$TMP_DIR/$spec.ll"
+  "$SELFHOST" emit-c "--target=${spec}" "$SRC" -o "$TMP_DIR/$spec.c"
+  grep -q "noqeri-target: ${spec}" "$TMP_DIR/$spec.c"
+done
+"$SELFHOST" compile --target=linux-arm64 "$SRC" -o "$TMP_DIR/arm64.o"
+readelf -h "$TMP_DIR/arm64.o" | grep -q AArch64
 
 # Reject unknown target fail-closed
 if "$SELFHOST" compile-llvm --target=unknown-64 "$SRC" -o "$TMP_DIR/bad.ll" 2>/dev/null; then
@@ -70,4 +90,4 @@ if "$SHLITE" compile --target=unknown-64 "$SRC" -o "$TMP_DIR/bad.o" 2>/dev/null;
   exit 1
 fi
 
-echo "multi_target_matrix_test: PASS (${count} targets x NIR/SHLite/SH-LLVM + pure-Noqeri runtime)"
+echo "multi_target_matrix_test: PASS (${count} hosted metadata/emission profiles; not execution qualification)"

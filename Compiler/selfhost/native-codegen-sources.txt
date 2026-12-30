@@ -46,6 +46,7 @@ Compiler/selfhost/main.noqeri
 Compiler/selfhost/elf_writer.noqeri
 Compiler/selfhost/native_x64.noqeri
 Compiler/selfhost/native_arm64.noqeri
+Compiler/selfhost/native_analysis.noqeri
 Compiler/selfhost/shlite.noqeri
 Tools/sira/targets.noqeri
 Tools/sira/manifest.noqeri

@@ -53,8 +53,9 @@ jobs:
           NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
           NOQERI_BIN: /nonexistent-cpp-retired
         run: bash tests/p0_security_and_backend_test.sh
-      - name: Run 7-Target Differential Conformance, Etch, Loom, Swarm & C-ABI FFI gates
+      - name: Run Executed Differential Conformance, Etch, Loom, Swarm & C-ABI FFI gates
         env:
+          NOQERI_REQUIRE_ARM64: "1"
           NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
           NOQERI_BIN: /nonexistent-cpp-retired
         run: bash tests/nir_cross_backend_conformance.sh

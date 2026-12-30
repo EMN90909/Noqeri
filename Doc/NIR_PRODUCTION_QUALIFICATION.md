@@ -28,12 +28,14 @@ Test suite: [p0_security_and_backend_test.sh](../tests/p0_security_and_backend_t
 6. **Provisional SHLite Profile**:
    - [shlite.noqeri](../Compiler/selfhost/shlite.noqeri) validates canonical Noqeri subset syntax and NIR opcodes (`-970` / `-971` fail-closed), executes shared optimizer + x86-64 native codegen, and passes conformance tests via `noqeri-shlite`.
 
-## 3. 7-Target Differential & Subsystem Conformance
+## 3. Differential & Subsystem Conformance
 Test suites: [nir_cross_backend_conformance.sh](../tests/nir_cross_backend_conformance.sh) and [selfhost_rev_arm64_test.sh](../tests/selfhost_rev_arm64_test.sh)
 
-- **7-Target Output Parity (`diff_core.noqeri` -> `291`)**: Selfhost NIR x86-64, Selfhost NIR -> LLVM IR (`clang`), Provisional SHLite, Selfhost ARM64 ELF64 (`qemu-aarch64`), C++ `--backend=llvm`, C++ Portable C11 (`emit-c` + `cc`), and NQRI VM (`run`).
+- **Historical comparison (`diff_core.noqeri` -> `291`)** (the old script substituted x64 output when tools were absent; do not treat this as seven independently executed targets): Selfhost NIR x86-64, Selfhost NIR -> LLVM IR (`clang`), Provisional SHLite, Selfhost ARM64 ELF64 (`qemu-aarch64`), C++ `--backend=llvm`, C++ Portable C11 (`emit-c` + `cc`), and NQRI VM (`run`).
 - **Etch Soundness Regression**: [etch.noqeri](../Compiler/selfhost/etch.noqeri) invalidates `checkedReg`/`checkedBound` and constant tracking on register/variable redefinition; reassigned out-of-bounds index traps as required on both x86-64 and LLVM.
 - **Loom CFG Verification**: [loom.noqeri](../Compiler/selfhost/loom.noqeri) verifies balanced early-return lock states and rejects leaked locks (`-933`) and branch-merge lock mismatches (`-934`).
 - **Swarm Fail-Closed Dependence Analysis**: [swarm.noqeri](../Compiler/selfhost/swarm.noqeri) refuses parallelization (`kernels=0`) for loops containing external calls, atomics, volatile memory, multiple writes, or non-`PtrAdd` stores.
 - **C-ABI FFI & REV/ARM64 Qualification**: Verified real C-object linking (`68`) on both x86-64 and AArch64 QEMU, plus static REV effect rejection (`-209`), REV effect ordering barriers (`30`), and AArch64 bounds/modulo execution.
 - **CI Integration**: Automated on every PR/push via [nir-backend-conformance.yml](../.github/workflows/nir-backend-conformance.yml).
+
+For the unreleased development hardening, see [NIR hardening](NIR_HARDENING_DEVELOPMENT.md).

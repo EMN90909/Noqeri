@@ -1,0 +1,154 @@
+// Direct NIR regression: no frontend can hide the former large-function
+// verifier bypass, the high value-ID case, or the alias-cache proof.
+import "../Compiler/selfhost/leash.noqeri"
+import "../Compiler/selfhost/ast.noqeri"
+import "../Compiler/selfhost/loom.noqeri"
+import "../Compiler/selfhost/optimizer.noqeri"
+
+function leashLarge(): int {
+    let code: [NqNirInstruction; 9100]
+    let fnInfo: NqNirFunction
+    fnInfo.symbol = 77 as u64
+    fnInfo.nameStart = 0 as usize
+    fnInfo.nameEnd = 1 as usize
+    fnInfo.firstInstruction = 0 as usize
+    fnInfo.instructionCount = 9100 as usize
+    fnInfo.parameterCount = 0 as usize
+    fnInfo.flags = 0 as u32
+    let i: usize = 0 as usize
+    while i < len(code) {
+        nqNirInstructionInit(&code[i],nqNirNop(),nqNirNoValue())
+        i = i + 1 as usize
+    }
+    // More than 1024 blocks and 256 symbols; 9100 instructions.
+    nqNirMakeConst(&code[0],0 as isize,7 as i64,3)
+    i = 1 as usize
+    while i < 1300 as usize {
+        nqNirInstructionInit(&code[i],nqNirLabel(),nqNirNoValue())
+        i = i + 1 as usize
+    }
+    while i < 1600 as usize {
+        nqNirInstructionInit(&code[i],nqNirStore(),nqNirNoValue())
+        code[i].left = 0 as isize
+        code[i].symbol = i as u64 + 1 as u64
+        i = i + 1 as usize
+    }
+    nqNirInstructionInit(&code[9000],nqNirAddr(),12000 as isize)
+    code[9000].symbol = 1301 as u64
+    nqNirInstructionInit(&code[9001],nqNirStore(),nqNirNoValue())
+    code[9001].symbol = 77777 as u64
+    code[9001].left = 12000 as isize
+    nqNirInstructionInit(&code[9002],nqNirBranch(),nqNirNoValue())
+    code[9002].left = 0 as isize
+    code[9002].immediate = 9005 as i64
+    // One predecessor overwrites the pointer; the other retains it.
+    nqNirInstructionInit(&code[9003],nqNirStore(),nqNirNoValue())
+    code[9003].symbol = 77777 as u64
+    code[9003].left = 0 as isize
+    nqNirInstructionInit(&code[9004],nqNirJump(),nqNirNoValue())
+    code[9004].immediate = 9005 as i64
+    nqNirInstructionInit(&code[9005],nqNirLoad(),12001 as isize)
+    code[9005].symbol = 77777 as u64
+    nqNirInstructionInit(&code[9099],nqNirReturn(),nqNirNoValue())
+    code[9099].left = 0 as isize
+    let summary: NqLeashSummary
+    nqLeashSummaryInit(&summary)
+    if nqLeashVerifyFunction(&fnInfo,slice(code),&summary) != 0 as isize { return 1 }
+    if summary.checkedFunctions != 1 as usize { return 2 }
+    code[9099].left = 12001 as isize
+    nqLeashSummaryInit(&summary)
+    if nqLeashVerifyFunction(&fnInfo,slice(code),&summary) != -942 as isize { return 3 }
+    if summary.escapedStackViolations != 1 as usize { return 4 }
+    // The volatile bit must not be mistaken for explicit unsafe authorization.
+    code[9099].flags = nqNirFlagVolatile()
+    nqLeashSummaryInit(&summary)
+    if nqLeashVerifyFunction(&fnInfo,slice(code),&summary) != -942 as isize { return 5 }
+    return 0
+}
+
+function aliasProof(): int {
+    let code: [NqNirInstruction; 6]
+    let targets: [u8; 6]
+    let epochs: [usize; 512]
+    let k1: [i64; 512]
+    let k2: [isize; 512]
+    let i: usize = 0 as usize
+    while i < len(code) {
+        nqNirInstructionInit(&code[i],nqNirNop(),nqNirNoValue())
+        i = i + 1 as usize
+    }
+    nqNirInstructionInit(&code[0],nqNirLoadMemory(),10 as isize)
+    code[0].left = 1 as isize
+    code[0].width = 8 as usize
+    nqNirInstructionInit(&code[1],nqNirLoadMemory(),11 as isize)
+    code[1].left = 257 as isize
+    code[1].width = 8 as usize
+    nqNirInstructionInit(&code[2],nqNirLoadMemory(),12 as isize)
+    code[2].left = 257 as isize
+    code[2].width = 8 as usize
+    nqNirInstructionInit(&code[3],nqNirStoreMemory(),nqNirNoValue())
+    code[3].left = 1 as isize
+    code[3].right = 10 as isize
+    nqNirInstructionInit(&code[4],nqNirLoadMemory(),13 as isize)
+    code[4].left = 257 as isize
+    code[4].width = 8 as usize
+    nqNirInstructionInit(&code[5],nqNirLoadMemory(),14 as isize)
+    code[5].left = 257 as isize
+    code[5].width = 8 as usize
+    code[5].flags = nqNirFlagVolatile()
+    let changes: usize = nqOptimizerForwardDominatedLoadsWithScratch(slice(code),slice(targets),slice(epochs),slice(k1),slice(k2))
+    if changes != 1 as usize || code[1].opcode != nqNirLoadMemory() || code[2].opcode != nqNirMove() ||
+            code[4].opcode != nqNirLoadMemory() || code[5].opcode != nqNirLoadMemory() { return 11 }
+    nqNirInstructionInit(&code[0],nqNirDiv(),3 as isize)
+    if nqOptimizerCanEliminateInstruction(&code[0],false) { return 12 }
+    nqNirInstructionInit(&code[0],nqNirAtomicLoad(),3 as isize)
+    if nqOptimizerCanEliminateInstruction(&code[0],false) { return 13 }
+    return 0
+}
+
+function loomLarge(): int {
+    let code: [NqNirInstruction; 9100]
+    let fnInfo: NqNirFunction
+    fnInfo.symbol = 99 as u64
+    fnInfo.nameStart = 0 as usize
+    fnInfo.nameEnd = 1 as usize
+    fnInfo.firstInstruction = 0 as usize
+    fnInfo.instructionCount = 9100 as usize
+    fnInfo.parameterCount = 0 as usize
+    fnInfo.flags = 0 as u32
+    let src: [u8; 10] = [108 as u8,111 as u8,99 as u8,107 as u8,117 as u8,110 as u8,108 as u8,111 as u8,99 as u8,107 as u8]
+    let i: usize = 0 as usize
+    while i < len(code) {
+        nqNirInstructionInit(&code[i],nqNirNop(),nqNirNoValue())
+        i = i + 1 as usize
+    }
+    nqNirInstructionInit(&code[0],nqNirCall(),nqNirNoValue())
+    code[0].symbol = 1 as u64
+    code[0].sourceEnd = 4 as usize
+    i = 1 as usize
+    while i < 1300 as usize {
+        nqNirInstructionInit(&code[i],nqNirLabel(),nqNirNoValue())
+        i = i + 1 as usize
+    }
+    nqNirInstructionInit(&code[9098],nqNirCall(),nqNirNoValue())
+    code[9098].symbol = 2 as u64
+    code[9098].sourceStart = 4 as usize
+    code[9098].sourceEnd = 10 as usize
+    nqNirInstructionInit(&code[9099],nqNirReturn(),nqNirNoValue())
+    let report: NqLoomReport
+    nqLoomReportInit(&report)
+    if nqLoomVerifyFunction(slice(src),&fnInfo,slice(code),&report) != 0 as isize { return 21 }
+    nqNirInstructionInit(&code[9098],nqNirJump(),nqNirNoValue())
+    code[9098].immediate = 9100 as i64
+    nqLoomReportInit(&report)
+    if nqLoomVerifyFunction(slice(src),&fnInfo,slice(code),&report) != -933 as isize { return 22 }
+    return 0
+}
+
+function main(): int {
+    let a: int = leashLarge()
+    if a != 0 { return a }
+    let b: int = aliasProof()
+    if b != 0 { return b }
+    return loomLarge()
+}

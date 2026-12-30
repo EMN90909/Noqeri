@@ -7,6 +7,10 @@ import "targets.noqeri"
 import "leash.noqeri"
 import "native_x64.noqeri"
 import "optimizer.noqeri"
+import "native_analysis.noqeri"
+import "rev.noqeri"
+import "loom.noqeri"
+import "continuity_verify.noqeri"
 
 // Provisional Self-Hosted Lite (SHLite) compiler profile.
 // Shares Noqeri's canonical lexer, parser, semantic analyzer, and NIR contracts.
@@ -21,10 +25,9 @@ export function nqShliteCheckAstSubset(nodes: []NqAstNode, astCount: usize): isi
     let i: usize = 0 as usize
     while i < astCount && i < len(nodes) {
         let tag: int = nodes[i].tag
-        if tag == nqAstEffect() || tag == nqAstImport() { return nqShliteUnsupportedSyntax() }
+        if tag == nqAstImport() { return nqShliteUnsupportedSyntax() }
         if tag == nqAstFunction() || tag == nqAstParameter() || tag == nqAstRecord() {
             if (nodes[i].flags / nqAstFlagGeneric()) % 2 as u32 == 1 as u32 { return nqShliteUnsupportedSyntax() }
-            if (nodes[i].flags / nqAstFlagEffect()) % 2 as u32 == 1 as u32 { return nqShliteUnsupportedSyntax() }
         }
         i = i + 1 as usize
     }
@@ -36,7 +39,7 @@ export function nqShliteCheckNirSubset(instructions: []NqNirInstruction): isize 
     let n: usize = len(instructions)
     while i < n {
         let op: int = instructions[i].opcode
-        if op == nqNirPhi() || op == nqNirAsm() || op == nqNirIntrinsic() || op == nqNirEffectCall() || op == nqNirAtomicExchange() || op == nqNirCmpXchg() {
+        if op == nqNirPhi() || op == nqNirAsm() || op == nqNirIntrinsic() || op == nqNirAtomicExchange() || op == nqNirCmpXchg() {
             return nqShliteUnsupportedNir()
         }
         i = i + 1 as usize
@@ -62,19 +65,39 @@ export function nqShliteCompileProgramExec(source: []u8, output: []u8, unsafeAll
 
 function nqShliteCompileProgramImpl(source: []u8, output: []u8, emitElf: bool, emitExec: bool, unsafeAllowed: bool): isize {
     if len(source) == 0 as usize { return -901 as isize }
-    let fullNodes: [NqAstNode; 16384]
-    let subSt: isize = nqShliteCheckAstBuf(source, slice(fullNodes))
-    if subSt < 0 as isize { return subSt }
+    if len(source) < 32768 as usize {
+        let small: isize = nqShliteCompileSmall(source, output, emitElf, emitExec, unsafeAllowed)
+        if small != -120 as isize && small != -220 as isize && small != -250 as isize && small != -301 as isize &&
+                small != -321 as isize && small != -330 as isize && small != -601 as isize { return small }
+    }
+    return nqShliteCompileLarge(source, output, emitElf, emitExec, unsafeAllowed)
+}
 
+function nqShliteCompileSmall(source: []u8, output: []u8, emitElf: bool, emitExec: bool, unsafeAllowed: bool): isize {
+    let fullNodes: [NqAstNode; 16384]
     let fullInsts: [NqNirInstruction; 32768]
     let fullFns: [NqNirFunction; 1024]
+    return nqShliteCompileWithWorkspace(source, output, emitElf, emitExec, unsafeAllowed, slice(fullNodes), slice(fullInsts), slice(fullFns))
+}
+
+function nqShliteCompileLarge(source: []u8, output: []u8, emitElf: bool, emitExec: bool, unsafeAllowed: bool): isize {
+    let fullNodes: [NqAstNode; 262144]
+    let fullInsts: [NqNirInstruction; 262144]
+    let fullFns: [NqNirFunction; 8192]
+    return nqShliteCompileWithWorkspace(source, output, emitElf, emitExec, unsafeAllowed, slice(fullNodes), slice(fullInsts), slice(fullFns))
+}
+
+function nqShliteCompileWithWorkspace(source: []u8, output: []u8, emitElf: bool, emitExec: bool, unsafeAllowed: bool,
+        fullNodes: []NqAstNode, fullInsts: []NqNirInstruction, fullFns: []NqNirFunction): isize {
+    let subSt: isize = nqShliteCheckAstBuf(source, fullNodes)
+    if subSt < 0 as isize { return subSt }
     let result: NqCompileResult
-    let status: isize = nqPipelineCompileToNir(source, nqTargetLinuxX64(), false, unsafeAllowed,
-        slice(fullNodes), slice(fullInsts), slice(fullFns), &result)
+    let status: isize = nqNativeAnalyzeAndOptimize(source, nqTargetLinuxX64(), false, unsafeAllowed,
+        fullNodes, fullInsts, fullFns, &result)
     if status < 0 as isize { return status }
 
-    let fnSlice: []NqNirFunction = slice(fullFns, result.functionCount)
-    let inSlice: []NqNirInstruction = slice(fullInsts, result.instructionCount)
+    let fnSlice: []NqNirFunction = slice(&fullFns[0], result.functionCount)
+    let inSlice: []NqNirInstruction = slice(&fullInsts[0], result.instructionCount)
     let nirSub: isize = nqShliteCheckNirSubset(inSlice)
     if nirSub < 0 as isize { return nirSub }
 
@@ -82,7 +105,15 @@ function nqShliteCompileProgramImpl(source: []u8, output: []u8, emitElf: bool, e
     let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
     if ls < 0 as isize { return ls }
 
-    nqOptimizerConstantFold(inSlice)
+    let loom: NqLoomReport
+    let loomStatus: isize = nqLoomVerifyProgram(source, fnSlice, inSlice, &loom)
+    if loomStatus < 0 as isize { return loomStatus }
+    let rev: NqRevReport
+    let revStatus: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &rev)
+    if revStatus < 0 as isize { return revStatus }
+    let cont: NqContinuityReport
+    let contStatus: isize = nqContinuityVerifyProgram(source, fnSlice, inSlice, &cont)
+    if contStatus < 0 as isize { return contStatus }
 
     if !emitElf { return 0 as isize }
     if emitExec {

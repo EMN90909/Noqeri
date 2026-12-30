@@ -1,0 +1,80 @@
+name: NIR hardening execution qualification (development only)
+on:
+  push:
+    branches: ['dev/nir-hardening-*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bootstrap-and-emit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang gcc-aarch64-linux-gnu qemu-user libc6-dev-arm64-cross
+      - name: Bootstrap and verify deterministic native Stage 4/5
+        run: bash scripts/bootstrap-native.sh
+      - name: Prove large-function Leash and exact alias keys using executable NIR
+        run: |
+          build-selfhost-native/noqeri-stage4-native build-exe --unsafe tests/nir_analysis_hardening.noqeri -o /tmp/nir-analysis
+          /tmp/nir-analysis
+          python3 tests/nir_optimizer_differential.py --compiler "$PWD/build-selfhost-native/noqeri-stage4-native" --lite "$PWD/build-selfhost-native/noqeri-shlite" --clang clang
+      - name: Standalone SH Lite and real cross-backend execution
+        env:
+          NOQERI_REQUIRE_ARM64: '1'
+          NOQERI_BIN: /nonexistent
+        run: |
+          bash tests/shlite_conformance_test.sh
+          bash tests/nir_cross_backend_conformance.sh
+          bash tests/multi_target_matrix_test.sh
+      - name: Generate native, C11 and LLVM execution fixtures for exact target
+        run: |
+          mkdir -p target-fixtures
+          S=build-selfhost-native/noqeri-stage4-native
+          for target in linux-64 linux-arm64 windows-64 macos-64 macos-arm64; do
+            "$S" emit-c --target="$target" tests/nir_platform_execution.noqeri -o "target-fixtures/$target.c"
+            "$S" compile-llvm --target="$target" tests/nir_platform_execution.noqeri -o "target-fixtures/$target.ll"
+          done
+          "$S" compile --target=linux-arm64 tests/nir_platform_execution.noqeri -o target-fixtures/linux-arm64.o
+          readelf -h target-fixtures/linux-arm64.o | grep -q AArch64
+          aarch64-linux-gnu-gcc -static -O2 Runtime/native/selfhost_app_rt.c target-fixtures/linux-arm64.o -o /tmp/nir-arm64
+          test "$(qemu-aarch64 /tmp/nir-arm64)" = "$(printf '42\n16')"
+          "$S" build-exe tests/nir_platform_execution.noqeri -o /tmp/nir-x64
+          test "$(/tmp/nir-x64)" = "$(printf '42\n16')"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nir-target-fixtures
+          path: target-fixtures
+  execute-generated-programs:
+    needs: bootstrap-and-emit
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-64
+          - runner: ubuntu-24.04-arm
+            target: linux-arm64
+          - runner: windows-2022
+            target: windows-64
+          - runner: macos-15-intel
+            target: macos-64
+          - runner: macos-15
+            target: macos-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nir-target-fixtures
+          path: target-fixtures
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y clang
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Execute both generated programs on target hardware
+        run: python tests/nir_platform_execution.py --target "${{ matrix.target }}" --artifacts target-fixtures

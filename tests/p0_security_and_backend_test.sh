@@ -188,14 +188,14 @@ fi
 
 cat << 'EOF' > "$TMP_DIR/shlite_bad_effect.noqeri"
 effect Sensor { read() -> int }
-function f(): int uses Sensor { return Sensor.read() }
+function f(): int { return Sensor.read() }
 print(f())
 EOF
 if "$TMP_DIR/noqeri-shlite" check "$TMP_DIR/shlite_bad_effect.noqeri" >/dev/null 2>"$TMP_DIR/shlite_bad.err"; then
-    echo "FAIL: SHLite silently accepted unsupported 'effect' syntax!" >&2
+    echo "FAIL: SHLite silently accepted undeclared effect call!" >&2
     exit 1
 fi
-echo "PASS: SHLite compiled valid subset (55) and failed closed on unsupported syntax ($(tr -d '\n' < "$TMP_DIR/shlite_bad.err"))"
+echo "PASS: SHLite compiled valid subset (55) and failed closed on undeclared effect ($(tr -d '\n' < "$TMP_DIR/shlite_bad.err"))"
 
 echo "=== 5. REV canonical NQREV3 integrity & crypto selftest ==="
 "$STAGE4" rev selftest

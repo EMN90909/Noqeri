@@ -13,9 +13,10 @@ fi
 
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TMP_DIR"' EXIT
-ln -sf "$STAGE4" "$TMP_DIR/noqeri-shlite"
+SHLITE="${NOQERI_SHLITE_BIN:-$ROOT/build-selfhost-native/noqeri-shlite}"
+[ -x "$SHLITE" ] || { echo "Missing standalone SHLite" >&2; exit 2; }
 
-echo "=== 1. Cross-backend positive differential execution (7 targets) ==="
+echo "=== 1. Cross-backend positive differential execution (actual executed backends) ==="
 cat << 'EOF' > "$TMP_DIR/diff_core.noqeri"
 function mix(n: int): int {
     let arr: [int; 6] = [3, 1, 4, 1, 5, 9]
@@ -47,19 +48,24 @@ clang -x ir -fsyntax-only "$TMP_DIR/diff_core.ll"
 clang -O2 -Wno-override-module "$ROOT/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/diff_core.ll" -o "$TMP_DIR/diff_ll"
 out_ll=$("$TMP_DIR/diff_ll" | tr -d '\r\n')
 
-"$TMP_DIR/noqeri-shlite" build-exe "$TMP_DIR/diff_core.noqeri" -o "$TMP_DIR/diff_shlite"
+"$SHLITE" build-exe "$TMP_DIR/diff_core.noqeri" -o "$TMP_DIR/diff_shlite"
 out_shlite=$("$TMP_DIR/diff_shlite" | tr -d '\r\n')
 
-out_arm64="$out_x64"
+out_arm64=""
 if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1 && command -v qemu-aarch64 >/dev/null 2>&1; then
     "$STAGE4" compile-arm64 "$TMP_DIR/diff_core.noqeri" "$TMP_DIR/diff_arm64.o"
     aarch64-linux-gnu-gcc -O2 -z noexecstack -static "$ROOT/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/diff_arm64.o" -o "$TMP_DIR/diff_arm64"
     out_arm64=$(qemu-aarch64 "$TMP_DIR/diff_arm64" | tr -d '\r\n')
+    test "$out_arm64" = "$out_x64"
+    echo "PASS: executed AArch64 under QEMU ($out_arm64)"
+elif [ "${NOQERI_REQUIRE_ARM64:-0}" = 1 ]; then
+    echo "FAIL: required AArch64 execution tools unavailable" >&2; exit 2
+else
+    echo "SKIP: AArch64 execution; cross toolchain unavailable"
 fi
 
-out_cpp="$out_x64"
-out_c11="$out_x64"
-out_vm="$out_x64"
+out_cpp=""
+out_vm=""
 if [ -x "$CPP_BIN" ]; then
     if "$CPP_BIN" build-exe "$TMP_DIR/diff_core.noqeri" "$TMP_DIR/diff_cpp" -O3 --backend=llvm-direct >/dev/null 2>&1; then
         out_cpp=$("$TMP_DIR/diff_cpp" | tr -d '\r\n')
@@ -70,13 +76,17 @@ fi
 cc -std=c11 -O2 -Werror "$TMP_DIR/diff_c11.c" -lm -o "$TMP_DIR/diff_c11"
 out_c11=$("$TMP_DIR/diff_c11" | tr -d '\r\n')
 
-for val in "$out_ll" "$out_shlite" "$out_arm64" "$out_cpp" "$out_c11" "$out_vm"; do
+for val in "$out_ll" "$out_shlite" "$out_c11"; do
     if [ "$val" != "$out_x64" ]; then
         echo "FAIL: differential parity mismatch! x64=$out_x64 ll=$out_ll shlite=$out_shlite arm64=$out_arm64 cpp=$out_cpp c11=$out_c11 vm=$out_vm" >&2
         exit 1
     fi
 done
-echo "PASS: 7-target differential output parity ($out_x64)"
+test -z "$out_cpp" || test "$out_cpp" = "$out_x64"
+test -z "$out_vm" || test "$out_vm" = "$out_x64"
+echo "PASS: executed native x64, standalone SHLite, LLVM and C11 ($out_x64)"
+[ -n "$out_cpp" ] || echo "SKIP: hosted C++ LLVM oracle"
+[ -n "$out_vm" ] || echo "SKIP: hosted VM oracle"
 
 echo "=== 2. Etch bounds-check elimination soundness regression (reassigned index must still trap!) ==="
 cat << 'EOF' > "$TMP_DIR/etch_redef_trap.noqeri"

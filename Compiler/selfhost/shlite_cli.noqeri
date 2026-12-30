@@ -42,9 +42,8 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         return 0 as i64
     }
     if nqPureBytesEq(cmd, slice(cmdTargets)) {
-        let tBuf: [u8; 2048]
-        let tLen: usize = nqMatrixTargetList(slice(tBuf))
-        nqPureWriteFd(1 as i64, slice(tBuf, tLen))
+        let nativeTarget: [u8; 9] = [108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8, 54 as u8, 52 as u8, 10 as u8]
+        nqPureWriteFd(1 as i64, slice(nativeTarget))
         return 0 as i64
     }
     if nqPureBytesEq(cmd, slice(cmdSelftest)) {
@@ -79,11 +78,11 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
             let tp: *u8 = nqShliteArg(argv, ai)
             let tl: usize = nqPureCstrLen(tp)
             let tid: int = nqMatrixTargetResolve(slice(tp, tl))
-            if tid < 0 { return 2 as i64 }
+            if tid != 0 { return 2 as i64 }
             flags = (flags % 65536) + tid * 65536
         } else if argLen > 9 as usize && aslc[0] == 45 as u8 && aslc[1] == 45 as u8 && aslc[2] == 116 as u8 && aslc[3] == 97 as u8 && aslc[4] == 114 as u8 && aslc[5] == 103 as u8 && aslc[6] == 101 as u8 && aslc[7] == 116 as u8 && aslc[8] == 61 as u8 {
             let tid: int = nqMatrixTargetResolve(slice(&aslc[9], argLen - 9 as usize))
-            if tid < 0 { return 2 as i64 }
+            if tid != 0 { return 2 as i64 }
             flags = (flags % 65536) + tid * 65536
         } else if npos < 8 as i64 {
             pos[npos as usize] = ai
@@ -108,18 +107,18 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
             fileMode = 493 as i64
         }
         let written: isize = nqNativeMainDispatch(mode, srcPtr, srcLen, outPtr, outCap)
-        if written <= 0 as isize { return 1 as i64 }
+        if written <= 0 as isize { nqPureWriteI64Fd(2 as i64, written as i64) return 1 as i64 }
         if !nqPureWriteFile(nqShliteArg(argv, pos[2]), slice(outPtr, written as usize), fileMode) { return 1 as i64 }
         return 0 as i64
     }
 
     if npos < 1 as i64 { return 2 as i64 }
     let sLen: usize = 0 as usize
-    let sPtr: *u8 = nqPureReadFile(nqShliteArg(argv, pos[0]), &sLen)
+    let sPtr: *u8 = nqPureReadWithLocalImports(nqShliteArg(argv, pos[0]), &sLen)
     if sPtr == null || sLen == 0 as usize { return 1 as i64 }
     if nqPureBytesEq(cmd, slice(cmdCheck)) {
         let st: isize = nqNativeMainDispatch(8 + flags, sPtr, sLen, null, 0 as usize)
-        if st < 0 as isize { return 1 as i64 }
+        if st < 0 as isize { nqPureWriteI64Fd(2 as i64, st as i64) return 1 as i64 }
         return 0 as i64
     }
     if npos < 2 as i64 { return 2 as i64 }
@@ -134,7 +133,7 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         return 2 as i64
     }
     let written: isize = nqNativeMainDispatch(mode, sPtr, sLen, outPtr, outCap)
-    if written <= 0 as isize { return 1 as i64 }
+    if written <= 0 as isize { nqPureWriteI64Fd(2 as i64, written as i64) return 1 as i64 }
     if !nqPureWriteFile(nqShliteArg(argv, pos[1]), slice(outPtr, written as usize), fileMode) { return 1 as i64 }
     return 0 as i64
 }

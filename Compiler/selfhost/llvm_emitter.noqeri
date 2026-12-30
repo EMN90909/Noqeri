@@ -4,7 +4,7 @@ import "ast.noqeri"
 import "targets.noqeri"
 
 // Pure-Noqeri Selfhost LLVM IR emitter over NIR.
-// Emits standard LLVM IR with Leash !alias.scope metadata and REV asm sideeffect
+// Emits standard LLVM IR with conservative aliasing and REV asm sideeffect
 // memory barriers around EffectCall instructions.
 
 function nqLlPut8(buf: []u8, pos: *usize, b: u8): bool {
@@ -130,10 +130,10 @@ function nqLlEmitLoadReg(buf: []u8, pos: *usize, reg: isize, tid: *usize, outTem
 
 function nqLlEmitStoreReg(buf: []u8, pos: *usize, reg: isize, tempIdx: usize): bool {
     if reg < 0 as isize { return true }
-    let bAlias: [u8; 16] = [44 as u8, 32 as u8, 33 as u8, 97 as u8, 108 as u8, 105 as u8, 97 as u8, 115 as u8, 46 as u8, 115 as u8, 99 as u8, 111 as u8, 112 as u8, 101 as u8, 32 as u8, 33 as u8]
+    // Register slots are ordinary allocas. Do not attach speculative alias
+    // scopes to them; LLVM's verifier requires a valid, scoped MDNode list.
     return nqLlPutPrefixWord(buf, pos, 7) && nqLlPutPrefixWord(buf, pos, 1) && nqLlPutU64(buf, pos, tempIdx as u64) &&
-           nqLlPutPrefixWord(buf, pos, 4) && nqLlPutI64(buf, pos, reg as i64) &&
-           nqLlPutBytes(buf, pos, slice(bAlias)) && nqLlPut8(buf, pos, 49 as u8) && nqLlPut8(buf, pos, 10 as u8)
+           nqLlPutPrefixWord(buf, pos, 4) && nqLlPutI64(buf, pos, reg as i64) && nqLlPut8(buf, pos, 10 as u8)
 }
 
 function nqLlEmitRevBarrier(buf: []u8, pos: *usize): bool {
@@ -146,12 +146,7 @@ function nqLlEmitRevBarrier(buf: []u8, pos: *usize): bool {
 }
 
 function nqLlEmitHeader(out: []u8, pos: *usize): bool {
-    return nqLlPutPack(out, pos, 0x7420746567726174 as u64, 8 as usize) &&
-           nqLlPutPack(out, pos, 0x203d20656c706972 as u64, 8 as usize) &&
-           nqLlPutPack(out, pos, 0x2d34365f36387822 as u64, 8 as usize) &&
-           nqLlPutPack(out, pos, 0x78756e696c2d6370 as u64, 8 as usize) &&
-           nqLlPutPack(out, pos, 0xa22756e672d as u64, 6 as usize) &&
-           nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) &&
+    return nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0x716e402064696f76 as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0x6e6972705f74725f as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0x3669283436695f74 as u64, 8 as usize) &&
@@ -973,7 +968,7 @@ function nqLlEmitExternDecls(out: []u8, pos: *usize, source: []u8, functions: []
 }
 
 export function nqLlvmEmitModuleForTarget(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8, targetId: int): isize {
-    if len(functions) == 0 as usize { return -960 as isize }
+    if len(functions) == 0 as usize || !nqMatrixTargetHostedEmission(targetId) { return -960 as isize }
     let pos: usize = 0 as usize
 
     if targetId >= 0 && targetId < nqMatrixTargetCount() {
@@ -1000,14 +995,6 @@ export function nqLlvmEmitModuleForTarget(source: []u8, functions: []NqNirFuncti
         fi = fi + 1 as usize
     }
 
-    if !nqLlPutPack(out, &pos, 0x6964203d2030210a as u64, 8 as usize) ||
-       !nqLlPutPack(out, &pos, 0x212074636e697473 as u64, 8 as usize) ||
-       !nqLlPutPack(out, &pos, 0x7265716f6e22217b as u64, 8 as usize) ||
-       !nqLlPutPack(out, &pos, 0x22687361656c2e69 as u64, 8 as usize) ||
-       !nqLlPutPack(out, &pos, 0x64203d2031210a7d as u64, 8 as usize) ||
-       !nqLlPutPack(out, &pos, 0x2074636e69747369 as u64, 8 as usize) ||
-       !nqLlPutPack(out, &pos, 0x2221202c30217b21 as u64, 8 as usize) ||
-       !nqLlPutPack(out, &pos, 0xa7d22676572 as u64, 6 as usize) { return -961 as isize }
     return pos as isize
 }
 

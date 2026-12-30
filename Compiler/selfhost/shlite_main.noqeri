@@ -19,6 +19,7 @@ export function nqNativeMainCompileArm64(sourcePtr: *u8, sourceLen: usize, outPt
 
 export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
     if sourcePtr == null || sourceLen == 0 as usize { return -901 as isize }
+    if (mode / 65536) % 32 != 0 { return -970 as isize }
     let baseMode: int = mode % 16
     if baseMode != 1 && baseMode != 8 && baseMode != 9 {
         return -970 as isize

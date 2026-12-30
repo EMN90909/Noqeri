@@ -72,21 +72,41 @@ if ! cmp -s "$TMP_DIR/det1.o" "$TMP_DIR/det2.o"; then
 fi
 echo "PASS: SHLite compilation is 100% deterministic"
 
-echo "=== 4. SHLite fail-closed unsupported construct rejection ==="
-cat << 'EOF' > "$TMP_DIR/shlite_unsupported_effect.noqeri"
+echo "=== 4. SHLite local imports, declared effects and fail-closed rejection ==="
+cat > "$TMP_DIR/helper.noqeri" <<'EOF'
+function imported(): int { return 42 }
+EOF
+cat > "$TMP_DIR/imported.noqeri" <<'EOF'
+import "helper.noqeri"
+print(imported())
+EOF
+"$SHLITE" build-exe "$TMP_DIR/imported.noqeri" -o "$TMP_DIR/imported"
+test "$("$TMP_DIR/imported")" = 42
+cat << 'EOF' > "$TMP_DIR/shlite_effect.noqeri"
 effect Sensor {
     read() -> int
 }
 function f() -> int uses Sensor {
-    return Sensor.read()
+    return Sensor.read() + Sensor.read()
 }
 print(f())
 EOF
-if "$SHLITE" compile "$TMP_DIR/shlite_unsupported_effect.noqeri" "$TMP_DIR/bad_eff.o" >/dev/null 2>"$TMP_DIR/bad_eff.err"; then
-    echo "FAIL: SHLite accepted unsupported effect block!" >&2
-    exit 1
+cat > "$TMP_DIR/sensor.c" <<'EOF'
+#include <stdint.h>
+static int seq;
+int64_t Sensor_read(void) { seq += 10; return seq; }
+EOF
+"$SHLITE" compile "$TMP_DIR/shlite_effect.noqeri" "$TMP_DIR/eff.o"
+cc -O2 -no-pie "$ROOT/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/sensor.c" "$TMP_DIR/eff.o" -o "$TMP_DIR/eff"
+test "$("$TMP_DIR/eff")" = 30
+sed 's/ uses Sensor//' "$TMP_DIR/shlite_effect.noqeri" > "$TMP_DIR/bad_effect.noqeri"
+if "$SHLITE" check "$TMP_DIR/bad_effect.noqeri"; then
+    echo "FAIL: SHLite accepted undeclared effect" >&2; exit 1
 fi
-echo "PASS: SHLite fail-closed rejected effect construct"
+if "$SHLITE" compile --target=windows-64 "$TMP_DIR/imported.noqeri" "$TMP_DIR/wrong.o"; then
+    echo "FAIL: SHLite emitted x64 Linux ELF for Windows target" >&2; exit 1
+fi
+echo "PASS: SHLite executed imported code and ordered declared effects; rejected undeclared effect and unsupported target"
 
 echo "=== 5. SHLite memory-safety bounds trap enforcement ==="
 "$SHLITE" build-exe "$ROOT/tests/native_bounds_oob_trap.noqeri" -o "$TMP_DIR/shlite_oob"

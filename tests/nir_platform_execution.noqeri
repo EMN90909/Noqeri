@@ -1,0 +1,23 @@
+function sum_values(n: int): int {
+    let arr: [int; 4] = [5, 8, 13, 16]
+    let acc: int = 0
+    let i: int = 0
+    while i < n {
+        acc = acc + arr[i]
+        i = i + 1
+    }
+    return acc
+}
+function alias_change(a: *int, b: *int): int {
+    unsafe {
+        let first: int = a[0]
+        b[0] = 9
+        return first + a[0]
+    }
+}
+function test_alias(): int {
+    let value: int = 7
+    return alias_change(&value, &value)
+}
+print(sum_values(4))
+print(test_alias())

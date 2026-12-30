@@ -1,0 +1,58 @@
+module noqeri.compiler.selfhost.native_analysis
+import "pipeline.noqeri"
+import "leash.noqeri"
+import "rt_pure.noqeri"
+import "backend.noqeri"
+
+// Native analysis workspace is sized by the actual NIR, not by a fixed
+// 262144-register allocation. The independent NQRI seed retains its portable
+// bounded workspace; both paths use the same optimizer core.
+export function nqNativeOptimizeSized(instructions: []NqNirInstruction, level: int): isize {
+    if len(instructions) == 0 as usize || level == nqOptLevelNone() { return 0 as isize }
+    let cap: usize = len(instructions)
+    let i: usize = 0 as usize
+    while i < len(instructions) {
+        let ins: *NqNirInstruction = &instructions[i]
+        if ins.dest >= 0 as isize && (ins.dest as usize) >= cap { cap = ins.dest as usize + 1 as usize }
+        if ins.left >= 0 as isize && (ins.left as usize) >= cap { cap = ins.left as usize + 1 as usize }
+        if ins.right >= 0 as isize && (ins.right as usize) >= cap { cap = ins.right as usize + 1 as usize }
+        i = i + 1 as usize
+    }
+    if cap > 134217728 as usize / 41 as usize { return -944 as isize }
+    let bytes: usize = cap * 41 as usize
+    let ptr: *u8 = nq_sys_mmap(null, bytes, 3 as i64, 34 as i64, -1 as i64, 0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let words: []usize = slice(ptr as *usize, cap * 5 as usize)
+    let constEpoch: []usize = slice(&words[0], cap)
+    let constValue: []i64 = slice((&words[cap]) as *i64, cap)
+    let copyEpoch: []usize = slice(&words[cap * 2 as usize], cap)
+    let copyTarget: []isize = slice((&words[cap * 3 as usize]) as *isize, cap)
+    let targets: []usize = slice(&words[cap * 4 as usize], cap)
+    let live: []u8 = slice(&ptr[cap * 40 as usize], cap)
+    let changes: usize = nqOptimizerRunWithScratch(instructions, level, constEpoch, constValue, copyEpoch, copyTarget, targets, live)
+    nq_sys_munmap(ptr, bytes)
+    return changes as isize
+}
+
+export function nqNativeAnalyzeAndOptimize(source: []u8, target: int, debug: bool, unsafeAllowed: bool,
+        nodes: []NqAstNode, instructions: []NqNirInstruction, functions: []NqNirFunction, out: *NqCompileResult): isize {
+    // Always validate the original NIR before any pass has a chance to erase
+    // evidence, and verify the rewritten NIR again before code generation.
+    let status: isize = nqPipelineCompileToNir(source, target, true, unsafeAllowed, nodes, instructions, functions, out)
+    if status < 0 as isize { return status }
+    let active: []NqNirInstruction = slice(&instructions[0], out.instructionCount)
+    let fns: []NqNirFunction = slice(&functions[0], out.functionCount)
+    let summary: NqLeashSummary
+    let leash: isize = nqLeashVerifyProgram(fns, active, &summary)
+    if leash < 0 as isize { out.status = leash return leash }
+    if debug { return 0 as isize }
+    let changed: isize = nqNativeOptimizeSized(active, nqOptLevelSpeed())
+    if changed < 0 as isize { out.status = changed return changed }
+    let invalid: isize = -1 as isize
+    if !nqNirVerifyProgram(fns, active, &invalid) { out.status = nqBackendInvalidNir() return out.status }
+    let backend: isize = nqBackendProgramValid(target, active, unsafeAllowed)
+    if backend < 0 as isize { out.status = backend return backend }
+    out.optimizerChanges = changed as usize
+    return 0 as isize
+}
