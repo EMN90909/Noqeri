@@ -140,11 +140,23 @@ jobs:
           test -x "$sdk_tools/avdmanager"
           "$sdk_tools/sdkmanager" --sdk_root="$ANDROID_HOME" "system-images;android-30;google_apis;x86_64" "emulator" "platform-tools"
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          printf 'no\n' | "$sdk_tools/avdmanager" create avd --force -n nq-test -k "system-images;android-30;google_apis;x86_64"
+          # Keep both legacy and current Android tools on the same explicit AVD directory.
+          export ANDROID_SDK_HOME="$RUNNER_TEMP/nir-android-home"
+          export ANDROID_USER_HOME="$ANDROID_SDK_HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk_tools/avdmanager" create avd --force -n nq-test -k "system-images;android-30;google_apis;x86_64" -p "$ANDROID_AVD_HOME/nq-test.avd"
+          "$sdk_tools/avdmanager" list avd
+          test -f "$ANDROID_AVD_HOME/nq-test.ini"
+          test -f "$ANDROID_AVD_HOME/nq-test.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx 'nq-test'
           "$ANDROID_HOME/emulator/emulator" -avd nq-test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
           pid=$!
           trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 100 /tmp/emulator.log; fi; kill "$pid" || true; exit "$rc"' EXIT
-          timeout 180 adb wait-for-device
+          sleep 5
+          kill -0 "$pid"
+          timeout 240 adb wait-for-device
           for attempt in $(seq 1 60); do
             [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]] && break
             sleep 5
