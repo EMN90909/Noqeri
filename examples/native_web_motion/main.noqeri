@@ -1,4 +1,15 @@
-// Noqeri-native Motion: a short intro and scroll reveal. No GSAP or Node.
+// Noqeri-native Motion: reusable components, native form controls,
+// and CSS/browser motion. No GSAP or Node.
+//
+// Native client views currently support the bounded route/view/component/event
+// subset. General Noqeri control flow remains available to application/backend
+// code, for example:
+//   if authenticated { renderDashboard() } else { renderLogin() }
+//   for item in documents { renderDocument(item) }
+//
+// Keep those general-language constructs out of this example until the web
+// compiler explicitly qualifies dynamic conditional/list rendering.
+
 motion hero {
   target: ".hero"
   trigger: "timeline"
@@ -27,11 +38,68 @@ motion reveal {
   ease: "back"
 }
 timeline introduction { hero subtitle }
+
+let subject = ""
+let category = "memo"
+let reviewed = false
+let saved = 0
+
+component Field(label: string, value: string) {
+  label class: "field" {
+    span { label }
+    input type: "text" value: value {}
+  }
+}
+
+component ReviewRow(label: string, state: string) {
+  div class: "review-row" {
+    strong { label }
+    span { state }
+  }
+}
+
 view {
-  main {
-    h1 class: "hero" { "Noqeri Motion" }
-    p class: "subtitle" { "Native timeline animations" }
-    p class: "subtitle" { "No GSAP dependency" }
-    section class: "reveal" { "Scroll entrance animation" }
+  main class: "editor-shell" {
+    header class: "hero" {
+      h1 { "Noqeri Motion + Native Editor" }
+      p class: "subtitle" { "Reusable components and native controls" }
+      p class: "subtitle" { "No JavaScript framework dependency" }
+    }
+
+    section class: "editor reveal" {
+      h2 { "Document" }
+      Field("Subject", subject)
+      textarea name: "body" value: subject placeholder: "Write the document..." {}
+
+      label class: "field" {
+        span { "Category" }
+        select name: "category" value: category {
+          option value: "memo" { "Memo" }
+          option value: "report" { "Report" }
+          option value: "minutes" { "Meeting minutes" }
+        }
+      }
+
+      label class: "check" {
+        input type: "checkbox" checked: reviewed {}
+        span { "Mark as reviewed" }
+      }
+
+      form on.submit {
+        subject = form.subject
+        saved = saved + 1
+      } {
+        input name: "subject" type: "text" placeholder: "Document title" {}
+        button type: "submit" { "Save document" }
+      }
+    }
+
+    aside class: "reveal" {
+      h2 { "Review sidebar" }
+      ReviewRow("Subject", subject)
+      ReviewRow("Category", category)
+      ReviewRow("Status", "Saved " + saved + " time(s)")
+      p { "Reviewed: " + reviewed }
+    }
   }
 }
