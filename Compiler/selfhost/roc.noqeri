@@ -88,12 +88,10 @@ function nqRocParseCapToken(src: []u8, start: usize, end: usize): u32 {
 export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract): void {
     if contract == null { return }
     let pCapsEq: [u8; 5] = [99 as u8, 97 as u8, 112 as u8, 115 as u8, 61 as u8]
-    let i: usize = 0 as usize
-    while i + 6 as usize <= len(source) {
-        // Look for "@roc("
-        if source[i] == 64 as u8 && source[i + 1 as usize] == 114 as u8 &&
-           source[i + 2 as usize] == 111 as u8 && source[i + 3 as usize] == 99 as u8 &&
-           source[i + 4 as usize] == 40 as u8 {
+    let marker: [u8; 5] = [64 as u8, 114 as u8, 111 as u8, 99 as u8, 40 as u8]
+    let i: usize = nqContinuityFindDirective(source, 0 as usize, slice(marker))
+    while i < len(source) {
+            if contract.hasContract { contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps, nqContCapUnknown()) }
             contract.hasContract = true
             let j: usize = i + 5 as usize
             while j < len(source) && source[j] != 41 as u8 && source[j] != 10 as u8 {
@@ -106,8 +104,11 @@ export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract)
                         }
                         if j > tStart {
                             let bit: u32 = nqRocParseCapToken(source, tStart, j)
+                            let noneToken: [u8; 4] = [110 as u8, 111 as u8, 110 as u8, 101 as u8]
                             if bit != 0 as u32 {
                                 contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps, bit)
+                            } else if j - tStart != 4 as usize || !nqRocSliceEqAscii(source, tStart, slice(noneToken)) {
+                                contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps, nqContCapUnknown())
                             }
                         }
                         if j < len(source) && source[j] == 44 as u8 { j = j + 1 as usize }
@@ -116,9 +117,8 @@ export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract)
                     j = j + 1 as usize
                 }
             }
-            i = j
-        }
-        i = i + 1 as usize
+            while j < len(source) && source[j] != 10 as u8 { j = j + 1 as usize }
+            i = nqContinuityFindDirective(source, j, slice(marker))
     }
 }
 
@@ -198,7 +198,7 @@ export function nqRocValidateContract(contract: *NqRocContract): isize {
     if contract == null { return nqContErrRoc() }
     if !contract.hasContract { return 0 as isize }
     // Unknown capabilities are always rejected under an explicit contract.
-    if nqContinuityBitPresent(contract.observedCaps, nqContCapUnknown()) {
+    if nqContinuityBitPresent(contract.observedCaps, nqContCapUnknown()) || nqContinuityBitPresent(contract.allowedCaps, nqContCapUnknown()) {
         return nqContErrRoc()
     }
     // Verify every observed capability bit is permitted in contract.allowedCaps

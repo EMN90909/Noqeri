@@ -68,7 +68,9 @@ jobs:
           NOQERI_BIN: /nonexistent-cpp-retired
         run: bash tests/nir_cross_backend_conformance.sh
       - name: Run Continuity (ROC+LSE+TIB), C11 Checked Arithmetic & 1.6 Formatter gate
-        run: bash tests/continuity/continuity_test.sh "${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native"
+        run: |
+          bash tests/continuity/continuity_test.sh "${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native"
+          bash tests/continuity/rev_native_journal_gate.sh
       - name: Run Selfhost REV, Crypto KATs & ARM64 QEMU gate
         env:
           NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native

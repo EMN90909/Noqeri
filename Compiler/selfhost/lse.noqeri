@@ -1,6 +1,7 @@
 module noqeri.compiler.selfhost.lse
 import "ast.noqeri"
 import "continuity.noqeri"
+import "lexer.noqeri"
 
 // LSE — Live State Evolution Schema Fingerprinter & Compatibility Verifier.
 // Discovers versioned records (`record FooV1 { ... }`, `record FooV2 { ... }`)
@@ -123,14 +124,8 @@ function nqLseParseType(src: []u8, start: usize, end: usize, outSize: *usize): i
 }
 
 function nqLseHasMigrationMarker(src: []u8): bool {
-    let i: usize = 0 as usize
-    // Look for "@lse(migrate=true)"
     let pat: [u8; 18] = [64 as u8, 108 as u8, 115 as u8, 101 as u8, 40 as u8, 109 as u8, 105 as u8, 103 as u8, 114 as u8, 97 as u8, 116 as u8, 101 as u8, 61 as u8, 116 as u8, 114 as u8, 117 as u8, 101 as u8, 41 as u8]
-    while i + 18 as usize <= len(src) {
-        if nqLseEqLit(src, i, i + 18 as usize, slice(pat, 18 as usize)) { return true }
-        i = i + 1 as usize
-    }
-    return false
+    return nqContinuityFindDirective(src, 0 as usize, slice(pat)) < len(src)
 }
 
 export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport): isize {
@@ -142,16 +137,21 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
 
     let i: usize = 0 as usize
     let n: usize = len(source)
-    let recKw: [u8; 7] = [114 as u8, 101 as u8, 99 as u8, 111 as u8, 114 as u8, 100 as u8, 32 as u8]
-    while i + 10 as usize <= n {
-        let atLineStart: bool = i == 0 as usize || source[i - 1 as usize] == 10 as u8 || source[i - 1 as usize] == 32 as u8
-        if atLineStart && nqLseEqLit(source, i, i + 7 as usize, slice(recKw, 7 as usize)) {
-            let nameStart: usize = i + 7 as usize
-            while nameStart < n && source[nameStart] == 32 as u8 { nameStart = nameStart + 1 as usize }
-            let nameEnd: usize = nameStart
-            while nameEnd < n && source[nameEnd] != 32 as u8 && source[nameEnd] != 123 as u8 && source[nameEnd] != 10 as u8 {
-                nameEnd = nameEnd + 1 as usize
-            }
+    let recKw: [u8; 6] = [114 as u8, 101 as u8, 99 as u8, 111 as u8, 114 as u8, 100 as u8]
+    while i < n {
+        let tok: NqToken
+        let next: usize = nqCompilerNextToken(source, i, &tok)
+        if next <= i || tok.kind == nqTokenEof() { break }
+        i = next
+        if tok.kind == nqTokenIdentifier() && nqTokenTextEqual(source, &tok, slice(recKw)) {
+            let name: NqToken
+            let nameNext: usize = nqCompilerNextToken(source, next, &name)
+            if nameNext <= next || name.kind != nqTokenIdentifier() { continue }
+            let brace: NqToken
+            nqCompilerNextToken(source, nameNext, &brace)
+            if brace.first != 123 as u8 { continue }
+            let nameStart: usize = name.start
+            let nameEnd: usize = name.end
             // Check for V<digits> suffix (e.g. StateV1, StateV2, StateV12)
             let vPos: usize = nameEnd
             while vPos > nameStart && source[vPos - 1 as usize] >= 48 as u8 && source[vPos - 1 as usize] <= 57 as u8 {
@@ -161,12 +161,13 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                 let ver: u32 = 0 as u32
                 let vp: usize = vPos
                 while vp < nameEnd {
-                    ver = ver * (10 as u32) + ((source[vp] - 48 as u8) as u32)
+                    let digit: u32 = (source[vp] - 48 as u8) as u32
+                    if ver > 429496729 as u32 || (ver == 429496729 as u32 && digit > 5 as u32) { return nqContErrLse() }
+                    ver = ver * (10 as u32) + digit
                     vp = vp + 1 as usize
                 }
                 let baseSym: u64 = nqLseHashIdent(source, nameStart, vPos - 1 as usize)
-                let bracePos: usize = nameEnd
-                while bracePos < n && source[bracePos] != 123 as u8 { bracePos = bracePos + 1 as usize }
+                let bracePos: usize = brace.start
                 if bracePos < n {
                     if schemaCount >= 64 as usize { return nqContErrLse() }
                     let sIdx: usize = schemaCount
@@ -175,24 +176,24 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                     schemas[sIdx].fieldCount = 0 as usize
                     let j: usize = bracePos + 1 as usize
                     while j < n && source[j] != 125 as u8 {
-                        while j < n && (source[j] == 32 as u8 || source[j] == 9 as u8 || source[j] == 10 as u8 || source[j] == 13 as u8) {
+                        while j < n && (source[j] == 32 as u8 || source[j] == 9 as u8 || source[j] == 10 as u8 || source[j] == 13 as u8 || source[j] == 59 as u8) {
                             j = j + 1 as usize
                         }
                         if j >= n || source[j] == 125 as u8 { break }
                         let fStart: usize = j
-                        while j < n && source[j] != 58 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
+                        while j < n && source[j] != 58 as u8 && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
                         if j < n && source[j] == 58 as u8 {
                             let fEnd: usize = j
-                            while fEnd > fStart && source[fEnd - 1 as usize] == 32 as u8 { fEnd = fEnd - 1 as usize }
+                            while fEnd > fStart && (source[fEnd - 1 as usize] == 32 as u8 || source[fEnd - 1 as usize] == 9 as u8) { fEnd = fEnd - 1 as usize }
                             j = j + 1 as usize
-                            while j < n && source[j] == 32 as u8 { j = j + 1 as usize }
+                            while j < n && (source[j] == 32 as u8 || source[j] == 9 as u8) { j = j + 1 as usize }
                             let tStart: usize = j
-                            while j < n && source[j] != 32 as u8 && source[j] != 61 as u8 && source[j] != 10 as u8 && source[j] != 13 as u8 && source[j] != 125 as u8 && source[j] != 47 as u8 {
+                            while j < n && source[j] != 32 as u8 && source[j] != 9 as u8 && source[j] != 59 as u8 && source[j] != 61 as u8 && source[j] != 10 as u8 && source[j] != 13 as u8 && source[j] != 125 as u8 && source[j] != 47 as u8 {
                                 j = j + 1 as usize
                             }
                             let tEnd: usize = j
                             let hasDef: bool = false
-                            while j < n && source[j] != 10 as u8 && source[j] != 125 as u8 {
+                            while j < n && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 {
                                 if source[j] == 61 as u8 { hasDef = true }
                                 j = j + 1 as usize
                             }
@@ -210,7 +211,7 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                                 schemas[sIdx].fieldCount = fc + 1 as usize
                             }
                         } else {
-                            while j < n && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
+                            while j < n && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
                         }
                     }
                     let curFields: [NqLseField; 32]
@@ -231,7 +232,8 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                     // Compare against any prior version of the same baseSym
                     let pi: usize = 0 as usize
                     while pi < sIdx {
-                        if schemas[pi].schemaSym == baseSym && schemas[pi].version < ver {
+                        if schemas[pi].schemaSym == baseSym {
+                            if schemas[pi].version == ver { return nqContErrLse() }
                             let prevFields: [NqLseField; 32]
                             let pf: usize = 0 as usize
                             while pf < schemas[pi].fieldCount {
@@ -244,17 +246,21 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                                 pf = pf + 1 as usize
                             }
                             let prevSlice: []NqLseField = slice(prevFields, schemas[pi].fieldCount)
-                            let ev: isize = nqLseVerifyEvolution(&schemas[pi], prevSlice, &schemas[sIdx], curSlice, hasMigration)
+                            let ev: isize = 0 as isize
+                            if schemas[pi].version < ver {
+                                ev = nqLseVerifyEvolution(&schemas[pi], prevSlice, &schemas[sIdx], curSlice, hasMigration)
+                            } else {
+                                ev = nqLseVerifyEvolution(&schemas[sIdx], curSlice, &schemas[pi], prevSlice, hasMigration)
+                            }
                             if ev < 0 as isize { return ev }
                         }
                         pi = pi + 1 as usize
                     }
                     schemaCount = schemaCount + 1 as usize
-                    i = j
+                    i = j + 1 as usize
                 }
             }
         }
-        i = i + 1 as usize
     }
     return 0 as isize
 }

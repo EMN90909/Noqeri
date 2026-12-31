@@ -341,8 +341,12 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
             isCheckFlag = true
         } else if nqCliEq8(aslc, 28461 as u64, 2 as usize) {
             // "-o"
-        } else if nqPureBytesEq(aslc, slice(fsPat)) || nqCliEq8(aslc, 27987181939379501 as u64, 8 as usize) || nqCliEq8(aslc, 508508122413 as u64, 5 as usize) {
-            // "--freestanding" | "--static" | "--rev"
+        } else if nqCliEq8(aslc, 508508122413 as u64, 5 as usize) {
+            let msg: [u8; 63] = [82 as u8, 69 as u8, 86 as u8, 32 as u8, 106 as u8, 111 as u8, 117 as u8, 114 as u8, 110 as u8, 97 as u8, 108 as u8, 32 as u8, 105 as u8, 110 as u8, 115 as u8, 116 as u8, 114 as u8, 117 as u8, 109 as u8, 101 as u8, 110 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8, 117 as u8, 110 as u8, 97 as u8, 118 as u8, 97 as u8, 105 as u8, 108 as u8, 97 as u8, 98 as u8, 108 as u8, 101 as u8, 32 as u8, 105 as u8, 110 as u8, 32 as u8, 112 as u8, 117 as u8, 114 as u8, 101 as u8, 32 as u8, 110 as u8, 97 as u8, 116 as u8, 105 as u8, 118 as u8, 101 as u8, 32 as u8, 98 as u8, 97 as u8, 99 as u8, 107 as u8, 101 as u8, 110 as u8, 100 as u8, 10 as u8]
+            nqPureWriteFd(2 as i64, slice(msg))
+            return 2 as i64
+        } else if nqPureBytesEq(aslc, slice(fsPat)) || nqCliEq8(aslc, 27987181939379501 as u64, 8 as usize) {
+            // "--freestanding" | "--static"
         } else if nqPureBytesEq(aslc, slice(tgtFlagPat)) && ai + 1 as i64 < argc {
             ai = ai + 1 as i64
             let tp: *u8 = nqCliArg(argv, ai)
@@ -448,52 +452,9 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         }
         // "record" (110442657834354) | "replay" (133459338093938)
         if nqCliEq8(subSlc, 110442657834354 as u64, 6 as usize) || nqCliEq8(subSlc, 133459338093938 as u64, 6 as usize) {
-            if npos < 3 as i64 { return 2 as i64 }
-            let tracePtr: *u8 = nqCliArg(argv, pos[1])
-            let binPtr: *u8 = nqCliArg(argv, pos[2])
-            let modeEnv: [u8; 32]
-            // "NOQERI_REV_MODE="
-            let mPfx: [u8; 16] = [78 as u8, 79 as u8, 81 as u8, 69 as u8, 82 as u8, 73 as u8, 95 as u8, 82 as u8, 69 as u8, 86 as u8, 95 as u8, 77 as u8, 79 as u8, 68 as u8, 69 as u8, 61 as u8]
-            let mi: usize = 0 as usize
-            while mi < 16 as usize { modeEnv[mi] = mPfx[mi] mi = mi + 1 as usize }
-            let mk: usize = 0 as usize
-            while mk < subLen && (16 as usize + mk) < 31 as usize { modeEnv[16 as usize + mk] = subSlc[mk] mk = mk + 1 as usize }
-            modeEnv[16 as usize + mk] = 0 as u8
-
-            let traceEnv: [u8; 512]
-            // "NOQERI_REV_TRACE="
-            let tPfx: [u8; 17] = [78 as u8, 79 as u8, 81 as u8, 69 as u8, 82 as u8, 73 as u8, 95 as u8, 82 as u8, 69 as u8, 86 as u8, 95 as u8, 84 as u8, 82 as u8, 65 as u8, 67 as u8, 69 as u8, 61 as u8]
-            let ti: usize = 0 as usize
-            while ti < 17 as usize { traceEnv[ti] = tPfx[ti] ti = ti + 1 as usize }
-            let tLen: usize = nqPureCstrLen(tracePtr)
-            let tSlc: []u8 = slice(tracePtr, tLen)
-            let tk: usize = 0 as usize
-            while tk < tLen && (17 as usize + tk) < 511 as usize { traceEnv[17 as usize + tk] = tSlc[tk] tk = tk + 1 as usize }
-            traceEnv[17 as usize + tk] = 0 as u8
-
-            let binArgv: [*u8; 2]
-            binArgv[0] = binPtr
-            binArgv[1] = null
-            let oldEnv: **u8 = ((argv as usize) + ((argc + 1 as i64) as usize) * 8 as usize) as **u8
-            let newEnv: [*u8; 256]
-            let ei: usize = 0 as usize
-            unsafe {
-                while ei < 252 as usize && oldEnv[ei] != null {
-                    newEnv[ei] = oldEnv[ei]
-                    ei = ei + 1 as usize
-                }
-            }
-            newEnv[ei] = &modeEnv[0]
-            newEnv[ei + 1 as usize] = &traceEnv[0]
-            newEnv[ei + 2 as usize] = null
-            let bPtr: **u8 = &binArgv[0]
-            let bBase: *u8 = bPtr as *u8
-            let ePtr: **u8 = &newEnv[0]
-            let eBase: *u8 = ePtr as *u8
-            unsafe {
-                nq_sys_execve(binPtr, bBase, eBase)
-            }
-            return 127 as i64
+            let msg: [u8; 63] = [82 as u8, 69 as u8, 86 as u8, 32 as u8, 106 as u8, 111 as u8, 117 as u8, 114 as u8, 110 as u8, 97 as u8, 108 as u8, 32 as u8, 105 as u8, 110 as u8, 115 as u8, 116 as u8, 114 as u8, 117 as u8, 109 as u8, 101 as u8, 110 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8, 117 as u8, 110 as u8, 97 as u8, 118 as u8, 97 as u8, 105 as u8, 108 as u8, 97 as u8, 98 as u8, 108 as u8, 101 as u8, 32 as u8, 105 as u8, 110 as u8, 32 as u8, 112 as u8, 117 as u8, 114 as u8, 101 as u8, 32 as u8, 110 as u8, 97 as u8, 116 as u8, 105 as u8, 118 as u8, 101 as u8, 32 as u8, 98 as u8, 97 as u8, 99 as u8, 107 as u8, 101 as u8, 110 as u8, 100 as u8, 10 as u8]
+            nqPureWriteFd(2 as i64, slice(msg))
+            return 2 as i64
         }
         if npos < 2 as i64 { return 2 as i64 }
         srcPath = nqCliArg(argv, pos[1])

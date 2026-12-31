@@ -45,6 +45,105 @@ export function main(): int { return 0 }
 @abi("C") extern function c_net(p: *u8): int
 export function main(): int { return 0 }
 """, r"NQR-ROC1002|-975"),
+    ("roc-string-not-contract", """// @roc(caps=clock)
+effect Http { http_get() -> int }
+export function main() -> int uses Http {
+    let text = "@roc(caps=network)"
+    return Http.http_get()
+}
+""", r"NQR-ROC1002|-975"),
+    ("roc-unknown-capability-token", """// @roc(caps=clok)
+export function main(): int { return 0 }
+""", r"NQR-ROC1002|-975"),
+    ("roc-duplicate-contract", """// @roc(caps=clock)
+// @roc(caps=network)
+effect Http { http_get() -> int }
+export function main() -> int uses Http { return Http.http_get() }
+""", r"NQR-ROC1002|-975"),
+    ("lse-reverse-narrow", """record StateV2 { count: i32 }
+record StateV1 { count: int }
+export function main(): int { return 0 }
+""", r"NQR-LSE1003|-976"),
+    ("lse-string-not-migration", """record StateV1 { count: int }
+record StateV2 { count: i32 }
+export function main(): int {
+    let text = "@lse(migrate=true)"
+    return 0
+}
+""", r"NQR-LSE1003|-976"),
+    ("tib-reuse-annotation", """// @tib(own=borrowed)
+@abi("C") extern function c_first(a: *int): int
+@abi("C") extern function c_second(a: *int): int
+export function main(): int { return 0 }
+""", r"NQR-TIB1004|-977"),
+    ("tib-multiline-missing", """@abi("C") extern function c_second(
+    a: *int
+): int
+export function main(): int { return 0 }
+""", r"NQR-TIB1004|-977"),
+    ("tib-fake-ownership-token", """// @tib(own=unowned)
+@abi("C") extern function c_second(a: *int): int
+export function main(): int { return 0 }
+""", r"NQR-TIB1004|-977"),
+    ("roc-block-comment-not-contract", """// @roc(caps=clock)
+/*
+// @roc(caps=network)
+*/
+effect Http { http_get() -> int }
+export function main() -> int uses Http { return Http.http_get() }
+""", r"NQR-ROC1002|-975"),
+    ("lse-block-comment-not-migration", """/*
+// @lse(migrate=true)
+*/
+record StateV1 { count: int }
+record StateV2 { count: i32 }
+export function main(): int { return 0 }
+""", r"NQR-LSE1003|-976"),
+    ("lse-tab-keyword", """record\tStateV1 { count: int }
+record\tStateV2 { count: i32 }
+export function main(): int { return 0 }
+""", r"NQR-LSE1003|-976"),
+    ("lse-inline-fields", """record StateV1 { first: int; count: int }
+record StateV2 { first: int; count: i32 }
+export function main(): int { return 0 }
+""", r"NQR-LSE1003|-976"),
+    ("tib-tab-keyword", """@abi("C") extern\tfunction c_bad(a: *int): int
+export function main(): int { return 0 }
+""", r"NQR-TIB1004|-977"),
+    ("tib-newline-keyword", """@abi("C") extern
+function c_bad(a: *int): int
+export function main(): int { return 0 }
+""", r"NQR-TIB1004|-977"),
+]
+
+# Valid source variants must not be rejected by a formatting-only change.
+POSITIVE_CHECKS = [
+    ("lse-reverse-widen", """record StateV2 { count: int }
+record StateV1 { count: i32 }
+export function main(): int { return 0 }
+"""),
+    ("tib-multiline-owned", """// @tib(own=borrowed)
+@abi("C") extern
+function c_buf(
+    a: *int
+): int
+export function main(): int { return 0 }
+"""),
+    ("tib-split-abi-attribute", """// @tib(own=transferred)
+@abi("C")
+extern fn c_free(a: *u8): void
+export function main(): int { return 0 }
+"""),
+    ("tib-comments-inert", """// extern function ignored(p: *int): int
+export function main(): int { let text = "extern function ignored(p: *int): int" return 0 }
+"""),
+    ("roc-block-comment-inert", """/*
+// @roc(caps=clock)
+*/
+ // @roc(caps=network)
+effect Http { http_get() -> int }
+export function main() -> int uses Http { return Http.http_get() }
+"""),
 ]
 
 def command(cmd):
@@ -68,6 +167,12 @@ def main():
             assert r.returncode == 0 and exe.is_file(), (backend, r.stdout, r.stderr)
             r = command([str(exe)])
             assert r.returncode == 0 and r.stdout.strip() == "42", (backend, r.stdout, r.stderr)
+            for name, text in POSITIVE_CHECKS:
+                src = root / f"{name}.noqeri"
+                src.write_text(text)
+                r = command([compiler, "check", str(src)])
+                if r.returncode != 0:
+                    failures.append(f"{backend}/{name}/positive: {r.stdout.strip()} {r.stderr.strip()}")
             for name, text, diagnostic in CASES:
                 src = root / f"{name}.noqeri"
                 src.write_text(text)
@@ -84,7 +189,7 @@ def main():
                         passed += 1
     for failure in failures:
         print("FAIL:", failure)
-    print(f"Adversarial compile decisions: {passed} passed, {len(failures)} failed; 2 executable positive controls")
+    print(f"Adversarial compile decisions: {passed} passed, {len(failures)} failed; 2 executable positive controls and {len(POSITIVE_CHECKS)*2} positive source controls")
     if failures:
         raise SystemExit(1)
 

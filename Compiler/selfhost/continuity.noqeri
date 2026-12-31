@@ -1,5 +1,6 @@
 module noqeri.compiler.selfhost.continuity
 import "nir.noqeri"
+import "lexer.noqeri"
 
 // Noqeri Continuity — Canonical Side-Table Metadata Model for ROC + LSE + TIB.
 // Uses compact side tables indexed by symbol/instruction ID so NqNirInstruction
@@ -134,4 +135,38 @@ export function nqContinuityEmitManifestHeader(out: []u8, pos: *usize, rep: *NqC
     out[pos[0] + 15 as usize] = 0 as u8
     pos[0] = pos[0] + 16 as usize
     return true
+}
+
+
+// Return the next standalone line-comment directive, skipping strings and
+// block comments exactly as lexical trivia. start must be a token/line boundary.
+export function nqContinuityFindDirective(src: []u8, start: usize, marker: []u8): usize {
+    let i: usize = start
+    let n: usize = len(src)
+    while i < n {
+        if src[i] == 34 as u8 {
+            i = nqCompilerScanString(src, i)
+        } else if i + 1 as usize < n && src[i] == 47 as u8 && src[i + 1 as usize] == 42 as u8 {
+            i = i + 2 as usize
+            while i + 1 as usize < n && !(src[i] == 42 as u8 && src[i + 1 as usize] == 47 as u8) { i = i + 1 as usize }
+            i = i + 2 as usize
+        } else if i + 1 as usize < n && src[i] == 47 as u8 && src[i + 1 as usize] == 47 as u8 {
+            let lineStart: usize = i
+            while lineStart > 0 as usize && src[lineStart - 1 as usize] != 10 as u8 { lineStart = lineStart - 1 as usize }
+            while lineStart < i && (src[lineStart] == 32 as u8 || src[lineStart] == 9 as u8) { lineStart = lineStart + 1 as usize }
+            let m: usize = i + 2 as usize
+            while m < n && (src[m] == 32 as u8 || src[m] == 9 as u8) { m = m + 1 as usize }
+            if lineStart == i && m + len(marker) <= n {
+                let equal: bool = true
+                let j: usize = 0 as usize
+                while j < len(marker) {
+                    if src[m + j] != marker[j] { equal = false break }
+                    j = j + 1 as usize
+                }
+                if equal { return m }
+            }
+            while i < n && src[i] != 10 as u8 { i = i + 1 as usize }
+        } else { i = i + 1 as usize }
+    }
+    return n
 }

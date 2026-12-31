@@ -1,5 +1,6 @@
 module noqeri.compiler.selfhost.tib
 import "continuity.noqeri"
+import "lexer.noqeri"
 
 // TIB — Typed Interoperability Boundaries Verifier.
 // Validates foreign C ABI signatures, parameter ownership directions
@@ -70,54 +71,96 @@ function nqTibParseCaps(src: []u8, start: usize, end: usize): u32 {
 export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocContract, rep: *NqContinuityReport): isize {
     let n: usize = len(source)
     let i: usize = 0 as usize
-    let extKw: [u8; 7] = [101 as u8, 120 as u8, 116 as u8, 101 as u8, 114 as u8, 110 as u8, 32 as u8]
+    let extKw: [u8; 6] = [101 as u8, 120 as u8, 116 as u8, 101 as u8, 114 as u8, 110 as u8]
     let tibTag: [u8; 5] = [64 as u8, 116 as u8, 105 as u8, 98 as u8, 40 as u8]
     let pBorr: [u8; 8] = [98 as u8, 111 as u8, 114 as u8, 114 as u8, 111 as u8, 119 as u8, 101 as u8, 100 as u8]
     let pOwned: [u8; 5] = [111 as u8, 119 as u8, 110 as u8, 101 as u8, 100 as u8]
     let pTrans: [u8; 11] = [116 as u8, 114 as u8, 97 as u8, 110 as u8, 115 as u8, 102 as u8, 101 as u8, 114 as u8, 114 as u8, 101 as u8, 100 as u8]
 
-    while i + 16 as usize <= n {
-        let atLineStart: bool = i == 0 as usize || source[i - 1 as usize] == 10 as u8 || source[i - 1 as usize] == 32 as u8
-        if atLineStart && nqTibEqLit(source, i, slice(extKw, 7 as usize)) {
+    while i < n {
+        let tok: NqToken
+        let next: usize = nqCompilerNextToken(source, i, &tok)
+        if next <= i || tok.kind == nqTokenEof() { break }
+        i = tok.start
+        if tok.kind == nqTokenIdentifier() && nqTokenTextEqual(source, &tok, slice(extKw)) {
             let lineEnd: usize = i
             while lineEnd < n && source[lineEnd] != 10 as u8 { lineEnd = lineEnd + 1 as usize }
-            // Look back up to 160 bytes for "// @tib(...)"
-            let lookStart: usize = 0 as usize
-            if i > 160 as usize { lookStart = i - 160 as usize }
+            // The ownership directive belongs only to the next declaration.
+            // Scan the immediately preceding line, not arbitrary older declarations.
+            let declStart: usize = i
+            while declStart > 0 as usize && source[declStart - 1 as usize] != 10 as u8 { declStart = declStart - 1 as usize }
+            let lookEnd: usize = declStart
+            if lookEnd > 0 as usize { lookEnd = lookEnd - 1 as usize }
+            let lookStart: usize = lookEnd
+            while lookStart > 0 as usize && source[lookStart - 1 as usize] != 10 as u8 { lookStart = lookStart - 1 as usize }
+            // @abi("C") can occupy its own line immediately before extern.
+            // Skip that exact attribute, not intervening declarations.
+            let attr: [u8; 9] = [64 as u8, 97 as u8, 98 as u8, 105 as u8, 40 as u8, 34 as u8, 67 as u8, 34 as u8, 41 as u8]
+            let attrStart: usize = lookStart
+            while attrStart < lookEnd && (source[attrStart] == 32 as u8 || source[attrStart] == 9 as u8) { attrStart = attrStart + 1 as usize }
+            let attrEnd: usize = lookEnd
+            while attrEnd > attrStart && (source[attrEnd - 1 as usize] == 32 as u8 || source[attrEnd - 1 as usize] == 9 as u8 || source[attrEnd - 1 as usize] == 13 as u8) { attrEnd = attrEnd - 1 as usize }
+            if attrEnd - attrStart == 9 as usize && nqTibEqLit(source, attrStart, slice(attr)) {
+                lookEnd = lookStart
+                if lookEnd > 0 as usize { lookEnd = lookEnd - 1 as usize }
+                lookStart = lookEnd
+                while lookStart > 0 as usize && source[lookStart - 1 as usize] != 10 as u8 { lookStart = lookStart - 1 as usize }
+            }
+            while lookStart < lookEnd && (source[lookStart] == 32 as u8 || source[lookStart] == 9 as u8) { lookStart = lookStart + 1 as usize }
+            if lookStart + 2 as usize <= lookEnd && source[lookStart] == 47 as u8 && source[lookStart + 1 as usize] == 47 as u8 {
+                lookStart = lookStart + 2 as usize
+                while lookStart < lookEnd && (source[lookStart] == 32 as u8 || source[lookStart] == 9 as u8) { lookStart = lookStart + 1 as usize }
+            } else { lookStart = lookEnd }
             let ownCount: usize = 0 as usize
+            let dirs: [u8; 16]
+            let ownEq: [u8; 4] = [111 as u8, 119 as u8, 110 as u8, 61 as u8]
             let tibCaps: u32 = 0 as u32
             let k: usize = lookStart
-            while k + 5 as usize <= lineEnd {
+            let directivePos: usize = nqContinuityFindDirective(source, 0 as usize, slice(tibTag))
+            while directivePos < k {
+                let following: usize = directivePos
+                while following < n && source[following] != 10 as u8 { following = following + 1 as usize }
+                directivePos = nqContinuityFindDirective(source, following, slice(tibTag))
+            }
+            if directivePos == k && k + 5 as usize <= lookEnd {
                 if nqTibEqLit(source, k, slice(tibTag, 5 as usize)) {
                     let tEnd: usize = k + 5 as usize
-                    while tEnd < lineEnd && source[tEnd] != 41 as u8 && source[tEnd] != 10 as u8 { tEnd = tEnd + 1 as usize }
-                    // Count per-parameter own=borrowed | own=owned | own=transferred tokens
+                    while tEnd < lookEnd && source[tEnd] != 41 as u8 && source[tEnd] != 10 as u8 { tEnd = tEnd + 1 as usize }
+                    if tEnd >= lookEnd { return nqContErrTib() }
+                    // Only complete own= directives count; preserve their directions.
                     let m: usize = k + 5 as usize
-                    while m + 5 as usize <= tEnd {
-                        if nqTibEqLit(source, m, slice(pBorr, 8 as usize)) {
+                    while m < tEnd {
+                        while m < tEnd && (source[m] == 32 as u8 || source[m] == 9 as u8 || source[m] == 44 as u8 || source[m] == 59 as u8) { m = m + 1 as usize }
+                        if m >= tEnd { break }
+                        if m + 4 as usize <= tEnd && nqTibEqLit(source, m, slice(ownEq)) {
+                            m = m + 4 as usize
+                            let end: usize = m
+                            while end < tEnd && source[end] != 32 as u8 && source[end] != 9 as u8 && source[end] != 44 as u8 && source[end] != 59 as u8 { end = end + 1 as usize }
+                            let direction: u8 = nqContOwnUnspecified()
+                            if end - m == 8 as usize && nqTibEqLit(source, m, slice(pBorr)) { direction = nqContOwnBorrowed() }
+                            if end - m == 5 as usize && nqTibEqLit(source, m, slice(pOwned)) { direction = nqContOwnOwned() }
+                            if end - m == 11 as usize && nqTibEqLit(source, m, slice(pTrans)) { direction = nqContOwnTransferred() }
+                            if direction == nqContOwnUnspecified() || ownCount >= 16 as usize { return nqContErrTib() }
+                            dirs[ownCount] = direction
                             ownCount = ownCount + 1 as usize
-                            m = m + 8 as usize
-                        } else if nqTibEqLit(source, m, slice(pOwned, 5 as usize)) {
-                            ownCount = ownCount + 1 as usize
-                            m = m + 5 as usize
-                        } else if nqTibEqLit(source, m, slice(pTrans, 11 as usize)) {
-                            ownCount = ownCount + 1 as usize
-                            m = m + 11 as usize
+                            m = end
                         } else {
-                            m = m + 1 as usize
+                            while m < tEnd && source[m] != 32 as u8 && source[m] != 9 as u8 && source[m] != 44 as u8 && source[m] != 59 as u8 { m = m + 1 as usize }
                         }
                     }
                     tibCaps = nqTibParseCaps(source, k + 5 as usize, tEnd)
                 }
-                k = k + 1 as usize
             }
 
             // Inspect parameter list inside '(' ... ')'
             let pOpen: usize = i
-            while pOpen < lineEnd && source[pOpen] != 40 as u8 { pOpen = pOpen + 1 as usize }
+            while pOpen < n && source[pOpen] != 40 as u8 { pOpen = pOpen + 1 as usize }
             let pClose: usize = pOpen
-            while pClose < lineEnd && source[pClose] != 41 as u8 { pClose = pClose + 1 as usize }
-            if pOpen < pClose && pClose < lineEnd {
+            while pClose < n && source[pClose] != 41 as u8 { pClose = pClose + 1 as usize }
+            if pOpen >= n || pClose >= n { return nqContErrTib() }
+            if pOpen < pClose {
+                lineEnd = pClose
+                while lineEnd < n && source[lineEnd] != 10 as u8 { lineEnd = lineEnd + 1 as usize }
                 let ptrParamCount: usize = 0 as usize
                 let isVar: bool = false
                 let p: usize = pOpen + 1 as usize
@@ -131,7 +174,7 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                     p = p + 1 as usize
                 }
                 if isVar { return nqContErrTib() }
-                if ptrParamCount > 0 as usize && ownCount < ptrParamCount { return nqContErrTib() }
+                if ptrParamCount != ownCount { return nqContErrTib() }
                 let b: NqTibBoundary
                 b.fnSym = i as u64
                 b.paramCount = ptrParamCount
@@ -139,19 +182,12 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                 b.declaredCaps = tibCaps
                 b.isVariadic = false
                 b.isCAbi = true
-                let dirs: [u8; 16]
-                let pi: usize = 0 as usize
-                while pi < ptrParamCount && pi < 16 as usize {
-                    dirs[pi] = nqContOwnBorrowed()
-                    pi = pi + 1 as usize
-                }
                 let tv: isize = nqTibValidateBoundary(&b, slice(dirs), rocContract)
                 if tv < 0 as isize { return tv }
                 if rep != null { rep.boundariesVerified = rep.boundariesVerified + 1 as usize }
             }
-            i = lineEnd
-        }
-        i = i + 1 as usize
+            i = pClose + 1 as usize
+        } else { i = next }
     }
     return 0 as isize
 }

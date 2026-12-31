@@ -13,14 +13,16 @@ REV (`rev.noqeri`) and ROC (`roc.noqeri`) share a single canonical effect-catego
 
 1. **ROC — Resource & Operational Contracts (`roc.noqeri`)**
    - Parses `// @roc(caps=...)` source contracts and computes interprocedural call-graph capability closure (including recursive functions and SCCs).
+   - Contract is one standalone line-comment directive; duplicate contracts and unknown capability names are rejected. Strings and block comments cannot grant capabilities.
    - Rejects unauthorized or unknown capabilities with `NQR-ROC1002` (`-975`).
 
 2. **LSE — Live State Evolution (`lse.noqeri`)**
    - Discovers versioned records (`record StateV1 { ... }`, `record StateV2 { ... }`) and `// @lse(migrate=true)` annotations from `.noqeri` source.
-   - Computes deterministic 64-bit schema fingerprints and enforces safe widening, defaulted new fields, or explicit migrations (`NQR-LSE1003` / `-976`).
+   - Compares versions independent of declaration order, including semicolon-separated fields. Computes deterministic 64-bit schema fingerprints and checks widening, defaulted new fields, or an explicit migration declaration (`NQR-LSE1003` / `-976`).
 
 3. **TIB — Typed Interoperability Boundaries (`tib.noqeri`)**
    - Validates `extern` C ABI declarations against `// @tib(own=borrowed|owned|transferred, caps=...)`.
+   - Ownership annotations must immediately precede their own declaration; exact ownership tokens are counted and their directions retained. Multiline signatures are inspected.
    - Rejects variadic foreign signatures and unannotated pointer/slice parameters (`NQR-TIB1004` / `-977`), and propagates foreign capabilities into ROC.
 
 ## CLI Commands
@@ -32,3 +34,9 @@ noqeri-stage4-native continuity inspect [--json] <source.noqeri>
 noqeri-stage4-native continuity verify [--json] <source.noqeri>
 noqeri-stage4-native continuity explain <NQR-ROC1002|NQR-LSE1003|NQR-TIB1004>
 ```
+
+## Boundaries of qualification
+
+- ROC verifies recognized compiler-observed capabilities; RAM and concurrency fields are metadata placeholders, not runtime quotas. It is not a sandbox or security boundary for arbitrary raw FFI.
+- LSE checks the supported scalar versioned-record schema subset; the migration marker is a declaration, not proof that a migration executes or preserves state. No automatic rollback or live database migration is supplied by this check.
+- TIB checks the tested C declaration subset and ownership annotation syntax/count; it does not prove foreign code respects ownership or qualify arbitrary aggregate ABI or Rust/Zig source ABI.

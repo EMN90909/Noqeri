@@ -41,3 +41,7 @@ The existing `revObserve` builtin remains available for custom observations and
 legacy traces. New language code should prefer typed effect declarations for
 actual capabilities and reserve observations for instrumentation that does not
 have an operation schema.
+
+## Native journal qualification boundary
+
+The pure-Noqeri native compiler verifies typed effects and preserves effect calls. Its freestanding executable path does not yet emit journal interception hooks. Until that is implemented, `build-exe --rev` and native `rev record/replay` reject explicitly rather than execute an uninstrumented program and incorrectly report success. The separately tested hosted REV journal and REV-Embedded APIs are not evidence of native compiler-integrated replay.

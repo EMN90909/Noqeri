@@ -1,0 +1,218 @@
+{
+  "schema_version": 2,
+  "noqeri_version": "noqeri",
+  "environment": {
+    "os": "Linux 6.18.64",
+    "arch": "x86_64",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "cpu_count": 9,
+    "noqeri_cpp_bin": "/nonexistent-cpp-retired",
+    "noqeri_selfhost_bin": "BASELINE_REPO/build-selfhost-native/noqeri-stage4-native",
+    "noqeri_cpp_size_bytes": null,
+    "noqeri_selfhost_size_bytes": 2010576,
+    "utc_timestamp": "2026-12-31T05:55:02.803190+00:00",
+    "git_commit": "55d5e37a66dc7abe0f30e288a97dc50d29400f14",
+    "git_dirty": true,
+    "runner": {
+      "RUNNER_OS": null,
+      "RUNNER_ARCH": null,
+      "ImageOS": null,
+      "ImageVersion": null,
+      "GITHUB_RUN_ID": null,
+      "GITHUB_SHA": null
+    },
+    "tool_versions": {
+      "gcc": "gcc (Debian 14.2.0-19) 14.2.0",
+      "g++": "g++ (Debian 14.2.0-19) 14.2.0",
+      "rustc": null,
+      "go": null,
+      "node": "v24.24.0",
+      "python3": "Python 3.12.16",
+      "nim": null,
+      "zig": null,
+      "clang": null,
+      "/nonexistent-cpp-retired": null,
+      "BASELINE_REPO/build-selfhost-native/noqeri-stage4-native": "noqeri",
+      "BASELINE_REPO/build-selfhost-native/noqeri-shlite": "noqeri-shlite 0.1.6"
+    },
+    "compiler_sha256": {
+      "legacy": null,
+      "selfhost": "821a55433d111511dd29a7aa01786426ae1790e529b78a98d55cf7a0f69ff709",
+      "shlite": "5e9bebacf580c039abbc56c6905ca47976b9340b2f0f39b8f9b8c23cf6e0b19d"
+    }
+  },
+  "methodology": {
+    "compile_warmups": 1,
+    "compile_runs": 3,
+    "exec_warmups_default": 2,
+    "exec_runs_default": 5,
+    "timing": "kernel/process reported seconds except boot uses process wall seconds; both recorded",
+    "rss": "wait4 ru_maxrss in KiB; median per-process peak; compile peak=max across sequential steps",
+    "aggregation": "median, all checksums validated",
+    "argv": [
+      "--skip-missing",
+      "--suite",
+      "all",
+      "--implementation",
+      "Noqeri (Selfhost NIR)",
+      "--implementation",
+      "Noqeri (SH Lite)",
+      "--implementation",
+      "C (gcc -O3)",
+      "--json",
+      "/tmp/qual-prior-bench.json"
+    ]
+  },
+  "workload_metadata": {
+    "modulo": {
+      "description": "10,000,000 iteration modulo arithmetic",
+      "expected_checksum": 4979997198,
+      "sources_sha256": {
+        "bench_modulo.c": "0219f09a73b0f54b4bac9f4759a37671486483fb845f318c095be5ac144840c4",
+        "bench_modulo.cpp": "31895bc4789c0488162e364a865dbdc742694309e08aca5d053546992063d0f5",
+        "bench_modulo.go": "a570a7af65ea0c2f1801ae439a8713830578f5d10d4330f2543430dce8fb0bff",
+        "bench_modulo.js": "a5fe768c33235565d14ef6cebb9efcb1ccb978836371321fa909637fd7cb3078",
+        "bench_modulo.nim": "953715a2ca1ea4fb949b26439eb0f3da9e97cbaaa1ee5d5c7caad26a2585e3e8",
+        "bench_modulo.noqeri": "f5b83e310b10d491e47656c0967d589a1a102de7d2d5ce129c62f98f2c988cd3",
+        "bench_modulo.py": "91f90d1d51c937b968347e1cfecef33d066daf1ba2348532ad16194ed74ce6c2",
+        "bench_modulo.rs": "ae829450d3e1d3003cb2af6eaa8c34865f73dc8a05fd3270ad933f1ef31860f0",
+        "bench_modulo.zig": "20c3a7808d7dbe8f6556060a0ee3e23f446c83951bdfd82a9e71a68f78781797"
+      }
+    },
+    "matrix": {
+      "description": "256x256 matrix multiplication with full matrix checksum",
+      "expected_checksum": 39802911680,
+      "sources_sha256": {
+        "bench_matrix.c": "ffe1706feb9a7f3a95f435a2be091beb30e375beeebfde29529c2108a839de62",
+        "bench_matrix.cpp": "4ffc33e9b32a414c9ea4515cb2f6bcc9f5ff05bf65644658fda01722b33afa74",
+        "bench_matrix.go": "aee026e94fe2304184e0f5384acd0a35ea142279d1dc17130756af0b21065d3c",
+        "bench_matrix.js": "249c04ea037c6e60334042b0be99a648e840ca40cd289c64e72d0f8b8f22ed18",
+        "bench_matrix.nim": "aadd7c5851ab8ee22372211ec92bc92b736a3e0d88a43db2806fa467b9eb88c4",
+        "bench_matrix.noqeri": "05651c4e0ffce2713743365d83f29d4b6e028f00b2102eeefa5b47c4db0904dd",
+        "bench_matrix.py": "3465362623c2609b8620f372363401c6e1dcca7751711ba1053ad37dbc9b02c2",
+        "bench_matrix.rs": "6c819e255cb5b8fb6a52155c8a813380455125d79c8c568bb1c6520d0f8295b7",
+        "bench_matrix.zig": "d65b0914e312a7f80e26c63429340349b562bf35a9ae54cb6644467700634df1"
+      }
+    },
+    "sorting": {
+      "description": "2,000-element insertion sort with full order check & weighted checksum",
+      "expected_checksum": 132721688901,
+      "sources_sha256": {
+        "bench_sort.c": "f3d7f7f7ba5acffe826f44ae65a664b8c493c9448156a57b5d67e0a3d41e8fcc",
+        "bench_sort.cpp": "9626330ddb0eb222c6cdb368ebb42d712f54ecbae5a19c08840992cb90043464",
+        "bench_sort.go": "36691d431b13e5637538a1d7aebcf3e7c8a95913062892e15f4664bae274095f",
+        "bench_sort.js": "04ce7ddf31baa78cb5f519e28b1d979016fe6e26f96d8cec43a30fb7d13f3649",
+        "bench_sort.nim": "aa30818ff8b611704816b8b572960ce76758478f11273f4cd7376a3bf6b88be0",
+        "bench_sort.noqeri": "fdb2135219338c0a8e6751ffc044fad3d757cf92f7ae4cfc420e8bb1e5a7d3bc",
+        "bench_sort.py": "863764c35676db939b6ca551073ed0c2b62653dcb5545b5c4c63eb65d4ee16e5",
+        "bench_sort.rs": "f29c29d8454ab80f829f7e84d6a59f0237ee6e3fb756338fc199ee5498399d6a",
+        "bench_sort.zig": "dfc6a6b4af3850fa49aed6fc9a2bc32b710734f643d807dfeb508fc653bf9ccb"
+      }
+    },
+    "image": {
+      "description": "512x512 image buffer rendering & full buffer checksum",
+      "expected_checksum": 2199023124480,
+      "sources_sha256": {
+        "bench_image.c": "5be09cc11dc08c684052736ca001f6d2c5bb01ed5ac2b6f904d39bcd30525a03",
+        "bench_image.cpp": "c526a3ec99c5c9d59c9fc2eef18ba0dffac4b6a6d5638d47fa942f9091eadaec",
+        "bench_image.go": "fc5d2f76f3d5f087f94b8f51ac1a175e71d862bdbcd48dccae2efd06125728a0",
+        "bench_image.js": "1212fec6b5aa45707eb9df68c606b8ac60844644cd086d51e9a17150f1572c86",
+        "bench_image.nim": "bbfc4a820b7fe2089a26daaf54c948ea187f1ffef096bf85e897ac83e9f781c4",
+        "bench_image.noqeri": "01b0754d89dd2f66bdd2705eb69a1a7c97ab1d26f7ceeb50d55eeb298c2f1594",
+        "bench_image.py": "aa051e4b0585d075cbb46287bea48e70c96bbf545cf609b6e8d11da59ee39a70",
+        "bench_image.rs": "19e82f0e33763a5c6db6c446d8e6565459f903789e1251c54c3ac29af09461fa",
+        "bench_image.zig": "34886d1fc367ac3c0fa0c959fd3e0537485647d64543cc85f2d6acf347589e6a"
+      }
+    },
+    "boot": {
+      "description": "Cold-start process warmup/boot time & baseline RSS",
+      "expected_checksum": 0,
+      "sources_sha256": {
+        "bench_boot.c": "f9ce254bd608d6fbc27fd9ddf83ebd6ca9acd0519a7d5facc7265ab1b5e03864",
+        "bench_boot.cpp": "057d64806af69d4c1df64533757aaa342384abce5fd4a1479af1a3af26a3bb4f",
+        "bench_boot.go": "2982f74951a4bcda9a7889b5ac8982f414d5c1df83ad768d6c73af55fe5f793b",
+        "bench_boot.js": "af2460165ad580a253fa63a2b40470b177d0940780b7430441a011858073f678",
+        "bench_boot.nim": "d51ced8adea2fc4e937931ff351eecd1cc872ecd2c2678cc905c5fca27bbba16",
+        "bench_boot.noqeri": "d765776f3d902ae251cec8f3bedfae252136f4ceaebf7e7adc949584da7ee20c",
+        "bench_boot.py": "d680cc0fe9337c3759a7fcc7cf00e79d9cc2c95266954ae5d8278130e1807ca0",
+        "bench_boot.rs": "ff591b770555d4e011ecc9ada875629b747fa27939bf4102a3253f11282fc7d3",
+        "bench_boot.zig": "f0fd28520c67b83be8f54c102c9c18524d1335227fc0bea5858834ca09be274a"
+      }
+    },
+    "bandwidth": {
+      "description": "64 MiB (8,388,608 x i64) streaming fill + transform + sum (256 MiB traffic)",
+      "expected_checksum": 12578678168,
+      "sources_sha256": {
+        "bench_bandwidth.c": "01b2b9172c35ee0c7bab0841bd74124533d0e4bf603ed3925f86e7eda794799f",
+        "bench_bandwidth.cpp": "a41474ddd4a5c0a32968b9068e2868d4e953ea9a556a0fa46866619d31cb6ac4",
+        "bench_bandwidth.go": "e49403b481197da0816573af0feb74ca9c04539f0496eb0a32adc733b3e0eda3",
+        "bench_bandwidth.js": "06a61b406dadeccda053225c15dda3434f889cd61e59e2f6820d525f11b42397",
+        "bench_bandwidth.nim": "11e13aece45a46ce393b65f20aa2983861257705f5a8ba0bac984538f1a7c563",
+        "bench_bandwidth.noqeri": "6b3d102b09f474ea888d0dca6815a5c1138121ca4df057a2895a1c3cfb62270d",
+        "bench_bandwidth.py": "41f829502e5b600feec90133db409a4f87313d4d34d0ff020ab233cde5d9aa55",
+        "bench_bandwidth.rs": "e2ee47b011492b6082a3866084acc11a7dddb667cd15a8f17cece6c25b917212",
+        "bench_bandwidth.zig": "81f94a6ddb5a3d55badffe26475ba0578f13ccca00ceeae3962f254a74ea5fc7"
+      }
+    },
+    "modulo_heavy": {
+      "description": "100,000,000 iteration modulo arithmetic (10x heavy)",
+      "expected_checksum": 49799997983,
+      "sources_sha256": {
+        "bench_modulo_heavy.c": "11525faf78c05fb01f53789fee3d6fe10bafc4bd7ddb3ab2e5ca4adc360ca236",
+        "bench_modulo_heavy.cpp": "6b19caf61f30c36ddcb8fbcc63415a95219d2efef71d1d9014bca157b0019a88",
+        "bench_modulo_heavy.go": "6c66dcf66246ce3e7b042546a46936d54059476a9a65d6395461bb02e1a024ee",
+        "bench_modulo_heavy.js": "831b76c9909597aacdd34da4613d007efaf885c4bc23f8cf6338cc84472fc6bd",
+        "bench_modulo_heavy.nim": "a9c58e49742e990c83dfff0787611e9f6be00feec6bfb100c71ad58e90112b32",
+        "bench_modulo_heavy.noqeri": "80e904241ba4993b11fd9b77c35050f3db1ef1e62abf4f3d4719fe386748f301",
+        "bench_modulo_heavy.py": "2ef0784396d1ddd26614676d0080a6b383265177671c2bf4ecb20ecf667f8c94",
+        "bench_modulo_heavy.rs": "a921c69d56591119b55e394b9b65d97b7128997f34f88b4ea26478a565ac1ec0",
+        "bench_modulo_heavy.zig": "c9b180715e7c945b35de976dc7d6507ac4426782f08acac540a281e92c2f5e1f"
+      }
+    },
+    "matrix_heavy": {
+      "description": "512x512 matrix multiplication (8x heavy)",
+      "expected_checksum": 317867008256,
+      "sources_sha256": {
+        "bench_matrix_heavy.c": "061e0e17c648b9c5556783aa21324effad88d19c305ec048290a122073e2f306",
+        "bench_matrix_heavy.cpp": "e39fa4999668afa1c97a1373dd9550f1f61c0ba29449337f744ad8070537fc2a",
+        "bench_matrix_heavy.go": "e6716135ac17943608f3cd7a4a133c54b5b17b6cf167a2b4787ddd80b15973e8",
+        "bench_matrix_heavy.js": "e8ec8d9e1f831ce5f620b013575759f7dc2a2166e61143a787da9fcb626a63a5",
+        "bench_matrix_heavy.nim": "114b44807ff988c156b5869577a7dd0ac80cc4a07c9245b442e68f80b1e2f7a0",
+        "bench_matrix_heavy.noqeri": "7c997b59afe80d76a1b773f4a0361c6ac9f27eb1643c733a2031f5466d3b5ee2",
+        "bench_matrix_heavy.py": "6e31ccb12cbb494a12db974cfd7c966e34280d0810f5092b808e036e6cf3dc12",
+        "bench_matrix_heavy.rs": "48a4a178cbd88d5e130a031a8841f14b419e7984753ea98993a528c0cb931178",
+        "bench_matrix_heavy.zig": "fa07329ed6c1416192f6e97127a957546b8a0a35af71e33b1f6f4a1d97248f7d"
+      }
+    },
+    "sort_heavy": {
+      "description": "8,000-element insertion sort (16x heavy)",
+      "expected_checksum": 2135401616236,
+      "sources_sha256": {
+        "bench_sort_heavy.c": "c0de04dd78280b0388677a2f3bc534c519f55f05b9369761c7fd8f858e61a64b",
+        "bench_sort_heavy.cpp": "db236be521ba5830c62912d5a900bc7485be284c4eeca80719a271966cb69c33",
+        "bench_sort_heavy.go": "99a8c34d2bef1ee8d9c23ce06f8aa99613a74ad9810dc238b906094c376240d6",
+        "bench_sort_heavy.js": "19af634298a3a68d9390a8b9767952332fd1be9aa4bf3cd722190edd5bd7c5c4",
+        "bench_sort_heavy.nim": "6ba4f372b9b8ef30218e254edf2e0ac4efbd9aeeec522b2d63aa93b441a4f540",
+        "bench_sort_heavy.noqeri": "e0f60382c9e452b3fc4ab9b5d77f0476967b00673de5a567ce77aa03475fec17",
+        "bench_sort_heavy.py": "3e714c4a80e3672525e26ca2731b5dbbdde309f8f3427f67c384b5c35f3ba7f8",
+        "bench_sort_heavy.rs": "d509a253274bc0692fea68b8b7d1643eb38d6a3c945518b7320d60f79ae0eecf",
+        "bench_sort_heavy.zig": "16c5e3b36c2c3f5d70874ad7bc36622834011f4441d32205da444212486d62f2"
+      }
+    },
+    "image_heavy": {
+      "description": "1024x1024 image buffer rendering (4x heavy)",
+      "expected_checksum": 8796092497920,
+      "sources_sha256": {
+        "bench_image_heavy.c": "c9b0a263fb3be43ef330304a46859f9474282aaecf9fc2fc264154674843e31c",
+        "bench_image_heavy.cpp": "9af4f8381975b4251bbacdbc9236c2188643bf5ca8784d90c6a4a52b0e43dfe3",
+        "bench_image_heavy.go": "18b0988212bd586ee36db1e4e1f25ad42eb99ab525bbd37042be5dea8855e221",
+        "bench_image_heavy.js": "10b25aa6a18b393fc52ab8c5111bad7037b89dcaccc63676492b915b8ae4f15f",
+        "bench_image_heavy.nim": "e971b16e1913b02f84b2414b52c487f4ff856a7071bdbd30d470c3a17ee90af0",
+        "bench_image_heavy.noqeri": "6c735fc94ce1b11dbd6ae77dc8dbf8d200850854696d2d35fefca05645f8b5ad",
+        "bench_image_heavy.py": "499de9667b07b02abca2d6df9c5f688f1f5a2bb236031f974f488870480b7479",
+        "bench_image_heavy.rs": "95b50529ce2598cc1ee6324ad704318a9e2cbf2e5201c0b163a8bba2b3c5361e",
+        "bench_image_heavy.zig": "a63faffb0a3af3cd45eb35e7053b7a6367492bdf65a3c4cf76ba167bb0549ced"
+      }
+    }
+  }
+}
