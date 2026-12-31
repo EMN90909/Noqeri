@@ -114,18 +114,34 @@ def check_differential_traps():
             else:
                 results.append(("emit_c_asan_ubsan", "SKIP", "asan_runtime_unavailable"))
 
-    # 6. REV tamper & replay determinism
-    if SELFHOST.exists():
-        with tempfile.TemporaryDirectory() as td:
-            src = pathlib.Path(td) / "rev_smoke.noqeri"
-            src.write_text("let x: int = 7\nprint(x * 6)\n")
-            binf = pathlib.Path(td) / "rev_bin"
-            trace = pathlib.Path(td) / "rev.trace"
-            run([str(SELFHOST), "build-exe", "--rev", str(src), "-o", str(binf)])
-            p1 = run([str(SELFHOST), "rev", "record", str(trace), str(binf)])
-            p2 = run([str(SELFHOST), "rev", "replay", str(trace), str(binf)])
-            assert p1.stdout.strip() == "42" and p2.stdout.strip() == "42"
-            results.append(("rev_record_replay_determinism", "PASS", "42==42"))
+    # 6. Native REV instrumentation is not available: require fail-closed CLI.
+    # Do not count executing an uninstrumented program twice as journal replay.
+    if SELFHOST.exists() and SHLITE.exists():
+        run(["bash", "tests/continuity/rev_native_journal_gate.sh", str(SELFHOST), str(SHLITE)])
+        results.append(("rev_native_journal_fail_closed", "PASS", "5 rejected paths; no false trace or execution"))
+    else:
+        results.append(("rev_native_journal_fail_closed", "SKIP", "native compiler or SHLite unavailable"))
+
+    # The hosted REV runtime has real journal interception. Exercise a real
+    # journal and fail if it cannot be verified/replayed or accepts tampering.
+    with tempfile.TemporaryDirectory() as td:
+        src = ROOT / "tests/rev_record_replay.noqeri"
+        trace = pathlib.Path(td) / "rev.nqrev"
+        lock = pathlib.Path(td) / "rev.lock"
+        proof = pathlib.Path(td) / "rev.proof"
+        run([str(NOQERI), "rev", "record", str(src), "--out", str(trace), "--lock", str(lock)])
+        assert trace.is_file() and trace.stat().st_size > 0, "REV record produced no journal"
+        run([str(NOQERI), "rev", "replay", str(trace), "--program", str(src)])
+        run([str(NOQERI), "rev", "verify", str(trace), "--program", str(src),
+             "--proof", str(proof), "--lock", str(lock)])
+        assert proof.is_file() and proof.stat().st_size > 0, "REV verify produced no proof"
+        tampered = pathlib.Path(td) / "tampered.nqrev"
+        data = bytearray(trace.read_bytes())
+        data[-10] ^= 1
+        tampered.write_bytes(data)
+        denied = run([str(NOQERI), "rev", "verify", str(tampered)], check=False)
+        assert denied.returncode > 0, "REV accepted a tampered journal or crashed"
+        results.append(("rev_hosted_record_replay_integrity", "PASS", "actual journal verified; tamper rejected"))
 
     # 7. Bounded parser/NIR fuzzing (25 random malformed inputs must not crash/SIGSEGV)
     if SELFHOST.exists():

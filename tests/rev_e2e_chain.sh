@@ -3,6 +3,9 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NOQERI_BIN="${ROOT_DIR}/Noqeri/build/noqeri"
+# The hosted compiler resolves the native emit-c compiler relative to cwd.
+# Other repository fixture paths and temporary artifacts below are absolute.
+cd "${ROOT_DIR}/Noqeri"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
