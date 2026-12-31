@@ -54,11 +54,29 @@ jobs:
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           -DBUILD_TESTING=ON
-          -DNOQERI_ENABLE_SANITIZERS=ON
+          # The full CMake graph includes legacy static native/AI targets whose
+          # consumers do not propagate sanitizer runtimes. Keep this qualification
+          # build deterministic and complete, then sanitize the compiler target
+          # separately below.
+          -DNOQERI_ENABLE_SANITIZERS=OFF
           -DNOQERI_USE_CCACHE=OFF
           -DNOQERI_REPRODUCIBLE_RELEASE=ON
       - name: Build compiler and test targets
         run: cmake --build build --parallel 2
+      - name: Build sanitized compiler target
+        env:
+          SOURCE_DATE_EPOCH: '0'
+          TZ: UTC
+          ZERO_AR_DATE: '1'
+        run: >-
+          cmake -S . -B build-sanitized -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DBUILD_TESTING=OFF
+          -DNOQERI_AI_OPENCL=OFF
+          -DNOQERI_ENABLE_SANITIZERS=ON
+          -DNOQERI_USE_CCACHE=OFF
+          -DNOQERI_REPRODUCIBLE_RELEASE=ON
+          && cmake --build build-sanitized --target noqeri --parallel 2
       - name: Run compiler security contracts
         run: sh tests/security_contract_gate.sh
       - name: Run focused C++ safety tests
