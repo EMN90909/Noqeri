@@ -471,6 +471,10 @@ function nqSemanticMarkGrowableListBindings(source: []u8, nodes: []NqAstNode, fi
 function nqSemanticCopySymbolType(node: *NqAstNode, symbol: *NqSymbol): void {
     if node == null || symbol == null { return }
     nqAstApplyType(node, symbol.typeCode, symbol.typeSymbol, symbol.elementTypeCode, symbol.elementTypeSymbol, symbol.arrayLength)
+    // Local references must carry the declaration identity, not a spelling
+    // hash. Source offsets uniquely identify declarations in the bundled AST.
+    // Name nodes have no expression child in extra; keep the AST ABI stable.
+    if node.tag == nqAstName() { node.extra = symbol.nameStart as isize }
 }
 
 function nqSemanticFail(context: *NqSemanticContext, node: *NqAstNode, status: isize): isize {

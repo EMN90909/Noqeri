@@ -336,7 +336,7 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         let aslc: []u8 = slice(argPtr, argLen)
         // "--unsafe"
         if nqCliEq8(aslc, 7306634593857514797 as u64, 8 as usize) {
-            flags = flags + 256
+            if (flags / 256) % 2 == 0 { flags = flags + 256 }
         } else if nqPureBytesEq(aslc, slice(chkPat)) {
             isCheckFlag = true
         } else if nqCliEq8(aslc, 28461 as u64, 2 as usize) {
@@ -377,7 +377,6 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         let outCap: usize = 16777216 as usize
         let outPtr: *u8 = nqPureAlloc(outCap)
         let manFlags: int = flags
-        if (manFlags / 256) % 2 == 0 { manFlags = manFlags + 256 }
         let mode: int = 6 + manFlags
         let fmode: i64 = 420 as i64
         if isManExe {

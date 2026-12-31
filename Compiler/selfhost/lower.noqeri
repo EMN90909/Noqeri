@@ -223,7 +223,13 @@ function nqLowerBinaryOpcode(encoded: u32): int {
 
 function nqLowerNodeSymbol(source: []u8, nodes: []NqAstNode, index: isize): u64 {
     if index < 0 as isize || index as usize >= len(nodes) { return 0 as u64 }
-    return nqNirSymbolId(source, nodes[index as usize].start, nodes[index as usize].end)
+    let name: *NqAstNode = &nodes[index as usize]
+    // Keep local declaration identities disjoint from externally visible
+    // symbol hashes, the synthetic entry and compiler temporary IDs.
+    if name.tag == nqAstName() && name.extra >= 0 as isize {
+        return 281474976710656 as u64 + name.extra as u64
+    }
+    return nqNirSymbolId(source, name.start, name.end)
 }
 
 function nqLowerNodeWidth(node: *NqAstNode): usize {
@@ -1023,7 +1029,7 @@ export function nqLowerFunction(source: []u8, nodes: []NqAstNode, nodeIndex: isi
         let reg: isize = nqLowerAllocRegister(state)
         let emitted: isize = nqLowerEmit(instructions, state, nqNirParameter(), reg)
         if emitted < 0 as isize { return emitted }
-        instructions[emitted as usize].symbol = nqNirSymbolId(source, paramName.start, paramName.end)
+        instructions[emitted as usize].symbol = nqLowerNodeSymbol(source, nodes, param.left)
         instructions[emitted as usize].immediate = parameterIndex as i64
         instructions[emitted as usize].typeCode = param.typeCode
         instructions[emitted as usize].sourceStart = paramName.start
