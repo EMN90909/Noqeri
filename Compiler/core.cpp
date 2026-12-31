@@ -44,6 +44,7 @@ CompileResult compileProgram(Program program,Diagnostics diagnostics,const Compi
     reportPass("type_check",t0);
     t0=Clock::now();
     if(!SafetyAnnotator{}.check(result.ast,result.diagnostics,options.allowUnsafe))return result;
+    if(options.secure&&!SecurityContractChecker{}.check(result.ast,result.diagnostics))return result;
     if(!SendSyncChecker{}.check(result.ast,result.diagnostics,options.allowUnsafe))return result;
     reportPass("safety_send_sync",t0);
     t0=Clock::now();

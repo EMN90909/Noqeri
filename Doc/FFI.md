@@ -17,6 +17,15 @@ Ownership rules are intentionally explicit:
 
 These conventions apply to C hosts, dynamic-library hosts and future language bindings around ABI v2.
 
+## Secure compiler profile
+
+Use `noqeri check --secure app.noqeri` for release-facing source checks. In
+addition to the ordinary safe default, this profile requires every foreign
+declaration to use the explicit stable marker `@abi("C")`; calls must still be
+isolated in `unsafe { ... }`. Declarations without an ABI marker remain
+available to legacy integrations only when they are compiled outside the
+secure profile.
+
 ## Qualified portable C callback ABI
 
 The portable C backend (`--backend=c`) now qualifies a narrow, explicit C boundary:

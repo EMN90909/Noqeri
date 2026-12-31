@@ -107,4 +107,23 @@ bool SafetyAnnotator::check(const Program& program,Diagnostics& diagnostics,bool
     Annotator(diagnostics,allowUnsafe).program(program);
     return diagnostics.items().size()==before;
 }
+
+bool SecurityContractChecker::check(const Program& program,Diagnostics& diagnostics)const {
+    const auto before=diagnostics.items().size();
+    for(const auto& statement:program.statements) {
+        const auto fn=std::dynamic_pointer_cast<FunctionStmt>(statement);
+        if(!fn)continue;
+        if(fn->abiName&&*fn->abiName!="C") {
+            diagnostics.error("NQR-TIB1004",fn->span,
+                "secure mode permits only the stable C foreign ABI, found '"+*fn->abiName+"'",
+                "use @abi(\"C\") and keep the call inside an explicit unsafe block");
+        }
+        if(fn->isExtern&&(!fn->abiName||*fn->abiName!="C")) {
+            diagnostics.error("NQR-TIB1004",fn->span,
+                "secure mode requires every foreign declaration to specify @abi(\"C\")",
+                "add @abi(\"C\") immediately before the extern declaration and isolate calls in unsafe { ... }");
+        }
+    }
+    return diagnostics.items().size()==before;
+}
 } // namespace noe

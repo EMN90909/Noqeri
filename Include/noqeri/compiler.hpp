@@ -42,7 +42,8 @@ class TypeChecker { public: explicit TypeChecker(Diagnostics& diagnostics); bool
     std::optional<CursorLayout> cursorLayout(const Type& base,Type* valueType=nullptr) const; Type substituteGeneric(const Type& type,const std::unordered_map<std::string,Type>& bindings) const; bool bindGeneric(const Type& pattern,const Type& actual,std::unordered_map<std::string,Type>& bindings) const; Diagnostics& diagnostics_; std::vector<std::unordered_map<std::string,Type>> scopes_; std::vector<std::unordered_map<std::string,bool>> constScopes_; std::vector<std::unordered_set<std::string>> movedScopes_; std::vector<std::unordered_map<std::string,std::shared_ptr<LambdaExpr>>> lambdaScopes_; std::unordered_map<std::string,FunctionType> functions_; std::unordered_map<std::string,RecordType> records_; std::unordered_map<std::string,std::vector<EffectOpDecl>> effects_; std::unordered_set<std::string> activeGenericParams_; std::unordered_set<std::string> activeEffects_; Type currentReturn_{}; bool insideFunction_=false; std::size_t loopDepth_=0; };
 
 class BorrowChecker { public: bool check(const Program& program,Diagnostics& diagnostics) const; };
-class SafetyAnnotator { public: bool check(const Program& program,Diagnostics& diagnostics,bool allowUnsafe=true) const; };
+class SafetyAnnotator { public: bool check(const Program& program,Diagnostics& diagnostics,bool allowUnsafe=false) const; };
+class SecurityContractChecker { public: bool check(const Program& program,Diagnostics& diagnostics) const; };
 class Lowerer { public: NirProgram lower(const Program& program); private: void lowerStmt(NirFunction& fn,const StmtPtr& stmt); void lowerBranchCondition(NirFunction& fn,const ExprPtr& cond,std::vector<std::size_t>& falseJumps); Reg lowerExpr(NirFunction& fn,const ExprPtr& expr); Reg lowerAddress(NirFunction& fn,const ExprPtr& expr); Reg emit(NirFunction& fn,NirInstruction instruction); void pushBindings(); void popBindings(); void bind(const std::string& name); std::string binding(const std::string& name) const; std::vector<std::string> ownedListVariables_; std::vector<std::size_t> loopOwnedBoundaries_; void closeOwnedLists(NirFunction& fn,std::size_t boundary); std::vector<StmtPtr> deferredStatements_; std::vector<std::size_t> loopDeferredBoundaries_; void runDeferredStatements(NirFunction& fn,std::size_t boundary); std::vector<std::vector<std::size_t>> breakJumps_; std::vector<std::vector<std::size_t>> continueJumps_; std::vector<std::unordered_map<std::string,std::string>> bindingScopes_; std::size_t bindingSerial_=0; };
 enum class OptimizationLevel { O0, O1, O2, O3, Os, Oz };
 class OptimizationPass { public: virtual ~OptimizationPass()=default; virtual const char* name() const=0; virtual bool run(NirFunction& function) const=0; };
@@ -54,7 +55,8 @@ struct CompileOptions {
     std::string isa="generic";
     bool thinLto=false;
     bool staticLink=false;
-    bool allowUnsafe=true;
+    bool allowUnsafe=false;
+    bool secure=false;
     bool release=false;
     bool freestanding=false;
     bool visibilityHidden=false;
