@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // Bundled Noqeri-authored UI components: no React, JSX, TypeScript or npm.
+//
+// Web-view syntax boundary:
+// - Reusable components use: component Name(args...) { ... }
+// - General Noqeri conditionals use: if condition { ... } else { ... }
+// - General Noqeri repeated rendering uses: for item in values { ... }
+// - Native client views currently accept the bounded component/view subset;
+//   dynamic list/conditional rendering belongs in a route/backend/template until
+//   the corresponding web compiler construct is qualified.
+//
+// Field controls use ordinary HTML semantics so server-driven forms work with
+// JavaScript disabled. For client-side enhancement, on.input / on.change are
+// supported by the native client compiler for input, textarea and select controls.
+
 module noqeri.web.ui
 
 component Heading(label: string) {
@@ -106,3 +119,37 @@ component TextAreaField(labelText: string, fieldId: string, hint: string) {
         textarea id: fieldId name: fieldId placeholder: hint {}
     }
 }
+
+component SelectField(labelText: string, fieldId: string, firstValue: string, firstLabel: string) {
+    div class: "nq-field" {
+        label for: fieldId { labelText }
+        select id: fieldId name: fieldId {
+            option value: firstValue { firstLabel }
+        }
+    }
+}
+
+component CheckboxField(labelText: string, fieldId: string) {
+    label class: "nq-check" {
+        input id: fieldId name: fieldId type: "checkbox" {}
+        span { labelText }
+    }
+}
+
+// Example application shape:
+//
+// route "/editor" {
+//     main {
+//         ui.PageHeader("Writing", "Document editor", "Edit and review without JavaScript.")
+//         form on.submit { saveDocument(form) } {
+//             ui.TextField("Title", "title", "Document title")
+//             ui.TextAreaField("Body", "body", "Write...")
+//             ui.SelectField("Category", "category", "memo", "Memo")
+//             ui.CheckboxField("Reviewed", "reviewed")
+//             ui.SubmitButton("Save")
+//         }
+//         aside {
+//             for item in reviewItems { ui.Card(item.title, item.status) }
+//         }
+//     }
+// }
