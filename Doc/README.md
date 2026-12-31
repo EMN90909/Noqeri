@@ -65,6 +65,7 @@ Public documentation is organized below so you can learn the language, look up e
 ## 6. Web, Data, Distributed & AI Subsystems
 
 - [Native Web Guide](WEB_NATIVE.md) & [Web Framework](WEB_FRAMEWORK.md) — JS-free HTML/CSS rendering, one-file apps, and optional reactive client.
+- [Web Application Guide](WEB_APPLICATION_GUIDE.md) — canonical app/auth/dashboard/frontend/backend structure, CSS/JS asset integration, no-JavaScript editor patterns, and the current email/password authentication boundary.
 - [NQON Format](NQON.md) & [NoeSQL](NOESQL.md) — Portable manifest format and native relational SQL engine.
 - [PGAS Distributed](PGAS.md) & [GPU / Shaders](GPU_SHADER_V3.md) — Partitioned global address space and WebGPU WGSL / compute backends.
 - [AI Framework](AI_FRAMEWORK.md) — Experimental tensor differentiation and transformer research add-on.
