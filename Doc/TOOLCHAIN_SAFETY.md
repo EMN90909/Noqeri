@@ -10,6 +10,19 @@ Noqeri now runs the following checks as part of the normal compile pipeline:
 6. The unified AOT adapter reuses checked portable C lowering and invokes clang for LLVM IR generation. `-flto=thin` is selected when ThinLTO is requested; CUDA fails closed unless a CUDA toolchain is installed.
 7. Loom links object files into a single executable, with an explicit static-link mode that passes `-static` to the host linker.
 
+The hosted compiler now uses the same safe default as the self-hosted pipeline:
+raw pointers, atomics, inline assembly, host calls and foreign calls must be in
+an explicit `unsafe { ... }` block. `--unsafe` is retained only as an explicit
+legacy compatibility switch. `--secure` additionally requires every `extern`
+declaration to carry `@abi("C")` and rejects non-C ABI annotations. Foreign
+calls still remain isolated by the lexical unsafe boundary.
+
+Networking, parsing and cryptography are capability effects (`Network`,
+`Parser`, and `Crypto`). A function must declare the capability after its
+return type, for example `function fetch(): string uses Network { ... }`.
+Effect calls lower to `EffectCall`, which the optimizer treats as a side-effect
+barrier and the checked IR verifier validates before every backend consumes it.
+
 Use `noqeri toolchain` to print the active capability contract. The focused regression is `noqeri-toolchain-test`; the full checks are:
 
 ```sh

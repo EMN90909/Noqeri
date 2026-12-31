@@ -279,6 +279,26 @@ bool TypeChecker::check(const Program&program){
     effects_["Timer"]={{"micros",{},std::string("int"),{}},{"delayMs",{{"ms",std::string("int"),{}}},std::nullopt,{}}};
     effects_["ADC"]={{"sample",{{"channel",std::string("int"),{}}},std::string("int"),{}}};
     effects_["MMIO"]={{"read32",{{"addr",std::string("usize"),{}}},std::string("u32"),{}},{"write32",{{"addr",std::string("usize"),{}},{"val",std::string("u32"),{}}},std::nullopt,{}}};
+    // Networking, parsing and cryptography are explicit capabilities. They
+    // cannot become ambient calls merely because a provider is linked into
+    // the runtime; callers must declare the capability with `uses`.
+    effects_["Network"]={{
+        {"connect",{{"host",std::string("string"),{}},{"port",std::string("u16"),{}}},std::string("usize"),{}},
+        {"request",{{"url",std::string("string"),{}}},std::string("string"),{}},
+        {"tlsConnect",{{"host",std::string("string"),{}}},std::string("usize"),{}},
+        {"read",{{"handle",std::string("usize"),{}}},std::string("string"),{}},
+        {"write",{{"handle",std::string("usize"),{}},{"data",std::string("string"),{}}},std::string("usize"),{}}
+    }};
+    effects_["Crypto"]={{
+        {"randomBytes",{{"count",std::string("usize"),{}}},std::string("string"),{}},
+        {"hash",{{"data",std::string("string"),{}}},std::string("string"),{}},
+        {"verify",{{"data",std::string("string"),{}},{"signature",std::string("string"),{}}},std::string("bool"),{}},
+        {"seal",{{"data",std::string("string"),{}},{"key",std::string("string"),{}}},std::string("string"),{}}
+    }};
+    effects_["Parser"]={{
+        {"parse",{{"input",std::string("string"),{}}},std::string("string"),{}},
+        {"validate",{{"input",std::string("string"),{}}},std::string("bool"),{}}
+    }};
 
     for(const auto&stmt:program.statements)if(auto eff=std::dynamic_pointer_cast<EffectStmt>(stmt)){
         effects_[eff->name]=eff->operations;

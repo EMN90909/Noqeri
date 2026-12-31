@@ -162,7 +162,7 @@ void usage() {
               << "  lsp                               run JSON-RPC language server\n\n"
               << "optimization: -O0 -O1 -O2 -O3 -Os -Oz\n"
               << "backend flags: --backend=llvm|c --isa=generic|sse4.2|avx2|avx512|neon --thinlto --static|--dynamic\n"
-              << "safety: --safe requires explicit unsafe blocks; --unsafe retains legacy trusted mode\n";
+              << "safety: safe mode is the default; --secure also requires explicit C ABI declarations; --unsafe opts into legacy trusted mode\n";
 }
 
 std::optional<OptimizationLevel> parseOptimization(const std::string& arg) {
@@ -209,6 +209,7 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
 #endif
         }
         else if (std::string(argv[i]) == "--safe") options.allowUnsafe = false;
+        else if (std::string(argv[i]) == "--secure") { options.secure = true; options.allowUnsafe = false; }
         else if (std::string(argv[i]) == "--unsafe") options.allowUnsafe = true;
         else if (std::string(argv[i]) == "--time-passes") options.timePasses = true;
         else if (std::string(argv[i]) == "--no-parallel") { options.parallel = false; options.jobs = 1; }
@@ -225,6 +226,7 @@ CompileOptions optionsFromArgs(int argc, char** argv, const std::string& target)
             if (options.jobs == 1) options.parallel = false;
         }
     }
+    if(options.secure) options.allowUnsafe=false;
     return options;
 }
 
@@ -814,7 +816,7 @@ int main(int argc, char** argv) {
         for (int i = 2; i < argc; ++i) {
             const std::string flag(argv[i]);
             if (flag == "--json" || flag == "--diagnostics=json" || flag == "--format=json" || flag == "--format=nqon" ||
-                flag == "--unsafe" || flag == "--safe" || flag == "--dev" || flag == "--session" || flag == "--watch" || flag == "--time-passes" || flag == "--no-parallel" ||
+                flag == "--unsafe" || flag == "--safe" || flag == "--secure" || flag == "--dev" || flag == "--session" || flag == "--watch" || flag == "--time-passes" || flag == "--no-parallel" ||
                 flag.rfind("--jobs=", 0) == 0 || parseOptimization(flag)) continue;
             if ((flag == "-j" || flag == "--jobs") && i + 1 < argc) { ++i; continue; }
             if (flag.rfind("-j", 0) == 0 && flag.size() > 2 && std::isdigit(static_cast<unsigned char>(flag[2]))) continue;

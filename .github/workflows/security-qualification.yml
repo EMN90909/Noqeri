@@ -1,0 +1,65 @@
+name: Compiler security qualification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Compiler/**'
+      - 'Include/noqeri/**'
+      - 'Lib/std/**'
+      - 'scripts/security/**'
+      - 'tests/security_contract_gate.sh'
+      - 'CMakeLists.txt'
+      - 'project.nqon'
+      - 'noqeri.lock'
+      - '.github/dependabot.yml'
+      - '.github/workflows/security-qualification.yml'
+  pull_request:
+    paths:
+      - 'Compiler/**'
+      - 'Include/noqeri/**'
+      - 'Lib/std/**'
+      - 'scripts/security/**'
+      - 'tests/security_contract_gate.sh'
+      - 'CMakeLists.txt'
+      - 'project.nqon'
+      - 'noqeri.lock'
+      - '.github/dependabot.yml'
+      - '.github/workflows/security-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install compiler and security tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake ninja-build clang gcc python3
+      - name: Inventory and validate dependencies
+        run: python3 scripts/security/dependency_inventory.py --check
+      - name: Configure reproducible sanitized compiler
+        env:
+          SOURCE_DATE_EPOCH: '0'
+          TZ: UTC
+          ZERO_AR_DATE: '1'
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DBUILD_TESTING=ON
+          -DNOQERI_ENABLE_SANITIZERS=ON
+          -DNOQERI_USE_CCACHE=OFF
+          -DNOQERI_REPRODUCIBLE_RELEASE=ON
+      - name: Build compiler and test targets
+        run: cmake --build build --parallel 2
+      - name: Run compiler security contracts
+        run: sh tests/security_contract_gate.sh
+      - name: Run focused C++ safety tests
+        run: ctest --test-dir build --output-on-failure -R '(^noqeri-(toolchain|leash|loan|grammar))'
