@@ -158,8 +158,10 @@ function nqNativeFinishPipeline(baseMode: int, emitExec: bool, matrixTid: int, s
     if cv < 0 as isize { return cv }
     if baseMode == 13 { return contRep.observedCaps as isize }
 
+    let revOrder: u64 = nqRevOrderFingerprint(fnSlice,inSlice)
     let etchStats: NqEtchStats
     nqEtchOptimizeProgram(fnSlice, inSlice, &etchStats)
+    if revOrder != nqRevOrderFingerprint(fnSlice,inSlice) { return -920 as isize }
     let verifyErr: isize = -1 as isize
     if !nqNirVerifyProgram(fnSlice, inSlice, &verifyErr) { return -905 as isize }
 

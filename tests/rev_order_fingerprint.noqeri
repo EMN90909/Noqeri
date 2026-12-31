@@ -1,0 +1,30 @@
+import "../Compiler/selfhost/rev.noqeri"
+
+function runOrderGate(): int {
+    let fnInfo: [NqNirFunction; 1]
+    fnInfo[0].symbol = 77 as u64
+    fnInfo[0].nameStart = 0 as usize
+    fnInfo[0].nameEnd = 1 as usize
+    fnInfo[0].firstInstruction = 0 as usize
+    fnInfo[0].instructionCount = 2 as usize
+    fnInfo[0].parameterCount = 0 as usize
+    fnInfo[0].flags = 0 as u32
+    let code: [NqNirInstruction; 2]
+    nqNirInstructionInit(&code[0],nqNirEffectCall(),0 as isize)
+    code[0].symbol = 11 as u64
+    code[0].flags = nqNirFlagEffect()
+    nqNirInstructionInit(&code[1],nqNirEffectCall(),1 as isize)
+    code[1].symbol = 22 as u64
+    code[1].flags = nqNirFlagEffect()
+    let before: u64 = nqRevOrderFingerprint(slice(fnInfo),slice(code))
+    if before != nqRevOrderFingerprint(slice(fnInfo),slice(code)) { return 1 }
+    code[0].symbol = 22 as u64
+    code[1].symbol = 11 as u64
+    if before == nqRevOrderFingerprint(slice(fnInfo),slice(code)) { return 2 }
+    code[0].symbol = 11 as u64
+    code[1].symbol = 22 as u64
+    nqNirInstructionInit(&code[1],nqNirNop(),nqNirNoValue())
+    if before == nqRevOrderFingerprint(slice(fnInfo),slice(code)) { return 3 }
+    return 0
+}
+print(runOrderGate())

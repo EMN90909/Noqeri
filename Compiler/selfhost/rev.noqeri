@@ -1,6 +1,7 @@
 module noqeri.compiler.selfhost.rev
 import "nir.noqeri"
 import "continuity.noqeri"
+import "lexer.noqeri"
 
 // Pure-Noqeri Replayable Effect Virtualization (REV) Runtime & Static Analyzer.
 // Implements:
@@ -42,51 +43,56 @@ function nqRevMix(digest: u64, value: u64): u64 {
     return h * (1099511628211 as u64)
 }
 
-function nqRevHas3(source: []u8, start: usize, end: usize, a: int, b: int, c: int): bool {
-    if start >= end || end > len(source) || end - start < 3 as usize { return false }
-    let i: usize = start
-    while i + 3 as usize <= end {
-        if source[i] == a as u8 && source[i + 1 as usize] == b as u8 && source[i + 2 as usize] == c as u8 {
-            return true
-        }
+function nqRevNameEqual(source: []u8, start: usize, end: usize, lit: []u8): bool {
+    if start > end || end > len(source) || end - start != len(lit) { return false }
+    let i: usize = 0 as usize
+    while i < len(lit) {
+        let c: u8 = source[start+i]
+        if c >= 65 as u8 && c <= 90 as u8 { c = c + 32 as u8 }
+        if c != lit[i] { return false }
         i = i + 1 as usize
     }
-    return false
-}
-
-function nqRevHas4(source: []u8, start: usize, end: usize, a: int, b: int, c: int, d: int): bool {
-    if start >= end || end > len(source) || end - start < 4 as usize { return false }
-    let i: usize = start
-    while i + 4 as usize <= end {
-        if source[i] == a as u8 && source[i + 1 as usize] == b as u8 &&
-           source[i + 2 as usize] == c as u8 && source[i + 3 as usize] == d as u8 {
-            return true
-        }
-        i = i + 1 as usize
-    }
-    return false
+    return true
 }
 
 export function nqRevClassifyCall(source: []u8, start: usize, end: usize): int {
-    if nqRevHas4(source, start, end, 103, 112, 105, 111) { return nqEffectCatGpio() } // gpio
-    if nqRevHas3(source, start, end, 105, 50, 99) { return nqEffectCatI2c() } // i2c
-    if nqRevHas3(source, start, end, 115, 112, 105) { return nqEffectCatSpi() } // spi
-    if nqRevHas4(source, start, end, 117, 97, 114, 116) { return nqEffectCatUart() } // uart
-    if nqRevHas4(source, start, end, 116, 105, 109, 101) { return nqEffectCatTimer() } // time/timer
-    if nqRevHas3(source, start, end, 97, 100, 99) { return nqEffectCatAdc() } // adc
-    if nqRevHas4(source, start, end, 109, 109, 105, 111) { return nqEffectCatMmio() } // mmio
-    if nqRevHas4(source, start, end, 99, 108, 111, 99) { return nqEffectCatClock() } // cloc
-    if nqRevHas4(source, start, end, 114, 97, 110, 100) { return nqEffectCatRandom() } // rand
-    if nqRevHas4(source, start, end, 104, 116, 116, 112) || nqRevHas4(source, start, end, 115, 111, 99, 107) || nqRevHas3(source, start, end, 110, 101, 116) {
-        return nqEffectCatNetwork()
+    if start >= end || end > len(source) { return nqEffectCatUnknown() }
+    let name: NqToken
+    let next: usize = nqCompilerNextToken(source,start,&name)
+    if name.kind != nqTokenIdentifier() || name.end > end { return nqEffectCatUnknown() }
+    let rest: usize = nqCompilerSkipTrivia(source,next)
+    if rest < end {
+        if source[rest] != 46 as u8 { return nqEffectCatUnknown() }
+        let operation: NqToken
+        nqCompilerNextToken(source,rest+1 as usize,&operation)
+        if operation.kind != nqTokenIdentifier() || operation.end > end || nqCompilerSkipTrivia(source,operation.end) < end { return nqEffectCatUnknown() }
+        if nqRevNameEqual(source,name.start,name.end,slice([103 as u8, 112 as u8, 105 as u8, 111 as u8])) { return nqEffectCatGpio() }
+        if nqRevNameEqual(source,name.start,name.end,slice([105 as u8, 50 as u8, 99 as u8])) { return nqEffectCatI2c() }
+        if nqRevNameEqual(source,name.start,name.end,slice([115 as u8, 112 as u8, 105 as u8])) { return nqEffectCatSpi() }
+        if nqRevNameEqual(source,name.start,name.end,slice([117 as u8, 97 as u8, 114 as u8, 116 as u8])) { return nqEffectCatUart() }
+        if nqRevNameEqual(source,name.start,name.end,slice([116 as u8, 105 as u8, 109 as u8, 101 as u8, 114 as u8])) { return nqEffectCatTimer() }
+        if nqRevNameEqual(source,name.start,name.end,slice([97 as u8, 100 as u8, 99 as u8])) { return nqEffectCatAdc() }
+        if nqRevNameEqual(source,name.start,name.end,slice([109 as u8, 109 as u8, 105 as u8, 111 as u8])) { return nqEffectCatMmio() }
+        if nqRevNameEqual(source,name.start,name.end,slice([99 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8])) { return nqEffectCatClock() }
+        if nqRevNameEqual(source,name.start,name.end,slice([114 as u8, 97 as u8, 110 as u8, 100 as u8, 111 as u8, 109 as u8])) { return nqEffectCatRandom() }
+        if nqRevNameEqual(source,name.start,name.end,slice([104 as u8, 116 as u8, 116 as u8, 112 as u8])) { return nqEffectCatNetwork() }
+        if nqRevNameEqual(source,name.start,name.end,slice([110 as u8, 101 as u8, 116 as u8, 119 as u8, 111 as u8, 114 as u8, 107 as u8])) { return nqEffectCatNetwork() }
+        if nqRevNameEqual(source,name.start,name.end,slice([115 as u8, 111 as u8, 99 as u8, 107 as u8, 101 as u8, 116 as u8])) { return nqEffectCatNetwork() }
+        if nqRevNameEqual(source,name.start,name.end,slice([119 as u8, 101 as u8, 98 as u8, 114 as u8, 101 as u8, 113 as u8, 117 as u8, 101 as u8, 115 as u8, 116 as u8])) { return nqEffectCatNetwork() }
+        if nqRevNameEqual(source,name.start,name.end,slice([102 as u8, 105 as u8, 108 as u8, 101 as u8, 115 as u8, 121 as u8, 115 as u8, 116 as u8, 101 as u8, 109 as u8])) { return nqEffectCatFileSystem() }
+        if nqRevNameEqual(source,name.start,name.end,slice([102 as u8, 105 as u8, 108 as u8, 101 as u8])) { return nqEffectCatFileSystem() }
+        if nqRevNameEqual(source,name.start,name.end,slice([115 as u8, 116 as u8, 100 as u8, 111 as u8, 117 as u8, 116 as u8])) { return nqEffectCatStdout() }
+        return nqEffectCatUnknown()
     }
-    if nqRevHas4(source, start, end, 102, 105, 108, 101) || nqRevHas4(source, start, end, 114, 101, 97, 100) ||
-       nqRevHas4(source, start, end, 119, 114, 105, 116) {
-        return nqEffectCatFileSystem()
-    }
-    if nqRevHas4(source, start, end, 112, 114, 105, 110) {
-        return nqEffectCatStdout()
-    }
+    if nqRevNameEqual(source,name.start,name.end,slice([99 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8, 95 as u8, 110 as u8, 111 as u8, 119 as u8])) { return nqEffectCatClock() }
+    if nqRevNameEqual(source,name.start,name.end,slice([114 as u8, 97 as u8, 110 as u8, 100 as u8, 111 as u8, 109 as u8, 95 as u8, 110 as u8, 101 as u8, 120 as u8, 116 as u8])) { return nqEffectCatRandom() }
+    if nqRevNameEqual(source,name.start,name.end,slice([104 as u8, 116 as u8, 116 as u8, 112 as u8, 95 as u8, 103 as u8, 101 as u8, 116 as u8])) { return nqEffectCatNetwork() }
+    if nqRevNameEqual(source,name.start,name.end,slice([104 as u8, 116 as u8, 116 as u8, 112 as u8, 95 as u8, 112 as u8, 111 as u8, 115 as u8, 116 as u8])) { return nqEffectCatNetwork() }
+    if nqRevNameEqual(source,name.start,name.end,slice([115 as u8, 111 as u8, 99 as u8, 107 as u8, 101 as u8, 116 as u8, 95 as u8, 114 as u8, 101 as u8, 97 as u8, 100 as u8])) { return nqEffectCatNetwork() }
+    if nqRevNameEqual(source,name.start,name.end,slice([115 as u8, 111 as u8, 99 as u8, 107 as u8, 101 as u8, 116 as u8, 95 as u8, 119 as u8, 114 as u8, 105 as u8, 116 as u8, 101 as u8])) { return nqEffectCatNetwork() }
+    if nqRevNameEqual(source,name.start,name.end,slice([102 as u8, 105 as u8, 108 as u8, 101 as u8, 95 as u8, 114 as u8, 101 as u8, 97 as u8, 100 as u8])) { return nqEffectCatFileSystem() }
+    if nqRevNameEqual(source,name.start,name.end,slice([102 as u8, 105 as u8, 108 as u8, 101 as u8, 95 as u8, 119 as u8, 114 as u8, 105 as u8, 116 as u8, 101 as u8])) { return nqEffectCatFileSystem() }
+    if nqRevNameEqual(source,name.start,name.end,slice([112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8])) { return nqEffectCatStdout() }
     return nqEffectCatUnknown()
 }
 
@@ -128,6 +134,40 @@ export function nqRevAnalyzeProgram(source: []u8, functions: []NqNirFunction, in
         fi = fi + 1 as usize
     }
     return 0 as isize
+}
+
+// Optimizers are in-place. Hash the original static identity and position of
+// every call and volatile/atomic boundary. This is a regression guard, not a
+// formal proof of dynamic control flow or argument value equivalence.
+export function nqRevOrderFingerprint(functions: []NqNirFunction, instructions: []NqNirInstruction): u64 {
+    let digest: u64 = 14695981039346656037 as u64
+    let fi: usize = 0 as usize
+    while fi < len(functions) {
+        let f: *NqNirFunction = &functions[fi]
+        if f.firstInstruction > len(instructions) || f.instructionCount > len(instructions)-f.firstInstruction { return 0 as u64 }
+        let pc: usize = f.firstInstruction
+        let end: usize = pc+f.instructionCount
+        while pc < end {
+            let ins: *NqNirInstruction = &instructions[pc]
+            if ins.opcode == nqNirCall() || ins.opcode == nqNirEffectCall() ||
+                (ins.opcode >= nqNirAtomicLoad() && ins.opcode <= nqNirFence()) ||
+                ins.opcode == nqNirAsm() ||
+                (ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 ||
+                (ins.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32 {
+                digest = nqRevMix(digest,f.symbol)
+                digest = nqRevMix(digest,(pc-f.firstInstruction) as u64)
+                digest = nqRevMix(digest,ins.opcode as u64)
+                digest = nqRevMix(digest,ins.symbol)
+                digest = nqRevMix(digest,ins.flags as u64)
+                digest = nqRevMix(digest,ins.width as u64)
+                digest = nqRevMix(digest,ins.sourceStart as u64)
+                digest = nqRevMix(digest,ins.sourceEnd as u64)
+            }
+            pc = pc+1 as usize
+        }
+        fi = fi+1 as usize
+    }
+    return digest
 }
 
 // ---------- Pure-Noqeri Bitwise & Endian Primitives ----------
@@ -316,7 +356,7 @@ function nqRevSha256Block(st: []u32, blk: []u8, off: usize): void {
 }
 
 export function nqRevSha256Range(data: []u8, start: usize, count: usize, out32: []u8): isize {
-    if len(out32) < 32 as usize || start + count > len(data) { return -921 as isize }
+    if len(out32) < 32 as usize || start > len(data) || count > len(data)-start { return -921 as isize }
     let st: [u32; 8] = [
         0x6a09e667 as u32, 0xbb67ae85 as u32, 0x3c6ef372 as u32, 0xa54ff53a as u32,
         0x510e527f as u32, 0x9b05688c as u32, 0x1f83d9ab as u32, 0x5be0cd19 as u32
@@ -666,6 +706,7 @@ export function nqRevValidateTraceBuffer(trace: []u8): isize {
     while ev < evCount {
         if pos + 9 as usize > n { return -924 as isize }
         let sens: u8 = trace[pos]
+        if sens > 1 as u8 { return -924 as isize }
         let idLen: usize = nqRevLoadLe32(trace, pos + 1 as usize) as usize
         let pLen: usize = nqRevLoadLe32(trace, pos + 5 as usize) as usize
         if idLen > 65536 as usize || pLen > 1048576 as usize { return -925 as isize }
@@ -726,6 +767,153 @@ export function nqRevVerifyProof(verifierKey: []u8, rootHash32: []u8, eventCount
         i = i + 1 as usize
     }
     if diff != 0 as u8 { return -923 as isize }
+    return 0 as isize
+}
+
+record NqRevJournalWriter {
+    head: usize
+    count: usize
+    sealed: bool
+}
+export function nqRevJournalBegin(writer: *NqRevJournalWriter,backing: []u8): isize {
+    if writer == null || len(backing) < 12 as usize { return -928 as isize }
+    writer.head = 12 as usize
+    writer.count = 0 as usize
+    writer.sealed = false
+    backing[0] = 78 as u8 backing[1] = 81 as u8 backing[2] = 82 as u8
+    backing[3] = 69 as u8 backing[4] = 86 as u8 backing[5] = 51 as u8
+    backing[6] = 0 as u8 backing[7] = 1 as u8
+    nqRevStoreLe32(backing,8 as usize,0 as u32)
+    return 0 as isize
+}
+export function nqRevJournalAppend(writer: *NqRevJournalWriter,backing: []u8,sensitivity: u8,id: []u8,payload: []u8,resultHash: []u8): isize {
+    if writer == null || writer.sealed || sensitivity > 1 as u8 || len(id) == 0 as usize ||
+        len(id) > 65536 as usize || len(payload) > 1048576 as usize || len(resultHash) != 32 as usize ||
+        writer.count >= 1048576 as usize { return -928 as isize }
+    let size: usize = 73 as usize+len(id)+len(payload)
+    if writer.head < 12 as usize || writer.head > len(backing) || size > len(backing)-writer.head { return -925 as isize }
+    if nqRevLoadLe32(backing,8 as usize) as usize != writer.count { return -928 as isize }
+    let idHash: [u8;32]
+    let payloadHash: [u8;32]
+    if nqRevSha256(id,slice(idHash)) < 0 as isize || nqRevSha256(payload,slice(payloadHash)) < 0 as isize { return -928 as isize }
+    let chain: [u8;137]
+    let i: usize = 0 as usize
+    if writer.count > 0 as usize {
+        if writer.head < 44 as usize { return -928 as isize }
+        while i < 32 as usize { chain[i] = backing[writer.head-32 as usize+i] i = i+1 as usize }
+    }
+    chain[32] = sensitivity
+    nqRevStoreLe32(slice(chain),33 as usize,len(id) as u32)
+    nqRevStoreLe32(slice(chain),37 as usize,len(payload) as u32)
+    i = 0 as usize
+    while i < 32 as usize {
+        chain[41 as usize+i] = resultHash[i]
+        chain[73 as usize+i] = idHash[i]
+        chain[105 as usize+i] = payloadHash[i]
+        i = i+1 as usize
+    }
+    let nextHash: [u8;32]
+    if nqRevSha256(slice(chain),slice(nextHash)) < 0 as isize { return -928 as isize }
+    let pos: usize = writer.head
+    backing[pos] = sensitivity
+    nqRevStoreLe32(backing,pos+1 as usize,len(id) as u32)
+    nqRevStoreLe32(backing,pos+5 as usize,len(payload) as u32)
+    pos = pos+9 as usize
+    i = 0 as usize
+    while i < len(id) { backing[pos+i] = id[i] i = i+1 as usize }
+    pos = pos+len(id)
+    i = 0 as usize
+    while i < len(payload) { backing[pos+i] = payload[i] i = i+1 as usize }
+    pos = pos+len(payload)
+    i = 0 as usize
+    while i < 32 as usize { backing[pos+i] = resultHash[i] backing[pos+32 as usize+i] = nextHash[i] i = i+1 as usize }
+    writer.head = pos+64 as usize
+    writer.count = writer.count+1 as usize
+    nqRevStoreLe32(backing,8 as usize,writer.count as u32)
+    return 0 as isize
+}
+export function nqRevJournalSeal(writer: *NqRevJournalWriter,backing: []u8,key: []u8,proof: []u8): isize {
+    if writer == null || writer.sealed || len(key) < 32 as usize || len(proof) != 32 as usize ||
+        writer.head < 12 as usize || writer.head > len(backing) || nqRevValidateTraceBuffer(slice(backing,writer.head)) < 0 as isize { return -928 as isize }
+    if nqRevLoadLe32(backing,8 as usize) as usize != writer.count { return -928 as isize }
+    let root: [u8;32]
+    let i: usize = 0 as usize
+    if writer.count > 0 as usize {
+        while i < 32 as usize { root[i] = backing[writer.head-32 as usize+i] i = i+1 as usize }
+    }
+    if nqRevSignProof(key,slice(root),writer.count as u64,proof) < 0 as isize { return -928 as isize }
+    writer.sealed = true
+    return 0 as isize
+}
+
+// Authenticated verification cursor for immutable journal expectations.
+// This API does not perform external effects or expose recorded result bytes.
+// Revalidate the buffer before each step because slices are mutable.
+record NqRevReplayCheck {
+    next: usize
+    seen: usize
+    count: usize
+    ready: bool
+    proof0: u64
+    proof1: u64
+    proof2: u64
+    proof3: u64
+}
+export function nqRevReplayOpen(trace: []u8, key: []u8, proof: []u8, cursor: *NqRevReplayCheck): isize {
+    if cursor == null { return -928 as isize }
+    cursor.ready = false
+    if len(key) < 32 as usize || len(proof) != 32 as usize || nqRevValidateTraceBuffer(trace) < 0 as isize { return -928 as isize }
+    let count: usize = nqRevLoadLe32(trace,8 as usize) as usize
+    let root: [u8; 32]
+    if count > 0 as usize {
+        let k: usize = 0 as usize
+        while k < 32 as usize { root[k] = trace[len(trace)-32 as usize+k] k = k+1 as usize }
+    }
+    if nqRevVerifyProof(key,slice(root),count as u64,proof) < 0 as isize { return -928 as isize }
+    cursor.next = 12 as usize
+    cursor.seen = 0 as usize
+    cursor.count = count
+    cursor.proof0 = nqRevLoadLe32(proof,0 as usize) as u64 + (nqRevLoadLe32(proof,4 as usize) as u64)*4294967296 as u64
+    cursor.proof1 = nqRevLoadLe32(proof,8 as usize) as u64 + (nqRevLoadLe32(proof,12 as usize) as u64)*4294967296 as u64
+    cursor.proof2 = nqRevLoadLe32(proof,16 as usize) as u64 + (nqRevLoadLe32(proof,20 as usize) as u64)*4294967296 as u64
+    cursor.proof3 = nqRevLoadLe32(proof,24 as usize) as u64 + (nqRevLoadLe32(proof,28 as usize) as u64)*4294967296 as u64
+    cursor.ready = true
+    return 0 as isize
+}
+export function nqRevReplayExpect(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck,
+        sensitivity: u8,id: []u8,payload: []u8,resultHash: []u8): isize {
+    if cursor == null || !cursor.ready || cursor.seen >= cursor.count || len(resultHash) != 32 as usize { return -929 as isize }
+    let verified: NqRevReplayCheck
+    if nqRevReplayOpen(trace,key,proof,&verified) < 0 as isize || verified.count != cursor.count { return -928 as isize }
+    if cursor.proof0 != verified.proof0 || cursor.proof1 != verified.proof1 || cursor.proof2 != verified.proof2 || cursor.proof3 != verified.proof3 { return -928 as isize }
+    // Locate the exact event index rather than trusting a caller-supplied offset.
+    let pos: usize = 12 as usize
+    let i: usize = 0 as usize
+    while i < cursor.seen {
+        pos = pos+9 as usize+(nqRevLoadLe32(trace,pos+1 as usize) as usize)+(nqRevLoadLe32(trace,pos+5 as usize) as usize)+64 as usize
+        i = i+1 as usize
+    }
+    if pos != cursor.next || trace[pos] != sensitivity { return -929 as isize }
+    let il: usize = nqRevLoadLe32(trace,pos+1 as usize) as usize
+    let pl: usize = nqRevLoadLe32(trace,pos+5 as usize) as usize
+    if il != len(id) || pl != len(payload) { return -929 as isize }
+    let body: usize = pos+9 as usize
+    i = 0 as usize
+    while i < il { if trace[body+i] != id[i] { return -929 as isize } i = i+1 as usize }
+    i = 0 as usize
+    while i < pl { if trace[body+il+i] != payload[i] { return -929 as isize } i = i+1 as usize }
+    i = 0 as usize
+    while i < 32 as usize { if trace[body+il+pl+i] != resultHash[i] { return -929 as isize } i = i+1 as usize }
+    cursor.next = body+il+pl+64 as usize
+    cursor.seen = cursor.seen+1 as usize
+    return 0 as isize
+}
+export function nqRevReplayFinish(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck): isize {
+    if cursor == null || !cursor.ready || cursor.seen != cursor.count || cursor.next != len(trace) { return -929 as isize }
+    let verified: NqRevReplayCheck
+    if nqRevReplayOpen(trace,key,proof,&verified) < 0 as isize || verified.count != cursor.count { return -928 as isize }
+    if cursor.proof0 != verified.proof0 || cursor.proof1 != verified.proof1 || cursor.proof2 != verified.proof2 || cursor.proof3 != verified.proof3 { return -928 as isize }
+    cursor.ready = false
     return 0 as isize
 }
 
@@ -818,6 +1006,17 @@ export function nqRevSelfTest(): isize {
     while ci < 32 as usize { tr[59 as usize + ci] = chOut[ci] ci = ci + 1 as usize }
 
     if nqRevValidateTraceBuffer(slice(tr, 91 as usize)) != 0 as isize { return -993 as isize }
+    let proof: [u8; 32]
+    if nqRevSignProof(slice(key),slice(chOut),1 as u64,slice(proof)) < 0 as isize { return -993 as isize }
+    let cursor: NqRevReplayCheck
+    if nqRevReplayOpen(slice(tr,91 as usize),slice(key),slice(proof),&cursor) < 0 as isize { return -993 as isize }
+    if nqRevReplayFinish(slice(tr,91 as usize),slice(key),slice(proof),&cursor) >= 0 as isize { return -993 as isize }
+    if nqRevReplayExpect(slice(tr,91 as usize),slice(key),slice(proof),&cursor,0 as u8,slice(abc),slice([120 as u8,121 as u8,122 as u8]),slice(payH)) >= 0 as isize { return -993 as isize }
+    if cursor.seen != 0 as usize || cursor.next != 12 as usize { return -993 as isize }
+    if nqRevReplayExpect(slice(tr,91 as usize),slice(key),slice(proof),&cursor,1 as u8,slice(abc),slice([120 as u8,121 as u8,122 as u8]),slice(payH)) != 0 as isize { return -993 as isize }
+    if nqRevReplayExpect(slice(tr,91 as usize),slice(key),slice(proof),&cursor,1 as u8,slice(abc),slice([120 as u8,121 as u8,122 as u8]),slice(payH)) >= 0 as isize { return -993 as isize }
+    if nqRevReplayFinish(slice(tr,91 as usize),slice(key),slice(proof),&cursor) != 0 as isize { return -993 as isize }
+
     // Trailing byte must be rejected (-927)
     if nqRevValidateTraceBuffer(slice(tr, 92 as usize)) != -927 as isize { return -994 as isize }
     // Legacy NQREV2 (50) must be rejected (-924)

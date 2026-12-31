@@ -3,6 +3,7 @@ import "pipeline.noqeri"
 import "leash.noqeri"
 import "rt_pure.noqeri"
 import "backend.noqeri"
+import "rev.noqeri"
 
 // Native analysis workspace is sized by the actual NIR, not by a fixed
 // 262144-register allocation. The independent NQRI seed retains its portable
@@ -47,8 +48,10 @@ export function nqNativeAnalyzeAndOptimize(source: []u8, target: int, debug: boo
     let leash: isize = nqLeashVerifyProgram(fns, active, &summary)
     if leash < 0 as isize { out.status = leash return leash }
     if debug { return 0 as isize }
+    let revOrder: u64 = nqRevOrderFingerprint(fns,active)
     let changed: isize = nqNativeOptimizeSized(active, nqOptLevelSpeed())
     if changed < 0 as isize { out.status = changed return changed }
+    if revOrder != nqRevOrderFingerprint(fns,active) { out.status = -920 as isize return out.status }
     let invalid: isize = -1 as isize
     if !nqNirVerifyProgram(fns, active, &invalid) { out.status = nqBackendInvalidNir() return out.status }
     let backend: isize = nqBackendProgramValid(target, active, unsafeAllowed)

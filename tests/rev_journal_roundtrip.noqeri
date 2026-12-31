@@ -1,0 +1,32 @@
+import "../Compiler/selfhost/rev.noqeri"
+
+function runJournal(): int {
+ let key: [u8;32]
+ let id: [u8;3] = [97 as u8,98 as u8,99 as u8]
+ let pay: [u8;3] = [120 as u8,121 as u8,122 as u8]
+ let res: [u8;32]
+ let proof: [u8;32]
+ let backing: [u8;170]
+ let w: NqRevJournalWriter
+ if nqRevSha256(slice(pay),slice(res)) != 0 as isize { return 1 }
+ if nqRevJournalBegin(&w,slice(backing)) != 0 as isize { return 2 }
+ if nqRevJournalAppend(&w,slice(backing),0 as u8,slice(id),slice(pay),slice(res)) != 0 as isize { return 3 }
+ if nqRevJournalAppend(&w,slice(backing),1 as u8,slice(id),slice(pay),slice(res)) != 0 as isize { return 4 }
+ if nqRevJournalAppend(&w,slice(backing),1 as u8,slice(id),slice(pay),slice(res)) != -925 as isize { return 5 }
+ if w.head != 170 as usize || w.count != 2 as usize { return 6 }
+ if nqRevJournalSeal(&w,slice(backing),slice(key),slice(proof)) != 0 as isize { return 7 }
+ let c: NqRevReplayCheck
+ if nqRevReplayOpen(slice(backing),slice(key),slice(proof),&c) != 0 as isize { return 8 }
+ if nqRevReplayExpect(slice(backing),slice(key),slice(proof),&c,1 as u8,slice(id),slice(pay),slice(res)) >= 0 as isize { return 9 }
+ if c.seen != 0 as usize || c.next != 12 as usize { return 10 }
+ if nqRevReplayExpect(slice(backing),slice(key),slice(proof),&c,0 as u8,slice(id),slice(pay),slice(res)) != 0 as isize { return 11 }
+ if nqRevReplayFinish(slice(backing),slice(key),slice(proof),&c) >= 0 as isize { return 12 }
+ if nqRevReplayExpect(slice(backing),slice(key),slice(proof),&c,1 as u8,slice(id),slice(pay),slice(res)) != 0 as isize { return 13 }
+ if nqRevReplayFinish(slice(backing),slice(key),slice(proof),&c) != 0 as isize { return 14 }
+ let i: usize = 0 as usize
+ while i < len(backing) { print(backing[i] as int) i = i+1 as usize }
+ i = 0 as usize
+ while i < len(proof) { print(proof[i] as int) i = i+1 as usize }
+ return 0
+}
+print(runJournal())
