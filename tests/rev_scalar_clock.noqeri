@@ -1,0 +1,45 @@
+import "../Compiler/selfhost/rev_clock.noqeri"
+
+@abi("C") extern function host_call_count(): int
+function run(): int {
+    let key: [u8;32]
+    let badkey: [u8;32]
+    badkey[0] = 1 as u8
+    let id: [u8;4] = [118 as u8,49 as u8,58 as u8,97 as u8]
+    let wrong: [u8;4] = [118 as u8,49 as u8,58 as u8,98 as u8]
+    let journal: [u8;315]
+    let short: [u8;112]
+    let proof: [u8;32]
+    let w: NqRevJournalWriter
+    let value: u64 = 999 as u64
+    if nqRevJournalBegin(&w,slice(short)) != 0 as isize { return 1 }
+    if nqRevClockRecord(&w,slice(short),slice(id),&value) >= 0 as isize || value != 999 as u64 || host_call_count() != 0 { return 2 }
+    if nqRevJournalBegin(&w,slice(journal)) != 0 as isize { return 3 }
+    if nqRevClockRecord(&w,slice(journal),slice(id),&value) != 0 as isize || value != 123 as u64 { return 4 }
+    if nqRevClockRecord(&w,slice(journal),slice(wrong),&value) != 0 as isize || value != 124 as u64 { return 5 }
+    if nqRevClockRecord(&w,slice(journal),slice(id),&value) != 0 as isize || (value as i64) != -1 as i64 { return 17 }
+    if host_call_count() != 3 || nqRevJournalSeal(&w,slice(journal),slice(key),slice(proof)) != 0 as isize { return 6 }
+    let c: NqRevReplayCheck
+    if nqRevReplayOpen(slice(journal),slice(badkey),slice(proof),&c) >= 0 as isize { return 7 }
+    if nqRevReplayOpen(slice(journal),slice(key),slice(proof),&c) != 0 as isize { return 8 }
+    value = 999 as u64
+    if nqRevClockReplay(slice(journal),slice(key),slice(proof),&c,slice(wrong),&value) >= 0 as isize || value != 999 as u64 || c.seen != 0 as usize { return 9 }
+    if nqRevScalarReplay(slice(journal),slice(key),slice(proof),&c,slice(id),2 as u64,0 as u64,&value) >= 0 as isize || value != 999 as u64 || c.seen != 0 as usize { return 10 }
+    journal[30] = 9 as u8
+    if nqRevClockReplay(slice(journal),slice(key),slice(proof),&c,slice(id),&value) >= 0 as isize || value != 999 as u64 { return 11 }
+    journal[30] = 0 as u8
+    if nqRevClockReplay(slice(journal),slice(key),slice(proof),&c,slice(id),&value) != 0 as isize || value != 123 as u64 { return 12 }
+    if nqRevReplayFinish(slice(journal),slice(key),slice(proof),&c) >= 0 as isize { return 13 }
+    if nqRevClockReplay(slice(journal),slice(key),slice(proof),&c,slice(wrong),&value) != 0 as isize || value != 124 as u64 { return 14 }
+    if nqRevClockReplay(slice(journal),slice(key),slice(proof),&c,slice(wrong),&value) >= 0 as isize || value != 124 as u64 { return 15 }
+    if nqRevScalarReplay(slice(journal),slice(key),slice(proof),&c,slice(id),1 as u64,7 as u64,&value) >= 0 as isize || value != 124 as u64 { return 18 }
+    if nqRevClockReplay(slice(journal),slice(key),slice(proof),&c,slice(id),&value) != 0 as isize || (value as i64) != -1 as i64 { return 19 }
+    if nqRevClockReplay(slice(journal),slice(key),slice(proof),&c,slice(id),&value) >= 0 as isize { return 20 }
+    if nqRevReplayFinish(slice(journal),slice(key),slice(proof),&c) != 0 as isize || host_call_count() != 3 { return 16 }
+    let i: usize = 0 as usize
+    while i < len(journal) { print(journal[i] as int) i = i+1 as usize }
+    i = 0 as usize
+    while i < len(proof) { print(proof[i] as int) i = i+1 as usize }
+    return 0
+}
+print(run())

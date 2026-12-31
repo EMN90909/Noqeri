@@ -115,51 +115,26 @@ int64_t noqeri_swarm_run(int64_t count, int64_t (*fn)(int64_t, int64_t), int64_t
     return count;
 }
 
-// Deterministic REV binary journal hooks ("NQREV2\0\0" framing).
-static uint64_t g_rev_chain = 14695981039346656037ULL;
+// Retained ABI symbols for old linked objects, not a journal implementation.
+// NQREV2 had an unauthenticated, non-cryptographic chain and silently returned
+// live effects on write failures. Never claim to record or replay it.
 int64_t nq_rev_record_effect(uint64_t sym, int64_t arg, int64_t res) {
-    const char* trace = getenv("NOQERI_REV_TRACE");
+    (void)sym; (void)arg;
     const char* mode = getenv("NOQERI_REV_MODE");
-    if (!trace || !mode || strcmp(mode, "record") != 0) return res;
-    FILE* f = fopen(trace, "ab+");
-    if (!f) return res;
-    fseek(f, 0, SEEK_END);
-    if (ftell(f) == 0) {
-        const uint8_t hdr[20] = {'N','Q','R','E','V','2',0,0, 2,0,0,0, 0,0,0,0, 24,0,0,0};
-        fwrite(hdr, 1, sizeof(hdr), f);
+    if (mode && strcmp(mode, "record") == 0) {
+        fputs("noqeri: legacy NQREV2 recording is disabled\n", stderr);
+        exit(104);
     }
-    g_rev_chain = (g_rev_chain ^ sym ^ (uint64_t)arg ^ (uint64_t)res) * 1099511628211ULL;
-    uint64_t rec[4] = {sym, (uint64_t)arg, (uint64_t)res, g_rev_chain};
-    fwrite(rec, sizeof(uint64_t), 4, f);
-    fclose(f);
     return res;
 }
-
 int64_t nq_rev_replay_effect(uint64_t sym, int64_t arg, int64_t* out_res) {
-    const char* trace = getenv("NOQERI_REV_TRACE");
+    (void)sym; (void)arg; (void)out_res;
     const char* mode = getenv("NOQERI_REV_MODE");
-    if (!trace || !mode || strcmp(mode, "replay") != 0) return 0;
-    static FILE* g_rf = NULL;
-    static int g_rf_init = 0;
-    if (!g_rf_init) {
-        g_rf_init = 1;
-        g_rf = fopen(trace, "rb");
-        if (!g_rf) return -1;
-        uint8_t hdr[20];
-        if (fread(hdr, 1, sizeof(hdr), g_rf) != sizeof(hdr) || memcmp(hdr, "NQREV2\0\0", 8) != 0) {
-            fclose(g_rf);
-            g_rf = NULL;
-            return -2;
-        }
+    if (mode && strcmp(mode, "replay") == 0) {
+        fputs("noqeri: legacy NQREV2 replay is disabled\n", stderr);
+        exit(104);
     }
-    if (!g_rf) return -1;
-    uint64_t rec[4];
-    if (fread(rec, sizeof(uint64_t), 4, g_rf) != 4) return -3;
-    if (rec[0] != sym || (int64_t)rec[1] != arg) return -4;
-    g_rev_chain = (g_rev_chain ^ rec[0] ^ rec[1] ^ rec[2]) * 1099511628211ULL;
-    if (rec[3] != g_rev_chain) return -5;
-    if (out_res) *out_res = (int64_t)rec[2];
-    return 1;
+    return 0;
 }
 
 #ifdef NQ_APP_BENCH_TIMED

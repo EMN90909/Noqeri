@@ -847,7 +847,7 @@ export function nqRevJournalSeal(writer: *NqRevJournalWriter,backing: []u8,key: 
 }
 
 // Authenticated verification cursor for immutable journal expectations.
-// This API does not perform external effects or expose recorded result bytes.
+// The expectation API does not perform external effects; scalar replay below is explicit.
 // Revalidate the buffer before each step because slices are mutable.
 record NqRevReplayCheck {
     next: usize
@@ -880,25 +880,34 @@ export function nqRevReplayOpen(trace: []u8, key: []u8, proof: []u8, cursor: *Nq
     cursor.ready = true
     return 0 as isize
 }
-export function nqRevReplayExpect(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck,
-        sensitivity: u8,id: []u8,payload: []u8,resultHash: []u8): isize {
-    if cursor == null || !cursor.ready || cursor.seen >= cursor.count || len(resultHash) != 32 as usize { return -929 as isize }
+// Authenticate the entire journal and locate the expected index before exposing
+// any event bytes. The caller must keep the backing buffer exclusively borrowed.
+function nqRevReplayLocate(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck): isize {
+    if cursor == null || !cursor.ready || cursor.seen >= cursor.count { return -929 as isize }
     let verified: NqRevReplayCheck
     if nqRevReplayOpen(trace,key,proof,&verified) < 0 as isize || verified.count != cursor.count { return -928 as isize }
     if cursor.proof0 != verified.proof0 || cursor.proof1 != verified.proof1 || cursor.proof2 != verified.proof2 || cursor.proof3 != verified.proof3 { return -928 as isize }
-    // Locate the exact event index rather than trusting a caller-supplied offset.
     let pos: usize = 12 as usize
     let i: usize = 0 as usize
     while i < cursor.seen {
         pos = pos+9 as usize+(nqRevLoadLe32(trace,pos+1 as usize) as usize)+(nqRevLoadLe32(trace,pos+5 as usize) as usize)+64 as usize
         i = i+1 as usize
     }
-    if pos != cursor.next || trace[pos] != sensitivity { return -929 as isize }
+    if pos != cursor.next { return -929 as isize }
+    return pos as isize
+}
+export function nqRevReplayExpect(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck,
+        sensitivity: u8,id: []u8,payload: []u8,resultHash: []u8): isize {
+    if len(resultHash) != 32 as usize { return -929 as isize }
+    let found: isize = nqRevReplayLocate(trace,key,proof,cursor)
+    if found < 0 as isize { return found }
+    let pos: usize = found as usize
+    if trace[pos] != sensitivity { return -929 as isize }
     let il: usize = nqRevLoadLe32(trace,pos+1 as usize) as usize
     let pl: usize = nqRevLoadLe32(trace,pos+5 as usize) as usize
     if il != len(id) || pl != len(payload) { return -929 as isize }
     let body: usize = pos+9 as usize
-    i = 0 as usize
+    let i: usize = 0 as usize
     while i < il { if trace[body+i] != id[i] { return -929 as isize } i = i+1 as usize }
     i = 0 as usize
     while i < pl { if trace[body+il+i] != payload[i] { return -929 as isize } i = i+1 as usize }
@@ -906,6 +915,61 @@ export function nqRevReplayExpect(trace: []u8,key: []u8,proof: []u8,cursor: *NqR
     while i < 32 as usize { if trace[body+il+pl+i] != resultHash[i] { return -929 as isize } i = i+1 as usize }
     cursor.next = body+il+pl+64 as usize
     cursor.seen = cursor.seen+1 as usize
+    return 0 as isize
+}
+
+// Explicit public scalar effect profile. Payload is a domain-tagged request
+// and a result, all little-endian; the result has an independent SHA-256.
+// This is not a general sensitive-effect or transparent CLI replay API.
+export function nqRevScalarPreflight(writer: *NqRevJournalWriter,backing: []u8,id: []u8): isize {
+    if writer == null || writer.sealed || len(id) == 0 as usize || len(id) > 65536 as usize ||
+        writer.count >= 1048576 as usize || writer.head < 12 as usize || writer.head > len(backing) { return -928 as isize }
+    if 97 as usize+len(id) > len(backing)-writer.head { return -925 as isize }
+    if nqRevLoadLe32(backing,8 as usize) as usize != writer.count ||
+        nqRevValidateTraceBuffer(slice(backing,writer.head)) < 0 as isize { return -928 as isize }
+    return 0 as isize
+}
+export function nqRevScalarRecord(writer: *NqRevJournalWriter,backing: []u8,id: []u8,
+        operation: u64,request: u64,result: u64): isize {
+    let valid: isize = nqRevScalarPreflight(writer,backing,id)
+    if valid < 0 as isize { return valid }
+    let payload: [u8;24]
+    let encoded: [u8;8]
+    let digest: [u8;32]
+    nqRevStoreLe64(slice(payload),0 as usize,operation)
+    nqRevStoreLe64(slice(payload),8 as usize,request)
+    nqRevStoreLe64(slice(payload),16 as usize,result)
+    nqRevStoreLe64(slice(encoded),0 as usize,result)
+    if nqRevSha256(slice(encoded),slice(digest)) < 0 as isize { return -928 as isize }
+    return nqRevJournalAppend(writer,backing,0 as u8,id,slice(payload),slice(digest))
+}
+export function nqRevScalarReplay(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck,
+        id: []u8,operation: u64,request: u64,out: *u64): isize {
+    if out == null || len(id) == 0 as usize { return -929 as isize }
+    let found: isize = nqRevReplayLocate(trace,key,proof,cursor)
+    if found < 0 as isize { return found }
+    let pos: usize = found as usize
+    if trace[pos] != 0 as u8 { return -929 as isize }
+    let il: usize = nqRevLoadLe32(trace,pos+1 as usize) as usize
+    let pl: usize = nqRevLoadLe32(trace,pos+5 as usize) as usize
+    if il != len(id) || pl != 24 as usize { return -929 as isize }
+    let body: usize = pos+9 as usize
+    let i: usize = 0 as usize
+    while i < il { if trace[body+i] != id[i] { return -929 as isize } i = i+1 as usize }
+    let p: usize = body+il
+    let expected: [u8;16]
+    nqRevStoreLe64(slice(expected),0 as usize,operation)
+    nqRevStoreLe64(slice(expected),8 as usize,request)
+    i = 0 as usize
+    while i < 16 as usize { if trace[p+i] != expected[i] { return -929 as isize } i = i+1 as usize }
+    let digest: [u8;32]
+    if nqRevSha256Range(trace,p+16 as usize,8 as usize,slice(digest)) < 0 as isize { return -928 as isize }
+    i = 0 as usize
+    while i < 32 as usize { if trace[p+24 as usize+i] != digest[i] { return -929 as isize } i = i+1 as usize }
+    let result: u64 = nqRevLoadLe32(trace,p+16 as usize) as u64+(nqRevLoadLe32(trace,p+20 as usize) as u64)*4294967296 as u64
+    cursor.next = p+24 as usize+64 as usize
+    cursor.seen = cursor.seen+1 as usize
+    out[0] = result
     return 0 as isize
 }
 export function nqRevReplayFinish(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck): isize {

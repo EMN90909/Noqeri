@@ -1,0 +1,23 @@
+module noqeri.compiler.selfhost.rev_clock
+import "rev.noqeri"
+
+// Narrow linked POSIX host boundary: the native host supplies a monotonic
+// millisecond value or a negative error. Replay never calls the host.
+// @tib(caps=clock)
+@abi("C") extern function nq_rev_monotonic_millis(): i64
+
+// The supplied ID identifies an application-version-specific operation site.
+// Public, single-threaded, exclusively owned journal buffers only.
+export function nqRevClockRecord(writer: *NqRevJournalWriter,backing: []u8,id: []u8,out: *u64): isize {
+    if out == null { return -929 as isize }
+    let ready: isize = nqRevScalarPreflight(writer,backing,id)
+    if ready < 0 as isize { return ready }
+    let value: u64 = nq_rev_monotonic_millis() as u64
+    let rc: isize = nqRevScalarRecord(writer,backing,id,1 as u64,0 as u64,value)
+    if rc < 0 as isize { return rc }
+    out[0] = value
+    return 0 as isize
+}
+export function nqRevClockReplay(trace: []u8,key: []u8,proof: []u8,cursor: *NqRevReplayCheck,id: []u8,out: *u64): isize {
+    return nqRevScalarReplay(trace,key,proof,cursor,id,1 as u64,0 as u64,out)
+}

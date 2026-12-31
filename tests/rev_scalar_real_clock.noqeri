@@ -1,0 +1,19 @@
+import "../Compiler/selfhost/rev_clock.noqeri"
+function run(): int {
+    let key: [u8;32]
+    let id: [u8;4] = [118 as u8,49 as u8,58 as u8,97 as u8]
+    let trace: [u8;113]
+    let proof: [u8;32]
+    let writer: NqRevJournalWriter
+    let clock: u64
+    if nqRevJournalBegin(&writer,slice(trace)) != 0 as isize { return 1 }
+    if nqRevClockRecord(&writer,slice(trace),slice(id),&clock) != 0 as isize || (clock as i64) < 0 as i64 { return 2 }
+    if nqRevJournalSeal(&writer,slice(trace),slice(key),slice(proof)) != 0 as isize { return 3 }
+    let cursor: NqRevReplayCheck
+    if nqRevReplayOpen(slice(trace),slice(key),slice(proof),&cursor) != 0 as isize { return 4 }
+    let replay: u64
+    if nqRevClockReplay(slice(trace),slice(key),slice(proof),&cursor,slice(id),&replay) != 0 as isize || replay != clock { return 5 }
+    if nqRevReplayFinish(slice(trace),slice(key),slice(proof),&cursor) != 0 as isize { return 6 }
+    return 0
+}
+print(run())

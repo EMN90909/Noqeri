@@ -43,6 +43,9 @@ jobs:
             python3 tests/tib_strict_boundary.py "$C"
           done
           python3 tests/rev_canonical_roundtrip.py "$S"
+          python3 tests/rev_scalar_clock_test.py "$S" --arm64
+          python3 tests/rev_scalar_clock_test.py "$L"
+          python3 tests/rev_legacy_hook_gate.py
           bash tests/continuity/continuity_test.sh "$S"
           bash tests/continuity/rev_native_journal_gate.sh "$S" "$L"
           python3 tests/compiler_adversarial.py --compiler "$S" --lite "$L"
