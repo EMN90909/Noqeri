@@ -11,7 +11,7 @@ module noqeri.compiler.selfhost.rt_pure
 @abi("C") extern function nq_sys_open(path: *u8, flags: i64, mode: i64): isize
 @abi("C") extern function nq_sys_close(fd: i64): isize
 @abi("C") extern function nq_sys_lseek(fd: i64, offset: i64, whence: i64): isize
-// @tib(own=borrowed)
+// @tib(own=borrowed, ret=owned)
 @abi("C") extern function nq_sys_mmap(addr: *u8, len: usize, prot: i64, flags: i64, fd: i64, off: i64): *u8
 // @tib(own=borrowed)
 @abi("C") extern function nq_sys_munmap(addr: *u8, len: usize): isize

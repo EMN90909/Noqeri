@@ -220,9 +220,10 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
 
     let pMan: [u8; 32]
     nqCliManPath(slice(pMan))
+    let mBuf: [u8; 16384]
+    let mLen: isize = 0 as isize
     if nqHostFileExists(&pMan[0]) != 0 {
-        let mBuf: [u8; 16384]
-        let mLen: isize = nqHostReadFile(&pMan[0], &mBuf[0], 16384 as usize)
+        mLen = nqHostReadFile(&pMan[0], &mBuf[0], 16384 as usize)
         if mLen <= 0 as isize { return 1 }
         let info: NqSiraManifestInfo
         if nqSiraParseManifest(slice(mBuf, mLen as usize), &info) != 0 as isize { return 1 }
@@ -232,7 +233,7 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
     }
 
     let tid: int = nqSiraResolveTarget(targetSpec)
-    if tid < 0 || tid == 6 {
+    if tid < 0 || nqSiraTargetStatus(tid) == 0 {
         let e: [u8; 32]
         let ep: usize = nqCliPack(slice(e), 0 as usize, 0x75203a61726973 as u64, 7 as usize)
         ep = nqCliPack(slice(e), ep, 0x7465677261742064 as u64, 8 as usize)
@@ -259,11 +260,21 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
     let srcLen: isize = nqHostReadFile(entryPtr, &srcBuf[0], 262144 as usize)
     if srcLen <= 0 as isize { return 1 }
 
+    let pLock: [u8; 32]
+    let lkp: usize = nqCliPack(slice(pLock), 0 as usize, 0x6c2e697265716f6e as u64, 8 as usize)
+    nqCliPack(slice(pLock), lkp, 0x6b636f as u64, 3 as usize)
+    let lBuf: [u8; 16384]
+    let lLen: isize = 0 as isize
+    if nqHostFileExists(&pLock[0]) != 0 {
+        lLen = nqHostReadFile(&pLock[0], &lBuf[0], 16384 as usize)
+        if lLen < 0 as isize { lLen = 0 as isize }
+    }
+
     let profId: int = 0
     if useShlite { profId = 1 }
     let optLvl: int = 1
     if isRelease { optLvl = 2 }
-    let key: u64 = nqSiraComputeCacheKey(slice(srcBuf, srcLen as usize), tid, profId, optLvl)
+    let key: u64 = nqSiraComputeCacheKeyFull(slice(srcBuf, srcLen as usize), slice(mBuf, mLen as usize), slice(lBuf, lLen as usize), tid, profId, optLvl)
     let hexBuf: [u8; 16]
     if nqSiraFormatHex64(key, slice(hexBuf)) != 16 as isize { return 1 }
 
@@ -332,7 +343,9 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
         nqHostWriteFile(&stampPath[0], &okData[0], 3 as usize)
     }
 
-    let dt: u64 = nqHostNowMs() - t0
+    let t1: u64 = nqHostNowMs()
+    let dt: u64 = 0 as u64
+    if t1 > t0 { dt = t1 - t0 }
     if jsonMode {
         let jb: [u8; 1024]
         let jp: usize = nqCliPack(slice(jb), 0 as usize, 0x74617473227b as u64, 6 as usize) // "{\"stat"

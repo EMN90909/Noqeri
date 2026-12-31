@@ -12,17 +12,41 @@ import "lexer.noqeri"
 export function nqLseComputeFingerprint(schema: *NqLseSchema, fields: []NqLseField): u64 {
     if schema == null { return 0 as u64 }
     let h: u64 = 14695981039346656037 as u64
+    let h2: u64 = 5871781006564002453 as u64
     h = nqContinuityHashStep(h, schema.schemaSym)
     h = nqContinuityHashStep(h, schema.version as u64)
+    h2 = nqContinuityHashStep(h2, schema.schemaSym)
+    h2 = nqContinuityHashStep(h2, (schema.version as u64) + 1 as u64)
+    let off: usize = 0 as usize
+    let maxAlign: usize = 1 as usize
     let i: usize = 0 as usize
     while i < schema.fieldCount && i < len(fields) {
+        let al: usize = fields[i].byteAlign
+        if al == 0 as usize { al = 1 as usize }
+        if al > maxAlign { maxAlign = al }
+        let rem: usize = off % al
+        if rem != 0 as usize { off = off + (al - rem) }
+        fields[i].byteOffset = off
+        off = off + fields[i].byteSize
+
         h = nqContinuityHashStep(h, fields[i].nameSym)
         h = nqContinuityHashStep(h, fields[i].typeCode as u64)
         h = nqContinuityHashStep(h, fields[i].byteSize as u64)
         h = nqContinuityHashStep(h, fields[i].byteAlign as u64)
+        h = nqContinuityHashStep(h, fields[i].byteOffset as u64)
+
+        let nullFlag: u64 = 0 as u64
+        if fields[i].isNullable { nullFlag = 1024 as u64 }
+        h2 = nqContinuityHashStep(h2, fields[i].nameSym * 31 as u64 + fields[i].typeSym)
+        h2 = nqContinuityHashStep(h2, (fields[i].elementTypeCode as u64) + nullFlag)
         i = i + 1 as usize
     }
+    let tailRem: usize = off % maxAlign
+    if tailRem != 0 as usize { off = off + (maxAlign - tailRem) }
+    schema.totalBytes = off
+    schema.structAlign = maxAlign
     schema.fingerprint = h
+    schema.fingerprintHi = h2
     return h
 }
 
@@ -39,6 +63,10 @@ export function nqLseTypesCompatible(oldType: int, oldSize: usize, newType: int,
        newSize >= oldSize {
         return true
     }
+    // Float widening (f32 -> f64/float)
+    if oldType == nqAstTypeFloat() && newType == nqAstTypeFloat() && newSize >= oldSize {
+        return true
+    }
     return false
 }
 
@@ -47,7 +75,7 @@ export function nqLseVerifyEvolution(oldSchema: *NqLseSchema, oldFields: []NqLse
     if oldSchema == null || newSchema == null { return nqContErrLse() }
     if newSchema.version < oldSchema.version { return nqContErrLse() }
 
-    // Every field in newSchema must either exist compatibly in oldSchema, have a default, or be covered by an explicit migration.
+    // 1. Check every field in newSchema exists compatibly in oldSchema, has a default, or has explicit migration.
     let ni: usize = 0 as usize
     while ni < newSchema.fieldCount && ni < len(newFields) {
         let nf: *NqLseField = &newFields[ni]
@@ -58,7 +86,10 @@ export function nqLseVerifyEvolution(oldSchema: *NqLseSchema, oldFields: []NqLse
             let of: *NqLseField = &oldFields[oi]
             if of.nameSym == nf.nameSym {
                 found = true
-                if nqLseTypesCompatible(of.typeCode, of.byteSize, nf.typeCode, nf.byteSize) {
+                // Narrowing nullability (?T -> T) is unsafe without migration
+                if of.isNullable && !nf.isNullable {
+                    compatible = false
+                } else if nqLseTypesCompatible(of.typeCode, of.byteSize, nf.typeCode, nf.byteSize) {
                     compatible = true
                 }
                 break
@@ -72,6 +103,25 @@ export function nqLseVerifyEvolution(oldSchema: *NqLseSchema, oldFields: []NqLse
             return nqContErrLse()
         }
         ni = ni + 1 as usize
+    }
+
+    // 2. Detect removed fields (present in oldSchema, absent in newSchema) -> require explicit migration.
+    let oi2: usize = 0 as usize
+    while oi2 < oldSchema.fieldCount && oi2 < len(oldFields) {
+        let of2: *NqLseField = &oldFields[oi2]
+        let stillPresent: bool = false
+        let ni2: usize = 0 as usize
+        while ni2 < newSchema.fieldCount && ni2 < len(newFields) {
+            if newFields[ni2].nameSym == of2.nameSym {
+                stillPresent = true
+                break
+            }
+            ni2 = ni2 + 1 as usize
+        }
+        if !stillPresent && !hasExplicitMigration {
+            return nqContErrLse()
+        }
+        oi2 = oi2 + 1 as usize
     }
     return 0 as isize
 }
@@ -96,28 +146,49 @@ function nqLseEqLit(src: []u8, start: usize, end: usize, lit: []u8): bool {
     return true
 }
 
-function nqLseParseType(src: []u8, start: usize, end: usize, outSize: *usize): int {
-    let n: usize = end - start
-    if end > len(src) { outSize[0] = 8 as usize return nqAstTypeUnknown() }
-    if n == 2 as usize && src[start] == 105 as u8 && src[start + 1 as usize] == 56 as u8 { outSize[0] = 1 as usize return nqAstTypeI8() }
-    if n == 3 as usize && src[start] == 105 as u8 && src[start + 1 as usize] == 49 as u8 && src[start + 2 as usize] == 54 as u8 { outSize[0] = 2 as usize return nqAstTypeI16() }
-    if n == 3 as usize && src[start] == 105 as u8 && src[start + 1 as usize] == 51 as u8 && src[start + 2 as usize] == 50 as u8 { outSize[0] = 4 as usize return nqAstTypeI32() }
-    if (n == 3 as usize && src[start] == 105 as u8 && src[start + 1 as usize] == 54 as u8 && src[start + 2 as usize] == 52 as u8) ||
-       (n == 3 as usize && src[start] == 105 as u8 && src[start + 1 as usize] == 110 as u8 && src[start + 2 as usize] == 116 as u8) {
+function nqLseParseType(src: []u8, start: usize, end: usize, outSize: *usize, outNullable: *bool): int {
+    let s: usize = start
+    if outNullable != null { outNullable[0] = false }
+    if s < end && src[s] == 63 as u8 {
+        if outNullable != null { outNullable[0] = true }
+        s = s + 1 as usize
+    }
+    let n: usize = end - s
+    if end > len(src) || n == 0 as usize { outSize[0] = 8 as usize return nqAstTypeUnknown() }
+    if src[s] == 42 as u8 { outSize[0] = 8 as usize return nqAstTypePointer() }
+    if n >= 2 as usize && src[s] == 91 as u8 && src[s + 1 as usize] == 93 as u8 { outSize[0] = 16 as usize return nqAstTypeSlice() }
+    if n == 2 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 56 as u8 { outSize[0] = 1 as usize return nqAstTypeI8() }
+    if n == 3 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 49 as u8 && src[s + 2 as usize] == 54 as u8 { outSize[0] = 2 as usize return nqAstTypeI16() }
+    if n == 3 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 51 as u8 && src[s + 2 as usize] == 50 as u8 { outSize[0] = 4 as usize return nqAstTypeI32() }
+    if (n == 3 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 54 as u8 && src[s + 2 as usize] == 52 as u8) ||
+       (n == 3 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 110 as u8 && src[s + 2 as usize] == 116 as u8) {
         outSize[0] = 8 as usize
         return nqAstTypeInt()
     }
-    if n == 2 as usize && src[start] == 117 as u8 && src[start + 1 as usize] == 56 as u8 { outSize[0] = 1 as usize return nqAstTypeU8() }
-    if n == 3 as usize && src[start] == 117 as u8 && src[start + 1 as usize] == 49 as u8 && src[start + 2 as usize] == 54 as u8 { outSize[0] = 2 as usize return nqAstTypeU16() }
-    if n == 3 as usize && src[start] == 117 as u8 && src[start + 1 as usize] == 51 as u8 && src[start + 2 as usize] == 50 as u8 { outSize[0] = 4 as usize return nqAstTypeU32() }
-    if (n == 3 as usize && src[start] == 117 as u8 && src[start + 1 as usize] == 54 as u8 && src[start + 2 as usize] == 52 as u8) ||
-       (n == 5 as usize && src[start] == 117 as u8 && src[start + 1 as usize] == 115 as u8 && src[start + 2 as usize] == 105 as u8 && src[start + 3 as usize] == 122 as u8 && src[start + 4 as usize] == 101 as u8) {
+    if n == 2 as usize && src[s] == 117 as u8 && src[s + 1 as usize] == 56 as u8 { outSize[0] = 1 as usize return nqAstTypeU8() }
+    if n == 3 as usize && src[s] == 117 as u8 && src[s + 1 as usize] == 49 as u8 && src[s + 2 as usize] == 54 as u8 { outSize[0] = 2 as usize return nqAstTypeU16() }
+    if n == 3 as usize && src[s] == 117 as u8 && src[s + 1 as usize] == 51 as u8 && src[s + 2 as usize] == 50 as u8 { outSize[0] = 4 as usize return nqAstTypeU32() }
+    if (n == 3 as usize && src[s] == 117 as u8 && src[s + 1 as usize] == 54 as u8 && src[s + 2 as usize] == 52 as u8) ||
+       (n == 5 as usize && src[s] == 117 as u8 && src[s + 1 as usize] == 115 as u8 && src[s + 2 as usize] == 105 as u8 && src[s + 3 as usize] == 122 as u8 && src[s + 4 as usize] == 101 as u8) {
         outSize[0] = 8 as usize
         return nqAstTypeU64()
     }
-    if n == 4 as usize && src[start] == 98 as u8 && src[start + 1 as usize] == 111 as u8 && src[start + 2 as usize] == 111 as u8 && src[start + 3 as usize] == 108 as u8 {
+    if n == 3 as usize && src[s] == 102 as u8 && src[s + 1 as usize] == 51 as u8 && src[s + 2 as usize] == 50 as u8 {
+        outSize[0] = 4 as usize
+        return nqAstTypeFloat()
+    }
+    if (n == 3 as usize && src[s] == 102 as u8 && src[s + 1 as usize] == 54 as u8 && src[s + 2 as usize] == 52 as u8) ||
+       (n == 5 as usize && src[s] == 102 as u8 && src[s + 1 as usize] == 108 as u8 && src[s + 2 as usize] == 111 as u8 && src[s + 3 as usize] == 97 as u8 && src[s + 4 as usize] == 116 as u8) {
+        outSize[0] = 8 as usize
+        return nqAstTypeFloat()
+    }
+    if n == 4 as usize && src[s] == 98 as u8 && src[s + 1 as usize] == 111 as u8 && src[s + 2 as usize] == 111 as u8 && src[s + 3 as usize] == 108 as u8 {
         outSize[0] = 1 as usize
         return nqAstTypeBool()
+    }
+    if n == 6 as usize && src[s] == 115 as u8 && src[s + 1 as usize] == 116 as u8 && src[s + 2 as usize] == 114 as u8 && src[s + 3 as usize] == 105 as u8 && src[s + 4 as usize] == 110 as u8 && src[s + 5 as usize] == 103 as u8 {
+        outSize[0] = 16 as usize
+        return nqAstTypeString()
     }
     outSize[0] = 8 as usize
     return nqAstTypeUnknown()
@@ -126,6 +197,33 @@ function nqLseParseType(src: []u8, start: usize, end: usize, outSize: *usize): i
 function nqLseHasMigrationMarker(src: []u8): bool {
     let pat: [u8; 18] = [64 as u8, 108 as u8, 115 as u8, 101 as u8, 40 as u8, 109 as u8, 105 as u8, 103 as u8, 114 as u8, 97 as u8, 116 as u8, 101 as u8, 61 as u8, 116 as u8, 114 as u8, 117 as u8, 101 as u8, 41 as u8]
     return nqContinuityFindDirective(src, 0 as usize, slice(pat)) < len(src)
+}
+
+function nqLseHasTransitionMarker(src: []u8, fromVer: u32, toVer: u32): bool {
+    if nqLseHasMigrationMarker(src) { return true }
+    // Also match per-transition @lse(from=X,to=Y) or @lse(from=X, to=Y)
+    let pat: [u8; 10] = [64 as u8, 108 as u8, 115 as u8, 101 as u8, 40 as u8, 102 as u8, 114 as u8, 111 as u8, 109 as u8, 61 as u8]
+    let pos: usize = nqContinuityFindDirective(src, 0 as usize, slice(pat))
+    while pos < len(src) {
+        let j: usize = pos + 10 as usize
+        let fVal: u32 = 0 as u32
+        while j < len(src) && src[j] >= 48 as u8 && src[j] <= 57 as u8 {
+            fVal = fVal * (10 as u32) + ((src[j] - 48 as u8) as u32)
+            j = j + 1 as usize
+        }
+        while j < len(src) && (src[j] == 44 as u8 || src[j] == 32 as u8) { j = j + 1 as usize }
+        if j + 3 as usize <= len(src) && src[j] == 116 as u8 && src[j + 1 as usize] == 111 as u8 && src[j + 2 as usize] == 61 as u8 {
+            j = j + 3 as usize
+            let tVal: u32 = 0 as u32
+            while j < len(src) && src[j] >= 48 as u8 && src[j] <= 57 as u8 {
+                tVal = tVal * (10 as u32) + ((src[j] - 48 as u8) as u32)
+                j = j + 1 as usize
+            }
+            if fVal == fromVer && tVal == toVer { return true }
+        }
+        pos = nqContinuityFindDirective(src, j, slice(pat))
+    }
+    return false
 }
 
 export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport): isize {
@@ -202,12 +300,19 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                             if fEnd > fStart && tEnd > tStart {
                                 let fSlot: usize = sIdx * 32 as usize + fc
                                 let sz: usize = 8 as usize
-                                let tc: int = nqLseParseType(source, tStart, tEnd, &sz)
+                                let isNull: bool = false
+                                let tc: int = nqLseParseType(source, tStart, tEnd, &sz, &isNull)
                                 fields[fSlot].nameSym = nqLseHashIdent(source, fStart, fEnd)
                                 fields[fSlot].typeCode = tc
+                                fields[fSlot].typeSym = 0 as u64
+                                fields[fSlot].elementTypeCode = 0
                                 fields[fSlot].byteSize = sz
-                                fields[fSlot].byteAlign = sz
+                                let al: usize = sz
+                                if al > 8 as usize { al = 8 as usize }
+                                fields[fSlot].byteAlign = al
+                                fields[fSlot].byteOffset = 0 as usize
                                 fields[fSlot].hasDefault = hasDef
+                                fields[fSlot].isNullable = isNull
                                 schemas[sIdx].fieldCount = fc + 1 as usize
                             }
                         } else {
@@ -220,9 +325,13 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                         let cSlot: usize = sIdx * 32 as usize + cf
                         curFields[cf].nameSym = fields[cSlot].nameSym
                         curFields[cf].typeCode = fields[cSlot].typeCode
+                        curFields[cf].typeSym = fields[cSlot].typeSym
+                        curFields[cf].elementTypeCode = fields[cSlot].elementTypeCode
                         curFields[cf].byteSize = fields[cSlot].byteSize
                         curFields[cf].byteAlign = fields[cSlot].byteAlign
+                        curFields[cf].byteOffset = fields[cSlot].byteOffset
                         curFields[cf].hasDefault = fields[cSlot].hasDefault
+                        curFields[cf].isNullable = fields[cSlot].isNullable
                         cf = cf + 1 as usize
                     }
                     let curSlice: []NqLseField = slice(curFields, schemas[sIdx].fieldCount)
@@ -240,17 +349,23 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                                 let pSlot: usize = pi * 32 as usize + pf
                                 prevFields[pf].nameSym = fields[pSlot].nameSym
                                 prevFields[pf].typeCode = fields[pSlot].typeCode
+                                prevFields[pf].typeSym = fields[pSlot].typeSym
+                                prevFields[pf].elementTypeCode = fields[pSlot].elementTypeCode
                                 prevFields[pf].byteSize = fields[pSlot].byteSize
                                 prevFields[pf].byteAlign = fields[pSlot].byteAlign
+                                prevFields[pf].byteOffset = fields[pSlot].byteOffset
                                 prevFields[pf].hasDefault = fields[pSlot].hasDefault
+                                prevFields[pf].isNullable = fields[pSlot].isNullable
                                 pf = pf + 1 as usize
                             }
                             let prevSlice: []NqLseField = slice(prevFields, schemas[pi].fieldCount)
                             let ev: isize = 0 as isize
                             if schemas[pi].version < ver {
-                                ev = nqLseVerifyEvolution(&schemas[pi], prevSlice, &schemas[sIdx], curSlice, hasMigration)
+                                let canMig: bool = hasMigration || nqLseHasTransitionMarker(source, schemas[pi].version, ver)
+                                ev = nqLseVerifyEvolution(&schemas[pi], prevSlice, &schemas[sIdx], curSlice, canMig)
                             } else {
-                                ev = nqLseVerifyEvolution(&schemas[sIdx], curSlice, &schemas[pi], prevSlice, hasMigration)
+                                let canMig: bool = hasMigration || nqLseHasTransitionMarker(source, ver, schemas[pi].version)
+                                ev = nqLseVerifyEvolution(&schemas[sIdx], curSlice, &schemas[pi], prevSlice, canMig)
                             }
                             if ev < 0 as isize { return ev }
                         }

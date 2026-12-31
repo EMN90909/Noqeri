@@ -19,9 +19,29 @@ function nqSiraHashLane(src: []u8, seed: u64, prime: u64, targetId: int, profile
     return h
 }
 
+function nqSiraHashFeed(h: u64, data: []u8, prime: u64): u64 {
+    let mod31: u64 = 2147483647 as u64
+    let i: usize = 0 as usize
+    while i < len(data) {
+        h = ((h + (data[i] as u64)) * prime) % mod31
+        i = i + 1 as usize
+    }
+    return h
+}
+
 export function nqSiraComputeCacheKey(src: []u8, targetId: int, profileId: int, optLevel: int): u64 {
     let hi: u64 = nqSiraHashLane(src, 2166136261 as u64, 16777619 as u64, targetId, profileId, optLevel)
     let lo: u64 = nqSiraHashLane(src, 5381 as u64, 33 as u64, targetId, profileId, optLevel)
+    return (hi * (2147483648 as u64)) + lo
+}
+
+export function nqSiraComputeCacheKeyFull(src: []u8, man: []u8, lck: []u8, targetId: int, profileId: int, optLevel: int): u64 {
+    let hi: u64 = nqSiraHashLane(src, 2166136261 as u64, 16777619 as u64, targetId, profileId, optLevel)
+    let lo: u64 = nqSiraHashLane(src, 5381 as u64, 33 as u64, targetId, profileId, optLevel)
+    hi = nqSiraHashFeed(hi, man, 16777619 as u64)
+    lo = nqSiraHashFeed(lo, man, 33 as u64)
+    hi = nqSiraHashFeed(hi, lck, 16777619 as u64)
+    lo = nqSiraHashFeed(lo, lck, 33 as u64)
     return (hi * (2147483648 as u64)) + lo
 }
 

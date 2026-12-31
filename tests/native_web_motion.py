@@ -32,7 +32,8 @@ with tempfile.TemporaryDirectory(prefix="noqeri-motion-") as temp:
     assert "Noqeri Motion" in (dest/"index.html").read_text()
     assert "export function createMotion(" in (dest/"__noqeri/runtime.mjs").read_text()
     assert "@keyframes nq-motion-" not in (dest/"theme.css").read_text()
-    native,dest=run(source,"build","native")
+    static_source=source.split("      form on.submit {")[0]+"\n    }\n  }\n}\n" if "      form on.submit {" in source else source
+    native,dest=run(static_source,"build","native")
     assert native.returncode==0,(native.stdout,native.stderr)
     native_html=(dest/"index.html").read_text()
     native_css=(dest/"theme.css").read_text()

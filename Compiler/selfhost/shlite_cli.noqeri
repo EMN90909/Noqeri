@@ -103,7 +103,6 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         let outCap: usize = 8388608 as usize
         let outPtr: *u8 = nqPureAlloc(outCap)
         let manFlags: int = flags
-        if (manFlags / 256) % 2 == 0 { manFlags = manFlags + 256 }
         let mode: int = 9 + manFlags
         let fileMode: i64 = 420 as i64
         if nqPureBytesEq(cmd, slice(cmdCompileManifestExe)) {

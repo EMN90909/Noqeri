@@ -423,10 +423,19 @@ int32_t nqHostExec3(const char* cmd, const char* a1, const char* a2, const char*
 }
 
 int32_t nqHostHasTool(const char* name) {
-    if (!name) return 0;
-    char cmd[256];
-    snprintf(cmd, sizeof(cmd), "command -v %s >/dev/null 2>&1", name);
-    return system(cmd) == 0 ? 1 : 0;
+    if (!name || !name[0] || strchr(name, ';') || strchr(name, '|') || strchr(name, '&') || strchr(name, '$') || strchr(name, ' ')) return 0;
+    if (strchr(name, '/')) return access(name, X_OK) == 0 ? 1 : 0;
+    const char* path_env = getenv("PATH");
+    if (!path_env) return 0;
+    char copy[4096];
+    snprintf(copy, sizeof(copy), "%s", path_env);
+    char* save = NULL;
+    for (char* dir = strtok_r(copy, ":", &save); dir; dir = strtok_r(NULL, ":", &save)) {
+        char cand[4096];
+        snprintf(cand, sizeof(cand), "%s/%s", dir[0] ? dir : ".", name);
+        if (access(cand, X_OK) == 0) return 1;
+    }
+    return 0;
 }
 
 int64_t nqHostCwdName(uint8_t* out, size_t cap) {
@@ -595,7 +604,7 @@ int32_t nqHostPackageArchive(int32_t fmt, const char* art, const char* name, con
                              const uint8_t* debCtrl, size_t debLen) {
     nqHostMkdirP("dist");
     if (fmt == 1) {
-        char stage[512], deb_dir[1024], bin_dir[1024], ctrl_path[1024], dst_bin[1024], out_deb[1024];
+        char stage[512], deb_dir[1024], bin_dir[1024], ctrl_path[2048], dst_bin[2048], out_deb[1024];
         snprintf(stage, sizeof(stage), "dist/deb-%s", name);
         snprintf(deb_dir, sizeof(deb_dir), "%s/DEBIAN", stage);
         snprintf(bin_dir, sizeof(bin_dir), "%s/usr/local/bin", stage);
@@ -611,7 +620,7 @@ int32_t nqHostPackageArchive(int32_t fmt, const char* art, const char* name, con
         printf("Packaged %s\n", out_deb);
         return 0;
     }
-    char folder[256], stage[512], bin_dir[1024], dst_bin[1024], out_tgz[1024];
+    char folder[256], stage[512], bin_dir[1024], dst_bin[2048], out_tgz[1024];
     snprintf(folder, sizeof(folder), "%s-%s-%s", name, ver, tname);
     snprintf(stage, sizeof(stage), "dist/%s", folder);
     snprintf(bin_dir, sizeof(bin_dir), "%s/bin", stage);
@@ -1218,8 +1227,7 @@ int main(int argc, char** argv) {
             return 1;
         }
         int base_mode = arm64 ? 7 : 6;
-        // Compiler selfhost sources use internal pointer intrinsics during bootstrap.
-        int rc = compile_to_object_mode(base_mode + 256, arm64, 1, src, src_len, pos[2]);
+        int rc = compile_to_object_mode(base_mode + flags, arm64, allow_unsafe, src, src_len, pos[2]);
         free(src);
         return rc;
     }

@@ -115,23 +115,31 @@ int64_t noqeri_swarm_run(int64_t count, int64_t (*fn)(int64_t, int64_t), int64_t
     return count;
 }
 
-// Deterministic REV binary journal hooks ("NQREV2\0\0" framing).
+// Deterministic REV binary journal hooks ("NQREV3\0\0" framing with sequence, redaction, and hash chain).
 static uint64_t g_rev_chain = 14695981039346656037ULL;
+static uint64_t g_rev_seq = 0;
 int64_t nq_rev_record_effect(uint64_t sym, int64_t arg, int64_t res) {
     const char* trace = getenv("NOQERI_REV_TRACE");
     const char* mode = getenv("NOQERI_REV_MODE");
     if (!trace || !mode || strcmp(mode, "record") != 0) return res;
+    const char* redact_env = getenv("NOQERI_REV_REDACT");
+    int redact = (redact_env && strcmp(redact_env, "1") == 0);
     FILE* f = fopen(trace, "ab+");
     if (!f) return res;
     fseek(f, 0, SEEK_END);
     if (ftell(f) == 0) {
-        const uint8_t hdr[20] = {'N','Q','R','E','V','2',0,0, 2,0,0,0, 0,0,0,0, 24,0,0,0};
+        const uint8_t hdr[20] = {'N','Q','R','E','V','3',0,0, 3,0,0,0, 0,0,0,0, 32,0,0,0};
         fwrite(hdr, 1, sizeof(hdr), f);
+        g_rev_chain = 14695981039346656037ULL;
+        g_rev_seq = 0;
     }
-    g_rev_chain = (g_rev_chain ^ sym ^ (uint64_t)arg ^ (uint64_t)res) * 1099511628211ULL;
-    uint64_t rec[4] = {sym, (uint64_t)arg, (uint64_t)res, g_rev_chain};
-    fwrite(rec, sizeof(uint64_t), 4, f);
+    uint64_t logged_arg = redact ? (uint64_t)0x5245444143544544ULL : (uint64_t)arg;
+    g_rev_chain = (g_rev_chain ^ sym ^ logged_arg ^ (uint64_t)res ^ g_rev_seq) * 1099511628211ULL;
+    uint64_t rec[5] = {g_rev_seq, sym, logged_arg, (uint64_t)res, g_rev_chain};
+    fwrite(rec, sizeof(uint64_t), 5, f);
+    fflush(f);
     fclose(f);
+    g_rev_seq++;
     return res;
 }
 
@@ -139,26 +147,33 @@ int64_t nq_rev_replay_effect(uint64_t sym, int64_t arg, int64_t* out_res) {
     const char* trace = getenv("NOQERI_REV_TRACE");
     const char* mode = getenv("NOQERI_REV_MODE");
     if (!trace || !mode || strcmp(mode, "replay") != 0) return 0;
+    const char* redact_env = getenv("NOQERI_REV_REDACT");
+    int redact = (redact_env && strcmp(redact_env, "1") == 0);
     static FILE* g_rf = NULL;
     static int g_rf_init = 0;
+    static uint64_t g_rseq = 0;
     if (!g_rf_init) {
         g_rf_init = 1;
+        g_rev_chain = 14695981039346656037ULL;
+        g_rseq = 0;
         g_rf = fopen(trace, "rb");
         if (!g_rf) return -1;
         uint8_t hdr[20];
-        if (fread(hdr, 1, sizeof(hdr), g_rf) != sizeof(hdr) || memcmp(hdr, "NQREV2\0\0", 8) != 0) {
+        if (fread(hdr, 1, sizeof(hdr), g_rf) != sizeof(hdr) || memcmp(hdr, "NQREV3\0\0", 8) != 0) {
             fclose(g_rf);
             g_rf = NULL;
             return -2;
         }
     }
     if (!g_rf) return -1;
-    uint64_t rec[4];
-    if (fread(rec, sizeof(uint64_t), 4, g_rf) != 4) return -3;
-    if (rec[0] != sym || (int64_t)rec[1] != arg) return -4;
-    g_rev_chain = (g_rev_chain ^ rec[0] ^ rec[1] ^ rec[2]) * 1099511628211ULL;
-    if (rec[3] != g_rev_chain) return -5;
-    if (out_res) *out_res = (int64_t)rec[2];
+    uint64_t rec[5];
+    if (fread(rec, sizeof(uint64_t), 5, g_rf) != 5) return -3;
+    uint64_t expected_arg = redact ? (uint64_t)0x5245444143544544ULL : (uint64_t)arg;
+    if (rec[0] != g_rseq || rec[1] != sym || rec[2] != expected_arg) return -4;
+    g_rev_chain = (g_rev_chain ^ rec[1] ^ rec[2] ^ rec[3] ^ rec[0]) * 1099511628211ULL;
+    if (rec[4] != g_rev_chain) return -5;
+    g_rseq++;
+    if (out_res) *out_res = (int64_t)rec[3];
     return 1;
 }
 

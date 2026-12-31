@@ -10,7 +10,7 @@ import "lexer.noqeri"
 
 export function nqTibValidateBoundary(boundary: *NqTibBoundary, paramOwnership: []u8, rocContract: *NqRocContract): isize {
     if boundary == null { return nqContErrTib() }
-    if !boundary.isCAbi { return nqContErrTib() }
+    if !boundary.isCAbi && boundary.abiKind != nqTibAbiRust() && boundary.abiKind != nqTibAbiZig() { return nqContErrTib() }
     if boundary.isVariadic { return nqContErrTib() }
     if boundary.paramCount > len(paramOwnership) || boundary.paramCount > 16 as usize {
         return nqContErrTib()
@@ -23,6 +23,13 @@ export function nqTibValidateBoundary(boundary: *NqTibBoundary, paramOwnership: 
             return nqContErrTib()
         }
         pi = pi + 1 as usize
+    }
+
+    if boundary.hasReturnPtr {
+        let rdir: u8 = boundary.returnOwnership
+        if rdir != nqContOwnBorrowed() && rdir != nqContOwnOwned() && rdir != nqContOwnTransferred() {
+            return nqContErrTib()
+        }
     }
 
     if rocContract != null {
@@ -56,6 +63,7 @@ function nqTibParseCaps(src: []u8, start: usize, end: usize): u32 {
     let pClk: [u8; 5] = [99 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
     let pGpio: [u8; 4] = [103 as u8, 112 as u8, 105 as u8, 111 as u8]
     let pMmio: [u8; 4] = [109 as u8, 109 as u8, 105 as u8, 111 as u8]
+    let pFfi: [u8; 3] = [102 as u8, 102 as u8, 105 as u8]
     let i: usize = start
     while i < end {
         if nqTibEqLit(src, i, slice(pNet, 7 as usize)) { caps = nqContinuityBitSet(caps, nqContCapNetwork()) }
@@ -63,6 +71,7 @@ function nqTibParseCaps(src: []u8, start: usize, end: usize): u32 {
         if nqTibEqLit(src, i, slice(pClk, 5 as usize)) { caps = nqContinuityBitSet(caps, nqContCapClock()) }
         if nqTibEqLit(src, i, slice(pGpio, 4 as usize)) { caps = nqContinuityBitSet(caps, nqContCapGpio()) }
         if nqTibEqLit(src, i, slice(pMmio, 4 as usize)) { caps = nqContinuityBitSet(caps, nqContCapMmio()) }
+        if nqTibEqLit(src, i, slice(pFfi, 3 as usize)) { caps = nqContinuityBitSet(caps, nqContCapFfi()) }
         i = i + 1 as usize
     }
     return caps
@@ -85,22 +94,26 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
         if tok.kind == nqTokenIdentifier() && nqTokenTextEqual(source, &tok, slice(extKw)) {
             let lineEnd: usize = i
             while lineEnd < n && source[lineEnd] != 10 as u8 { lineEnd = lineEnd + 1 as usize }
-            // The ownership directive belongs only to the next declaration.
-            // Scan the immediately preceding line, not arbitrary older declarations.
             let declStart: usize = i
             while declStart > 0 as usize && source[declStart - 1 as usize] != 10 as u8 { declStart = declStart - 1 as usize }
             let lookEnd: usize = declStart
             if lookEnd > 0 as usize { lookEnd = lookEnd - 1 as usize }
             let lookStart: usize = lookEnd
             while lookStart > 0 as usize && source[lookStart - 1 as usize] != 10 as u8 { lookStart = lookStart - 1 as usize }
-            // @abi("C") can occupy its own line immediately before extern.
-            // Skip that exact attribute, not intervening declarations.
-            let attr: [u8; 9] = [64 as u8, 97 as u8, 98 as u8, 105 as u8, 40 as u8, 34 as u8, 67 as u8, 34 as u8, 41 as u8]
+
+            let abiKind: int = nqTibAbiC()
+            let attrC: [u8; 9] = [64 as u8, 97 as u8, 98 as u8, 105 as u8, 40 as u8, 34 as u8, 67 as u8, 34 as u8, 41 as u8]
+            let attrRust: [u8; 12] = [64 as u8, 97 as u8, 98 as u8, 105 as u8, 40 as u8, 34 as u8, 82 as u8, 117 as u8, 115 as u8, 116 as u8, 34 as u8, 41 as u8]
+            let attrZig: [u8; 11] = [64 as u8, 97 as u8, 98 as u8, 105 as u8, 40 as u8, 34 as u8, 90 as u8, 105 as u8, 103 as u8, 34 as u8, 41 as u8]
             let attrStart: usize = lookStart
             while attrStart < lookEnd && (source[attrStart] == 32 as u8 || source[attrStart] == 9 as u8) { attrStart = attrStart + 1 as usize }
             let attrEnd: usize = lookEnd
             while attrEnd > attrStart && (source[attrEnd - 1 as usize] == 32 as u8 || source[attrEnd - 1 as usize] == 9 as u8 || source[attrEnd - 1 as usize] == 13 as u8) { attrEnd = attrEnd - 1 as usize }
-            if attrEnd - attrStart == 9 as usize && nqTibEqLit(source, attrStart, slice(attr)) {
+            let matchedAbi: bool = false
+            if attrEnd - attrStart == 9 as usize && nqTibEqLit(source, attrStart, slice(attrC)) { matchedAbi = true abiKind = nqTibAbiC() }
+            else if attrEnd - attrStart == 12 as usize && nqTibEqLit(source, attrStart, slice(attrRust)) { matchedAbi = true abiKind = nqTibAbiRust() }
+            else if attrEnd - attrStart == 11 as usize && nqTibEqLit(source, attrStart, slice(attrZig)) { matchedAbi = true abiKind = nqTibAbiZig() }
+            if matchedAbi {
                 lookEnd = lookStart
                 if lookEnd > 0 as usize { lookEnd = lookEnd - 1 as usize }
                 lookStart = lookEnd
@@ -113,7 +126,9 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
             } else { lookStart = lookEnd }
             let ownCount: usize = 0 as usize
             let dirs: [u8; 16]
+            let retOwn: u8 = nqContOwnUnspecified()
             let ownEq: [u8; 4] = [111 as u8, 119 as u8, 110 as u8, 61 as u8]
+            let retEq: [u8; 4] = [114 as u8, 101 as u8, 116 as u8, 61 as u8]
             let tibCaps: u32 = 0 as u32
             let k: usize = lookStart
             let directivePos: usize = nqContinuityFindDirective(source, 0 as usize, slice(tibTag))
@@ -127,7 +142,6 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                     let tEnd: usize = k + 5 as usize
                     while tEnd < lookEnd && source[tEnd] != 41 as u8 && source[tEnd] != 10 as u8 { tEnd = tEnd + 1 as usize }
                     if tEnd >= lookEnd { return nqContErrTib() }
-                    // Only complete own= directives count; preserve their directions.
                     let m: usize = k + 5 as usize
                     while m < tEnd {
                         while m < tEnd && (source[m] == 32 as u8 || source[m] == 9 as u8 || source[m] == 44 as u8 || source[m] == 59 as u8) { m = m + 1 as usize }
@@ -144,6 +158,15 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                             dirs[ownCount] = direction
                             ownCount = ownCount + 1 as usize
                             m = end
+                        } else if m + 4 as usize <= tEnd && nqTibEqLit(source, m, slice(retEq)) {
+                            m = m + 4 as usize
+                            let end: usize = m
+                            while end < tEnd && source[end] != 32 as u8 && source[end] != 9 as u8 && source[end] != 44 as u8 && source[end] != 59 as u8 { end = end + 1 as usize }
+                            if end - m == 8 as usize && nqTibEqLit(source, m, slice(pBorr)) { retOwn = nqContOwnBorrowed() }
+                            else if end - m == 5 as usize && nqTibEqLit(source, m, slice(pOwned)) { retOwn = nqContOwnOwned() }
+                            else if end - m == 11 as usize && nqTibEqLit(source, m, slice(pTrans)) { retOwn = nqContOwnTransferred() }
+                            else { return nqContErrTib() }
+                            m = end
                         } else {
                             while m < tEnd && source[m] != 32 as u8 && source[m] != 9 as u8 && source[m] != 44 as u8 && source[m] != 59 as u8 { m = m + 1 as usize }
                         }
@@ -152,7 +175,7 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                 }
             }
 
-            // Inspect parameter list inside '(' ... ')'
+            // Inspect parameter list inside '(' ... ')' and return type up to newline
             let pOpen: usize = i
             while pOpen < n && source[pOpen] != 40 as u8 { pOpen = pOpen + 1 as usize }
             let pClose: usize = pOpen
@@ -175,13 +198,25 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                 }
                 if isVar { return nqContErrTib() }
                 if ptrParamCount != ownCount { return nqContErrTib() }
+                let hasRetPtr: bool = false
+                let rp: usize = pClose + 1 as usize
+                while rp < lineEnd {
+                    if source[rp] == 42 as u8 || (rp + 1 as usize < lineEnd && source[rp] == 91 as u8 && source[rp + 1 as usize] == 93 as u8) {
+                        hasRetPtr = true
+                    }
+                    rp = rp + 1 as usize
+                }
                 let b: NqTibBoundary
                 b.fnSym = i as u64
                 b.paramCount = ptrParamCount
                 b.ownershipMask = 0 as u32
+                b.returnOwnership = retOwn
                 b.declaredCaps = tibCaps
+                b.abiKind = abiKind
                 b.isVariadic = false
-                b.isCAbi = true
+                b.isCAbi = (abiKind == nqTibAbiC())
+                b.isThreadSafe = false
+                b.hasReturnPtr = hasRetPtr
                 let tv: isize = nqTibValidateBoundary(&b, slice(dirs), rocContract)
                 if tv < 0 as isize { return tv }
                 if rep != null { rep.boundariesVerified = rep.boundariesVerified + 1 as usize }

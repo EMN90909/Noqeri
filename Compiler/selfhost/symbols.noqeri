@@ -3,6 +3,7 @@ module noqeri.compiler.selfhost.symbols
 record NqSymbol {
     nameStart: usize
     nameEnd: usize
+    nameHash: u64
     typeCode: int
     typeSymbol: u64
     elementTypeCode: int
@@ -21,6 +22,16 @@ export function nqSymbolNotFound(): isize { return -1 as isize }
 export function nqSymbolDuplicate(): isize { return -2 as isize }
 export function nqSymbolCapacity(): isize { return -3 as isize }
 
+function nqSymbolHashSlice(source: []u8, start: usize, end: usize): u64 {
+    let h: u64 = 14695981039346656037 as u64
+    let i: usize = start
+    while i < end && i < len(source) {
+        h = (h * (1099511628211 as u64)) + (source[i] as u64) + 1 as u64
+        i = i + 1 as usize
+    }
+    return h
+}
+
 export function nqSymbolNameEqual(source: []u8, symbol: *NqSymbol, start: usize, end: usize): bool {
     if symbol == null || symbol.nameEnd < symbol.nameStart || end < start { return false }
     if symbol.nameEnd - symbol.nameStart != end - start { return false }
@@ -34,10 +45,13 @@ export function nqSymbolNameEqual(source: []u8, symbol: *NqSymbol, start: usize,
 
 export function nqSymbolsFindInScope(source: []u8, symbols: []NqSymbol, count: usize, start: usize, end: usize, scopeDepth: usize): isize {
     if count > len(symbols) { count = len(symbols) }
+    let h: u64 = nqSymbolHashSlice(source, start, end)
+    let nLen: usize = end - start
     let cursor: isize = count as isize - 1 as isize
     while cursor >= 0 as isize {
         let symbol: *NqSymbol = &symbols[cursor as usize]
-        if symbol.scopeDepth == scopeDepth && nqSymbolNameEqual(source, symbol, start, end) { return cursor }
+        if symbol.scopeDepth < scopeDepth { break }
+        if symbol.scopeDepth == scopeDepth && symbol.nameHash == h && (symbol.nameEnd - symbol.nameStart) == nLen && nqSymbolNameEqual(source, symbol, start, end) { return cursor }
         cursor = cursor - 1 as isize
     }
     return nqSymbolNotFound()
@@ -45,10 +59,12 @@ export function nqSymbolsFindInScope(source: []u8, symbols: []NqSymbol, count: u
 
 export function nqSymbolsLookup(source: []u8, symbols: []NqSymbol, count: usize, start: usize, end: usize, maximumScope: usize): isize {
     if count > len(symbols) { count = len(symbols) }
+    let h: u64 = nqSymbolHashSlice(source, start, end)
+    let nLen: usize = end - start
     let cursor: isize = count as isize - 1 as isize
     while cursor >= 0 as isize {
         let symbol: *NqSymbol = &symbols[cursor as usize]
-        if symbol.scopeDepth <= maximumScope && nqSymbolNameEqual(source, symbol, start, end) { return cursor }
+        if symbol.nameHash == h && symbol.scopeDepth <= maximumScope && (symbol.nameEnd - symbol.nameStart) == nLen && nqSymbolNameEqual(source, symbol, start, end) { return cursor }
         cursor = cursor - 1 as isize
     }
     return nqSymbolNotFound()
@@ -61,6 +77,7 @@ export function nqSymbolsDefineTyped(source: []u8, symbols: []NqSymbol, count: *
     let index: usize = count[0]
     symbols[index].nameStart = start
     symbols[index].nameEnd = end
+    symbols[index].nameHash = nqSymbolHashSlice(source, start, end)
     symbols[index].typeCode = typeCode
     symbols[index].typeSymbol = typeSymbol
     symbols[index].elementTypeCode = elementTypeCode

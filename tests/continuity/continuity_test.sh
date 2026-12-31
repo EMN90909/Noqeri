@@ -370,4 +370,87 @@ if [ -f "$ROOT_DIR/tests/irrig.noqeri" ]; then
   "$COMPILER" continuity inspect "$ROOT_DIR/tests/irrig.noqeri"
 fi
 
+# 12. TIB Rust staticlib integration + return-pointer ownership enforcement
+cat > "$TMP_DIR/tib_rust_ret_bad.noqeri" <<'EOF'
+// @tib(own=borrowed)
+@abi("Rust") extern function rust_ptr(a: *u8): *u8
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check "$TMP_DIR/tib_rust_ret_bad.noqeri" 2>"$TMP_DIR/tib_rust_ret_bad.err"; then
+  echo "FAIL: tib_rust_ret_bad (missing ret=...) should have been rejected" >&2
+  exit 1
+fi
+grep -q "NQR-TIB1004" "$TMP_DIR/tib_rust_ret_bad.err"
+echo "PASS: TIB @abi(\"Rust\") missing return-pointer ownership rejected (NQR-TIB1004)"
+
+if command -v rustc >/dev/null 2>&1; then
+  cat > "$TMP_DIR/tib_rust_lib.rs" <<'EOF'
+#[no_mangle]
+pub extern "C" fn tib_rust_calc(a: i64, b: i64) -> i64 {
+    a * 10 + b
+}
+EOF
+  cat > "$TMP_DIR/tib_rust_caller.noqeri" <<'EOF'
+@abi("Rust") extern function tib_rust_calc(a: int, b: int): int
+function run_rust(): int {
+    unsafe {
+        return tib_rust_calc(7, 5)
+    }
+}
+print(run_rust())
+EOF
+  rustc --edition 2021 --crate-type staticlib -O "$TMP_DIR/tib_rust_lib.rs" -o "$TMP_DIR/libtib_rust.a"
+  "$COMPILER" compile "$TMP_DIR/tib_rust_caller.noqeri" "$TMP_DIR/tib_rust_caller.o"
+  gcc -O2 -no-pie -z noexecstack "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/tib_rust_caller.o" "$TMP_DIR/libtib_rust.a" -lpthread -ldl -lm -o "$TMP_DIR/tib_rust_bin"
+  RUST_RES="$("$TMP_DIR/tib_rust_bin" | tr -d '\r\n')"
+  if [ "$RUST_RES" != "75" ]; then
+    echo "FAIL: Expected Rust staticlib tib_rust_calc result 75, got '$RUST_RES'" >&2
+    exit 1
+  fi
+  echo "PASS: TIB real compiled Rust staticlib linked and executed (75)"
+fi
+
+# 13. Native REV NQREV3 record, replay, redaction, and tamper-rejection runtime test
+cat > "$TMP_DIR/rev_rt_driver.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+int64_t nq_rev_record_effect(uint64_t sym, int64_t arg, int64_t res);
+int64_t nq_rev_replay_effect(uint64_t sym, int64_t arg, int64_t* out_res);
+int main(void) {
+    int64_t out = 0;
+    int64_t rc = nq_rev_replay_effect(0x1234ULL, 99, &out);
+    if (rc == 1) {
+        printf("REPLAY:%lld\n", (long long)out);
+        return 0;
+    } else if (rc < 0) {
+        printf("REPLAY_ERR:%lld\n", (long long)rc);
+        return 2;
+    }
+    int64_t live = 777;
+    nq_rev_record_effect(0x1234ULL, 99, live);
+    printf("RECORD:%lld\n", (long long)live);
+    return 0;
+}
+EOF
+gcc -O2 -DNQ_APP_NO_MAIN "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/rev_rt_driver.c" -o "$TMP_DIR/rev_rt_bin" -lpthread
+REV_TRACE="$TMP_DIR/test.nqrev3"
+REC_OUT="$(NOQERI_REV_MODE=record NOQERI_REV_TRACE="$REV_TRACE" NOQERI_REV_REDACT=1 "$TMP_DIR/rev_rt_bin")"
+test "$REC_OUT" = "RECORD:777"
+head -c 6 "$REV_TRACE" | grep -q "NQREV3"
+REP_OUT="$(NOQERI_REV_MODE=replay NOQERI_REV_TRACE="$REV_TRACE" NOQERI_REV_REDACT=1 "$TMP_DIR/rev_rt_bin")"
+test "$REP_OUT" = "REPLAY:777"
+# Tamper last byte of trace and verify replay rejects (-5 chain mismatch)
+python3 -c "
+p = '$REV_TRACE'
+b = bytearray(open(p, 'rb').read())
+b[-1] ^= 0xFF
+open(p, 'wb').write(b)
+"
+if NOQERI_REV_MODE=replay NOQERI_REV_TRACE="$REV_TRACE" NOQERI_REV_REDACT=1 "$TMP_DIR/rev_rt_bin" >"$TMP_DIR/rev_tamper.out" 2>&1; then
+  echo "FAIL: Tampered NQREV3 journal should have been rejected" >&2
+  exit 1
+fi
+grep -q "REPLAY_ERR:-5" "$TMP_DIR/rev_tamper.out"
+echo "PASS: Native REV NQREV3 record, redaction, replay, and tamper-rejection verified"
+
 echo "[continuity_test] ALL PASSED"

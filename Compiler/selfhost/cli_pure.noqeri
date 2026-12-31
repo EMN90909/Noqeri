@@ -377,7 +377,6 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         let outCap: usize = 16777216 as usize
         let outPtr: *u8 = nqPureAlloc(outCap)
         let manFlags: int = flags
-        if (manFlags / 256) % 2 == 0 { manFlags = manFlags + 256 }
         let mode: int = 6 + manFlags
         let fmode: i64 = 420 as i64
         if isManExe {

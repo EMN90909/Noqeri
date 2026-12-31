@@ -19,6 +19,9 @@ export function nqContCapAdc(): u32 { return 512 as u32 }
 export function nqContCapMmio(): u32 { return 1024 as u32 }
 export function nqContCapStdout(): u32 { return 2048 as u32 }
 export function nqContCapUnknown(): u32 { return 4096 as u32 }
+export function nqContCapFfi(): u32 { return 8192 as u32 }
+export function nqContCapMemory(): u32 { return 16384 as u32 }
+export function nqContCapConcurrency(): u32 { return 32768 as u32 }
 
 // Shared typed effect taxonomy used identically by REV, ROC, NIR, and all backends.
 export function nqEffectCatNone(): int { return 0 }
@@ -43,10 +46,15 @@ export function nqContOwnBorrowed(): u8 { return 1 as u8 }
 export function nqContOwnOwned(): u8 { return 2 as u8 }
 export function nqContOwnTransferred(): u8 { return 3 as u8 }
 
+// TIB ABI kinds: 0 = C, 1 = Rust, 2 = Zig
+export function nqTibAbiC(): int { return 0 }
+export function nqTibAbiRust(): int { return 1 }
+export function nqTibAbiZig(): int { return 2 }
+
 // Error codes matching Continuity diagnostics:
 //   -975: NQR-ROC1002 (Contract violation / undeclared capability or effect)
 //   -976: NQR-LSE1003 (Unsafe state evolution / incompatible schema transition)
-//   -977: NQR-TIB1004 (Ambiguous foreign ownership or unsupported C ABI boundary)
+//   -977: NQR-TIB1004 (Ambiguous foreign ownership or unsupported foreign ABI boundary)
 export function nqContErrRoc(): isize { return -975 as isize }
 export function nqContErrLse(): isize { return -976 as isize }
 export function nqContErrTib(): isize { return -977 as isize }
@@ -55,33 +63,48 @@ record NqRocContract {
     allowedCaps: u32
     observedCaps: u32
     memoryLimitBytes: u64
+    observedMemoryBytes: u64
     maxConcurrentTasks: u32
+    observedConcurrentTasks: u32
     replayRequired: bool
     hasContract: bool
+    unreleasedResources: usize
+    violationFnSym: u64
 }
 
 record NqLseField {
     nameSym: u64
     typeCode: int
+    typeSym: u64
+    elementTypeCode: int
     byteSize: usize
     byteAlign: usize
+    byteOffset: usize
     hasDefault: bool
+    isNullable: bool
 }
 
 record NqLseSchema {
     schemaSym: u64
     version: u32
     fieldCount: usize
+    totalBytes: usize
+    structAlign: usize
     fingerprint: u64
+    fingerprintHi: u64
 }
 
 record NqTibBoundary {
     fnSym: u64
     paramCount: usize
     ownershipMask: u32
+    returnOwnership: u8
     declaredCaps: u32
+    abiKind: int
     isVariadic: bool
     isCAbi: bool
+    isThreadSafe: bool
+    hasReturnPtr: bool
 }
 
 record NqContinuityReport {

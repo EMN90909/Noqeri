@@ -68,6 +68,7 @@ function nqRocParseCapToken(src: []u8, start: usize, end: usize): u32 {
     let pAdc: [u8; 3] = [97 as u8, 100 as u8, 99 as u8]
     let pMmio: [u8; 4] = [109 as u8, 109 as u8, 105 as u8, 111 as u8]
     let pOut: [u8; 6] = [115 as u8, 116 as u8, 100 as u8, 111 as u8, 117 as u8, 116 as u8]
+    let pFfi: [u8; 3] = [102 as u8, 102 as u8, 105 as u8]
     if n == 5 as usize && nqRocSliceEqAscii(src, start, slice(pClk, 5 as usize)) { return nqContCapClock() }
     if n == 6 as usize && nqRocSliceEqAscii(src, start, slice(pRnd, 6 as usize)) { return nqContCapRandom() }
     if n == 4 as usize && nqRocSliceEqAscii(src, start, slice(pFile, 4 as usize)) { return nqContCapFileSystem() }
@@ -82,12 +83,28 @@ function nqRocParseCapToken(src: []u8, start: usize, end: usize): u32 {
     if n == 3 as usize && nqRocSliceEqAscii(src, start, slice(pAdc, 3 as usize)) { return nqContCapAdc() }
     if n == 4 as usize && nqRocSliceEqAscii(src, start, slice(pMmio, 4 as usize)) { return nqContCapMmio() }
     if n == 6 as usize && nqRocSliceEqAscii(src, start, slice(pOut, 6 as usize)) { return nqContCapStdout() }
+    if n == 3 as usize && nqRocSliceEqAscii(src, start, slice(pFfi, 3 as usize)) { return nqContCapFfi() }
     return 0 as u32
+}
+
+function nqRocParseU64(src: []u8, pos: *usize, limit: usize): u64 {
+    let val: u64 = 0 as u64
+    let p: usize = pos[0]
+    while p < limit && src[p] >= 48 as u8 && src[p] <= 57 as u8 {
+        val = val * (10 as u64) + ((src[p] - 48 as u8) as u64)
+        p = p + 1 as usize
+    }
+    pos[0] = p
+    return val
 }
 
 export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract): void {
     if contract == null { return }
     let pCapsEq: [u8; 5] = [99 as u8, 97 as u8, 112 as u8, 115 as u8, 61 as u8]
+    let pMemEq: [u8; 4] = [109 as u8, 101 as u8, 109 as u8, 61 as u8]
+    let pTasksEq: [u8; 6] = [116 as u8, 97 as u8, 115 as u8, 107 as u8, 115 as u8, 61 as u8]
+    let pReplayEq: [u8; 7] = [114 as u8, 101 as u8, 112 as u8, 108 as u8, 97 as u8, 121 as u8, 61 as u8]
+    let pTrue: [u8; 4] = [116 as u8, 114 as u8, 117 as u8, 101 as u8]
     let marker: [u8; 5] = [64 as u8, 114 as u8, 111 as u8, 99 as u8, 40 as u8]
     let i: usize = nqContinuityFindDirective(source, 0 as usize, slice(marker))
     while i < len(source) {
@@ -113,6 +130,18 @@ export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract)
                         }
                         if j < len(source) && source[j] == 44 as u8 { j = j + 1 as usize }
                     }
+                } else if source[j] == 109 as u8 && nqRocSliceEqAscii(source, j, slice(pMemEq, 4 as usize)) {
+                    j = j + 4 as usize
+                    contract.memoryLimitBytes = nqRocParseU64(source, &j, len(source))
+                } else if source[j] == 116 as u8 && nqRocSliceEqAscii(source, j, slice(pTasksEq, 6 as usize)) {
+                    j = j + 6 as usize
+                    contract.maxConcurrentTasks = nqRocParseU64(source, &j, len(source)) as u32
+                } else if source[j] == 114 as u8 && nqRocSliceEqAscii(source, j, slice(pReplayEq, 7 as usize)) {
+                    j = j + 7 as usize
+                    if nqRocSliceEqAscii(source, j, slice(pTrue, 4 as usize)) {
+                        contract.replayRequired = true
+                        j = j + 4 as usize
+                    }
                 } else {
                     j = j + 1 as usize
                 }
@@ -122,15 +151,60 @@ export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract)
     }
 }
 
+function nqRocFindFnBySym(functions: []NqNirFunction, fnCount: usize, sym: u64,
+        hashKeys: []u64, hashVals: []usize, mask: usize): isize {
+    if sym == 0 as u64 { return -1 as isize }
+    let slot: usize = (sym as usize) % (mask + 1 as usize)
+    let probes: usize = 0 as usize
+    while probes <= mask {
+        let hk: u64 = hashKeys[slot]
+        if hk == 0 as u64 { return -1 as isize }
+        if hk == sym { return hashVals[slot] as isize }
+        slot = (slot + 1 as usize) % (mask + 1 as usize)
+        probes = probes + 1 as usize
+    }
+    return -1 as isize
+}
+
 export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, contract: *NqRocContract): isize {
     if contract == null { return nqContErrRoc() }
     let fnCount: usize = len(functions)
+    if fnCount == 0 as usize {
+        contract.observedCaps = 0 as u32
+        return 0 as isize
+    }
     if fnCount > 2048 as usize { return nqContErrRoc() }
+
+    // Build O(1) open-addressing hash table from function symbol -> function index
+    let hashCap: usize = 4096 as usize
+    let hashMask: usize = hashCap - 1 as usize
+    let hashKeys: [u64; 4096]
+    let hashVals: [usize; 4096]
+    let hi: usize = 0 as usize
+    while hi < hashCap { hashKeys[hi] = 0 as u64 hi = hi + 1 as usize }
+
     let fnCaps: [u32; 2048]
+    let memBytes: u64 = 0 as u64
+    let taskCount: u32 = 0 as u32
+    let openFiles: isize = 0 as isize
+    let closeFiles: isize = 0 as isize
+
+    let pFileOpen: [u8; 9] = [102 as u8, 105 as u8, 108 as u8, 101 as u8, 95 as u8, 111 as u8, 112 as u8, 101 as u8, 110 as u8]
+    let pFileClose: [u8; 10] = [102 as u8, 105 as u8, 108 as u8, 101 as u8, 95 as u8, 99 as u8, 108 as u8, 111 as u8, 115 as u8, 101 as u8]
+    let pSpawn: [u8; 5] = [115 as u8, 112 as u8, 97 as u8, 119 as u8, 110 as u8]
+
     let fi: usize = 0 as usize
     while fi < fnCount {
         fnCaps[fi] = 0 as u32
         let fnInfo: *NqNirFunction = &functions[fi]
+        if fnInfo.symbol != 0 as u64 {
+            let slot: usize = (fnInfo.symbol as usize) % hashCap
+            while hashKeys[slot] != 0 as u64 && hashKeys[slot] != fnInfo.symbol {
+                slot = (slot + 1 as usize) % hashCap
+            }
+            hashKeys[slot] = fnInfo.symbol
+            hashVals[slot] = fi
+        }
         let firstPc: usize = fnInfo.firstInstruction
         let countPc: usize = fnInfo.instructionCount
         if firstPc + countPc > len(instructions) { return nqContErrRoc() }
@@ -142,6 +216,17 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
                 let bit: u32 = nqRocCapForEffectCategory(cat)
                 if bit != 0 as u32 { fnCaps[fi] = nqContinuityBitSet(fnCaps[fi], bit) }
             }
+            if ins.opcode == nqNirCall() || ins.opcode == nqNirEffectCall() {
+                if nqRocSliceEqAscii(source, ins.sourceStart, slice(pFileOpen)) { openFiles = openFiles + 1 as isize }
+                else if nqRocSliceEqAscii(source, ins.sourceStart, slice(pFileClose)) { closeFiles = closeFiles + 1 as isize }
+                else if nqRocSliceEqAscii(source, ins.sourceStart, slice(pSpawn)) { taskCount = taskCount + 1 as u32 }
+            }
+            if ins.opcode == nqNirStackAlloc() {
+                let sz: u64 = 8 as u64
+                if ins.width > 0 as usize { sz = ins.width as u64 }
+                if ins.immediate > 0 as i64 { sz = sz * (ins.immediate as u64) }
+                memBytes = memBytes + sz
+            }
             if (ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {
                 fnCaps[fi] = nqContinuityBitSet(fnCaps[fi], nqContCapMmio())
             }
@@ -150,7 +235,7 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
         fi = fi + 1 as usize
     }
 
-    // Interprocedural call-graph closure (handles recursion & SCCs via fixed-point iteration)
+    // Interprocedural call-graph closure via O(1) hash lookup & fixed-point propagation
     let iter: usize = 0 as usize
     let changed: bool = true
     while changed && iter < fnCount + 1 as usize {
@@ -164,17 +249,13 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
             while pc < countPc {
                 let ins: *NqNirInstruction = &instructions[firstPc + pc]
                 if ins.opcode == nqNirCall() && ins.symbol != 0 as u64 {
-                    let cj: usize = 0 as usize
-                    while cj < fnCount {
-                        if functions[cj].symbol == ins.symbol {
-                            let merged: u32 = nqRocBitUnion(fnCaps[fi], fnCaps[cj])
-                            if merged != fnCaps[fi] {
-                                fnCaps[fi] = merged
-                                changed = true
-                            }
-                            break
+                    let cj: isize = nqRocFindFnBySym(functions, fnCount, ins.symbol, slice(hashKeys), slice(hashVals), hashMask)
+                    if cj >= 0 as isize {
+                        let merged: u32 = nqRocBitUnion(fnCaps[fi], fnCaps[cj as usize])
+                        if merged != fnCaps[fi] {
+                            fnCaps[fi] = merged
+                            changed = true
                         }
-                        cj = cj + 1 as usize
                     }
                 }
                 pc = pc + 1 as usize
@@ -191,6 +272,13 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
         fi = fi + 1 as usize
     }
     contract.observedCaps = observed
+    contract.observedMemoryBytes = memBytes
+    contract.observedConcurrentTasks = taskCount
+    if openFiles > closeFiles {
+        contract.unreleasedResources = (openFiles - closeFiles) as usize
+    } else {
+        contract.unreleasedResources = 0 as usize
+    }
     return 0 as isize
 }
 
@@ -210,6 +298,19 @@ export function nqRocValidateContract(contract: *NqRocContract): isize {
         }
         b = b * 2 as u32
         i = i + 1 as usize
+    }
+    // Enforce resource limits: memory, concurrency, replay policy, and resource release obligations
+    if contract.memoryLimitBytes > 0 as u64 && contract.observedMemoryBytes > contract.memoryLimitBytes {
+        return nqContErrRoc()
+    }
+    if contract.maxConcurrentTasks > 0 as u32 && contract.observedConcurrentTasks > contract.maxConcurrentTasks {
+        return nqContErrRoc()
+    }
+    if contract.replayRequired && nqContinuityBitPresent(contract.observedCaps, nqContCapFfi()) {
+        return nqContErrRoc()
+    }
+    if contract.unreleasedResources > 0 as usize {
+        return nqContErrRoc()
     }
     return 0 as isize
 }

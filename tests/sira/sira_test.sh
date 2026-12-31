@@ -125,4 +125,18 @@ test -x "$PFX/bin/demo_app"
 "$SIRA" uninstall --prefix "$PFX"
 test ! -e "$PFX/bin/demo_app"
 
+echo "=== 9. Sira Self-Host Reproducibility & Extended Target Rejection ==="
+for bad_tgt in riscv64 freebsd cuda spirv; do
+    if "$SIRA" build --target "$bad_tgt" >/dev/null 2>&1; then
+        echo "FAIL: unsupported target $bad_tgt should have been rejected" >&2
+        exit 1
+    fi
+done
+if [ -n "${NOQERI_BIN:-}" ] && [ -x "${NOQERI_BIN:-}" ]; then
+    "$NOQERI_BIN" compile-manifest --unsafe "$ROOT" "$ROOT/Tools/sira/sira-sources.txt" "$TMP_WORK/sira_b1.o"
+    "$NOQERI_BIN" compile-manifest --unsafe "$ROOT" "$ROOT/Tools/sira/sira-sources.txt" "$TMP_WORK/sira_b2.o"
+    cmp -s "$TMP_WORK/sira_b1.o" "$TMP_WORK/sira_b2.o"
+    echo "Sira self-host object reproducible: $(sha256sum "$TMP_WORK/sira_b1.o" | awk '{print $1}')"
+fi
+
 echo "ALL SIRA TESTS PASSED."

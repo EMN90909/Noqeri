@@ -1,0 +1,120 @@
+name: Production Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  linux-x64-gate:
+    name: Linux x64 Self-Host, Continuity, Sira, Security & Web Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build dpkg
+
+      - name: Native Self-Host Bootstrap (Stage-2 -> Stage-5 Fixpoint)
+        run: bash scripts/bootstrap-native.sh
+
+      - name: Build Sira with Pure-Noqeri Compiler
+        run: |
+          ./build-selfhost-native/noqeri-stage4-native compile-manifest --unsafe . Tools/sira/sira-sources.txt build-selfhost-native/sira.o
+          gcc -O2 build-selfhost-native/sira.o Runtime/native/selfhost_native_rt.c -o build-selfhost-native/sira -lm -lpthread
+
+      - name: Continuity Suite (ROC, LSE, TIB C+Rust, REV NQREV3, Formatter)
+        run: |
+          bash tests/continuity/continuity_test.sh build-selfhost-native/noqeri-stage4-native
+          bash tests/continuity/rev_native_journal_gate.sh build-selfhost-native/noqeri-stage4-native build-selfhost-native/noqeri-shlite
+
+      - name: Sira Build System Tests & Benchmarks
+        run: |
+          SIRA_BIN=./build-selfhost-native/sira NOQERI_BIN=./build-selfhost-native/noqeri-stage4-native bash tests/sira/sira_test.sh
+          SIRA_BIN=./build-selfhost-native/sira python3 benchmarks/sira/bench_sira.py
+
+      - name: Security, Safe-by-Default, Leash, ASan/UBSan & Compiler Fuzzing
+        run: bash tests/security/leash_fuzz_san_test.sh build-selfhost-native/noqeri-stage4-native build-selfhost-native/noqeri-shlite
+
+      - name: Native Web, Keep-Alive & Smuggling Gate
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target noqeri-web -j4
+          python3 tests/native_web_motion.py ./build/noqeri-web
+          python3 tests/web/http_keepalive_security_test.py
+
+      - name: Generate SBOM, Checksums & Provenance
+        run: |
+          mkdir -p dist-gate
+          cp build-selfhost-native/noqeri-stage4-native dist-gate/noqeri-linux-x64
+          cp build-selfhost-native/noqeri-shlite dist-gate/noqeri-shlite-linux-x64
+          cp build-selfhost-native/sira dist-gate/sira-linux-x64
+          cp build-selfhost-native/bootstrap-proof.txt dist-gate/bootstrap-proof.txt
+          sha256sum dist-gate/* > dist-gate/SHA256SUMS.txt
+          python3 - <<'PYEOF'
+          import hashlib, json, os, subprocess
+          rev = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          files = {}
+          for fn in sorted(os.listdir("dist-gate")):
+              p = os.path.join("dist-gate", fn)
+              if os.path.isfile(p) and fn != "sbom.json":
+                  files[fn] = hashlib.sha256(open(p, "rb").read()).hexdigest()
+          sbom = {
+              "bomFormat": "Noqeri-Provenance-v1",
+              "commit": rev,
+              "platform": "linux-x64",
+              "artifacts": files,
+          }
+          with open("dist-gate/sbom.json", "w") as f:
+              json.dump(sbom, f, indent=2)
+          PYEOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-production-gate
+          path: dist-gate/
+
+  linux-arm64-gate:
+    name: Linux ARM64 Native Gate
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+      - name: Build & Smoke Test on ARM64
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target noqeri noqeri-web -j4
+          ./build/noqeri --version
+          python3 tests/native_web_motion.py ./build/noqeri-web
+          python3 tests/web/http_keepalive_security_test.py
+
+  macos-arm64-gate:
+    name: macOS ARM64 Native Gate
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Smoke Test on macOS ARM64
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target noqeri noqeri-web -j4
+          ./build/noqeri --version
+          python3 tests/native_web_motion.py ./build/noqeri-web
+
+  windows-x64-gate:
+    name: Windows x64 Native Gate
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & Smoke Test on Windows x64
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --config Release --target noqeri noqeri-web
+          ./build/Release/noqeri.exe --version
+          python tests/native_web_motion.py ./build/Release/noqeri-web.exe

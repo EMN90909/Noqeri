@@ -17,9 +17,13 @@ export function nqContinuityVerifyProgram(source: []u8, functions: []NqNirFuncti
     contract.allowedCaps = 0 as u32
     contract.observedCaps = 0 as u32
     contract.memoryLimitBytes = 0 as u64
+    contract.observedMemoryBytes = 0 as u64
     contract.maxConcurrentTasks = 0 as u32
+    contract.observedConcurrentTasks = 0 as u32
     contract.replayRequired = false
     contract.hasContract = false
+    contract.unreleasedResources = 0 as usize
+    contract.violationFnSym = 0 as u64
 
     nqRocParseSourceContract(source, &contract)
     let ro: isize = nqRocObserveProgramCaps(source, functions, instructions, &contract)
@@ -55,55 +59,105 @@ export function nqContinuitySelfTest(): isize {
     c.allowedCaps = nqContCapClock()
     c.observedCaps = nqContCapClock()
     c.memoryLimitBytes = 67108864 as u64
+    c.observedMemoryBytes = 1024 as u64
     c.maxConcurrentTasks = 32 as u32
+    c.observedConcurrentTasks = 4 as u32
     c.replayRequired = true
     c.hasContract = true
+    c.unreleasedResources = 0 as usize
+    c.violationFnSym = 0 as u64
     if nqRocValidateContract(&c) != 0 as isize { return -971 as isize }
+
+    c.observedMemoryBytes = 134217728 as u64
+    if nqRocValidateContract(&c) != nqContErrRoc() { return -972 as isize }
+    c.observedMemoryBytes = 1024 as u64
+
+    c.observedConcurrentTasks = 64 as u32
+    if nqRocValidateContract(&c) != nqContErrRoc() { return -972 as isize }
+    c.observedConcurrentTasks = 4 as u32
+
+    c.unreleasedResources = 1 as usize
+    if nqRocValidateContract(&c) != nqContErrRoc() { return -972 as isize }
+    c.unreleasedResources = 0 as usize
+
+    c.allowedCaps = nqContinuityBitSet(c.allowedCaps, nqContCapFfi())
+    c.observedCaps = nqContinuityBitSet(c.observedCaps, nqContCapFfi())
+    if nqRocValidateContract(&c) != nqContErrRoc() { return -972 as isize }
+    c.allowedCaps = nqContCapClock()
+    c.observedCaps = nqContCapClock()
 
     c.observedCaps = nqContinuityBitSet(c.observedCaps, nqContCapNetwork())
     if nqRocValidateContract(&c) != nqContErrRoc() { return -972 as isize }
 
-    // 2. LSE test: safe widening i32 -> i64 + defaulted field passes; incompatible type or missing default fails (-976)
+    // 2. LSE test: safe widening i32 -> i64 + defaulted field passes; incompatible type or missing default or removed field fails (-976)
     let oldF: [NqLseField; 2]
     oldF[0].nameSym = 101 as u64
     oldF[0].typeCode = nqAstTypeI32()
+    oldF[0].typeSym = 0 as u64
+    oldF[0].elementTypeCode = 0
     oldF[0].byteSize = 4 as usize
     oldF[0].byteAlign = 4 as usize
+    oldF[0].byteOffset = 0 as usize
     oldF[0].hasDefault = false
+    oldF[0].isNullable = false
     oldF[1].nameSym = 102 as u64
     oldF[1].typeCode = nqAstTypeU64()
+    oldF[1].typeSym = 0 as u64
+    oldF[1].elementTypeCode = 0
     oldF[1].byteSize = 8 as usize
     oldF[1].byteAlign = 8 as usize
+    oldF[1].byteOffset = 8 as usize
     oldF[1].hasDefault = false
+    oldF[1].isNullable = false
 
     let s1: NqLseSchema
     s1.schemaSym = 9001 as u64
     s1.version = 1 as u32
     s1.fieldCount = 2 as usize
+    s1.totalBytes = 16 as usize
+    s1.structAlign = 8 as usize
+    s1.fingerprint = 0 as u64
+    s1.fingerprintHi = 0 as u64
     let fp1: u64 = nqLseComputeFingerprint(&s1, slice(oldF))
     if fp1 == 0 as u64 { return -973 as isize }
 
     let newF: [NqLseField; 3]
     newF[0].nameSym = 101 as u64
     newF[0].typeCode = nqAstTypeInt()
+    newF[0].typeSym = 0 as u64
+    newF[0].elementTypeCode = 0
     newF[0].byteSize = 8 as usize
     newF[0].byteAlign = 8 as usize
+    newF[0].byteOffset = 0 as usize
     newF[0].hasDefault = false
+    newF[0].isNullable = false
     newF[1].nameSym = 102 as u64
     newF[1].typeCode = nqAstTypeU64()
+    newF[1].typeSym = 0 as u64
+    newF[1].elementTypeCode = 0
     newF[1].byteSize = 8 as usize
     newF[1].byteAlign = 8 as usize
+    newF[1].byteOffset = 8 as usize
     newF[1].hasDefault = false
+    newF[1].isNullable = false
     newF[2].nameSym = 103 as u64
     newF[2].typeCode = nqAstTypeInt()
+    newF[2].typeSym = 0 as u64
+    newF[2].elementTypeCode = 0
     newF[2].byteSize = 8 as usize
     newF[2].byteAlign = 8 as usize
+    newF[2].byteOffset = 16 as usize
     newF[2].hasDefault = true
+    newF[2].isNullable = false
 
     let s2: NqLseSchema
     s2.schemaSym = 9001 as u64
     s2.version = 2 as u32
     s2.fieldCount = 3 as usize
+    s2.totalBytes = 24 as usize
+    s2.structAlign = 8 as usize
+    s2.fingerprint = 0 as u64
+    s2.fingerprintHi = 0 as u64
     if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), false) != 0 as isize { return -974 as isize }
 
     newF[2].hasDefault = false
@@ -114,22 +168,57 @@ export function nqContinuitySelfTest(): isize {
     newF[1].byteSize = 1 as usize
     if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), false) != nqContErrLse() { return -977 as isize }
 
+    // Removed field check: removing oldF[1] fails without migration, succeeds with migration
+    let s3: NqLseSchema
+    s3.schemaSym = 9001 as u64
+    s3.version = 3 as u32
+    s3.fieldCount = 1 as usize
+    s3.totalBytes = 8 as usize
+    s3.structAlign = 8 as usize
+    s3.fingerprint = 0 as u64
+    s3.fingerprintHi = 0 as u64
+    if nqLseVerifyEvolution(&s1, slice(oldF), &s3, slice(newF), false) != nqContErrLse() { return -977 as isize }
+    if nqLseVerifyEvolution(&s1, slice(oldF), &s3, slice(newF), true) != 0 as isize { return -977 as isize }
+
     // 3. TIB test: owned foreign handle + FileSystem cap propagates into ROC; unspecified ownership fails (-977)
     let b: NqTibBoundary
     b.fnSym = 5001 as u64
     b.paramCount = 1 as usize
     b.ownershipMask = 0 as u32
+    b.returnOwnership = nqContOwnOwned()
     b.declaredCaps = nqContCapFileSystem()
+    b.abiKind = nqTibAbiC()
     b.isVariadic = false
     b.isCAbi = true
+    b.isThreadSafe = false
+    b.hasReturnPtr = true
     let dirs: [u8; 4]
     dirs[0] = nqContOwnOwned()
     let rocC: NqRocContract
     rocC.allowedCaps = nqContCapFileSystem()
     rocC.observedCaps = 0 as u32
+    rocC.memoryLimitBytes = 0 as u64
+    rocC.observedMemoryBytes = 0 as u64
+    rocC.maxConcurrentTasks = 0 as u32
+    rocC.observedConcurrentTasks = 0 as u32
+    rocC.replayRequired = false
     rocC.hasContract = true
+    rocC.unreleasedResources = 0 as usize
+    rocC.violationFnSym = 0 as u64
     if nqTibValidateBoundary(&b, slice(dirs), &rocC) != 0 as isize { return -978 as isize }
     if nqRocValidateContract(&rocC) != 0 as isize { return -978 as isize }
+
+    // Rust & Zig ABI validation + return pointer ownership check
+    b.isCAbi = false
+    b.abiKind = nqTibAbiRust()
+    if nqTibValidateBoundary(&b, slice(dirs), &rocC) != 0 as isize { return -978 as isize }
+    b.abiKind = nqTibAbiZig()
+    if nqTibValidateBoundary(&b, slice(dirs), &rocC) != 0 as isize { return -978 as isize }
+    b.returnOwnership = nqContOwnUnspecified()
+    if nqTibValidateBoundary(&b, slice(dirs), &rocC) != nqContErrTib() { return -979 as isize }
+    b.returnOwnership = nqContOwnOwned()
+    b.isCAbi = true
+    b.abiKind = nqTibAbiC()
 
     dirs[0] = nqContOwnUnspecified()
     if nqTibValidateBoundary(&b, slice(dirs), &rocC) != nqContErrTib() { return -979 as isize }

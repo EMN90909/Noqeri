@@ -593,7 +593,7 @@ private:
         if (auto loop=std::dynamic_pointer_cast<WhileStmt>(stmt)) { expression_(loop->condition);this->statement(loop->body);return; }
     }
 
-    const Program& program_;Diagnostics& diagnostics_;bool allowUnsafe_=true;std::size_t unsafeDepth_=0;
+    const Program& program_;Diagnostics& diagnostics_;bool allowUnsafe_=false;std::size_t unsafeDepth_=0;
     ThreadTraitInference::Records records_;std::unordered_map<std::string,Type> returns_,env_;
     std::unordered_set<std::string> externs_;
     std::unique_ptr<ThreadTraitInference> traits_;

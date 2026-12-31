@@ -1331,12 +1331,13 @@ void sendParts(int fd,const std::string& head,const std::string& body) {
         }
     }
 }
-void respond(int fd,int status,const std::string& mime,const std::string& data,bool head) {
+void respond(int fd,int status,const std::string& mime,const std::string& data,bool head,bool keepAlive=false) {
     const std::string reason=status==200?"OK":status==404?"Not Found":
                              status==405?"Method Not Allowed":"Bad Request";
+    const std::string connHdr=keepAlive?"Connection: keep-alive\r\nKeep-Alive: timeout=5, max=1000\r\n":"Connection: close\r\n";
     const std::string header="HTTP/1.1 "+std::to_string(status)+" "+reason+"\r\n"
         "Content-Type: "+mime+"\r\nContent-Length: "+std::to_string(data.size())+
-        "\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\n"
+        "\r\n"+connHdr+"X-Content-Type-Options: nosniff\r\n"
         "X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n"
         "Cross-Origin-Opener-Policy: same-origin\r\nReferrer-Policy: no-referrer\r\n"
         "Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=()\r\n"
@@ -1367,7 +1368,7 @@ void serve(const fs::path& input,int port) {
     if(::inet_pton(AF_INET,host.c_str(),&addr.sin_addr)!=1)
         throw std::runtime_error("invalid native web bind address");
     if (::bind(server,reinterpret_cast<sockaddr*>(&addr),sizeof(addr))!=0 ||
-        ::listen(server,16)!=0) {
+        ::listen(server,1024)!=0) {
         ::close(server);
         throw std::runtime_error("cannot bind localhost HTTP port");
     }
@@ -1376,57 +1377,85 @@ void serve(const fs::path& input,int port) {
     for (;;) {
         const int client=::accept(server,nullptr,nullptr);
         if (client<0) continue;
-        timeval timeout{}; timeout.tv_sec=3;
+        timeval timeout{}; timeout.tv_sec=5;
         ::setsockopt(client,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
-        char request[8193];
-        const auto length=::recv(client,request,8192,0);
-        if (length<=0) { ::close(client); continue; }
-        std::string line(request,static_cast<std::size_t>(length));
-        const auto end=line.find("\r\n");
-        const auto first=line.substr(0,end);
-        std::istringstream parts(first);
-        std::string method,path,protocol,extra;
-        parts>>method>>path>>protocol>>extra;
-        const bool head=method=="HEAD";
-        if (method!="GET"&&!head) respond(client,405,"text/plain","Method Not Allowed",false);
-        else if (!extra.empty()||(protocol!="HTTP/1.1"&&protocol!="HTTP/1.0")||
-                 path.empty()||path[0]!='/'||path.find('%')!=std::string::npos||
-                 path.find('\\')!=std::string::npos||path.find("//")!=std::string::npos||
-                 path.find("..")!=std::string::npos||path.find('\0')!=std::string::npos) {
-            respond(client,400,"text/plain","Bad Request",head);
-        } else {
-            path=path.substr(0,path.find('?'));
-            if (path=="/") path="/index.html";
-            else if (path.back()=='/') path+="index.html";
-            else if (path.find('.')==std::string::npos) path+="/index.html";
-            const fs::path filename=root/path.substr(1);
-            std::error_code ec;
-            const auto canonicalFile=fs::weakly_canonical(filename,ec);
-            const auto relativeFile=canonicalFile.lexically_relative(root);
-            const bool inside=!ec && !relativeFile.empty() &&
-                *relativeFile.begin()!=".." && !relativeFile.is_absolute();
-            static const std::map<std::string,std::string> previewTypes={
-                {".html","text/html; charset=utf-8"},
-                {".css","text/css; charset=utf-8"},
-                {".mjs","text/javascript; charset=utf-8"},
-                {".js","text/javascript; charset=utf-8"},
-                {".json","application/json; charset=utf-8"},
-                {".svg","image/svg+xml"},
-                {".png","image/png"},
-                {".webp","image/webp"},
-                {".ico","image/x-icon"},
-                {".woff2","font/woff2"}
-            };
-            const auto accepted=previewTypes.find(canonicalFile.extension().string());
-            if (inside && fs::is_regular_file(canonicalFile,ec) &&
-                fs::file_size(canonicalFile,ec)<=1024*1024 &&
-                accepted!=previewTypes.end()) {
-                respond(client,200,accepted->second,readText(canonicalFile),head);
-            } else {
-                const auto fallback=root/"404.html";
-                const auto data=fs::is_regular_file(fallback,ec)?readText(fallback):std::string("Not Found");
-                respond(client,404,"text/html; charset=utf-8",data,head);
+        std::string pending;
+        for (int reqCount=0; reqCount<1000; ++reqCount) {
+            std::size_t hdrEnd=pending.find("\r\n\r\n");
+            while (hdrEnd==std::string::npos) {
+                char buf[8192];
+                const auto length=::recv(client,buf,sizeof(buf),0);
+                if (length<=0) break;
+                pending.append(buf,static_cast<std::size_t>(length));
+                if (pending.size()>16384) break;
+                hdrEnd=pending.find("\r\n\r\n");
             }
+            if (hdrEnd==std::string::npos) break;
+            const std::string rawHdr=pending.substr(0,hdrEnd+4);
+            pending.erase(0,hdrEnd+4);
+            // Reject bare LF (CRLF smuggling) and Transfer-Encoding/Content-Length conflicts
+            bool bareLf=false;
+            for (std::size_t i=0;i<rawHdr.size();++i) {
+                if (rawHdr[i]=='\n'&&(i==0||rawHdr[i-1]!='\r')) { bareLf=true; break; }
+            }
+            std::string lowerHdr=rawHdr;
+            for (char& ch:lowerHdr) ch=static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            const bool hasCl=lowerHdr.find("\r\ncontent-length:")!=std::string::npos;
+            const bool hasTe=lowerHdr.find("\r\ntransfer-encoding:")!=std::string::npos;
+            const bool wantClose=lowerHdr.find("\r\nconnection: close")!=std::string::npos;
+            const auto end=rawHdr.find("\r\n");
+            const auto first=rawHdr.substr(0,end);
+            std::istringstream parts(first);
+            std::string method,path,protocol,extra;
+            parts>>method>>path>>protocol>>extra;
+            const bool head=method=="HEAD";
+            const bool keepAlive=!bareLf && !(hasCl&&hasTe) && !wantClose && protocol=="HTTP/1.1" && reqCount+1<1000;
+            if (bareLf || (hasCl && hasTe)) {
+                respond(client,400,"text/plain","Bad Request",false,false);
+                break;
+            }
+            if (method!="GET"&&!head) respond(client,405,"text/plain","Method Not Allowed",false,keepAlive);
+            else if (!extra.empty()||(protocol!="HTTP/1.1"&&protocol!="HTTP/1.0")||
+                     path.empty()||path[0]!='/'||path.find('%')!=std::string::npos||
+                     path.find('\\')!=std::string::npos||path.find("//")!=std::string::npos||
+                     path.find("..")!=std::string::npos||path.find('\0')!=std::string::npos) {
+                respond(client,400,"text/plain","Bad Request",head,false);
+                break;
+            } else {
+                path=path.substr(0,path.find('?'));
+                if (path=="/") path="/index.html";
+                else if (path.back()=='/') path+="index.html";
+                else if (path.find('.')==std::string::npos) path+="/index.html";
+                const fs::path filename=root/path.substr(1);
+                std::error_code ec;
+                const auto canonicalFile=fs::weakly_canonical(filename,ec);
+                const auto relativeFile=canonicalFile.lexically_relative(root);
+                const bool inside=!ec && !relativeFile.empty() &&
+                    *relativeFile.begin()!=".." && !relativeFile.is_absolute();
+                static const std::map<std::string,std::string> previewTypes={
+                    {".html","text/html; charset=utf-8"},
+                    {".css","text/css; charset=utf-8"},
+                    {".mjs","text/javascript; charset=utf-8"},
+                    {".js","text/javascript; charset=utf-8"},
+                    {".json","application/json; charset=utf-8"},
+                    {".svg","image/svg+xml"},
+                    {".png","image/png"},
+                    {".webp","image/webp"},
+                    {".ico","image/x-icon"},
+                    {".woff2","font/woff2"}
+                };
+                const auto accepted=previewTypes.find(canonicalFile.extension().string());
+                if (inside && fs::is_regular_file(canonicalFile,ec) &&
+                    fs::file_size(canonicalFile,ec)<=1024*1024 &&
+                    accepted!=previewTypes.end()) {
+                    respond(client,200,accepted->second,readText(canonicalFile),head,keepAlive);
+                } else {
+                    const auto fallback=root/"404.html";
+                    const auto data=fs::is_regular_file(fallback,ec)?readText(fallback):std::string("Not Found");
+                    respond(client,404,"text/html; charset=utf-8",data,head,keepAlive);
+                }
+            }
+            if (!keepAlive) break;
         }
         ::close(client);
     }

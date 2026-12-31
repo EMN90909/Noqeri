@@ -99,7 +99,7 @@ class SendSyncChecker {
 public:
     // Structural eligibility; raw thread ABI calls are guarded by SafetyAnnotator.
     ThreadTraits infer(const Program& program,const Type& type) const;
-    bool check(const Program& program, Diagnostics& diagnostics, bool allowUnsafe=true) const;
+    bool check(const Program& program, Diagnostics& diagnostics, bool allowUnsafe=false) const;
 };
 class CheckedIrEvaluator {
 public:
