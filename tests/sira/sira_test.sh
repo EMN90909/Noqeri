@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SIRA="${SIRA_BIN:-$ROOT/build-selfhost-native/sira}"
 NOQERI="${NOQERI_BIN:-$ROOT/build-selfhost-native/noqeri-stage4-native}"
+SIRA="$(cd "$(dirname "$SIRA")" && pwd)/$(basename "$SIRA")"
+NOQERI="$(cd "$(dirname "$NOQERI")" && pwd)/$(basename "$NOQERI")"
 
 if [ ! -x "$SIRA" ]; then
     echo "ERROR: $SIRA not found. Run scripts/bootstrap-native.sh first." >&2
