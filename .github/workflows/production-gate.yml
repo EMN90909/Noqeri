@@ -24,6 +24,7 @@ jobs:
 
       - name: Build Sira with Pure-Noqeri Compiler
         run: |
+          cp build-selfhost-native/noqeri-stage4-native build-selfhost-native/noqeri
           ./build-selfhost-native/noqeri-stage4-native compile-manifest --unsafe . Tools/sira/sira-sources.txt build-selfhost-native/sira.o
           gcc -O2 build-selfhost-native/sira.o Runtime/native/selfhost_native_rt.c -o build-selfhost-native/sira -lm -lpthread
 
@@ -116,5 +117,5 @@ jobs:
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --config Release --target noqeri noqeri-web
-          ./build/Release/noqeri.exe --version
+          ./build/Release/noqeri-cpp-oracle.exe --version
           python tests/native_web_motion.py ./build/Release/noqeri-web.exe
