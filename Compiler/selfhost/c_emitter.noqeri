@@ -357,8 +357,8 @@ export function nqCEmitModuleForTarget(source: []u8, functions: []NqNirFunction,
             let curArgs: usize = eArgCount
             eArgCount = 0 as usize
             let eHasName: bool = eins.sourceEnd > eins.sourceStart && eins.sourceEnd <= len(source)
-            let eSkip: bool = false
-            if eHasName {
+            let eSkip: bool = (eins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32
+            if eHasName && !eSkip {
                 let nlen: usize = eins.sourceEnd - eins.sourceStart
                 if source[eins.sourceStart] == 91 as u8 { eSkip = true }
                 else if nlen == 5 as usize && source[eins.sourceStart] == 112 as u8 && source[eins.sourceStart + 1 as usize] == 114 as u8 && source[eins.sourceStart + 2 as usize] == 105 as u8 && source[eins.sourceStart + 3 as usize] == 110 as u8 && source[eins.sourceStart + 4 as usize] == 116 as u8 { eSkip = true }
@@ -799,7 +799,7 @@ export function nqCEmitModuleForTarget(source: []u8, functions: []NqNirFunction,
                         }
                     }
                     callArgCount = 0 as usize
-                } else if callArgCount == 0 as usize && ins.sourceEnd > ins.sourceStart && ins.sourceStart < len(source) && source[ins.sourceStart] == 91 as u8 {
+                } else if (ins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32 && callArgCount == 0 as usize && ins.sourceEnd > ins.sourceStart && ins.sourceStart < len(source) && source[ins.sourceStart] == 91 as u8 {
                     let arrLen: i64 = 1 as i64
                     let sp: usize = ins.sourceStart
                     while sp < ins.sourceEnd && source[sp] != 59 as u8 { sp = sp + 1 as usize }
@@ -821,6 +821,11 @@ export function nqCEmitModuleForTarget(source: []u8, functions: []NqNirFunction,
                         if !nqCEmitPutI64(out, &pos, arrLen) { return -961 as isize }
                         if !nqCEmitPutStr(out, &pos, slice([44 as u8, 32 as u8, 56 as u8, 41 as u8, 59 as u8, 10 as u8])) { return -961 as isize }
                     }
+                } else if (ins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32 {
+                    if ins.dest < 0 as isize || (!(ins.typeCode == nqAstTypePointer() || nqAstTypeScalar(ins.typeCode))) || ins.typeCode == nqAstTypeString() { return -961 as isize }
+                    if !nqCEmitPutStr(out,&pos,slice([32 as u8,32 as u8])) || !nqCEmitReg(out,&pos,ins.dest) ||
+                        !nqCEmitPutStr(out,&pos,slice([32 as u8,61 as u8,32 as u8,48 as u8,59 as u8,10 as u8])) { return -961 as isize }
+                    if ins.dest as usize < 4096 as usize { regTypes[ins.dest as usize] = ins.typeCode }
                 } else {
                     if ins.dest >= 0 as isize && (ins.dest as usize) < 4096 as usize && ins.typeCode != nqAstTypeUnknown() { regTypes[ins.dest as usize] = ins.typeCode }
                     if !nqCEmitPutStr(out, &pos, slice([32 as u8, 32 as u8])) { return -961 as isize }

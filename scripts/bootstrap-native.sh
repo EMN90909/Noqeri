@@ -51,8 +51,8 @@ echo "[2/5] Stage 2 -> Stage 3 (pure-Noqeri ET_EXEC, zero C/C++/libc)"
 "$STAGE3_BIN" --selftest
 
 echo "[3/5] Stage 3 -> Stage 4 & SHLite (pure-Noqeri ET_EXEC, zero C/C++/libc)"
-"$STAGE3_BIN" compile-manifest-exe --unsafe "$ROOT" "$MANIFEST" "$STAGE4_BIN"
-"$STAGE3_BIN" compile-manifest-exe --unsafe "$ROOT" "$SHLITE_MANIFEST" "$SHLITE_BIN"
+"$STAGE3_BIN" compile-manifest-exe --unsafe --trusted-bootstrap "$ROOT" "$MANIFEST" "$STAGE4_BIN"
+"$STAGE3_BIN" compile-manifest-exe --unsafe --trusted-bootstrap "$ROOT" "$SHLITE_MANIFEST" "$SHLITE_BIN"
 cp "$STAGE4_BIN" "$CANONICAL_BIN"
 chmod +x "$CANONICAL_BIN" "$SHLITE_BIN"
 
@@ -62,7 +62,7 @@ chmod +x "$CANONICAL_BIN" "$SHLITE_BIN"
 "$SHLITE_BIN" --selftest
 
 echo "[4/5] Stage 4 -> Stage 5 (bit-for-bit fixpoint check)"
-"$CANONICAL_BIN" compile-manifest-exe --unsafe "$ROOT" "$MANIFEST" "$STAGE5_BIN"
+"$CANONICAL_BIN" compile-manifest-exe --unsafe --trusted-bootstrap "$ROOT" "$MANIFEST" "$STAGE5_BIN"
 
 if ! cmp -s "$STAGE4_BIN" "$STAGE5_BIN"; then
   echo "Stage 4 and Stage 5 native executables differ!" >&2

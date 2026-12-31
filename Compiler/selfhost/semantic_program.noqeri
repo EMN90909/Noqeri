@@ -851,6 +851,9 @@ function nqSemanticStatement(source: []u8, nodes: []NqAstNode, nodeIndex: isize,
             nqSemanticNormalizeRef(nodes, context.currentFunction, &declared)
             if !nqSemanticAssignable(value.typeCode, declared.code) { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
             nqSemanticApplyRef(node, &declared)
+            // Synthetic zero-initializers carry the declared type into NIR;
+            // they are not an unresolved foreign call.
+            if (node.flags / 32 as u32) % 2 as u32 == 1 as u32 { nqSemanticApplyRef(value,&declared) }
         } else { nqAstApplyType(node, value.typeCode, value.typeSymbol, value.elementTypeCode, value.elementTypeSymbol, value.arrayLength) }
         if node.typeCode == nqAstTypeOwnedIntList() && (node.flags / nqAstFlagGrowableIntList()) % 2 as u32 == 0 as u32 {
             return nqSemanticFail(context,node,nqSemanticTypeMismatch())

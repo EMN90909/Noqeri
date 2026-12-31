@@ -149,9 +149,9 @@ if ($LASTEXITCODE -ne 0) {
     throw 'Hash-pinned Stage-1 seed is incompatible: it must export stage2CompileToNqri.'
 }
 
-& $Runtime compile-manifest $Seed $Root $Manifest $Stage2 $Target
+& $Runtime compile-manifest --unsafe $Seed $Root $Manifest $Stage2 $Target
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& $Runtime compile-manifest $Stage2 $Root $Manifest $Stage3 $Target
+& $Runtime compile-manifest --unsafe $Stage2 $Root $Manifest $Stage3 $Target
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $Stage2Hash = Get-Sha256 $Stage2

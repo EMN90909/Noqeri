@@ -1,0 +1,287 @@
+module noqeri.compiler.selfhost.leash_interproc
+import "nir.noqeri"
+import "ast.noqeri"
+import "rt_pure.noqeri"
+import "tib.noqeri"
+import "tib_ownership.noqeri"
+
+// Conservative interprocedural lifetime qualification.  Each value tracks
+// independently whether it may carry a local address or a borrowed parameter.
+// Summaries propagate return and capture dependencies through the call graph.
+// We deliberately do not claim precise field-sensitive alias / lifetime proof.
+function nqLeashOriginJoin(a: u8, b: u8): u8 {
+    if a == b || b == 0 as u8 { return a }
+    if a == 0 as u8 { return b }
+    return 3 as u8
+}
+function nqLeashOriginLocal(p: u8): bool { return p % 2 as u8 == 1 as u8 }
+function nqLeashOriginParam(p: u8): bool { return (p / 2 as u8) % 2 as u8 == 1 as u8 }
+function nqLeashAddressType(t: int): bool {
+    return t == nqAstTypePointer() || t == nqAstTypeSlice() || t == nqAstTypeArray() ||
+        t == nqAstTypeRecord() || t == nqAstTypeUnknown()
+}
+function nqLeashCallee(functions: []NqNirFunction, symbol: u64): isize {
+    let i: usize = 0 as usize
+    while i < len(functions) {
+        if functions[i].symbol == symbol { return i as isize }
+        i = i + 1 as usize
+    }
+    return -1 as isize
+}
+function nqLeashForeignFind(boundaries: []NqTibBoundary,symbol: u64): isize {
+    let i: usize = 0 as usize
+    while i < len(boundaries) { if boundaries[i].fnSym == symbol { return i as isize } i = i+1 as usize }
+    return -1 as isize
+}
+function nqLeashForeignOrigins(mask: u64,argOrigins: []u8,count: usize): u8 {
+    let bits: u64 = mask
+    let origin: u8 = 0 as u8
+    let i: usize = 0 as usize
+    while i < count && i < len(argOrigins) && bits != 0 as u64 {
+        if bits % 2 as u64 == 1 as u64 { origin = nqLeashOriginJoin(origin,argOrigins[i]) }
+        bits = bits/2 as u64
+        i = i+1 as usize
+    }
+    return origin
+}
+function nqLeashOriginOf(regs: []u8, id: isize): u8 {
+    if id < 0 as isize || (id as usize) >= len(regs) { return 0 as u8 }
+    return regs[id as usize]
+}
+function nqLeashSymbolSlot(syms: []u64, used: *usize, symbol: u64): isize {
+    let i: usize = 0 as usize
+    while i < used[0] {
+        if syms[i] == symbol { return i as isize }
+        i = i + 1 as usize
+    }
+    if used[0] >= len(syms) { return -1 as isize }
+    syms[i] = symbol
+    used[0] = i + 1 as usize
+    return i as isize
+}
+
+function nqLeashDefLocal(instructions: []NqNirInstruction, first: usize, n: usize, id: isize): bool {
+    let current: isize = id
+    let steps: usize = 0 as usize
+    while current >= 0 as isize && steps < n {
+        let found: isize = -1 as isize
+        let pc: usize = 0 as usize
+        while pc < n {
+            let ins: *NqNirInstruction = &instructions[first+pc]
+            if ins.dest == current {
+                if found >= 0 as isize { return false }
+                found = pc as isize
+            }
+            pc = pc+1 as usize
+        }
+        if found < 0 as isize { return false }
+        let d: *NqNirInstruction = &instructions[first+found as usize]
+        if d.opcode == nqNirAddr() || d.opcode == nqNirStackAlloc() { return true }
+        if d.opcode == nqNirMove() || d.opcode == nqNirCast() || d.opcode == nqNirPtrAdd() ||
+                d.opcode == nqNirMakeSlice() || d.opcode == nqNirSliceData() {
+            current = d.left
+        } else { return false }
+        steps = steps+1 as usize
+    }
+    return false
+}
+function nqLeashLifetimeFlow(fnInfo: *NqNirFunction, functions: []NqNirFunction,
+        instructions: []NqNirInstruction, returnsBorrow: []u8, capturesBorrow: []u8,
+        result: *u8, scratch: []u8, regCount: usize, allowUnknownForeign: bool,foreign: []NqTibBoundary): isize {
+    let n: usize = fnInfo.instructionCount
+    let first: usize = fnInfo.firstInstruction
+    let words: []u64 = slice((&scratch[0]) as *u64,n)
+    let syms: []u8 = slice(&scratch[n * 8 as usize],n)
+    let regs: []u8 = slice(&scratch[n * 9 as usize],regCount)
+    let symCount: usize = 0 as usize
+    let memoryOrigin: u8 = 0 as u8
+    let rounds: usize = 0 as usize
+    let changed: bool = true
+    // Origins only gain bits; no optimistic overwrite or CFG ordering shortcut
+    // can hide a possible escape. The join is deliberately flow-insensitive.
+    while changed {
+        changed = false
+        rounds = rounds + 1 as usize
+        if rounds > 2 as usize * (regCount + n + 1 as usize) { return -944 as isize }
+        let args: u8 = 0 as u8
+        let argOrigins: [u8;256]
+        let argCount: usize = 0 as usize
+        let pc: usize = 0 as usize
+        while pc < n {
+            let ins: *NqNirInstruction = &instructions[first+pc]
+            let op: int = ins.opcode
+            let l: u8 = nqLeashOriginOf(regs,ins.left)
+            let r: u8 = nqLeashOriginOf(regs,ins.right)
+            let origin: u8 = 0 as u8
+            if op == nqNirAddr() || op == nqNirStackAlloc() { origin = 1 as u8 }
+            else if op == nqNirParameter() && nqLeashAddressType(ins.typeCode) { origin = 2 as u8 }
+            else if op == nqNirMove() || op == nqNirCast() || op == nqNirMakeSlice() ||
+                    op == nqNirSliceData() || op == nqNirPtrAdd() { origin = l }
+            else if op == nqNirPhi() { origin = nqLeashOriginJoin(l,r) }
+            else if (op == nqNirStore() || op == nqNirLoad()) && ins.symbol != 0 as u64 {
+                let s: isize = nqLeashSymbolSlot(words,&symCount,ins.symbol)
+                if s < 0 as isize { return -944 as isize }
+                let si: usize = s as usize
+                if op == nqNirLoad() { origin = syms[si] }
+                else {
+                    let joined: u8 = nqLeashOriginJoin(syms[si],l)
+                    if joined != syms[si] { syms[si] = joined changed = true }
+                    if l != 0 as u8 {
+                        let mem: u8 = nqLeashOriginJoin(memoryOrigin,l)
+                        if mem != memoryOrigin { memoryOrigin = mem changed = true }
+                    }
+                }
+            } else if op == nqNirStoreMemory() {
+                let joined: u8 = nqLeashOriginJoin(memoryOrigin,r)
+                if joined != memoryOrigin { memoryOrigin = joined changed = true }
+                // A pointer stored through non-local / potentially borrowed storage
+                // may survive this function. Local aggregate cells are tracked
+                // conservatively by a single memory-origin fact.
+                if r != 0 as u8 && !nqLeashDefLocal(instructions,first,n,ins.left) {
+                    result[0] = nqLeashOriginJoin(result[0],r)
+                }
+            } else if op == nqNirLoadMemory() && nqLeashAddressType(ins.typeCode) {
+                origin = memoryOrigin
+                if nqLeashOriginParam(l) { origin = nqLeashOriginJoin(origin,2 as u8) }
+            } else if op == nqNirCallArg() {
+                if ins.immediate < 0 as i64 || ins.immediate as usize != argCount || argCount >= len(argOrigins) { return -944 as isize }
+                argOrigins[argCount] = l
+                argCount = argCount+1 as usize
+                args = nqLeashOriginJoin(args,l)
+            } else if op == nqNirCall() || op == nqNirEffectCall() {
+                if args != 0 as u8 {
+                    let callee: isize = nqLeashCallee(functions,ins.symbol)
+                    if callee >= 0 as isize {
+                        if returnsBorrow[callee as usize] != 0 as u8 { origin = args }
+                        if capturesBorrow[callee as usize] != 0 as u8 {
+                            result[0] = nqLeashOriginJoin(result[0],args)
+                        }
+                    } else {
+                        let boundary: isize = nqLeashForeignFind(foreign,ins.symbol)
+                        let sliceName: [u8;5] = [115 as u8,108 as u8,105 as u8,99 as u8,101 as u8]
+                        let lenName: [u8;3] = [108 as u8,101 as u8,110 as u8]
+                        let printName: [u8;5] = [112 as u8,114 as u8,105 as u8,110 as u8,116 as u8]
+                        if ins.symbol == nqNirSymbolId(slice(sliceName),0 as usize,5 as usize) { origin = args }
+                        else if ins.symbol == nqNirSymbolId(slice(lenName),0 as usize,3 as usize) ||
+                            ins.symbol == nqNirSymbolId(slice(printName),0 as usize,5 as usize) { origin = 0 as u8 }
+                        else if boundary >= 0 as isize {
+                            let b: *NqTibBoundary = &foreign[boundary as usize]
+                            // Only owning/transferring parameter positions can
+                            // capture. Borrowed results conservatively alias
+                            // any declared pointer parameter.
+                            result[0] = nqLeashOriginJoin(result[0],nqLeashForeignOrigins(b.consumeMask,slice(argOrigins),argCount))
+                            if b.resultOwnership == nqContOwnBorrowed() {
+                                origin = nqLeashForeignOrigins(b.pointerMask,slice(argOrigins),argCount)
+                            }
+                        } else {
+                            if !allowUnknownForeign { result[0] = nqLeashOriginJoin(result[0],args) }
+                            if nqLeashAddressType(ins.typeCode) { origin = args }
+                        }
+                    }
+                }
+                args = 0 as u8
+                argCount = 0 as usize
+            } else if op == nqNirReturn() {
+                result[1] = nqLeashOriginJoin(result[1],l)
+            }
+            if origin != 0 as u8 && ins.dest >= 0 as isize && (ins.dest as usize) < regCount {
+                let d: usize = ins.dest as usize
+                let joined: u8 = nqLeashOriginJoin(regs[d],origin)
+                if joined != regs[d] { regs[d] = joined changed = true }
+            }
+            // Canonical CallArg sequences are contiguous. Fail closed rather
+            // than carry pending arguments across control-flow edges.
+            if nqNirIsTerminator(op) || op == nqNirLabel() { args = 0 as u8 argCount = 0 as usize }
+            pc = pc + 1 as usize
+        }
+    }
+    return 0 as isize
+}
+
+function nqLeashLifetimeFunction(fnInfo: *NqNirFunction, functions: []NqNirFunction,
+        instructions: []NqNirInstruction, returnsBorrow: []u8, capturesBorrow: []u8,
+        result: *u8, allowUnknownForeign: bool,foreign: []NqTibBoundary): isize {
+    let n: usize = fnInfo.instructionCount
+    let first: usize = fnInfo.firstInstruction
+    if n == 0 as usize { return 0 as isize }
+    if first > len(instructions) || n > len(instructions)-first || n > 134217728 as usize/9 as usize { return -944 as isize }
+    let regCount: usize = 1 as usize
+    let pc: usize = 0 as usize
+    while pc < n {
+        let ins: *NqNirInstruction = &instructions[first+pc]
+        if ins.dest >= 0 as isize && (ins.dest as usize) >= regCount { regCount = ins.dest as usize + 1 as usize }
+        if ins.left >= 0 as isize && (ins.left as usize) >= regCount { regCount = ins.left as usize + 1 as usize }
+        if ins.right >= 0 as isize && (ins.right as usize) >= regCount { regCount = ins.right as usize + 1 as usize }
+        pc = pc + 1 as usize
+    }
+    if regCount > 134217728 as usize-n*9 as usize { return -944 as isize }
+    let bytes: usize = n*9 as usize+regCount
+    let ptr: *u8 = nq_sys_mmap(null,bytes,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let status: isize = nqLeashLifetimeFlow(fnInfo,functions,instructions,returnsBorrow,capturesBorrow,
+        result,slice(ptr,bytes),regCount,allowUnknownForeign,foreign)
+    nq_sys_munmap(ptr,bytes)
+    return status
+}
+
+function nqLeashVerifyInterproceduralWithForeign(functions: []NqNirFunction,instructions: []NqNirInstruction,
+        allowUnknownForeign: bool,foreign: []NqTibBoundary): isize {
+    let n: usize = len(functions)
+    if n == 0 as usize { return 0 as isize }
+    if n > 67108864 as usize { return -944 as isize }
+    let bytes: usize = n*2 as usize
+    let ptr: *u8 = nq_sys_mmap(null,bytes,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let returnsBorrow: []u8 = slice(ptr,n)
+    let capturesBorrow: []u8 = slice(&ptr[n],n)
+    let status: isize = 0 as isize
+    let changed: bool = true
+    let rounds: usize = 0 as usize
+    while changed && status == 0 as isize {
+        changed = false
+        rounds = rounds+1 as usize
+        if rounds > n*2 as usize+1 as usize { status = -944 as isize break }
+        let fi: usize = 0 as usize
+        while fi < n {
+            let result: [u8; 2] = [0 as u8,0 as u8]
+            let s: isize = nqLeashLifetimeFunction(&functions[fi],functions,instructions,returnsBorrow,capturesBorrow,&result[0],allowUnknownForeign,foreign)
+            if s < 0 as isize { status = s break }
+            if nqLeashOriginLocal(result[0]) || (nqLeashOriginLocal(result[1]) && functions[fi].symbol != 4294967296 as u64) {
+                status = -942 as isize
+                break
+            }
+            if nqLeashOriginParam(result[1]) && returnsBorrow[fi] == 0 as u8 { returnsBorrow[fi] = 1 as u8 changed = true }
+            if nqLeashOriginParam(result[0]) && capturesBorrow[fi] == 0 as u8 { capturesBorrow[fi] = 1 as u8 changed = true }
+            fi = fi+1 as usize
+        }
+    }
+    nq_sys_munmap(ptr,bytes)
+    return status
+}
+
+
+// Collect foreign policy with input-sized storage rather than a fixed table.
+export function nqLeashVerifyInterproceduralSource(source: []u8,functions: []NqNirFunction,instructions: []NqNirInstruction,
+        allowUnknownForeign: bool): isize {
+    let dummy: [NqTibBoundary;2]
+    let count: usize = 0 as usize
+    let counted: isize = nqTibCollectBoundaries(source,null,null,slice(dummy,0 as usize),&count)
+    if counted < 0 as isize { return counted }
+    if count == 0 as usize { return nqLeashVerifyInterproceduralWithForeign(functions,instructions,allowUnknownForeign,slice(dummy,0 as usize)) }
+    let stride: usize = ((&dummy[1]) as usize)-((&dummy[0]) as usize)
+    if stride == 0 as usize || count > 134217728 as usize/stride { return -944 as isize }
+    let bytes: usize = count*stride
+    let ptr: *u8 = nq_sys_mmap(null,bytes,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let boundaries: []NqTibBoundary = slice(ptr as *NqTibBoundary,count)
+    let used: usize = 0 as usize
+    let status: isize = nqTibCollectBoundaries(source,null,null,boundaries,&used)
+    if status == 0 as isize && used == count { status = nqLeashVerifyInterproceduralWithForeign(functions,instructions,allowUnknownForeign,boundaries) }
+    else if status == 0 as isize { status = -944 as isize }
+    if status == 0 as isize { status = nqTibVerifyTransfers(functions,instructions,boundaries,allowUnknownForeign) }
+    nq_sys_munmap(ptr,bytes)
+    return status
+}

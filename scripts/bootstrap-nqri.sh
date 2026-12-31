@@ -129,8 +129,8 @@ if ! "$RUNTIME" has-export "$SEED" stage2CompileToNqri; then
   echo "Hash-pinned Stage-1 seed is incompatible: it must export stage2CompileToNqri." >&2
   exit 2
 fi
-"$RUNTIME" compile-manifest "$SEED" "$ROOT" "$MANIFEST" "$STAGE2" "$TARGET"
-"$RUNTIME" compile-manifest "$STAGE2" "$ROOT" "$MANIFEST" "$STAGE3" "$TARGET"
+"$RUNTIME" compile-manifest --unsafe "$SEED" "$ROOT" "$MANIFEST" "$STAGE2" "$TARGET"
+"$RUNTIME" compile-manifest --unsafe "$STAGE2" "$ROOT" "$MANIFEST" "$STAGE3" "$TARGET"
 
 if ! cmp -s "$STAGE2" "$STAGE3"; then
   echo "Noqeri NQRI self-host bootstrap FAILED: Stage-2 and Stage-3 NQRI outputs differ." >&2

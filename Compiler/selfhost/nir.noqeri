@@ -35,6 +35,9 @@ export function nqNirFlagUnsafe(): u32 { return 8 as u32 }
 // For StackAlloc only: immediate carries the array's element count, including zero.
 export function nqNirFlagArrayLength(): u32 { return 16 as u32 }
 export function nqNirFlagEffect(): u32 { return 32 as u32 }
+// Call-only marker emitted by the zero-initialization AST pass. External
+// zero-argument calls must never be mistaken for a synthetic initializer.
+export function nqNirFlagZeroInit(): u32 { return 64 as u32 }
 
 export function nqNirNop(): int { return 0 }
 export function nqNirConstI64(): int { return 1 }

@@ -1,3 +1,6 @@
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #define _POSIX_C_SOURCE 200809L
 #include <dirent.h>
 #include <errno.h>
@@ -1025,7 +1028,7 @@ int main(int argc, char** argv) {
         return run_run_cmd(argc, argv, idx + 1, shlite_mode);
     }
 
-    // Parse common options (--unsafe, --profile=shlite, --debug/-O0) for non-manifest single-file commands.
+    // Parse common options for both source and manifest commands.
     int allow_unsafe = 0;
     int debug_mode = 0;
     int json_mode = 0;
@@ -1217,9 +1220,9 @@ int main(int argc, char** argv) {
             free(src);
             return 1;
         }
-        int base_mode = arm64 ? 7 : 6;
-        // Compiler selfhost sources use internal pointer intrinsics during bootstrap.
-        int rc = compile_to_object_mode(base_mode + 256, arm64, 1, src, src_len, pos[2]);
+        if (shlite_mode && arm64) { free(src); return 2; }
+        int base_mode = shlite_mode ? 9 : (arm64 ? 7 : 6);
+        int rc = compile_to_object_mode(base_mode + flags, arm64, allow_unsafe, src, src_len, pos[2]);
         free(src);
         return rc;
     }

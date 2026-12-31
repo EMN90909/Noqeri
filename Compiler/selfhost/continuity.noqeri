@@ -83,6 +83,9 @@ record NqTibBoundary {
     declaredCaps: u32
     isVariadic: bool
     isCAbi: bool
+    resultOwnership: u8
+    pointerMask: u64
+    consumeMask: u64
 }
 
 record NqContinuityReport {

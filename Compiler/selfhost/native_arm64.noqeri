@@ -597,6 +597,14 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
                 if aIdx >= 64 as usize { return -47 as isize }
                 pendingArgRegs[aIdx] = ins.left
                 if aIdx + 1 as usize > pendingCount { pendingCount = aIdx + 1 as usize }
+            } else if op == nqNirCall() && (ins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32 {
+                // The portable scalar zero initializer is not a foreign call.
+                // Unsupported aggregate initialization fails before relocation.
+                if ins.dest < 0 as isize || ins.typeCode == nqAstTypeString() ||
+                    (!(nqAstTypeScalar(ins.typeCode) || ins.typeCode == nqAstTypePointer())) { return -401 as isize }
+                if !nqA64EmitMovImm64(slice(textBuf),&textPos,0,0 as i64) ||
+                    !nqA64EmitStoreFp(slice(textBuf),&textPos,regBaseOff+(ins.dest as usize)*8 as usize,0) { return -2 as isize }
+                pendingCount = 0 as usize
             } else if op == nqNirCall() || op == nqNirEffectCall() {
                 let arity: usize = ins.width
                 let targetFnIdx: isize = -1 as isize

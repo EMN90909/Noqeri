@@ -53,8 +53,8 @@ jobs:
         timeout-minutes: 14
         run: |
           set -euo pipefail
-          ./build-stage0-gcc/noqeri-nqri compile-manifest build-stage2-candidate/stage1-gcc.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-stage2-candidate/stage2.nqri 3
-          ./build-stage0-gcc/noqeri-nqri compile-manifest build-stage2-candidate/stage2.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-stage2-candidate/stage3.nqri 3
+          ./build-stage0-gcc/noqeri-nqri compile-manifest --unsafe build-stage2-candidate/stage1-gcc.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-stage2-candidate/stage2.nqri 3
+          ./build-stage0-gcc/noqeri-nqri compile-manifest --unsafe build-stage2-candidate/stage2.nqri "$PWD" "$PWD/Compiler/selfhost/stage2-sources.txt" build-stage2-candidate/stage3.nqri 3
           cmp build-stage2-candidate/stage2.nqri build-stage2-candidate/stage3.nqri
           sha256sum build-stage2-candidate/stage*.nqri
           echo 'NQRI Stage-2/Stage-3 byte-equality proof passed'

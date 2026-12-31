@@ -1,0 +1,242 @@
+module noqeri.compiler.selfhost.tib_ownership
+import "tib.noqeri"
+import "ast.noqeri"
+import "rt_pure.noqeri"
+
+// Conservative linear ownership for foreign values. An owner identity is an
+// SSA definition from an explicitly owned/transferred foreign return. Ambiguous
+// aliases, captures, unknown ownership, and loop-carried transfers are rejected
+// rather than treated as proved safe; complete arbitrary FFI behaviour is not
+// promised by a declaration.
+function nqTibOwnerJoin(a: isize,b: isize): isize {
+    if b == 0 as isize || a == b { return a }
+    if a == 0 as isize { return b }
+    return -2 as isize
+}
+function nqTibOwnerValue(regs: []isize,id: isize): isize {
+    if id < 0 as isize || id as usize >= len(regs) { return -1 as isize }
+    return regs[id as usize]
+}
+function nqTibOwnerForeign(boundaries: []NqTibBoundary,sym: u64): isize {
+    let i: usize = 0 as usize
+    while i < len(boundaries) { if boundaries[i].fnSym == sym { return i as isize } i = i+1 as usize }
+    return -1 as isize
+}
+function nqTibOwnerSlot(syms: []u64,used: *usize,sym: u64): isize {
+    let i: usize = 0 as usize
+    while i < used[0] { if syms[i] == sym { return i as isize } i = i+1 as usize }
+    if used[0] >= len(syms) { return -1 as isize }
+    syms[i] = sym
+    used[0] = i+1 as usize
+    return i as isize
+}
+function nqTibOwnerMask(mask: u64,index: usize): bool {
+    if index >= 64 as usize { return false }
+    let bits: u64 = mask
+    let i: usize = 0 as usize
+    while i < index { bits = bits/2 as u64 i = i+1 as usize }
+    return bits % 2 as u64 == 1 as u64
+}
+function nqTibOwnerBuiltin(sym: u64): int {
+    let s: [u8;5] = [115 as u8,108 as u8,105 as u8,99 as u8,101 as u8]
+    let l: [u8;3] = [108 as u8,101 as u8,110 as u8]
+    let p: [u8;5] = [112 as u8,114 as u8,105 as u8,110 as u8,116 as u8]
+    if sym == nqNirSymbolId(slice(s),0 as usize,5 as usize) { return 1 }
+    if sym == nqNirSymbolId(slice(l),0 as usize,3 as usize) || sym == nqNirSymbolId(slice(p),0 as usize,5 as usize) { return 2 }
+    return 0
+}
+
+function nqTibOwnerOrigins(insns: []NqNirInstruction,first: usize,n: usize,foreign: []NqTibBoundary,
+        regs: []isize,syms: []u64,symOrigins: []isize,used: *usize): isize {
+    let changed: bool = true
+    let rounds: usize = 0 as usize
+    while changed {
+        changed = false
+        rounds = rounds+1 as usize
+        if rounds > 2 as usize*(len(regs)+n+1 as usize) { return -944 as isize }
+        let args: [isize;256]
+        let argc: usize = 0 as usize
+        let pc: usize = 0 as usize
+        while pc < n {
+            let ins: *NqNirInstruction = &insns[first+pc]
+            let op: int = ins.opcode
+            let l: isize = nqTibOwnerValue(regs,ins.left)
+            let r: isize = nqTibOwnerValue(regs,ins.right)
+            let origin: isize = -1 as isize
+            if op == nqNirMove() || op == nqNirCast() || op == nqNirPtrAdd() ||
+                op == nqNirMakeSlice() || op == nqNirSliceData() { origin = l }
+            else if op == nqNirPhi() { origin = nqTibOwnerJoin(l,r) }
+            else if (op == nqNirLoad() || op == nqNirStore()) && ins.symbol != 0 as u64 {
+                let slot: isize = nqTibOwnerSlot(syms,used,ins.symbol)
+                if slot < 0 as isize { return -944 as isize }
+                let k: usize = slot as usize
+                if op == nqNirLoad() { origin = symOrigins[k] }
+                else {
+                    let joined: isize = nqTibOwnerJoin(symOrigins[k],l)
+                    if joined != symOrigins[k] { symOrigins[k] = joined changed = true }
+                }
+            } else if op == nqNirCallArg() {
+                if ins.immediate < 0 as i64 || ins.immediate as usize != argc || argc >= len(args) { return -944 as isize }
+                args[argc] = l
+                argc = argc+1 as usize
+            } else if op == nqNirCall() || op == nqNirEffectCall() {
+                let found: isize = nqTibOwnerForeign(foreign,ins.symbol)
+                if found >= 0 as isize {
+                    let b: *NqTibBoundary = &foreign[found as usize]
+                    if b.resultOwnership == nqContOwnOwned() || b.resultOwnership == nqContOwnTransferred() {
+                        if ins.dest >= 0 as isize { origin = ins.dest+1 as isize }
+                    } else if b.resultOwnership == nqContOwnBorrowed() && b.pointerMask != 0 as u64 {
+                        origin = 0 as isize
+                        let ai: usize = 0 as usize
+                        while ai < argc {
+                            if nqTibOwnerMask(b.pointerMask,ai) { origin = nqTibOwnerJoin(origin,args[ai]) }
+                            ai = ai+1 as usize
+                        }
+                    }
+                } else if nqTibOwnerBuiltin(ins.symbol) == 1 && argc > 0 as usize { origin = args[0] }
+                argc = 0 as usize
+            }
+            if ins.dest >= 0 as isize && ins.dest as usize < len(regs) &&
+                (nqNirDefinesValue(op) || op == nqNirCall() || op == nqNirEffectCall()) {
+                let d: usize = ins.dest as usize
+                let joined: isize = nqTibOwnerJoin(regs[d],origin)
+                if joined != regs[d] { regs[d] = joined changed = true }
+            }
+            if nqNirIsTerminator(op) || op == nqNirLabel() { argc = 0 as usize }
+            pc = pc+1 as usize
+        }
+    }
+    return 0 as isize
+}
+function nqTibOwnerConsumed(origin: isize,consumed: []u8): bool {
+    return origin > 0 as isize && (origin-1 as isize) as usize < len(consumed) && consumed[(origin-1 as isize) as usize] != 0 as u8
+}
+function nqTibOwnerMark(origin: isize,flags: []u8): void {
+    if origin > 0 as isize && (origin-1 as isize) as usize < len(flags) { flags[(origin-1 as isize) as usize] = 1 as u8 }
+}
+
+function nqTibOwnerCheck(insns: []NqNirInstruction,first: usize,n: usize,foreign: []NqTibBoundary,
+        regs: []isize,syms: []u64,symOrigins: []isize,used: usize,consumed: []u8,escaped: []u8,transferPc: []u8,
+        allowUnknown: bool): isize {
+    let args: [isize;256]
+    let argc: usize = 0 as usize
+    let pc: usize = 0 as usize
+    while pc < n {
+        let ins: *NqNirInstruction = &insns[first+pc]
+        let op: int = ins.opcode
+        let l: isize = nqTibOwnerValue(regs,ins.left)
+        let r: isize = nqTibOwnerValue(regs,ins.right)
+        if nqTibOwnerConsumed(l,consumed) || nqTibOwnerConsumed(r,consumed) { return -943 as isize }
+        if op == nqNirStoreMemory() { nqTibOwnerMark(r,escaped) }
+        if op == nqNirAddr() || op == nqNirLoad() {
+            let si: usize = 0 as usize
+            while si < used {
+                if syms[si] == ins.symbol {
+                    if nqTibOwnerConsumed(symOrigins[si],consumed) { return -943 as isize }
+                    if op == nqNirAddr() { nqTibOwnerMark(symOrigins[si],escaped) }
+                    break
+                }
+                si = si+1 as usize
+            }
+        }
+        if op == nqNirCallArg() {
+            if ins.immediate < 0 as i64 || ins.immediate as usize != argc || argc >= len(args) { return -944 as isize }
+            args[argc] = l
+            argc = argc+1 as usize
+        } else if op == nqNirCall() || op == nqNirEffectCall() {
+            let found: isize = nqTibOwnerForeign(foreign,ins.symbol)
+            if found >= 0 as isize {
+                let b: *NqTibBoundary = &foreign[found as usize]
+                let ai: usize = 0 as usize
+                while ai < argc {
+                    if nqTibOwnerMask(b.consumeMask,ai) {
+                        let owner: isize = args[ai]
+                        if owner <= 0 as isize {
+                            if !allowUnknown { return -943 as isize }
+                        } else {
+                            let oi: usize = (owner-1 as isize) as usize
+                            if oi >= len(escaped) || escaped[oi] != 0 as u8 || consumed[oi] != 0 as u8 { return -943 as isize }
+                            let other: usize = 0 as usize
+                            while other < argc { if other != ai && args[other] == owner { return -943 as isize } other = other+1 as usize }
+                            consumed[oi] = 1 as u8
+                            transferPc[pc] = 1 as u8
+                        }
+                    }
+                    ai = ai+1 as usize
+                }
+            } else if nqTibOwnerBuiltin(ins.symbol) == 0 {
+                let ai: usize = 0 as usize
+                while ai < argc { nqTibOwnerMark(args[ai],escaped) ai = ai+1 as usize }
+            }
+            argc = 0 as usize
+        }
+        if nqNirIsTerminator(op) || op == nqNirLabel() { argc = 0 as usize }
+        pc = pc+1 as usize
+    }
+    // No loop-carried owning transfers until path-sensitive ownership proof.
+    pc = 0 as usize
+    while pc < n {
+        let ins: *NqNirInstruction = &insns[first+pc]
+        if (ins.opcode == nqNirBranch() || ins.opcode == nqNirJump()) &&
+            ins.immediate >= first as i64 && ins.immediate < (first+pc) as i64 {
+            let k: usize = ins.immediate as usize-first
+            while k <= pc {
+                if transferPc[k] != 0 as u8 { return -943 as isize }
+                k = k+1 as usize
+            }
+        }
+        pc = pc+1 as usize
+    }
+    return 0 as isize
+}
+
+function nqTibOwnerVerifyFunction(fnInfo: *NqNirFunction,insns: []NqNirInstruction,
+        foreign: []NqTibBoundary,allowUnknown: bool): isize {
+    let first: usize = fnInfo.firstInstruction
+    let n: usize = fnInfo.instructionCount
+    if first > len(insns) || n > len(insns)-first { return -944 as isize }
+    let hasTransfer: bool = false
+    let cap: usize = 1 as usize
+    let pc: usize = 0 as usize
+    while pc < n {
+        let ins: *NqNirInstruction = &insns[first+pc]
+        if ins.opcode == nqNirCall() || ins.opcode == nqNirEffectCall() {
+            let found: isize = nqTibOwnerForeign(foreign,ins.symbol)
+            if found >= 0 as isize && foreign[found as usize].consumeMask != 0 as u64 { hasTransfer = true }
+        }
+        if ins.dest >= 0 as isize && ins.dest as usize >= cap { cap = ins.dest as usize+1 as usize }
+        if ins.left >= 0 as isize && ins.left as usize >= cap { cap = ins.left as usize+1 as usize }
+        if ins.right >= 0 as isize && ins.right as usize >= cap { cap = ins.right as usize+1 as usize }
+        pc = pc+1 as usize
+    }
+    if !hasTransfer { return 0 as isize }
+    if n > 134217728 as usize/17 as usize || cap > (134217728 as usize-17 as usize*n)/10 as usize { return -944 as isize }
+    let bytes: usize = 10 as usize*cap+17 as usize*n
+    let ptr: *u8 = nq_sys_mmap(null,bytes,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let words: []isize = slice(ptr as *isize,cap+2 as usize*n)
+    let regs: []isize = slice(&words[0],cap)
+    let syms: []u64 = slice((&words[cap]) as *u64,n)
+    let symOrigins: []isize = slice(&words[cap+n],n)
+    let offset: usize = 8 as usize*(cap+2 as usize*n)
+    let consumed: []u8 = slice(&ptr[offset],cap)
+    let escaped: []u8 = slice(&ptr[offset+cap],cap)
+    let transferPc: []u8 = slice(&ptr[offset+2 as usize*cap],n)
+    let used: usize = 0 as usize
+    let status: isize = nqTibOwnerOrigins(insns,first,n,foreign,regs,syms,symOrigins,&used)
+    if status >= 0 as isize { status = nqTibOwnerCheck(insns,first,n,foreign,regs,syms,symOrigins,used,consumed,escaped,transferPc,allowUnknown) }
+    nq_sys_munmap(ptr,bytes)
+    return status
+}
+
+export function nqTibVerifyTransfers(functions: []NqNirFunction,insns: []NqNirInstruction,
+        foreign: []NqTibBoundary,allowUnknown: bool): isize {
+    let f: usize = 0 as usize
+    while f < len(functions) {
+        let status: isize = nqTibOwnerVerifyFunction(&functions[f],insns,foreign,allowUnknown)
+        if status < 0 as isize { return status }
+        f = f+1 as usize
+    }
+    return 0 as isize
+}

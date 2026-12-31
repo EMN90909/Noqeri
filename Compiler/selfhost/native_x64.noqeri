@@ -2594,7 +2594,7 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
             if ins.opcode == nqNirCall() || ins.opcode == nqNirEffectCall() {
                 if ins.symbol == symSliceId {
                     sliceSlotCount = sliceSlotCount + 1 as usize
-                } else if ins.width == 0 as usize && ins.opcode == nqNirCall() {
+                } else if ins.width == 0 as usize && ins.opcode == nqNirCall() && (ins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32 {
                     let isInternal: bool = false
                     let fi2: usize = 0 as usize
                     while fi2 < len(functions) {
@@ -4510,7 +4510,7 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
                         if functions[fi2].symbol == ins.symbol { targetFnIdx = fi2 as isize break }
                         fi2 = fi2 + 1 as usize
                     }
-                    if op == nqNirCall() && targetFnIdx < 0 as isize && arity == 0 as usize && ins.sourceEnd > ins.sourceStart {
+                    if op == nqNirCall() && (ins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32 && targetFnIdx < 0 as isize && arity == 0 as usize && ins.sourceEnd > ins.sourceStart {
                         // Zero-init call!
                         let zk: int = 0
                         let zc: usize = 0 as usize

@@ -2,6 +2,7 @@ module noqeri.compiler.selfhost.lower
 import "ast.noqeri"
 import "nir.noqeri"
 import "types.noqeri"
+import "zero_init.noqeri"
 
 record NqLowerState {
     instructionCount: usize
@@ -664,6 +665,7 @@ function nqLowerExpressionInternal(source: []u8, nodes: []NqAstNode, nodeIndex: 
         let reg: isize = nqLowerAllocRegister(state)
         let callOp: int = nqNirCall()
         let callFlags: u32 = 0 as u32
+        if (node.flags / nqZeroInitFlag()) % 2 as u32 == 1 as u32 { callFlags = nqNirFlagZeroInit() }
         if (node.flags / nqAstFlagEffect()) % 2 as u32 == 1 as u32 {
             callOp = nqNirEffectCall()
             callFlags = nqNirFlagEffect()

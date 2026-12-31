@@ -131,6 +131,14 @@ function nqTibParseDirective(src: []u8,start: usize,end: usize,dirs: []u8,d: *Nq
 }
 
 export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocContract, rep: *NqContinuityReport): isize {
+    let empty: [NqTibBoundary;1]
+    return nqTibCollectBoundaries(source,rocContract,rep,slice(empty,0 as usize),null)
+}
+// Count-only when output is empty; otherwise collect the exact validated
+// symbol policy. No fallback is allowed if the destination is too small.
+export function nqTibCollectBoundaries(source: []u8,rocContract: *NqRocContract,rep: *NqContinuityReport,
+        output: []NqTibBoundary,used: *usize): isize {
+    if used != null { used[0] = 0 as usize }
     let n: usize = len(source)
     let i: usize = 0 as usize
     let extKw: [u8; 6] = [101 as u8, 120 as u8, 116 as u8, 101 as u8, 114 as u8, 110 as u8]
@@ -209,17 +217,26 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
             if open.first != 40 as u8 { return nqContErrTib() }
             let ptrCount: usize = 0 as usize
             let ptrSeen: bool = false
+            let argIndex: usize = 0 as usize
+            let argBit: u64 = 1 as u64
+            let pointerMask: u64 = 0 as u64
+            let consumeMask: u64 = 0 as u64
             let token: NqToken
             while pos < n {
                 let after: usize = nqCompilerNextToken(source,pos,&token)
                 if after <= pos || token.kind == nqTokenEof() { return nqContErrTib() }
                 pos = after
-                if token.first == 41 as u8 {
-                    if ptrSeen { ptrCount = ptrCount+1 as usize }
-                    break
-                }
-                if token.first == 44 as u8 {
-                    if ptrSeen { ptrCount = ptrCount+1 as usize }
+                if token.first == 41 as u8 || token.first == 44 as u8 {
+                    if ptrSeen {
+                        if ptrCount >= directive.ownCount || argIndex >= 64 as usize { return nqContErrTib() }
+                        pointerMask = pointerMask+argBit
+                        if dirs[ptrCount] != nqContOwnBorrowed() { consumeMask = consumeMask+argBit }
+                        ptrCount = ptrCount+1 as usize
+                    }
+                    if token.first == 41 as u8 { break }
+                    argIndex = argIndex+1 as usize
+                    if argIndex >= 64 as usize { return nqContErrTib() }
+                    argBit = argBit*2 as u64
                     ptrSeen = false
                 }
                 if token.first == 42 as u8 { ptrSeen = true }
@@ -246,11 +263,37 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
             boundary.fnSym = nqNirSymbolId(source,fnName.start,fnName.end)
             boundary.paramCount = ptrCount
             boundary.ownershipMask = 0 as u32
+            let digit: u32 = 1 as u32
+            let pi: usize = 0 as usize
+            while pi < ptrCount {
+                boundary.ownershipMask = boundary.ownershipMask+(dirs[pi] as u32)*digit
+                pi = pi+1 as usize
+                if pi < ptrCount { digit = digit*4 as u32 }
+            }
+            boundary.resultOwnership = directive.resultOwnership
+            boundary.pointerMask = pointerMask
+            boundary.consumeMask = consumeMask
             boundary.declaredCaps = directive.caps
             boundary.isVariadic = false
             boundary.isCAbi = true
             let tv: isize = nqTibValidateBoundary(&boundary,slice(dirs),rocContract)
             if tv < 0 as isize { return tv }
+            if used != null {
+                let posOut: usize = used[0]
+                if len(output) > 0 as usize {
+                    if posOut >= len(output) { return nqContErrTib() }
+                    output[posOut].fnSym = boundary.fnSym
+                    output[posOut].paramCount = boundary.paramCount
+                    output[posOut].ownershipMask = boundary.ownershipMask
+                    output[posOut].declaredCaps = boundary.declaredCaps
+                    output[posOut].isVariadic = boundary.isVariadic
+                    output[posOut].isCAbi = boundary.isCAbi
+                    output[posOut].resultOwnership = boundary.resultOwnership
+                    output[posOut].pointerMask = boundary.pointerMask
+                    output[posOut].consumeMask = boundary.consumeMask
+                }
+                used[0] = posOut+1 as usize
+            }
             if rep != null { rep.boundariesVerified = rep.boundariesVerified+1 as usize }
             i = pos
         } else { i = next }

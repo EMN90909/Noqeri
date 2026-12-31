@@ -46,6 +46,11 @@ jobs:
           bash tests/continuity/continuity_test.sh "$S"
           bash tests/continuity/rev_native_journal_gate.sh "$S" "$L"
           python3 tests/compiler_adversarial.py --compiler "$S" --lite "$L"
+          bash tests/nir_interprocedural_lifetime_test.sh
+          python3 tests/tib_transfer_lifetime.py "$S" --arm64
+          python3 tests/tib_transfer_lifetime.py "$L"
+          python3 tests/nir_zero_foreign_test.py "$S" --clang clang
+          python3 tests/nir_zero_foreign_test.py "$L" --lite
           for seed in 9137 20261230 20261231; do
             python3 tests/nir_optimizer_differential.py --compiler "$S" --lite "$L" --clang clang --seed "$seed"
           done
@@ -55,6 +60,13 @@ jobs:
           command -v aarch64-linux-gnu-gcc
           bash tests/selfhost_rev_arm64_test.sh
           bash tests/shlite_conformance_test.sh
+      - name: Qualify archived bootstrap hosts without changing production compiler
+        run: |
+          g++ -std=c++17 -O2 Runtime/native/nqri_vm.cpp -o /tmp/noqeri-nqri-explicit
+          /tmp/noqeri-nqri-explicit --selftest
+          python3 tests/nqri_manifest_unsafe.py /tmp/noqeri-nqri-explicit Compiler/selfhost/trusted-stage1.nqri
+          gcc -std=gnu11 -O2 -no-pie Runtime/native/selfhost_native_rt.c Compiler/selfhost/trusted-stage2-native.o -o /tmp/noqeri-shim-explicit
+          bash tests/native_shim_manifest_unsafe.sh /tmp/noqeri-shim-explicit
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -734,7 +734,7 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
             let isSlice: bool = nqLlIsBuiltinWord(source, ins.sourceStart, ins.sourceEnd, 2)
             let zLen: usize = 0 as usize
             let zBytes: i64 = 0 as i64
-            if op == nqNirCall() && pendingCount == 0 as usize && !nqLlHasDefinedFn(source, functions, ins.sourceStart, ins.sourceEnd) {
+            if op == nqNirCall() && (ins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32 && pendingCount == 0 as usize && !nqLlHasDefinedFn(source, functions, ins.sourceStart, ins.sourceEnd) {
                 zBytes = nqLlParseZeroInitBytes(source, ins.sourceStart, ins.sourceEnd, &zLen)
             }
             let resT: usize = tid
@@ -749,6 +749,10 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
                    !nqLlPut8(buf, pos, 48 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
             } else if zBytes > 0 as i64 {
                 if !nqLlEmitArenaAlloc(buf, pos, resT, zBytes) { return -961 as isize }
+            } else if op == nqNirCall() && (ins.flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32 {
+                if (ins.typeCode == nqAstTypePointer() || nqAstTypeScalar(ins.typeCode)) && ins.typeCode != nqAstTypeString() {
+                    if !nqLlEmitAddImm(buf,pos,resT,false,0 as usize,0 as i64) { return -961 as isize }
+                } else { return -961 as isize }
             } else if isLen && pendingCount == 1 as usize {
                 let argR: isize = pendingArgs[0]
                 if argR >= 0 as isize && (argR as usize) < 4096 as usize && regArrLen[argR as usize] > 0 as usize {
@@ -928,7 +932,7 @@ function nqLlEmitExternDecls(out: []u8, pos: *usize, source: []u8, functions: []
         } else if op == nqNirCall() || op == nqNirEffectCall() {
             let s0: usize = instructions[pc].sourceStart
             let s1: usize = instructions[pc].sourceEnd
-            let isBuiltin: bool = (s0 < s1 && s1 <= len(source) && source[s0] == 91 as u8) || nqLlIsBuiltinWord(source, s0, s1, 0) || nqLlIsBuiltinWord(source, s0, s1, 1) || nqLlIsBuiltinWord(source, s0, s1, 2) || nqLlIsBuiltinWord(source, s0, s1, 3)
+            let isBuiltin: bool = (op == nqNirCall() && (instructions[pc].flags/nqNirFlagZeroInit()) % 2 as u32 == 1 as u32) || nqLlIsBuiltinWord(source, s0, s1, 0) || nqLlIsBuiltinWord(source, s0, s1, 1) || nqLlIsBuiltinWord(source, s0, s1, 2) || nqLlIsBuiltinWord(source, s0, s1, 3)
             if s0 < s1 && s1 <= len(source) && !isBuiltin && !nqLlHasDefinedFn(source, functions, s0, s1) {
                 let seen: bool = false
                 let prev: usize = 0 as usize
