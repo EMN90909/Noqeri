@@ -1,0 +1,91 @@
+name: Development production qualification (no release)
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/production-qualification-20261231]
+permissions:
+  contents: read
+concurrency:
+  group: noqeri-production-qualification-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  pure-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install independent execution tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang gcc-aarch64-linux-gnu qemu-user
+      - name: Build pure compiler, prove reproducibility
+        run: bash scripts/bootstrap-native.sh
+      - name: NIR, Continuity and independent oracle gates
+        env:
+          NOQERI_SELFHOST_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-stage4-native
+          NOQERI_SHLITE_BIN: ${{ github.workspace }}/build-selfhost-native/noqeri-shlite
+          NOQERI_REQUIRE_ARM64: "1"
+          NOQERI_BIN: /nonexistent-cpp-oracle
+        run: |
+          set -euo pipefail
+          S="$NOQERI_SELFHOST_BIN"
+          L="$NOQERI_SHLITE_BIN"
+          python3 tests/nir_binding_manifest_test.py --compiler "$S" --lite "$L"
+          "$S" build-exe --unsafe tests/nir_malformed_ir.noqeri -o /tmp/nir-malformed
+          test "$(/tmp/nir-malformed)" = 0
+          "$S" build-exe --unsafe tests/nir_analysis_hardening.noqeri -o /tmp/nir-analysis
+          /tmp/nir-analysis
+          for C in "$S" "$L"; do
+            python3 tests/roc_fail_closed.py "$C"
+            python3 tests/lse_schema_migration.py "$C"
+            python3 tests/tib_strict_boundary.py "$C"
+          done
+          python3 tests/rev_canonical_roundtrip.py "$S"
+          bash tests/continuity/continuity_test.sh "$S"
+          bash tests/continuity/rev_native_journal_gate.sh "$S" "$L"
+          python3 tests/compiler_adversarial.py --compiler "$S" --lite "$L"
+          for seed in 9137 20261230 20261231; do
+            python3 tests/nir_optimizer_differential.py --compiler "$S" --lite "$L" --clang clang --seed "$seed"
+          done
+          bash tests/p0_security_and_backend_test.sh
+          bash tests/nir_cross_backend_conformance.sh
+          command -v qemu-aarch64
+          command -v aarch64-linux-gnu-gcc
+          bash tests/selfhost_rev_arm64_test.sh
+          bash tests/shlite_conformance_test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-bootstrap-proof
+          path: build-selfhost-native/bootstrap-proof.txt
+          if-no-files-found: warn
+  http-security:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: HTTP runtime sanitizer gate (actual sanitized executable)
+        run: |
+          g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -pthread -IInclude Runtime/native/http_runtime.cpp tests/cpp/http_runtime_test.cpp -o /tmp/http-sanitized
+          ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/http-sanitized
+      - name: Build real web preview executable and runtime tests
+        run: |
+          cmake -S . -B build-web -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DNOQERI_THINLTO=OFF
+          cmake --build build-web --target noqeri-web noqeri-http-runtime-test noqeri-websocket-frame-test noqeri-jwt-test --parallel 2
+          ctest --test-dir build-web --output-on-failure -R '^(noqeri-http-runtime|noqeri-websocket-frame|noqeri-jwt)$'
+      - name: Executed raw HTTP, sessions, CSRF, authentication, authorization and proxy tests
+        run: |
+          set -euo pipefail
+          W="$PWD/build-web/noqeri-web"
+          python3 tests/native_web_actions.py "$W" examples/native_web_actions
+          python3 tests/native_web_auth.py "$W" examples/native_web_fullstack
+          python3 tests/native_web_session_expiry.py "$W" examples/native_web_actions
+          python3 tests/native_web_reactive_security.py "$W"
+          python3 tests/native_web_proxy_origin.py "$W" examples/native_web_actions
+          python3 tests/native_web_route_authz.py "$W" examples/native_web_actions
+          python3 tests/native_web_rate_limit.py "$W" examples/native_web_actions
+          python3 tests/native_web_http_deadline.py "$W" examples/native_web_actions

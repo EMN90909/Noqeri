@@ -1,0 +1,31 @@
+import "../Compiler/selfhost/native_analysis.noqeri"
+
+function probe(): int {
+    let fns: [NqNirFunction;2]
+    let ins: [NqNirInstruction;2]
+    let err: isize = -1 as isize
+    fns[0].symbol = 100 as u64
+    fns[0].nameStart = 0 as usize
+    fns[0].nameEnd = 1 as usize
+    fns[0].firstInstruction = 0 as usize
+    fns[0].instructionCount = 2 as usize
+    fns[0].parameterCount = 0 as usize
+    fns[0].flags = 0 as u32
+    fns[1].symbol = 101 as u64
+    fns[1].nameStart = 2 as usize
+    fns[1].nameEnd = 3 as usize
+    fns[1].firstInstruction = 0 as usize
+    fns[1].instructionCount = 2 as usize
+    nqNirMakeConst(&ins[0],0 as isize,7 as i64,3)
+    nqNirInstructionInit(&ins[1],nqNirReturn(),nqNirNoValue())
+    ins[1].left = 0 as isize
+    if nqNativeVerifyDefinedValues(slice(fns,1 as usize),slice(ins)) != 0 as isize { return 1 }
+    ins[1].left = 999999 as isize
+    if nqNativeVerifyDefinedValues(slice(fns,1 as usize),slice(ins)) >= 0 as isize { return 2 }
+    ins[1].left = 0 as isize
+    if nqNirVerifyProgram(slice(fns),slice(ins),&err) { return 3 }
+    nqNirInstructionInit(&ins[0],nqNirNeg(),0 as isize)
+    if nqNirVerifyProgram(slice(fns,1 as usize),slice(ins),&err) { return 4 }
+    return 0
+}
+print(probe())

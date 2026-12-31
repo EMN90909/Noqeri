@@ -163,8 +163,9 @@ record StateV2 {
 }
 export function main(): int { return 0 }
 EOF
-"$COMPILER" continuity verify "$TMP_DIR/lse_good_migrate.noqeri"
-echo "PASS: LSE explicit @lse(migrate=true) accepted"
+if "$COMPILER" check "$TMP_DIR/lse_good_migrate.noqeri" 2>"$TMP_DIR/lse_marker.err"; then echo "FAIL: unauthenticated migration marker accepted" >&2; exit 1; fi
+grep -q "NQR-LSE1003" "$TMP_DIR/lse_marker.err"
+echo "PASS: LSE marker without executable migration rejected"
 
 # 5. TIB foreign C ABI boundaries (positive & negative + TIB->ROC propagation)
 cat > "$TMP_DIR/tib_bad_own.noqeri" <<'EOF'

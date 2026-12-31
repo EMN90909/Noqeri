@@ -161,7 +161,7 @@ def main():
         for backend, compiler in (("NIR", args.compiler), ("SHLite", args.lite)):
             # Positive control exercises real build and executable, not compiler help.
             src = root / "positive.noqeri"
-            src.write_text("// @roc(caps=none)\nfunction f(): int { return 42 }\nprint(f())\n")
+            src.write_text("// @roc(caps=stdout)\nfunction f(): int { return 42 }\nprint(f())\n")
             exe = root / f"{backend}-positive"
             r = command([compiler, "build-exe", str(src), "-o", str(exe)])
             assert r.returncode == 0 and exe.is_file(), (backend, r.stdout, r.stderr)

@@ -43,6 +43,9 @@ export function nqCompileSourceToElf64(source: []u8, output: []u8): isize {
     let revRep: NqRevReport
     let rv: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &revRep)
     if rv < 0 as isize { return rv }
+    let cont: NqContinuityReport
+    let cs: isize = nqContinuityVerifyProgram(source,fnSlice,inSlice,&cont)
+    if cs < 0 as isize { return cs }
     return nqElfWriteModule64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, true)
 }
 
@@ -68,6 +71,9 @@ function nqCompileProgramToElf64Small(source: []u8, output: []u8, unsafeAllowed:
     let revRep: NqRevReport
     let rv: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &revRep)
     if rv < 0 as isize { return rv }
+    let cont: NqContinuityReport
+    let cs: isize = nqContinuityVerifyProgram(source,fnSlice,inSlice,&cont)
+    if cs < 0 as isize { return cs }
     return nqElfWriteModule64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, false)
 }
 
@@ -87,6 +93,9 @@ function nqCompileProgramToElf64Large(source: []u8, output: []u8, unsafeAllowed:
     let revRep: NqRevReport
     let rv: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &revRep)
     if rv < 0 as isize { return rv }
+    let cont: NqContinuityReport
+    let cs: isize = nqContinuityVerifyProgram(source,fnSlice,inSlice,&cont)
+    if cs < 0 as isize { return cs }
     return nqElfWriteModule64(output, nqTargetLinuxX64(), source, fnSlice, inSlice, false)
 }
 
@@ -118,6 +127,9 @@ export function nqCompileProgramToArm64Elf64(source: []u8, output: []u8, unsafeA
     let revRep: NqRevReport
     let rv: isize = nqRevAnalyzeProgram(source, fnSlice, inSlice, &revRep)
     if rv < 0 as isize { return rv }
+    let cont: NqContinuityReport
+    let cs: isize = nqContinuityVerifyProgram(source,fnSlice,inSlice,&cont)
+    if cs < 0 as isize { return cs }
     return nqArm64WriteModule64(output, nqTargetLinuxArm64(), source, fnSlice, inSlice, false)
 }
 
@@ -162,8 +174,8 @@ function nqNativeFinishPipeline(baseMode: int, emitExec: bool, matrixTid: int, s
     let etchStats: NqEtchStats
     nqEtchOptimizeProgram(fnSlice, inSlice, &etchStats)
     if revOrder != nqRevOrderFingerprint(fnSlice,inSlice) { return -920 as isize }
-    let verifyErr: isize = -1 as isize
-    if !nqNirVerifyProgram(fnSlice, inSlice, &verifyErr) { return -905 as isize }
+    let verified: isize = nqNativeVerifyDefinedValues(fnSlice,inSlice)
+    if verified < 0 as isize { return verified }
 
     let swarmPlan: NqSwarmPlan
     let sp: isize = nqSwarmPlanProgram(fnSlice, inSlice, 4 as usize, &swarmPlan)

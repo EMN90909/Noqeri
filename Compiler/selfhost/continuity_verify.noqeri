@@ -108,7 +108,7 @@ export function nqContinuitySelfTest(): isize {
 
     newF[2].hasDefault = false
     if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), false) != nqContErrLse() { return -975 as isize }
-    if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), true) != 0 as isize { return -976 as isize }
+    if nqLseVerifyEvolution(&s1, slice(oldF), &s2, slice(newF), true) != nqContErrLse() { return -976 as isize }
     newF[2].hasDefault = true
     newF[1].typeCode = nqAstTypeBool()
     newF[1].byteSize = 1 as usize

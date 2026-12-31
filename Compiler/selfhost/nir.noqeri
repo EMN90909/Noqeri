@@ -153,6 +153,9 @@ export function nqNirInstructionInvalidReason(instruction: *NqNirInstruction): i
     if (instruction.opcode == nqNirCall() || instruction.opcode == nqNirEffectCall()) && instruction.symbol == 0 as u64 { return 17 }
     if instruction.opcode == nqNirCallArg() && instruction.left < 0 as isize { return 18 }
     if instruction.opcode == nqNirParameter() && instruction.symbol == 0 as u64 { return 19 }
+    if (instruction.opcode == nqNirNeg() || instruction.opcode == nqNirNot() ||
+        instruction.opcode == nqNirCast() || instruction.opcode == nqNirSliceData() ||
+        instruction.opcode == nqNirSliceLen()) && instruction.left < 0 as isize { return 20 }
     return 0
 }
 
@@ -182,9 +185,10 @@ export function nqNirFunctionValid(function: *NqNirFunction, instructionCount: u
 export function nqNirVerifyProgram(functions: []NqNirFunction, instructions: []NqNirInstruction, outErrorIndex: *isize): bool {
     if outErrorIndex != null { outErrorIndex[0] = -1 as isize }
     let fi: usize = 0 as usize
+    let expectedStart: usize = 0 as usize
     while fi < len(functions) {
         let fn: *NqNirFunction = &functions[fi]
-        if !nqNirFunctionValid(fn, len(instructions)) {
+        if !nqNirFunctionValid(fn, len(instructions)) || fn.firstInstruction != expectedStart {
             if outErrorIndex != null { outErrorIndex[0] = fi as isize }
             return false
         }
@@ -209,8 +213,10 @@ export function nqNirVerifyProgram(functions: []NqNirFunction, instructions: []N
             }
             pc = pc + 1 as usize
         }
+        expectedStart = fnEnd
         fi = fi + 1 as usize
     }
+    if expectedStart != len(instructions) { return false }
     return true
 }
 

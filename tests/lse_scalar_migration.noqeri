@@ -1,0 +1,54 @@
+import "../Compiler/selfhost/lse.noqeri"
+function runMigration(): int {
+ let old: [NqLseField;2]
+ let new: [NqLseField;3]
+ let v1: NqLseSchema
+ let v2: NqLseSchema
+ v1.schemaSym = 77 as u64
+ v1.version = 1 as u32
+ v1.fieldCount = 2 as usize
+ v2.schemaSym = 77 as u64
+ v2.version = 2 as u32
+ v2.fieldCount = 3 as usize
+ old[0].nameSym = 1 as u64
+ old[0].typeCode = nqAstTypeI8()
+ old[0].byteSize = 1 as usize
+ old[0].byteAlign = 1 as usize
+ old[0].hasDefault = false
+ old[1].nameSym = 2 as u64
+ old[1].typeCode = nqAstTypeU16()
+ old[1].byteSize = 2 as usize
+ old[1].byteAlign = 2 as usize
+ old[1].hasDefault = false
+ new[0].nameSym = 2 as u64
+ new[0].typeCode = nqAstTypeU32()
+ new[0].byteSize = 4 as usize
+ new[0].byteAlign = 4 as usize
+ new[0].hasDefault = false
+ new[1].nameSym = 1 as u64
+ new[1].typeCode = nqAstTypeI32()
+ new[1].byteSize = 4 as usize
+ new[1].byteAlign = 4 as usize
+ new[1].hasDefault = false
+ new[2].nameSym = 3 as u64
+ new[2].typeCode = nqAstTypeU8()
+ new[2].byteSize = 1 as usize
+ new[2].byteAlign = 1 as usize
+ new[2].hasDefault = true
+ new[2].defaultValue = 42 as u64
+ let source: [u8;3] = [253 as u8,52 as u8,18 as u8]
+ let dest: [u8;9]
+ if nqLseMigrateScalars(&v1,slice(old),slice(source),&v2,slice(new),slice(dest)) != 0 as isize { return 1 }
+ let expected: [u8;9] = [52 as u8,18 as u8,0 as u8,0 as u8,253 as u8,255 as u8,255 as u8,255 as u8,42 as u8]
+ let i: usize = 0 as usize
+ while i < 9 as usize { if dest[i] != expected[i] { return 2 } i = i+1 as usize }
+ if source[0] != 253 as u8 || source[1] != 52 as u8 || source[2] != 18 as u8 { return 3 }
+ new[2].defaultValue = 256 as u64
+ if nqLseMigrateScalars(&v1,slice(old),slice(source),&v2,slice(new),slice(dest)) != nqContErrLse() { return 4 }
+ i = 0 as usize
+ while i < 9 as usize { if dest[i] != expected[i] { return 5 } i = i+1 as usize }
+ new[2].defaultValue = 42 as u64
+ if nqLseMigrateScalars(&v1,slice(old),slice(source),&v2,slice(new),slice(dest,8 as usize)) != nqContErrLse() { return 6 }
+ return 0
+}
+print(runMigration())

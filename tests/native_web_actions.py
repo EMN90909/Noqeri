@@ -113,6 +113,11 @@ with tempfile.TemporaryDirectory() as temp:
                 sock.sendall(payload)
                 return sock.recv(4096).split(b"\r\n", 1)[0]
         assert b"400" in raw_request(b"GET / HTTP/1.1\r\n\r\n")
+        assert b"400" in raw_request(f"GET\t/ HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+        assert b"400" in raw_request(b"GET / HTTP/1.1\r\nHost: localhost, other\r\n\r\n")
+        assert b"400" in raw_request(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nConnection: keep-alive\r\n\r\n".encode())
+        assert b"400" in raw_request(f"GET / HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 1\r\n\r\nx".encode())
+
         assert b"400" in raw_request(
             b"GET / HTTP/1.1\r\nHost: attacker.test\r\n\r\n")
         assert b"400" in raw_request(

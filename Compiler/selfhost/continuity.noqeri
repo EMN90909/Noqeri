@@ -66,6 +66,7 @@ record NqLseField {
     byteSize: usize
     byteAlign: usize
     hasDefault: bool
+    defaultValue: u64
 }
 
 record NqLseSchema {

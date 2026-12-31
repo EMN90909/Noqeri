@@ -2,6 +2,7 @@ module noqeri.compiler.selfhost.roc
 import "nir.noqeri"
 import "continuity.noqeri"
 import "rev.noqeri"
+import "lexer.noqeri"
 
 // ROC — Resource & Operational Contracts Verifier.
 // Uses the shared typed effect taxonomy (nqEffectCat*), computes interprocedural
@@ -52,7 +53,7 @@ function nqRocSliceEqAscii(src: []u8, pos: usize, lit: []u8): bool {
     return true
 }
 
-function nqRocParseCapToken(src: []u8, start: usize, end: usize): u32 {
+export function nqRocParseCapToken(src: []u8, start: usize, end: usize): u32 {
     let n: usize = end - start
     let pClk: [u8; 5] = [99 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
     let pRnd: [u8; 6] = [114 as u8, 97 as u8, 110 as u8, 100 as u8, 111 as u8, 109 as u8]
@@ -85,110 +86,98 @@ function nqRocParseCapToken(src: []u8, start: usize, end: usize): u32 {
     return 0 as u32
 }
 
+function nqRocSkipHorizontal(src: []u8,at: usize,end: usize): usize {
+    let p: usize = at
+    while p < end && (src[p] == 32 as u8 || src[p] == 9 as u8 || src[p] == 13 as u8) { p = p+1 as usize }
+    return p
+}
+
+// Exact grammar: @roc(caps=none) or a comma-separated canonical capability list.
+// Reject unknown keys and malformed or unsupported resource claims rather than
+// silently granting a capability or promising quotas that are not enforced.
+function nqRocParseContractLine(src: []u8,start: usize,end: usize,contract: *NqRocContract): bool {
+    let pos: usize = start+4 as usize
+    if pos >= end || src[pos] != 40 as u8 { return false }
+    pos = nqRocSkipHorizontal(src,pos+1 as usize,end)
+    let capsKey: [u8;4] = [99 as u8,97 as u8,112 as u8,115 as u8]
+    if pos+4 as usize > end || !nqRocSliceEqAscii(src,pos,slice(capsKey)) { return false }
+    pos = nqRocSkipHorizontal(src,pos+4 as usize,end)
+    if pos >= end || src[pos] != 61 as u8 { return false }
+    pos = nqRocSkipHorizontal(src,pos+1 as usize,end)
+    let mask: u32 = 0 as u32
+    let seen: usize = 0 as usize
+    let none: bool = false
+    while pos < end {
+        let first: usize = pos
+        while pos < end && nqCompilerIsIdentifierContinue(src[pos]) { pos = pos+1 as usize }
+        if first == pos { return false }
+        let bit: u32 = nqRocParseCapToken(src,first,pos)
+        if bit == 0 as u32 {
+            let noneToken: [u8;4] = [110 as u8,111 as u8,110 as u8,101 as u8]
+            if pos-first != 4 as usize || !nqRocSliceEqAscii(src,first,slice(noneToken)) || seen != 0 as usize { return false }
+            none = true
+        } else {
+            if none || nqContinuityBitPresent(mask,bit) { return false }
+            mask = nqContinuityBitSet(mask,bit)
+        }
+        seen = seen+1 as usize
+        pos = nqRocSkipHorizontal(src,pos,end)
+        if pos >= end { return false }
+        if src[pos] == 41 as u8 {
+            if nqRocSkipHorizontal(src,pos+1 as usize,end) != end { return false }
+            contract.allowedCaps = mask
+            return true
+        }
+        if src[pos] != 44 as u8 || none { return false }
+        pos = nqRocSkipHorizontal(src,pos+1 as usize,end)
+    }
+    return false
+}
+
 export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract): void {
     if contract == null { return }
-    let pCapsEq: [u8; 5] = [99 as u8, 97 as u8, 112 as u8, 115 as u8, 61 as u8]
-    let marker: [u8; 5] = [64 as u8, 114 as u8, 111 as u8, 99 as u8, 40 as u8]
-    let i: usize = nqContinuityFindDirective(source, 0 as usize, slice(marker))
+    let marker: [u8;4] = [64 as u8,114 as u8,111 as u8,99 as u8]
+    let i: usize = nqContinuityFindDirective(source,0 as usize,slice(marker))
     while i < len(source) {
-            if contract.hasContract { contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps, nqContCapUnknown()) }
-            contract.hasContract = true
-            let j: usize = i + 5 as usize
-            while j < len(source) && source[j] != 41 as u8 && source[j] != 10 as u8 {
-                if source[j] == 99 as u8 && nqRocSliceEqAscii(source, j, slice(pCapsEq, 5 as usize)) {
-                    j = j + 5 as usize
-                    while j < len(source) && source[j] != 41 as u8 && source[j] != 59 as u8 && source[j] != 32 as u8 && source[j] != 10 as u8 {
-                        let tStart: usize = j
-                        while j < len(source) && source[j] != 44 as u8 && source[j] != 41 as u8 && source[j] != 59 as u8 && source[j] != 32 as u8 && source[j] != 10 as u8 {
-                            j = j + 1 as usize
-                        }
-                        if j > tStart {
-                            let bit: u32 = nqRocParseCapToken(source, tStart, j)
-                            let noneToken: [u8; 4] = [110 as u8, 111 as u8, 110 as u8, 101 as u8]
-                            if bit != 0 as u32 {
-                                contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps, bit)
-                            } else if j - tStart != 4 as usize || !nqRocSliceEqAscii(source, tStart, slice(noneToken)) {
-                                contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps, nqContCapUnknown())
-                            }
-                        }
-                        if j < len(source) && source[j] == 44 as u8 { j = j + 1 as usize }
-                    }
-                } else {
-                    j = j + 1 as usize
-                }
-            }
-            while j < len(source) && source[j] != 10 as u8 { j = j + 1 as usize }
-            i = nqContinuityFindDirective(source, j, slice(marker))
+        let end: usize = i
+        while end < len(source) && source[end] != 10 as u8 { end = end+1 as usize }
+        if contract.hasContract || !nqRocParseContractLine(source,i,end,contract) {
+            contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps,nqContCapUnknown())
+        }
+        contract.hasContract = true
+        i = nqContinuityFindDirective(source,end,slice(marker))
     }
 }
 
 export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, contract: *NqRocContract): isize {
     if contract == null { return nqContErrRoc() }
-    let fnCount: usize = len(functions)
-    if fnCount > 2048 as usize { return nqContErrRoc() }
-    let fnCaps: [u32; 2048]
+    // The contract is program-wide. Unioning every function (including all
+    // callees/recursive SCCs and even currently unreachable functions) is
+    // conservative and avoids a fixed-size call-graph workspace.
+    let observed: u32 = 0 as u32
     let fi: usize = 0 as usize
-    while fi < fnCount {
-        fnCaps[fi] = 0 as u32
+    let printName: [u8;5] = [112 as u8,114 as u8,105 as u8,110 as u8,116 as u8]
+    let printSym: u64 = nqNirSymbolId(slice(printName),0 as usize,5 as usize)
+    while fi < len(functions) {
         let fnInfo: *NqNirFunction = &functions[fi]
         let firstPc: usize = fnInfo.firstInstruction
         let countPc: usize = fnInfo.instructionCount
-        if firstPc + countPc > len(instructions) { return nqContErrRoc() }
+        if firstPc > len(instructions) || countPc > len(instructions)-firstPc { return nqContErrRoc() }
         let pc: usize = 0 as usize
         while pc < countPc {
-            let ins: *NqNirInstruction = &instructions[firstPc + pc]
-            if ins.opcode == nqNirEffectCall() || (ins.opcode == nqNirCall() && (ins.flags / nqNirFlagEffect()) % 2 as u32 == 1 as u32) {
-                let cat: int = nqRevClassifyCall(source, ins.sourceStart, ins.sourceEnd)
-                let bit: u32 = nqRocCapForEffectCategory(cat)
-                if bit != 0 as u32 { fnCaps[fi] = nqContinuityBitSet(fnCaps[fi], bit) }
+            let ins: *NqNirInstruction = &instructions[firstPc+pc]
+            if ins.opcode == nqNirEffectCall() || (ins.opcode == nqNirCall() && (ins.flags/nqNirFlagEffect()) % 2 as u32 == 1 as u32) {
+                let cap: u32 = nqRocCapForEffectCategory(nqRevClassifyCall(source,ins.sourceStart,ins.sourceEnd))
+                if cap != 0 as u32 { observed = nqContinuityBitSet(observed,cap) }
+            } else if ins.opcode == nqNirCall() && ins.symbol == printSym {
+                observed = nqContinuityBitSet(observed,nqContCapStdout())
             }
-            if (ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {
-                fnCaps[fi] = nqContinuityBitSet(fnCaps[fi], nqContCapMmio())
+            if (ins.flags/nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {
+                observed = nqContinuityBitSet(observed,nqContCapMmio())
             }
-            pc = pc + 1 as usize
+            pc = pc+1 as usize
         }
-        fi = fi + 1 as usize
-    }
-
-    // Interprocedural call-graph closure (handles recursion & SCCs via fixed-point iteration)
-    let iter: usize = 0 as usize
-    let changed: bool = true
-    while changed && iter < fnCount + 1 as usize {
-        changed = false
-        fi = 0 as usize
-        while fi < fnCount {
-            let fnInfo: *NqNirFunction = &functions[fi]
-            let firstPc: usize = fnInfo.firstInstruction
-            let countPc: usize = fnInfo.instructionCount
-            let pc: usize = 0 as usize
-            while pc < countPc {
-                let ins: *NqNirInstruction = &instructions[firstPc + pc]
-                if ins.opcode == nqNirCall() && ins.symbol != 0 as u64 {
-                    let cj: usize = 0 as usize
-                    while cj < fnCount {
-                        if functions[cj].symbol == ins.symbol {
-                            let merged: u32 = nqRocBitUnion(fnCaps[fi], fnCaps[cj])
-                            if merged != fnCaps[fi] {
-                                fnCaps[fi] = merged
-                                changed = true
-                            }
-                            break
-                        }
-                        cj = cj + 1 as usize
-                    }
-                }
-                pc = pc + 1 as usize
-            }
-            fi = fi + 1 as usize
-        }
-        iter = iter + 1 as usize
-    }
-
-    let observed: u32 = 0 as u32
-    fi = 0 as usize
-    while fi < fnCount {
-        observed = nqRocBitUnion(observed, fnCaps[fi])
-        fi = fi + 1 as usize
+        fi = fi+1 as usize
     }
     contract.observedCaps = observed
     return 0 as isize

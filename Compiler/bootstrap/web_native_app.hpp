@@ -769,15 +769,20 @@ bool tryParseAppRequest(std::string& received,AppRequest& req) {
     std::istringstream head(received.substr(0,at));
     std::string first;std::getline(head,first);
     if(!first.empty()&&first.back()=='\r')first.pop_back();
-    std::istringstream start(first);
     req=AppRequest{};
-    std::string protocol,extra;
-    start>>req.method>>req.path>>protocol>>extra;
-    if(!extra.empty()||(protocol!="HTTP/1.0"&&protocol!="HTTP/1.1")||
+    const auto sep1=first.find(' ');
+    const auto sep2=sep1==std::string::npos?sep1:first.find(' ',sep1+1);
+    if(sep1==std::string::npos||sep2==std::string::npos||first.find(' ',sep2+1)!=std::string::npos)
+        throw std::runtime_error("invalid HTTP request line");
+    req.method=first.substr(0,sep1);req.path=first.substr(sep1+1,sep2-sep1-1);
+    const auto protocol=first.substr(sep2+1);
+    if((protocol!="HTTP/1.0"&&protocol!="HTTP/1.1")||
        (req.method!="GET"&&req.method!="POST"&&req.method!="HEAD"&&
         req.method!="PUT"&&req.method!="DELETE"&&req.method!="PATCH"))
         throw std::runtime_error("invalid HTTP request line");
-    if(req.path.empty()||req.path[0]!='/'||req.path.find('%')!=std::string::npos||
+    if(req.path.empty()||req.path[0]!='/'||
+       std::any_of(req.path.begin(),req.path.end(),[](unsigned char c){return c<=32||c>=127;})||
+       req.path.find('%')!=std::string::npos||
        req.path.find("//")!=std::string::npos||req.path.find("..")!=std::string::npos||
        req.path.find('\\')!=std::string::npos)
         throw std::runtime_error("unsafe HTTP path");
@@ -801,13 +806,13 @@ bool tryParseAppRequest(std::string& received,AppRequest& req) {
         }))throw std::runtime_error("control byte in HTTP header");
         const unsigned singletonBit=name=="host"?1u:name=="origin"?2u:name=="cookie"?4u:
             name=="content-type"?8u:name=="content-length"?16u:
-            name=="transfer-encoding"?32u:name=="authorization"?64u:0u;
+            name=="transfer-encoding"?32u:name=="authorization"?64u:name=="connection"?128u:0u;
         if(singletonHeaders&singletonBit)
             throw std::runtime_error("duplicate HTTP routing or framing header");
         singletonHeaders|=singletonBit;
         const auto firstValue=val.find_first_not_of(" \t");
         if(firstValue==std::string::npos)val.clear();
-        else if(firstValue)val.erase(0,firstValue);
+        else { if(firstValue)val.erase(0,firstValue); val.erase(val.find_last_not_of(" \t")+1); }
         if(name=="transfer-encoding"||name=="expect")throw std::runtime_error("unsupported HTTP transfer mode");
         if(name=="content-length") {
             if(hasLength||val.empty()||val.size()>5||
@@ -819,7 +824,11 @@ bool tryParseAppRequest(std::string& received,AppRequest& req) {
         if(name=="content-type")req.type=lower(val);
         if(name=="cookie")req.cookie=val;
         if(name=="origin"){req.origin=val;req.hasOrigin=true;}
-        if(name=="host")req.host=val;
+        if(name=="host"){
+            if(val.empty()||std::any_of(val.begin(),val.end(),[](unsigned char c){return c<=32||c>=127||c==',';}))
+                throw std::runtime_error("invalid HTTP Host header");
+            req.host=val;
+        }
         if(name=="authorization")req.authorization=val;
         if(name=="connection") {
             const auto connection=lower(val);
@@ -830,6 +839,7 @@ bool tryParseAppRequest(std::string& received,AppRequest& req) {
     }
     if(protocol=="HTTP/1.1"&&req.host.empty())
         throw std::runtime_error("missing HTTP Host header");
+    if((req.method=="GET"||req.method=="HEAD")&&length!=0)throw std::runtime_error("body not supported for HTTP read method");
     const bool isBodyMethod = (req.method=="POST"||req.method=="PUT"||req.method=="PATCH");
     if(isBodyMethod && length>0 &&
         (req.type!="application/x-www-form-urlencoded"&&
