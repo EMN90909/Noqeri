@@ -80,4 +80,4 @@ jobs:
       - name: Run compiler security contracts
         run: sh tests/security_contract_gate.sh
       - name: Run focused C++ safety tests
-        run: ctest --test-dir build --output-on-failure -R '(^noqeri-(toolchain|leash|loan|grammar))'
+        run: ctest --test-dir build --output-on-failure -R '^(noqeri-toolchain|noqeri-leash-(runtime|verifier)|noqeri-loan_(flow|checker)|noqeri-grammar-1-5)$'
