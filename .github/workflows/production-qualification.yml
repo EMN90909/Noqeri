@@ -33,6 +33,8 @@ jobs:
           S="$NOQERI_SELFHOST_BIN"
           L="$NOQERI_SHLITE_BIN"
           python3 tests/nir_binding_manifest_test.py --compiler "$S" --lite "$L"
+          python3 tests/nir_fixed_array_shape.py "$S"
+          python3 tests/nir_fixed_array_shape.py "$L" --lite
           "$S" build-exe --unsafe tests/nir_malformed_ir.noqeri -o /tmp/nir-malformed
           test "$(/tmp/nir-malformed)" = 0
           "$S" build-exe --unsafe tests/nir_dominance_test.noqeri -o /tmp/nir-dominance

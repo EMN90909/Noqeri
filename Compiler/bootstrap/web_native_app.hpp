@@ -1706,7 +1706,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                     auto session=app.sessions.find(sid);
                     if(session==app.sessions.end() ||
                        session->second.principal!=authorization.principal ||
-                       std::chrono::steady_clock::now()-session->second.seen>sessionTtl) {
+                       (localSessions && std::chrono::steady_clock::now()-session->second.seen>sessionTtl)) {
                         appReply(client,403,"Session expired");
                     } else if(!publicOrigin.empty() ?
                               req.origin!=publicOrigin :
@@ -1865,7 +1865,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
 #endif
                     auto session=app.sessions.find(sid);
                     if(session!=app.sessions.end() &&
-                       std::chrono::steady_clock::now()-session->second.seen>sessionTtl) {
+                       (localSessions && std::chrono::steady_clock::now()-session->second.seen>sessionTtl)) {
                         if(localSessions)forgetLocalSession(app,sid);
                         app.sessions.erase(session);
                         session=app.sessions.end();
@@ -1890,13 +1890,15 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                     }
                     if(session!=app.sessions.end()) {
                         const auto nowSeen=std::chrono::steady_clock::now();
-                        const auto touchInterval=std::chrono::seconds(std::max<std::int64_t>(1,std::min<std::int64_t>(30,sessionTtl.count()/2)));
-                        const bool needsTouch=!newCookie.empty()||(nowSeen-session->second.seen>=touchInterval);
                         session->second.seen=nowSeen;
                         if(localSessions)touchLocalSession(app,sid);
 #if defined(NOQERI_WEB_SQLITE)
                         if(sqliteSessions) {
-                            if(needsTouch) sqliteSessions->save(sid,session->second);
+                            // Persist each successful access. Throttled
+                            // timestamp updates can expire a still-active
+                            // session before its last-access TTL.
+                            if(!newCookie.empty())sqliteSessions->save(sid,session->second);
+                            else sqliteSessions->touch(sid);
                             sessionLease->commit();
                         }
 #endif

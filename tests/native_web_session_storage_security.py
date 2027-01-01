@@ -60,10 +60,20 @@ with tempfile.TemporaryDirectory(prefix="nq-sessions-security-") as tmp:
         time.sleep(2.1)
         assert request(ports[1],cookie=cookie)[0]==200
         after=updated(cookie)
-        assert before and after and after[0]>before[0],("idle touch not persisted",before,after)
+        assert before and after and after[0]-before[0]>=2000,("millisecond idle touch not persisted",before,after)
         time.sleep(2.1)
         status,h,body=request(ports[0],cookie=cookie)
         assert status==200 and "Set-Cookie" not in h,("active session expired",status,h)
+        # Near-boundary persisted age must remain valid across workers.
+        # A fractional access is persisted, not skipped by a refresh throttle.
+        with sqlite3.connect(db) as con:
+            con.execute("update nq_web_sessions set updated_at=? where sid=?",(int(time.time()*1000)-2500,sid(cookie)))
+        status,h,body=request(ports[1],cookie=cookie)
+        assert status==200 and "Set-Cookie" not in h
+        first_touch=updated(cookie)[0]
+        time.sleep(.15)
+        status,h,body=request(ports[0],cookie=cookie)
+        assert status==200 and "Set-Cookie" not in h and updated(cookie)[0]>first_touch
         post=payload(body)
         with ThreadPoolExecutor(max_workers=2) as ex:
             results=list(ex.map(lambda p:request(p,"POST",cookie,post)[0],ports))
@@ -81,11 +91,27 @@ with tempfile.TemporaryDirectory(prefix="nq-sessions-security-") as tmp:
         # An evicted cookie cannot make an action mutation.
         evicted=next(x for x in fresh if sid(x[0]) not in live)
         assert request(ports[0],"POST",evicted[0],payload(evicted[1]))[0]==403
+        stale,stale_body=new(ports[0])
+        with sqlite3.connect(db) as con:
+            con.execute("update nq_web_sessions set updated_at=? where sid=?",(int(time.time()*1000)-3100,sid(stale)))
+        assert request(ports[1],"POST",stale,payload(stale_body))[0]==403
+        legacy,_=new(ports[0])
     finally:
         for p in workers:
             p.terminate()
             try:p.communicate(timeout=6)
             except subprocess.TimeoutExpired:p.kill();p.communicate()
+    # Previously persisted second-resolution rows are migrated atomically on
+    # restart. The replacement preserves remaining idle lifetime.
+    with sqlite3.connect(db) as con:
+        con.execute("update nq_web_sessions set updated_at=? where sid=?",(int(time.time()),sid(legacy)))
+    p=start(ports[0])
+    try:
+        assert updated(legacy)[0]>1000000000000
+        status,h,_=request(ports[0],cookie=legacy)
+        assert status==200 and "Set-Cookie" not in h
+    finally:
+        p.terminate();p.communicate(timeout=6)
     def rejected(path):
         bad=dict(env,NOQERI_WEB_SESSION_SQLITE=str(path))
         p=subprocess.run([str(binary),"serve-app",str(project),str(free_port()),str(root/"rejected.nqkv")],

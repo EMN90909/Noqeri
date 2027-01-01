@@ -50,6 +50,11 @@ struct NativeSqliteSessions {
                 "csrf TEXT NOT NULL, session_values TEXT NOT NULL,"
                 "updated_at INTEGER NOT NULL);");
             run("CREATE INDEX IF NOT EXISTS nq_web_sessions_updated ON nq_web_sessions(updated_at,sid);");
+            // Legacy preview used epoch seconds. Upgrade once under the same
+            // write lock as all session mutations. Mixed old/new workers are
+            // not supported; both processes need this binary.
+            run("BEGIN IMMEDIATE; UPDATE nq_web_sessions SET updated_at=updated_at*1000 "
+                "WHERE updated_at>0 AND updated_at<1000000000000; COMMIT;");
         }catch(...){sqlite3_close(handle);handle=nullptr;throw;}
     }
     ~NativeSqliteSessions(){if(handle)sqlite3_close(handle);}
@@ -63,7 +68,7 @@ struct NativeSqliteSessions {
         }
     }
     static std::int64_t epoch() {
-        return std::chrono::duration_cast<std::chrono::seconds>(
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
     }
     static std::string encode(const AppSession& session) {
@@ -132,23 +137,23 @@ struct NativeSqliteSessions {
         try {
             const auto timestamp=sqlite3_column_int64(stmt,3);
             const auto now=epoch();
-            if(timestamp<=0||timestamp>now||now-timestamp>ttl.count()){
+            if(timestamp<=0||timestamp>now||now-timestamp>=std::chrono::duration_cast<std::chrono::milliseconds>(ttl).count()){
                 cleanup();return false;
             }
             value.principal=text(0);
             value.csrf=text(1);
             if(value.csrf.size()!=48)throw std::runtime_error("invalid SQLite CSRF token");
             value.values=decode(text(2));
-            value.seen=std::chrono::steady_clock::now()-std::chrono::seconds(now-timestamp);
+            value.seen=std::chrono::steady_clock::now()-std::chrono::milliseconds(now-timestamp);
         }catch(...){cleanup();throw;}
         cleanup();return true;
     }
     void prune(std::chrono::seconds ttl,unsigned capacity) {
         sqlite3_stmt* stmt=nullptr;
         if(sqlite3_prepare_v2(handle,
-            "DELETE FROM nq_web_sessions WHERE updated_at < ?1",-1,&stmt,nullptr)!=SQLITE_OK)
+            "DELETE FROM nq_web_sessions WHERE updated_at <= ?1",-1,&stmt,nullptr)!=SQLITE_OK)
             throw std::runtime_error("cannot prepare SQLite session expiry");
-        sqlite3_bind_int64(stmt,1,epoch()-ttl.count());
+        sqlite3_bind_int64(stmt,1,epoch()-std::chrono::duration_cast<std::chrono::milliseconds>(ttl).count());
         const auto status=sqlite3_step(stmt);
         sqlite3_finalize(stmt);
         if(status!=SQLITE_DONE)throw std::runtime_error("cannot prune expired sessions");
@@ -163,6 +168,17 @@ struct NativeSqliteSessions {
         const auto pruned=sqlite3_step(stmt);
         sqlite3_finalize(stmt);
         if(pruned!=SQLITE_DONE)throw std::runtime_error("cannot bound SQLite sessions");
+    }
+    void touch(const std::string& sid) {
+        sqlite3_stmt* stmt=nullptr;
+        if(sqlite3_prepare_v2(handle,"UPDATE nq_web_sessions SET updated_at=?1 WHERE sid=?2",-1,&stmt,nullptr)!=SQLITE_OK)
+            throw std::runtime_error("cannot prepare SQLite session touch");
+        sqlite3_bind_int64(stmt,1,epoch());
+        sqlite3_bind_text(stmt,2,sid.c_str(),static_cast<int>(sid.size()),SQLITE_TRANSIENT);
+        const auto status=sqlite3_step(stmt);
+        const auto changed=sqlite3_changes(handle);
+        sqlite3_finalize(stmt);
+        if(status!=SQLITE_DONE||changed!=1)throw std::runtime_error("SQLite session touch failed");
     }
     void save(const std::string& sid,const AppSession& session) {
         const auto serialized=encode(session);

@@ -67,6 +67,21 @@ function nqSemanticApplyRef(node: *NqAstNode, value: *NqTypeRef): void {
     nqAstApplyType(node, value.code, value.nameSymbol, value.elementCode, value.elementSymbol, value.arrayLength)
 }
 
+// A fixed array's declared shape determines later bounds and stride. Never
+// bind it to storage with a different element count or representation.
+function nqSemanticArrayShape(value: *NqAstNode,code: int,elem: int,sym: u64,count: usize): bool {
+    if code != nqAstTypeArray() { return true }
+    if value.typeCode != nqAstTypeArray() || value.arrayLength != count { return false }
+    if count == 0 as usize && value.tag == nqAstArray() { return true }
+    if value.elementTypeCode == elem {
+        if elem == nqAstTypeRecord() || elem == nqAstTypeGeneric() { return value.elementTypeSymbol == sym }
+        return true
+    }
+    return nqCompilerTypeIsInteger(value.elementTypeCode) && nqCompilerTypeIsInteger(elem) &&
+        nqCompilerPrimitiveTypeWidth(value.elementTypeCode) == nqCompilerPrimitiveTypeWidth(elem) &&
+        nqCompilerTypeIsSigned(value.elementTypeCode) == nqCompilerTypeIsSigned(elem)
+}
+
 function nqSemanticFunctionFind(functions: []NqFunctionInfo, count: usize, symbol: u64): isize {
     let index: usize = 0 as usize
     while index < count && index < len(functions) { if functions[index].symbol == symbol { return index as isize } index = index + 1 as usize }
@@ -611,6 +626,8 @@ function nqSemanticExpression(source: []u8, nodes: []NqAstNode, nodeIndex: isize
             if found < 0 as isize { return nqSemanticFail(context, node, nqSemanticUnknownName()) }
             if nqSymbolConst(&symbols[found as usize]) { return nqSemanticFail(context, node, nqSemanticConstWrite()) }
             if !nqSemanticAssignable(nodes[node.right as usize].typeCode, symbols[found as usize].typeCode) { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
+            let dest: *NqSymbol = &symbols[found as usize]
+            if !nqSemanticArrayShape(&nodes[node.right as usize],dest.typeCode,dest.elementTypeCode,dest.elementTypeSymbol,dest.arrayLength) { return nqSemanticFail(context,node,nqSemanticTypeMismatch()) }
             nqSemanticCopySymbolType(node, &symbols[found as usize])
             nqSemanticCopySymbolType(target, &symbols[found as usize])
             return nqSemanticOk()
@@ -626,6 +643,7 @@ function nqSemanticExpression(source: []u8, nodes: []NqAstNode, nodeIndex: isize
             return nqSemanticOk()
         }
         if !nqSemanticAssignable(nodes[node.right as usize].typeCode, target.typeCode) { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
+        if !nqSemanticArrayShape(&nodes[node.right as usize],target.typeCode,target.elementTypeCode,target.elementTypeSymbol,target.arrayLength) { return nqSemanticFail(context,node,nqSemanticTypeMismatch()) }
         nqAstApplyType(node, target.typeCode, target.typeSymbol, target.elementTypeCode, target.elementTypeSymbol, target.arrayLength)
         return nqSemanticOk()
     }
@@ -637,6 +655,7 @@ function nqSemanticExpression(source: []u8, nodes: []NqAstNode, nodeIndex: isize
         if end <= node.extra as usize { return nqSemanticFail(context, node, nqSemanticInvalidCast()) }
         nqSemanticNormalizeRef(nodes, context.currentFunction, &target)
         let fromCode: int = nodes[node.left as usize].typeCode
+        if !nqSemanticArrayShape(&nodes[node.left as usize],target.code,target.elementCode,target.elementSymbol,target.arrayLength) { return nqSemanticInvalidCast() }
         if !nqSemanticExplicitCastValid(fromCode, target.code) { context.errorStart = node.start return nqSemanticInvalidCast() }
         if nqSemanticCastRequiresUnsafe(fromCode, target.code) && !context.unsafeAllowed { return nqSemanticUnsafeRequired() }
         nqSemanticApplyRef(node, &target)
@@ -777,6 +796,7 @@ function nqSemanticExpression(source: []u8, nodes: []NqAstNode, nodeIndex: isize
                 if argumentIndex >= fn.parameterCount { return nqSemanticFail(context, node, nqSemanticBadCall()) }
                 let expected: *NqFunctionParameterInfo = &functionParameters[fn.firstParameter + argumentIndex]
                 if expected.typeCode != nqAstTypeGeneric() && expected.typeCode != nqAstTypeUnknown() && !nqSemanticAssignable(nodes[argument as usize].typeCode, expected.typeCode) { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
+                if !nqSemanticArrayShape(&nodes[argument as usize],expected.typeCode,expected.elementTypeCode,expected.elementTypeSymbol,expected.arrayLength) { return nqSemanticFail(context,node,nqSemanticTypeMismatch()) }
             }
             argument = nodes[argument as usize].next
             argumentIndex = argumentIndex + 1 as usize
@@ -850,6 +870,8 @@ function nqSemanticStatement(source: []u8, nodes: []NqAstNode, nodeIndex: isize,
             if end <= node.extra as usize { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
             nqSemanticNormalizeRef(nodes, context.currentFunction, &declared)
             if !nqSemanticAssignable(value.typeCode, declared.code) { return nqSemanticFail(context, node, nqSemanticTypeMismatch()) }
+            if (node.flags / 32 as u32) % 2 as u32 == 0 as u32 &&
+                !nqSemanticArrayShape(value,declared.code,declared.elementCode,declared.elementSymbol,declared.arrayLength) { return nqSemanticFail(context,node,nqSemanticTypeMismatch()) }
             nqSemanticApplyRef(node, &declared)
             // Synthetic zero-initializers carry the declared type into NIR;
             // they are not an unresolved foreign call.
@@ -875,7 +897,9 @@ function nqSemanticStatement(source: []u8, nodes: []NqAstNode, nodeIndex: isize,
             if status < 0 as isize { return status }
             actual = nodes[node.left as usize].typeCode
         }
-        if actual == nqAstTypeOwnedIntList() { return nqSemanticInvalidReturn() }
+        // Fixed arrays are currently lowered to a borrowed storage pointer,
+        // not a by-value ABI. Do not permit a dangling array result.
+        if actual == nqAstTypeOwnedIntList() || actual == nqAstTypeArray() { return nqSemanticInvalidReturn() }
         if context.currentReturnCode == nqAstTypeUnknown() {
             if node.left < 0 as isize || actual == nqAstTypeUnknown() ||
                actual == nqAstTypeVoid() || actual == nqAstTypeNull() ||
