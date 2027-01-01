@@ -4,6 +4,11 @@ import pathlib, subprocess, sys, tempfile
 compiler = pathlib.Path(sys.argv[1]).resolve()
 main = "\nexport function main(): int { return 0 }\n"
 negative = {
+ "record-value-arg": ("record Pair { x: i64; y: i64 }\n@abi(\"C\") extern function c_take(p: Pair): int", "-977"),
+ "record-value-return": ("record Pair { x: i64; y: i64 }\n@abi(\"C\") extern function c_take(): Pair", "-977"),
+ "slice-value-arg": ("// @tib(own=borrowed)\n@abi(\"C\") extern function c_take(p: []u8): int", "-977"),
+ "borrowed-no-anchor": ("// @tib(ret=borrowed)\n@abi(\"C\") extern function c_take(): *u8", "-977"),
+ "borrowed-consumed-anchor": ("// @tib(own=transferred,ret=borrowed)\n@abi(\"C\") extern function c_take(p: *u8): *u8", "-977"),
  "return-unowned": ("@abi(\"C\") extern function c_create(): *u8", "-977"),
  "return-extra": ("// @tib(ret=owned)\n@abi(\"C\") extern function c_create(): int", "-977"),
  "unknown-cap": ("// @roc(caps=none)\n// @tib(caps=unrecognized)\n@abi(\"C\") extern function c_create(): int", "-977"),
@@ -15,6 +20,8 @@ negative = {
  "ownership-comment": ("@abi(\"C\") extern function c_create(p: *u8 /* *u8 */): int", "-977"),
 }
 positive = {
+ "opaque-pointer": "record Pair { x: i64; y: i64 }\n// @tib(own=borrowed)\n@abi(\"C\") extern function c_take(p: *Pair): int",
+ "borrowed-anchor": "// @tib(own=borrowed,ret=borrowed)\n@abi(\"C\") extern function c_take(p: *u8): *u8",
  "return-owned": "// @tib(ret=owned)\n@abi(\"C\") extern function c_create(): *u8",
  "multi-cap": "// @roc(caps=clock,random)\n// @tib(caps=clock,random)\n@abi(\"C\") extern function c_create(): int",
  "double-pointer": "// @tib(own=borrowed)\n@abi(\"C\") extern function c_take(p: **u8): int",

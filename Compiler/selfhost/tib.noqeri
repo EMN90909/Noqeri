@@ -3,6 +3,7 @@ import "continuity.noqeri"
 import "lexer.noqeri"
 import "roc.noqeri"
 import "nir.noqeri"
+import "types.noqeri"
 
 // TIB — Typed Interoperability Boundaries Verifier.
 // Validates foreign C ABI signatures, parameter ownership directions
@@ -216,49 +217,73 @@ export function nqTibCollectBoundaries(source: []u8,rocContract: *NqRocContract,
             let pos: usize = nqCompilerNextToken(source,afterName,&open)
             if open.first != 40 as u8 { return nqContErrTib() }
             let ptrCount: usize = 0 as usize
-            let ptrSeen: bool = false
             let argIndex: usize = 0 as usize
             let argBit: u64 = 1 as u64
             let pointerMask: u64 = 0 as u64
             let consumeMask: u64 = 0 as u64
             let token: NqToken
-            while pos < n {
-                let after: usize = nqCompilerNextToken(source,pos,&token)
-                if after <= pos || token.kind == nqTokenEof() { return nqContErrTib() }
-                pos = after
-                if token.first == 41 as u8 || token.first == 44 as u8 {
-                    if ptrSeen {
-                        if ptrCount >= directive.ownCount || argIndex >= 64 as usize { return nqContErrTib() }
-                        pointerMask = pointerMask+argBit
-                        if dirs[ptrCount] != nqContOwnBorrowed() { consumeMask = consumeMask+argBit }
-                        ptrCount = ptrCount+1 as usize
-                    }
-                    if token.first == 41 as u8 { break }
-                    argIndex = argIndex+1 as usize
-                    if argIndex >= 64 as usize { return nqContErrTib() }
-                    argBit = argBit*2 as u64
-                    ptrSeen = false
-                }
-                if token.first == 42 as u8 { ptrSeen = true }
-                if token.first == 91 as u8 {
-                    let close: NqToken
-                    nqCompilerNextToken(source,pos,&close)
-                    if close.first != 93 as u8 { return nqContErrTib() }
+            pos = nqCompilerNextToken(source,pos,&token)
+            while token.first != 41 as u8 {
+                if token.kind != nqTokenIdentifier() || argIndex >= 64 as usize { return nqContErrTib() }
+                let colon: NqToken
+                pos = nqCompilerNextToken(source,pos,&colon)
+                if colon.first != 58 as u8 { return nqContErrTib() }
+                let part: NqToken
+                pos = nqCompilerNextToken(source,pos,&part)
+                let ptrSeen: bool = false
+                while part.first == 42 as u8 {
                     ptrSeen = true
+                    pos = nqCompilerNextToken(source,pos,&part)
                 }
-                if token.first == 46 as u8 { return nqContErrTib() }
+                // Opaque pointer targets may be named records, but passing
+                // slices, records, arrays or callbacks by value needs a
+                // target-specific ABI contract not yet supplied by TIB.
+                if part.kind != nqTokenIdentifier() { return nqContErrTib() }
+                if ptrSeen {
+                    if ptrCount >= directive.ownCount { return nqContErrTib() }
+                    pointerMask = pointerMask+argBit
+                    if dirs[ptrCount] != nqContOwnBorrowed() { consumeMask = consumeMask+argBit }
+                    ptrCount = ptrCount+1 as usize
+                } else {
+                    let tc: int = nqCompilerTypeCodeFromSource(source,part.start)
+                    if !nqAstTypeScalar(tc) { return nqContErrTib() }
+                }
+                argIndex = argIndex+1 as usize
+                pos = nqCompilerNextToken(source,pos,&token)
+                if token.first == 41 as u8 { break }
+                if token.first != 44 as u8 || argIndex >= 64 as usize { return nqContErrTib() }
+                argBit = argBit*2 as u64
+                pos = nqCompilerNextToken(source,pos,&token)
+                if token.first == 41 as u8 { return nqContErrTib() }
             }
-            if token.first != 41 as u8 || ptrCount != directive.ownCount { return nqContErrTib() }
+            if ptrCount != directive.ownCount { return nqContErrTib() }
             let result: NqToken
             let afterResult: usize = nqCompilerNextToken(source,pos,&result)
             let pointerReturn: bool = false
             if result.first == 58 as u8 || (result.first == 45 as u8 && result.second == 62 as u8) {
                 let rt: NqToken
-                nqCompilerNextToken(source,afterResult,&rt)
-                if rt.first == 42 as u8 || rt.first == 91 as u8 { pointerReturn = true }
+                let rpos: usize = nqCompilerNextToken(source,afterResult,&rt)
+                while rt.first == 42 as u8 {
+                    pointerReturn = true
+                    rpos = nqCompilerNextToken(source,rpos,&rt)
+                }
+                if rt.kind != nqTokenIdentifier() { return nqContErrTib() }
+                if !pointerReturn {
+                    let tc: int = nqCompilerTypeCodeFromSource(source,rt.start)
+                    if tc != nqAstTypeVoid() && !nqAstTypeScalar(tc) { return nqContErrTib() }
+                }
+                // No generic instantiated return layout at a foreign boundary.
+                let tail: NqToken
+                nqCompilerNextToken(source,rpos,&tail)
+                if tail.first == 60 as u8 || tail.first == 91 as u8 || tail.first == 46 as u8 { return nqContErrTib() }
             }
             if pointerReturn && directive.resultOwnership == nqContOwnUnspecified() { return nqContErrTib() }
             if !pointerReturn && directive.resultOwnership != nqContOwnUnspecified() { return nqContErrTib() }
+            // Until an explicit per-parameter borrow_from contract exists,
+            // a borrowed result may alias any pointer input. Require at
+            // least one borrowed input and no consuming pointer input.
+            if directive.resultOwnership == nqContOwnBorrowed() &&
+                (pointerMask == 0 as u64 || consumeMask != 0 as u64) { return nqContErrTib() }
             let boundary: NqTibBoundary
             boundary.fnSym = nqNirSymbolId(source,fnName.start,fnName.end)
             boundary.paramCount = ptrCount

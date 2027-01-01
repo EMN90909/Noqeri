@@ -225,6 +225,22 @@ function nqTibOwnerVerifyFunction(fnInfo: *NqNirFunction,insns: []NqNirInstructi
     let transferPc: []u8 = slice(&ptr[offset+2 as usize*cap],n)
     let used: usize = 0 as usize
     let status: isize = nqTibOwnerOrigins(insns,first,n,foreign,regs,syms,symOrigins,&used)
+    // A merged origin (-2) may refer to a known owner but no longer
+    // identifies which one. Transfer would hide its aliases from the
+    // consumed-owner check. Until the analysis is set/path sensitive,
+    // reject ambiguous ownership anywhere in a transferring function.
+    if status >= 0 as isize {
+        let ri: usize = 0 as usize
+        while ri < len(regs) {
+            if regs[ri] == -2 as isize { status = -943 as isize break }
+            ri = ri+1 as usize
+        }
+        ri = 0 as usize
+        while status >= 0 as isize && ri < used {
+            if symOrigins[ri] == -2 as isize { status = -943 as isize break }
+            ri = ri+1 as usize
+        }
+    }
     if status >= 0 as isize { status = nqTibOwnerCheck(insns,first,n,foreign,regs,syms,symOrigins,used,consumed,escaped,transferPc,allowUnknown) }
     nq_sys_munmap(ptr,bytes)
     return status
