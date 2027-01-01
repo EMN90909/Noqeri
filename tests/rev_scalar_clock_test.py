@@ -40,7 +40,7 @@ int64_t host_call_count(void) {return count;}
             cc = ["aarch64-linux-gnu-gcc","-static"] if target=="arm64" else ["cc","-no-pie"]
             runner = ["qemu-aarch64"] if target=="arm64" else []
             subprocess.run([str(compiler),command,"--unsafe",str(root/"tests"/filename),str(obj)],check=True,timeout=90)
-            subprocess.run(cc+["-O2",str(root/"Runtime/native/selfhost_app_rt.c"),str(host),str(obj),"-o",str(exe)],check=True,timeout=60)
+            subprocess.run(cc+["-O2","-z","noexecstack",str(root/"Runtime/native/selfhost_app_rt.c"),str(host),str(obj),"-o",str(exe)],check=True,timeout=60)
             result = subprocess.check_output(runner+[str(exe)],text=True,timeout=60)
             values = [int(line) for line in result.splitlines()]
             assert values==expected,(target,filename,values,expected)

@@ -93,8 +93,31 @@ function nqRocSkipHorizontal(src: []u8,at: usize,end: usize): usize {
 }
 
 // Exact grammar: @roc(caps=none) or a comma-separated canonical capability list.
+// The optional memory_bytes field is enforced only in Linux x64 direct executables.
 // Reject unknown keys and malformed or unsupported resource claims rather than
 // silently granting a capability or promising quotas that are not enforced.
+function nqRocParseMemoryLimit(src: []u8,start: usize,end: usize,contract: *NqRocContract): bool {
+    let pos: usize = nqRocSkipHorizontal(src,start,end)
+    let key: [u8;12] = [109 as u8,101 as u8,109 as u8,111 as u8,114 as u8,121 as u8,95 as u8,98 as u8,121 as u8,116 as u8,101 as u8,115 as u8]
+    if pos+12 as usize > end || !nqRocSliceEqAscii(src,pos,slice(key)) { return false }
+    pos = nqRocSkipHorizontal(src,pos+12 as usize,end)
+    if pos >= end || src[pos] != 61 as u8 { return false }
+    pos = nqRocSkipHorizontal(src,pos+1 as usize,end)
+    let value: u64 = 0 as u64
+    let first: usize = pos
+    while pos < end && src[pos] >= 48 as u8 && src[pos] <= 57 as u8 {
+        let digit: u64 = (src[pos]-48 as u8) as u64
+        if value > ((9223372036854775807 as u64)-digit)/10 as u64 { return false }
+        value = value*10 as u64+digit
+        pos = pos+1 as usize
+    }
+    if pos == first || value < 4096 as u64 { return false }
+    pos = nqRocSkipHorizontal(src,pos,end)
+    if pos >= end || src[pos] != 41 as u8 || nqRocSkipHorizontal(src,pos+1 as usize,end) != end { return false }
+    contract.memoryLimitBytes = value
+    return true
+}
+
 function nqRocParseContractLine(src: []u8,start: usize,end: usize,contract: *NqRocContract): bool {
     let pos: usize = start+4 as usize
     if pos >= end || src[pos] != 40 as u8 { return false }
@@ -125,6 +148,11 @@ function nqRocParseContractLine(src: []u8,start: usize,end: usize,contract: *NqR
         if pos >= end { return false }
         if src[pos] == 41 as u8 {
             if nqRocSkipHorizontal(src,pos+1 as usize,end) != end { return false }
+            contract.allowedCaps = mask
+            return true
+        }
+        if src[pos] == 59 as u8 {
+            if !nqRocParseMemoryLimit(src,pos+1 as usize,end,contract) { return false }
             contract.allowedCaps = mask
             return true
         }

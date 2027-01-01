@@ -37,6 +37,7 @@ STAGE5_BIN="$OUT_DIR/stage5-native"
 CANONICAL_BIN="$OUT_DIR/noqeri-stage4-native"
 SHLITE_BIN="$OUT_DIR/noqeri-shlite"
 PROOF_TXT="$OUT_DIR/bootstrap-proof.txt"
+BOOTSTRAP_MANIFEST="$OUT_DIR/stage3-x64-sources.txt"
 
 cp "$SEED" "$STAGE2_BIN"
 chmod +x "$STAGE2_BIN"
@@ -45,10 +46,22 @@ echo "[1/5] Verifying Stage-2 pure-Noqeri seed ($ACTUAL_SEED_SHA)"
 "$STAGE2_BIN" --version >/dev/null
 "$STAGE2_BIN" --selftest
 
-echo "[2/5] Stage 2 -> Stage 3 (pure-Noqeri ET_EXEC, zero C/C++/libc)"
-"$STAGE2_BIN" compile-manifest-exe --unsafe "$ROOT" "$MANIFEST" "$STAGE3_BIN"
+echo "[2/5] Stage 2 -> Stage 3 (capacity-limited x64-only pure-Noqeri compiler)"
+# The immutable seed has a fixed NIR workspace. Build an explicitly limited
+# x64 bootstrap compiler with the enlarged workspace, then rebuild the complete
+# source. The intermediate is never a packaged compiler.
+test "$(grep -c '^Compiler/selfhost/native_arm64.noqeri$' "$MANIFEST")" = 1
+sed 's@^Compiler/selfhost/native_arm64.noqeri$@Compiler/selfhost/native_arm64_bootstrap.noqeri@' "$MANIFEST" > "$BOOTSTRAP_MANIFEST"
+"$STAGE2_BIN" compile-manifest-exe --unsafe "$ROOT" "$BOOTSTRAP_MANIFEST" "$STAGE3_BIN"
 "$STAGE3_BIN" --version >/dev/null
 "$STAGE3_BIN" --selftest
+printf 'function main(): int { return 42 }\n' > "$OUT_DIR/stage3-reject-arm64.noqeri"
+rm -f "$OUT_DIR/stage3-reject-arm64.o"
+if "$STAGE3_BIN" compile-arm64 "$OUT_DIR/stage3-reject-arm64.noqeri" "$OUT_DIR/stage3-reject-arm64.o"; then
+  echo "Stage-3 x64-only intermediate incorrectly accepted an ARM64 artifact" >&2
+  exit 1
+fi
+test ! -e "$OUT_DIR/stage3-reject-arm64.o"
 
 echo "[3/5] Stage 3 -> Stage 4 & SHLite (pure-Noqeri ET_EXEC, zero C/C++/libc)"
 "$STAGE3_BIN" compile-manifest-exe --unsafe --trusted-bootstrap "$ROOT" "$MANIFEST" "$STAGE4_BIN"
@@ -109,6 +122,8 @@ c_compiler=none
 cpp_compiler=none
 libc=none
 seed_sha256=$ACTUAL_SEED_SHA
+stage3_profile=x64-bootstrap-only
+stage3_manifest_sha256=$(sha256sum "$BOOTSTRAP_MANIFEST" | awk '{print $1}')
 stage4_sha256=$STAGE4_SHA
 stage5_sha256=$STAGE5_SHA
 shlite_sha256=$SHLITE_SHA

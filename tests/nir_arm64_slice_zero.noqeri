@@ -1,0 +1,28 @@
+record Pair {
+    a: u64
+    b: u64
+}
+function inspect(a: []u8): int {
+    if len(a) != 3 as usize { return -1 }
+    return (a[0] as int)*100+(a[1] as int)*10+a[2] as int
+}
+function checkPair(p: *Pair): int {
+    return (p.a as int)*100+p.b as int
+}
+function test(first: bool): int {
+    let a: [u8;3]
+    let p: Pair
+    if first {
+        a[0] = 9 as u8
+        a[1] = 8 as u8
+        a[2] = 7 as u8
+        p.a = 9 as u64
+        p.b = 8 as u64
+    } else {
+        a[1] = 4 as u8
+        p.b = 2 as u64
+    }
+    return inspect(slice(a))+checkPair(&p)
+}
+print(test(true))
+print(test(false))

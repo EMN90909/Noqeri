@@ -26,6 +26,7 @@ Compiler/selfhost/tib_ownership.noqeri
 Compiler/selfhost/etch.noqeri
 Compiler/selfhost/loom.noqeri
 Compiler/selfhost/continuity.noqeri
+Compiler/selfhost/rev_core.noqeri
 Compiler/selfhost/rev.noqeri
 Compiler/selfhost/roc.noqeri
 Compiler/selfhost/lse.noqeri

@@ -1,5 +1,5 @@
 module noqeri.compiler.selfhost.rev_clock
-import "rev.noqeri"
+import "rev_core.noqeri"
 
 // Narrow linked POSIX host boundary: the native host supplies a monotonic
 // millisecond value or a negative error. Replay never calls the host.

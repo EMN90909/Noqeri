@@ -29,10 +29,18 @@ uint64_t nq_rt_arena_mark(void) {
 }
 
 void* nq_rt_arena_alloc(size_t size) {
+    if (size > SIZE_MAX - 15u) {
+        fputs("noqeri native app runtime: allocation size overflow\n", stderr);
+        exit(102);
+    }
     size_t aligned = (size + 15u) & ~(size_t)15u;
     if (aligned == 0) aligned = 16;
-    if (!g_app_arena_head || g_app_arena_head->used + aligned > g_app_arena_head->cap) {
+    if (!g_app_arena_head || aligned > g_app_arena_head->cap - g_app_arena_head->used) {
         size_t cap = aligned > (4u * 1024u * 1024u) ? aligned : (4u * 1024u * 1024u);
+        if (cap > SIZE_MAX - sizeof(NqAppArenaChunk)) {
+            fputs("noqeri native app runtime: arena capacity overflow\n", stderr);
+            exit(102);
+        }
         NqAppArenaChunk* c = (NqAppArenaChunk*)calloc(1, sizeof(NqAppArenaChunk) + cap);
         if (!c) {
             fprintf(stderr, "noqeri native app runtime: out of memory (%zu bytes)\n", aligned);

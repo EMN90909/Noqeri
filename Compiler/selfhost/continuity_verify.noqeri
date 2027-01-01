@@ -10,6 +10,9 @@ import "tib.noqeri"
 // Cross-feature Continuity Verifier (ROC + LSE + TIB) integrated into NIR pipeline.
 
 export function nqContinuityVerifyProgram(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, rep: *NqContinuityReport): isize {
+    return nqContinuityVerifyProgramWithLimit(source,functions,instructions,rep,false)
+}
+export function nqContinuityVerifyProgramWithLimit(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, rep: *NqContinuityReport, allowLimit: bool): isize {
     if rep == null { return nqContErrRoc() }
     nqContinuityReportInit(rep)
 
@@ -22,6 +25,7 @@ export function nqContinuityVerifyProgram(source: []u8, functions: []NqNirFuncti
     contract.hasContract = false
 
     nqRocParseSourceContract(source, &contract)
+    if contract.memoryLimitBytes > 0 as u64 && !allowLimit { return nqContErrRoc() }
     let ro: isize = nqRocObserveProgramCaps(source, functions, instructions, &contract)
     if ro < 0 as isize { return ro }
 

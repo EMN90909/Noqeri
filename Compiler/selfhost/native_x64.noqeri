@@ -5,6 +5,8 @@ import "types.noqeri"
 import "targets.noqeri"
 import "object_formats.noqeri"
 import "elf_writer.noqeri"
+import "roc.noqeri"
+import "continuity.noqeri"
 
 // Full Linux x86-64 ELF64 relocatable object (.o) code generator written in Noqeri.
 // Lowers general multi-function NIR (control flow, calls, SysV AMD64 ABI,
@@ -1656,7 +1658,7 @@ function nqX64ParseUsize(source: []u8, start: usize, end: usize, out: *usize): b
 }
 
 // Resolves byte size and kind of a type name span from source (for zero-init calls).
-function nqX64ResolveTypeSize(source: []u8, rawStart: usize, rawEnd: usize,
+export function nqX64ResolveTypeSize(source: []u8, rawStart: usize, rawEnd: usize,
         recCache: []NqX64RecordSize, recCount: *usize,
         outKind: *int, outElemCount: *usize): usize {
     // outKind: 0=scalar/ptr, 1=slice/string, 2=array/record
@@ -2106,14 +2108,20 @@ function nqX64EmitArenaResetStub(textBuf: []u8, textPos: *usize): bool {
 }
 
 function nqX64EmitArenaAllocStub(textBuf: []u8, textPos: *usize): bool {
-    let code: [u8; 50] = [
+    let code: [u8; 72] = [
         0x48 as u8, 0x89 as u8, 0xfe as u8, 0x48 as u8, 0x81 as u8, 0xfe as u8, 0x00 as u8, 0x10 as u8,
         0x00 as u8, 0x00 as u8, 0x73 as u8, 0x07 as u8, 0x48 as u8, 0xc7 as u8, 0xc6 as u8, 0x00 as u8,
         0x10 as u8, 0x00 as u8, 0x00 as u8, 0x31 as u8, 0xff as u8, 0xba as u8, 0x03 as u8, 0x00 as u8,
         0x00 as u8, 0x00 as u8, 0x41 as u8, 0xba as u8, 0x22 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
         0x49 as u8, 0xc7 as u8, 0xc0 as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0x45 as u8,
         0x31 as u8, 0xc9 as u8, 0xb8 as u8, 0x09 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x0f as u8,
-        0x05 as u8, 0xc3 as u8
+        0x05 as u8,
+        // Linux errno range: cmp rax,-4095; jae failure; ret.
+        0x48 as u8, 0x3d as u8, 0x01 as u8, 0xf0 as u8, 0xff as u8, 0xff as u8,
+        0x73 as u8, 0x01 as u8, 0xc3 as u8,
+        0xbf as u8, 0x89 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0xb8 as u8, 0x3c as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x0f as u8, 0x05 as u8, 0x0f as u8, 0x0b as u8
     ]
     return nqX64EmitBytes(textBuf, textPos, slice(code))
 }
@@ -2150,11 +2158,44 @@ function nqElfWriteExecHeader64(buffer: []u8, target: int, entryVaddr: u64, phof
     return nqObjectWriteU16LE(buffer, 56 as usize, phnum)
 }
 
+// Linux x64 getrlimit/setrlimit(RLIMIT_AS) before any user code. Take the
+// minimum of both inherited limits and the requested ceiling; never raise one.
+// Probe a page after installation so an already-over-cap image cannot run.
+// On syscall failure exit 104; restore original stack on success.
+function nqX64EmitRocMemoryLimit(textBuf: []u8,textPos: *usize,limit: u64): bool {
+    let code: [u8;163] = [
+        0x48 as u8, 0x83 as u8, 0xec as u8, 0x10 as u8, 0xb8 as u8, 0x61 as u8, 0x00 as u8, 0x00 as u8,
+        0x00 as u8, 0xbf as u8, 0x09 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x48 as u8, 0x89 as u8,
+        0xe6 as u8, 0x0f as u8, 0x05 as u8, 0x48 as u8, 0x85 as u8, 0xc0 as u8, 0x75 as u8, 0x7d as u8,
+        0x48 as u8, 0xba as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x00 as u8, 0x00 as u8, 0x48 as u8, 0x39 as u8, 0x14 as u8, 0x24 as u8, 0x48 as u8, 0x0f as u8,
+        0x42 as u8, 0x14 as u8, 0x24 as u8, 0x48 as u8, 0x39 as u8, 0x54 as u8, 0x24 as u8, 0x08 as u8,
+        0x48 as u8, 0x0f as u8, 0x42 as u8, 0x54 as u8, 0x24 as u8, 0x08 as u8, 0x48 as u8, 0x89 as u8,
+        0x14 as u8, 0x24 as u8, 0x48 as u8, 0x89 as u8, 0x54 as u8, 0x24 as u8, 0x08 as u8, 0xb8 as u8,
+        0xa0 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0xbf as u8, 0x09 as u8, 0x00 as u8, 0x00 as u8,
+        0x00 as u8, 0x48 as u8, 0x89 as u8, 0xe6 as u8, 0x0f as u8, 0x05 as u8, 0x48 as u8, 0x85 as u8,
+        0xc0 as u8, 0x75 as u8, 0x42 as u8, 0xb8 as u8, 0x09 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x31 as u8, 0xff as u8, 0xbe as u8, 0x00 as u8, 0x10 as u8, 0x00 as u8, 0x00 as u8, 0x31 as u8,
+        0xd2 as u8, 0x41 as u8, 0xba as u8, 0x22 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x49 as u8,
+        0xc7 as u8, 0xc0 as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0x45 as u8, 0x31 as u8,
+        0xc9 as u8, 0x0f as u8, 0x05 as u8, 0x48 as u8, 0x3d as u8, 0x01 as u8, 0xf0 as u8, 0xff as u8,
+        0xff as u8, 0x73 as u8, 0x1a as u8, 0x48 as u8, 0x89 as u8, 0xc7 as u8, 0xbe as u8, 0x00 as u8,
+        0x10 as u8, 0x00 as u8, 0x00 as u8, 0xb8 as u8, 0x0b as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
+        0x0f as u8, 0x05 as u8, 0x48 as u8, 0x85 as u8, 0xc0 as u8, 0x75 as u8, 0x06 as u8, 0x48 as u8,
+        0x83 as u8, 0xc4 as u8, 0x10 as u8, 0xeb as u8, 0x0e as u8, 0xbf as u8, 0x68 as u8, 0x00 as u8,
+        0x00 as u8, 0x00 as u8, 0xb8 as u8, 0x3c as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x0f as u8,
+        0x05 as u8, 0x0f as u8, 0x0b as u8
+    ]
+    let immediate: usize = 26 as usize
+    if !nqX64PutI64(slice(code),&immediate,limit as i64) { return false }
+    return nqX64EmitBytes(textBuf,textPos,slice(code))
+}
+
 function nqElfFinishExecutable64(buffer: []u8, target: int, entrySymName: []u8,
         textBuf: []u8, textPosIn: usize, rodataBuf: []u8, rodataPos: usize, dataBuf: []u8, dataPos: usize,
         strtabBuf: []u8, strtabPos: usize, syms: []NqX64Sym, symCount: usize,
         textRelas: []NqX64Rela, textRelaCountIn: usize, dataRelas: []NqX64Rela, dataRelaCount: usize,
-        lastFnSymIdx: usize): isize {
+        lastFnSymIdx: usize, memoryLimit: u64): isize {
     let textPos: usize = textPosIn
     let textRelaCount: usize = textRelaCountIn
     let rtPrintLit: [u8; 15] = [110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8, 95 as u8, 105 as u8, 54 as u8, 52 as u8]
@@ -2232,6 +2273,7 @@ function nqElfFinishExecutable64(buffer: []u8, target: int, entrySymName: []u8,
     if entrySymIdx < 0 as isize { entrySymIdx = lastFnSymIdx as isize }
 
     let startOff: usize = textPos
+    if memoryLimit > 0 as u64 && !nqX64EmitRocMemoryLimit(textBuf,&textPos,memoryLimit) { return -2 as isize }
     let startPre: [u8; 13] = [
         0x48 as u8, 0x8b as u8, 0x3c as u8, 0x24 as u8,
         0x48 as u8, 0x8d as u8, 0x74 as u8, 0x24 as u8, 0x08 as u8,
@@ -2343,6 +2385,9 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
         entryAsNoqeriEntry: bool, emitExec: bool, entrySymName: []u8): isize {
     if target != nqTargetLinuxX64() { return -1 as isize }
     if len(functions) == 0 as usize { return -1 as isize }
+    let contract: NqRocContract
+    nqRocParseSourceContract(source,&contract)
+    if contract.memoryLimitBytes > 0 as u64 && !emitExec { return nqContErrRoc() }
 
     // Section buffers (allocated via arena when compiled natively)
     let textBuf: [u8; 4194304]
@@ -4762,7 +4807,7 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
             slice(textBuf), textPos, slice(rodataBuf), rodataPos, slice(dataBuf), dataPos,
             slice(strtabBuf), strtabPos, slice(syms), symCount,
             slice(textRelas), textRelaCount, slice(dataRelas), dataRelaCount,
-            fnLocalSymIdx[len(functions) - 1 as usize])
+            fnLocalSymIdx[len(functions) - 1 as usize],contract.memoryLimitBytes)
     }
 
     // In ET_REL, if nqCliMain is exported, also emit global _start so `ld` needs zero C crt1.o

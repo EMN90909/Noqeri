@@ -1,0 +1,10 @@
+module noqeri.compiler.selfhost.native_arm64_bootstrap
+import "nir.noqeri"
+
+// Capacity-limited, x64-only Stage-3 bootstrap. The full native compiler is
+// always rebuilt from the complete manifest and checked against Stage 5.
+// Reject any AArch64 artifact request; this file is never in the final manifest.
+export function nqArm64WriteModule64(buffer: []u8,target: int,source: []u8,
+        functions: []NqNirFunction,instructions: []NqNirInstruction,entryAsNoqeriEntry: bool): isize {
+    return -905 as isize
+}
