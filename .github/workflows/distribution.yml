@@ -203,7 +203,7 @@ jobs:
           python3 scripts/release/native_dependencies.py stage build "$RELEASE_TARGET" "artifacts/noqeri-native-dependencies-$RELEASE_TARGET-$NOQERI_REBUILD_ROLE.json"
       - name: Audit resolved Ubuntu native build packages
         if: runner.os == 'Linux' && matrix.replica == 'primary'
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           scan-type: rootfs
           scan-ref: native-audit-root
@@ -750,7 +750,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Generate source dependency SBOM
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -759,7 +759,7 @@ jobs:
           output: source-dependencies.cdx.json
           cache: false
       - name: Scan recognized dependency manifests
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           scan-type: fs
           scan-ref: .
@@ -771,7 +771,7 @@ jobs:
           output: dependency-audit.json
           cache: false
       - name: Scan source secrets without publishing raw findings
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # 0.36.0
         with:
           scan-type: fs
           scan-ref: .
