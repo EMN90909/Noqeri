@@ -1,0 +1,66 @@
+import "../Compiler/selfhost/rev_session.noqeri"
+@abi("C") extern function host_dirfd(): i64
+@abi("C") extern function host_phase(): i64
+@abi("C") extern function host_program_byte(i: usize): i64
+@abi("C") extern function host_call_count(): i64
+function run(): int {
+    let key: [u8;32]
+    let program: [u8;32]
+    let session: [u8;32]
+    let i: usize = 0 as usize
+    while i < 32 as usize { program[i] = host_program_byte(i) as u8 session[i] = (i+1 as usize) as u8 i = i+1 as usize }
+    let phase: i64 = host_phase()
+    if phase == 2 as i64 { key[0] = 1 as u8 }
+    if phase == 3 as i64 { program[0] = (program[0]+1 as u8) as u8 }
+    if phase == 4 as i64 { session[0] = 99 as u8 }
+    let first: [u8;4] = [118 as u8,49 as u8,58 as u8,97 as u8]
+    let second: [u8;4] = [118 as u8,49 as u8,58 as u8,98 as u8]
+    let backing: [u8;315]
+    let file: [u8;427]
+    let other: [u8;427]
+    let tiny: [u8;112]
+    let ctx: NqRevFileSession
+    let value: u64 = 999 as u64
+    let dir: i64 = host_dirfd()
+    if phase == 0 as i64 {
+        if nqRevSessionRecord(&ctx,slice(backing),slice(key),slice(program),slice(session)) < 0 as isize { return -100 }
+        if nqRevSessionClock(&ctx,slice(backing),slice(key),slice(program),slice(session),slice(first),&value) < 0 as isize ||
+            nqRevSessionClock(&ctx,slice(backing),slice(key),slice(program),slice(session),slice(second),&value) < 0 as isize ||
+            nqRevSessionClock(&ctx,slice(backing),slice(key),slice(program),slice(session),slice(first),&value) < 0 as isize { return -101 }
+        if host_call_count() != 3 as i64 { return -102 }
+        return nqRevSessionFinish(&ctx,dir,slice(backing),slice(key),slice(program),slice(session),slice(file)) as int
+    }
+    if phase == 5 as i64 || phase == 10 as i64 {
+        if nqRevSessionRecord(&ctx,slice(tiny),slice(key),slice(program),slice(session)) != 0 as isize { return -103 }
+        if nqRevSessionClock(&ctx,slice(tiny),slice(key),slice(program),slice(session),slice(first),&value) >= 0 as isize { return -104 }
+        if nqRevSessionClock(&ctx,slice(tiny),slice(key),slice(program),slice(session),slice(first),&value) >= 0 as isize || value != 999 as u64 || host_call_count() != 0 as i64 || ctx.mode != 3 { return -105 }
+        return -10
+    }
+    if nqRevSessionReplay(&ctx,dir,slice(file),slice(key),slice(program),slice(session)) < 0 as isize {
+        if ctx.mode != 3 || host_call_count() != 0 as i64 { return -106 }
+        return -10
+    }
+    if phase == 6 as i64 {
+        if nqRevSessionClock(&ctx,slice(file),slice(key),slice(program),slice(session),slice(second),&value) >= 0 as isize { return -107 }
+    } else if phase == 7 as i64 {
+        if nqRevSessionFinish(&ctx,dir,slice(file),slice(key),slice(program),slice(session),slice(other)) >= 0 as isize { return -108 }
+    } else if phase == 8 as i64 {
+        key[0] = 1 as u8
+        if nqRevSessionClock(&ctx,slice(file),slice(key),slice(program),slice(session),slice(first),&value) >= 0 as isize { return -109 }
+        key[0] = 0 as u8
+    } else if phase == 9 as i64 {
+        if nqRevSessionClock(&ctx,slice(other),slice(key),slice(program),slice(session),slice(first),&value) >= 0 as isize { return -110 }
+    } else if phase == 1 as i64 {
+        if nqRevSessionClock(&ctx,slice(file),slice(key),slice(program),slice(session),slice(first),&value) != 0 as isize || value != 123 as u64 { return -111 }
+        if nqRevSessionClock(&ctx,slice(file),slice(key),slice(program),slice(session),slice(second),&value) != 0 as isize || value != 124 as u64 { return -112 }
+        if nqRevSessionClock(&ctx,slice(file),slice(key),slice(program),slice(session),slice(first),&value) != 0 as isize || value as i64 != -1 as i64 { return -113 }
+        if nqRevSessionFinish(&ctx,dir,slice(file),slice(key),slice(program),slice(session),slice(other)) != 0 as isize || ctx.mode != 0 || host_call_count() != 0 as i64 { return -114 }
+        if nqRevSessionClock(&ctx,slice(file),slice(key),slice(program),slice(session),slice(first),&value) >= 0 as isize { return -115 }
+        return 0
+    } else { return -116 }
+    if ctx.mode != 3 || value != 999 as u64 || host_call_count() != 0 as i64 { return -117 }
+    // Correct event, key and buffer cannot revive a poisoned session.
+    if nqRevSessionClock(&ctx,slice(file),slice(key),slice(program),slice(session),slice(first),&value) >= 0 as isize || value != 999 as u64 || host_call_count() != 0 as i64 { return -118 }
+    return -10
+}
+print(run())

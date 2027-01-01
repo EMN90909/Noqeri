@@ -12,6 +12,7 @@ import tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
 compiler=pathlib.Path(sys.argv[1]).resolve()
 arm="--arm64" in sys.argv[2:]
+strict="--session" in sys.argv[2:]
 cc=["aarch64-linux-gnu-gcc","-static"] if arm else ["cc","-no-pie"]
 runner=["qemu-aarch64"] if arm else []
 trace=b"NQREV3\x00\x01"+struct.pack("<I",3)
@@ -35,7 +36,7 @@ int64_t host_dirfd(void){return open(getenv("NQ_REV_DIR"),O_RDONLY|O_DIRECTORY|O
 int64_t host_phase(void){return atoi(getenv("NQ_REV_PHASE"));}
 int64_t host_program_byte(size_t i){const char*s=getenv("NQ_REV_PROGRAM");if(!s||strlen(s)!=64||i>=32)abort();char b[3]={s[2*i],s[2*i+1],0};return strtol(b,0,16);}
 """)
-    subprocess.run([str(compiler),"compile-arm64" if arm else "compile","--unsafe",str(root/"tests/rev_file_clock.noqeri"),str(obj)],check=True,timeout=90)
+    subprocess.run([str(compiler),"compile-arm64" if arm else "compile","--unsafe",str(root/"tests"/("rev_session_clock.noqeri" if strict else "rev_file_clock.noqeri")),str(obj)],check=True,timeout=90)
     paths={}
     for mode,flag in [("normal",[]),("fault",["-DNQ_REV_TEST_FAIL_BEFORE_RENAME"]),("crash",["-DNQ_REV_TEST_CRASH_BEFORE_RENAME"]),("uncertain",["-DNQ_REV_TEST_UNCERTAIN_AFTER_RENAME"])]:
         exe=d/mode;paths[mode]=exe
@@ -59,6 +60,8 @@ int64_t host_program_byte(size_t i){const char*s=getenv("NQ_REV_PROGRAM");if(!s|
     assert run("normal",w,1)==0
     assert run("normal",w,0)==1 and f.read_bytes()==expected
     for phase in (2,3,4): assert run("normal",w,phase)==-10
+    if strict:
+        for phase in (6,7,8,9,10): assert run("normal",w,phase)==-10,phase
     for offset in (0,8,40,72,100,len(expected)-1):
         bad=bytearray(expected);bad[offset]^=1;f.write_bytes(bad)
         assert run("normal",w,1)==-10,(offset,run("normal",w,1))
@@ -88,4 +91,4 @@ int64_t host_program_byte(size_t i){const char*s=getenv("NQ_REV_PROGRAM");if(!s|
     results=[int(p.communicate(timeout=30)[0]) for p in children]
     assert sorted(results)==[0,1] and all(p.returncode==0 for p in children)
     assert (race/"trace.nqrev").read_bytes()==expected and run("normal",race,1)==0
-    print("PASS durable REV", "ARM64" if arm else "x64", "exact bytes, cross-process replay, identity/key/tamper rejection, crash, race, uncertainty, link and permission checks")
+    print("PASS strict session REV" if strict else "PASS durable REV", "ARM64" if arm else "x64", "exact bytes, cross-process replay, identity/key/tamper rejection, crash, race, uncertainty, link and permission checks")

@@ -5,6 +5,7 @@ import "leash_interproc.noqeri"
 import "rt_pure.noqeri"
 import "backend.noqeri"
 import "rev.noqeri"
+import "nir_dominance.noqeri"
 
 // Native analysis workspace is sized by the actual NIR, not by a fixed
 // 262144-register allocation. The independent NQRI seed retains its portable
@@ -37,9 +38,7 @@ export function nqNativeOptimizeSized(instructions: []NqNirInstruction, level: i
     return changes as isize
 }
 
-// Validate register references within each function on the native path. The
-// optimizer's SSA-like form permits phi forward references, so this proves
-// definition presence, not path-sensitive dominance or type correctness.
+// Validate unique register definitions and dominance on reachable native paths.
 export function nqNativeVerifyDefinedValues(functions: []NqNirFunction,instructions: []NqNirInstruction): isize {
     let err: isize = -1 as isize
     if !nqNirVerifyProgram(functions,instructions,&err) { return nqBackendInvalidNir() }
@@ -56,28 +55,8 @@ export function nqNativeVerifyDefinedValues(functions: []NqNirFunction,instructi
             if ins.right >= 0 as isize && ins.right as usize >= cap { cap = ins.right as usize+1 as usize }
             pc = pc+1 as usize
         }
-        if cap > 134217728 as usize/41 as usize { return nqBackendInvalidNir() }
-        let ptr: *u8 = nq_sys_mmap(null,cap,3 as i64,34 as i64,-1 as i64,0 as i64)
-        let raw: isize = ptr as isize
-        if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
-        let defined: []u8 = slice(ptr,cap)
-        pc = 0 as usize
-        while pc < count {
-            let ins: *NqNirInstruction = &instructions[first+pc]
-            if ins.dest >= 0 as isize && (nqNirDefinesValue(ins.opcode) ||
-                ins.opcode == nqNirCall() || ins.opcode == nqNirEffectCall()) { defined[ins.dest as usize] = 1 as u8 }
-            pc = pc+1 as usize
-        }
-        let ok: bool = true
-        pc = 0 as usize
-        while pc < count {
-            let ins: *NqNirInstruction = &instructions[first+pc]
-            if ins.left >= 0 as isize && defined[ins.left as usize] == 0 as u8 { ok = false break }
-            if ins.right >= 0 as isize && defined[ins.right as usize] == 0 as u8 { ok = false break }
-            pc = pc+1 as usize
-        }
-        nq_sys_munmap(ptr,cap)
-        if !ok { return nqBackendInvalidNir() }
+        let status: isize = nqNirVerifyDominanceFunction(instructions,first,count,cap)
+        if status < 0 as isize { return status }
         fi = fi+1 as usize
     }
     return 0 as isize

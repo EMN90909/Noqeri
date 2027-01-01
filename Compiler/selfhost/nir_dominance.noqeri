@@ -1,0 +1,165 @@
+module noqeri.compiler.selfhost.nir_dominance
+import "nir.noqeri"
+import "backend.noqeri"
+import "rt_pure.noqeri"
+
+// Instruction-level CFG, reverse-postorder immediate dominators and tree
+// intervals. Linear storage; bounded intersection work fails closed.
+// This verifies unique SSA-like register definitions on reachable paths,
+// not memory SSA, type correctness, or optimizer semantic equivalence.
+// The native subset does not implement predecessor-labelled Phi operands.
+function nqNirDomIntersect(a: usize,b: usize,rank: []usize,idom: []usize,budget: *usize): usize {
+    while a != b {
+        if a == 0 as usize || b == 0 as usize || budget[0] == 0 as usize { return 0 as usize }
+        budget[0] = budget[0]-1 as usize
+        if rank[a] < rank[b] { a = idom[a] }
+        else { b = idom[b] }
+    }
+    return a
+}
+function nqNirDomUse(value: isize,node: usize,defs: []usize,rank: []usize,tin: []usize,tout: []usize): bool {
+    if value < 0 as isize { return value == nqNirNoValue() }
+    if value as usize >= len(defs) { return false }
+    let d: usize = defs[value as usize]
+    if d == 0 as usize { return false }
+    // Unreachable code cannot observe a missing reaching definition, but
+    // must still refer to an existing definition in this same function.
+    if rank[node] == 0 as usize { return true }
+    return rank[d] != 0 as usize && d != node && tin[d] <= tin[node] && tout[node] <= tout[d]
+}
+function nqNirDomFunctionCore(instructions: []NqNirInstruction,first: usize,n: usize,cap: usize,words: []usize): isize {
+    let stride: usize = n+1 as usize
+    let succA: []usize = slice(&words[0],stride)
+    let succB: []usize = slice(&words[stride],stride)
+    let pred: []usize = slice(&words[2 as usize*stride],stride)
+    let rank: []usize = slice(&words[3 as usize*stride],stride)
+    let post: []usize = slice(&words[4 as usize*stride],stride)
+    let stack: []usize = slice(&words[5 as usize*stride],stride)
+    let idom: []usize = slice(&words[6 as usize*stride],stride)
+    let tin: []usize = slice(&words[7 as usize*stride],stride)
+    let tout: []usize = slice(&words[8 as usize*stride],stride)
+    let edgeFrom: []usize = slice(&words[9 as usize*stride],2 as usize*stride)
+    let edgeNext: []usize = slice(&words[11 as usize*stride],2 as usize*stride)
+    let defs: []usize = slice(&words[13 as usize*stride],cap)
+    let edges: usize = 0 as usize
+    let v: usize = 1 as usize
+    while v <= n {
+        let ins: *NqNirInstruction = &instructions[first+v-1 as usize]
+        let op: int = ins.opcode
+        if op == nqNirPhi() { return nqBackendInvalidNir() }
+        if ins.dest >= 0 as isize && (nqNirDefinesValue(op) || op == nqNirCall() || op == nqNirEffectCall()) {
+            let d: usize = ins.dest as usize
+            if d >= cap || defs[d] != 0 as usize { return nqBackendInvalidNir() }
+            defs[d] = v
+        }
+        if op == nqNirJump() || op == nqNirBranch() {
+            if ins.immediate < first as i64 || ins.immediate > (first+n) as i64 { return nqBackendInvalidNir() }
+            let dest: usize = ins.immediate as usize-first+1 as usize
+            if dest <= n { succA[v] = dest }
+            if op == nqNirBranch() && v < n { succB[v] = v+1 as usize }
+        } else if op != nqNirReturn() && op != nqNirThrow() && v < n {
+            succA[v] = v+1 as usize
+        }
+        let a: usize = succA[v]
+        if a != 0 as usize {
+            edges = edges+1 as usize edgeFrom[edges] = v
+            edgeNext[edges] = pred[a] pred[a] = edges
+        }
+        let b: usize = succB[v]
+        if b != 0 as usize && b != a {
+            edges = edges+1 as usize edgeFrom[edges] = v
+            edgeNext[edges] = pred[b] pred[b] = edges
+        }
+        v = v+1 as usize
+    }
+    // Nonrecursive DFS produces postorder and a reachability fact.
+    let depth: usize = 1 as usize
+    let amount: usize = 0 as usize
+    stack[0] = 1 as usize rank[1] = 1 as usize
+    while depth > 0 as usize {
+        v = stack[depth-1 as usize]
+        let a: usize = succA[v]
+        let b: usize = succB[v]
+        if a != 0 as usize && rank[a] == 0 as usize {
+            stack[depth] = a depth = depth+1 as usize rank[a] = 1 as usize
+        } else if b != 0 as usize && rank[b] == 0 as usize {
+            stack[depth] = b depth = depth+1 as usize rank[b] = 1 as usize
+        } else {
+            post[amount] = v amount = amount+1 as usize depth = depth-1 as usize
+        }
+    }
+    let i: usize = 0 as usize
+    while i < amount { rank[post[i]] = i+1 as usize i = i+1 as usize }
+    idom[1] = 1 as usize
+    let changed: bool = true
+    let budget: usize = n*128 as usize
+    while changed {
+        changed = false
+        i = amount-1 as usize
+        while i > 0 as usize {
+            i = i-1 as usize
+            v = post[i]
+            let p: usize = pred[v]
+            let parent: usize = 0 as usize
+            while p != 0 as usize {
+                if budget == 0 as usize { return nqBackendInvalidNir() }
+                budget = budget-1 as usize
+                let from: usize = edgeFrom[p]
+                if idom[from] != 0 as usize {
+                    if parent == 0 as usize { parent = from }
+                    else {
+                        parent = nqNirDomIntersect(parent,from,rank,idom,&budget)
+                        if parent == 0 as usize { return nqBackendInvalidNir() }
+                    }
+                }
+                p = edgeNext[p]
+            }
+            if parent == 0 as usize { return nqBackendInvalidNir() }
+            if idom[v] != parent { idom[v] = parent changed = true }
+        }
+    }
+    // Reuse successor arrays as dominator-tree child/sibling lists.
+    v = 1 as usize
+    while v <= n { succA[v] = 0 as usize succB[v] = 0 as usize v = v+1 as usize }
+    v = 2 as usize
+    while v <= n {
+        if rank[v] != 0 as usize {
+            let p: usize = idom[v]
+            if p == 0 as usize || rank[p] <= rank[v] { return nqBackendInvalidNir() }
+            succB[v] = succA[p] succA[p] = v
+        }
+        v = v+1 as usize
+    }
+    let time: usize = 1 as usize
+    depth = 1 as usize stack[0] = 1 as usize tin[1] = time
+    while depth > 0 as usize {
+        v = stack[depth-1 as usize]
+        let child: usize = succA[v]
+        if child != 0 as usize {
+            succA[v] = succB[child] time = time+1 as usize tin[child] = time
+            stack[depth] = child depth = depth+1 as usize
+        } else {
+            tout[v] = time depth = depth-1 as usize
+        }
+    }
+    v = 1 as usize
+    while v <= n {
+        let ins: *NqNirInstruction = &instructions[first+v-1 as usize]
+        if !nqNirDomUse(ins.left,v,defs,rank,tin,tout) || !nqNirDomUse(ins.right,v,defs,rank,tin,tout) { return nqBackendInvalidNir() }
+        v = v+1 as usize
+    }
+    return 0 as isize
+}
+export function nqNirVerifyDominanceFunction(instructions: []NqNirInstruction,first: usize,n: usize,cap: usize): isize {
+    if first > len(instructions) || n > len(instructions)-first { return nqBackendInvalidNir() }
+    if n == 0 as usize { return 0 as isize }
+    if n >= 1048576 as usize || cap == 0 as usize || cap > 134217728 as usize/8 as usize ||
+        (n+1 as usize)*13 as usize > 134217728 as usize/8 as usize-cap { return nqBackendInvalidNir() }
+    let size: usize = ((n+1 as usize)*13 as usize+cap)*8 as usize
+    let ptr: *u8 = nq_sys_mmap(null,size,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let st: isize = nqNirDomFunctionCore(instructions,first,n,cap,slice(ptr as *usize,size/8 as usize))
+    nq_sys_munmap(ptr,size)
+    return st
+}

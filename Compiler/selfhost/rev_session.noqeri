@@ -1,0 +1,111 @@
+module noqeri.compiler.selfhost.rev_session
+import "rev_file.noqeri"
+
+// Single-threaded explicit effect dispatcher. Application code calls the same
+// clock operation for record and replay. A failed operation poisons the
+// session permanently until explicit reinitialization. No fallback to a live
+// clock on replay or after a divergence. Caller owns all buffers and metadata.
+record NqRevFileSession {
+    mode: int // 0 closed, 1 recording, 2 replaying, 3 failed
+    writer: NqRevJournalWriter
+    cursor: NqRevReplayCheck
+    // Bind buffer identity and active byte length, not an owning pointer.
+    bufferAddr: usize
+    bufferLen: usize
+    activeLen: usize
+    // Fingerprint of expected identities and master key, not raw secret.
+    bind0: u64
+    bind1: u64
+    bind2: u64
+    bind3: u64
+}
+function nqRevSessionBind(master: []u8,program: []u8,session: []u8,proof: []u8): isize {
+    if len(master) != 32 as usize || len(program) != 32 as usize || len(session) != 32 as usize { return -928 as isize }
+    let msg: [u8;72]
+    msg[0] = 78 as u8 msg[1] = 81 as u8 msg[2] = 82 as u8 msg[3] = 69 as u8
+    msg[4] = 86 as u8 msg[5] = 83 as u8 msg[6] = 49 as u8 msg[7] = 0 as u8
+    let i: usize = 0 as usize
+    let p: bool = false
+    let s: bool = false
+    while i < 32 as usize {
+        msg[8 as usize+i] = program[i]
+        msg[40 as usize+i] = session[i]
+        if program[i] != 0 as u8 { p = true }
+        if session[i] != 0 as u8 { s = true }
+        i = i+1 as usize
+    }
+    if !p || !s { return -928 as isize }
+    return nqRevHmacSha256(master,slice(msg),proof)
+}
+function nqRevSessionWord(proof: []u8,off: usize): u64 {
+    return nqRevLoadLe32(proof,off) as u64+(nqRevLoadLe32(proof,off+4 as usize) as u64)*4294967296 as u64
+}
+function nqRevSessionOverlap(a: []u8,b: []u8): bool {
+    if len(a) == 0 as usize || len(b) == 0 as usize { return false }
+    let x: usize = (&a[0]) as usize
+    let y: usize = (&b[0]) as usize
+    return (x <= y && y-x < len(a)) || (y < x && x-y < len(b))
+}
+function nqRevSessionInit(ctx: *NqRevFileSession,buffer: []u8,master: []u8,program: []u8,session: []u8): isize {
+    if ctx == null || ctx.mode == 1 || ctx.mode == 2 { return -928 as isize }
+    ctx.mode = 3
+    if len(buffer) < 12 as usize || len(buffer) > 16777328 as usize ||
+        nqRevSessionOverlap(buffer,master) || nqRevSessionOverlap(buffer,program) || nqRevSessionOverlap(buffer,session) { return -928 as isize }
+    let proof: [u8;32]
+    if nqRevSessionBind(master,program,session,slice(proof)) < 0 as isize { return -928 as isize }
+    ctx.bufferAddr = (&buffer[0]) as usize
+    ctx.bufferLen = len(buffer)
+    ctx.activeLen = 0 as usize
+    ctx.bind0 = nqRevSessionWord(slice(proof),0 as usize)
+    ctx.bind1 = nqRevSessionWord(slice(proof),8 as usize)
+    ctx.bind2 = nqRevSessionWord(slice(proof),16 as usize)
+    ctx.bind3 = nqRevSessionWord(slice(proof),24 as usize)
+    return 0 as isize
+}
+function nqRevSessionCheck(ctx: *NqRevFileSession,buffer: []u8,master: []u8,program: []u8,session: []u8): bool {
+    if ctx == null || (ctx.mode != 1 && ctx.mode != 2) { return false }
+    if len(buffer) == 0 as usize || len(buffer) != ctx.bufferLen || (&buffer[0]) as usize != ctx.bufferAddr { ctx.mode = 3 return false }
+    let proof: [u8;32]
+    if nqRevSessionBind(master,program,session,slice(proof)) < 0 as isize { ctx.mode = 3 return false }
+    if ctx.bind0 != nqRevSessionWord(slice(proof),0 as usize) || ctx.bind1 != nqRevSessionWord(slice(proof),8 as usize) ||
+        ctx.bind2 != nqRevSessionWord(slice(proof),16 as usize) || ctx.bind3 != nqRevSessionWord(slice(proof),24 as usize) { ctx.mode = 3 return false }
+    return true
+}
+export function nqRevSessionRecord(ctx: *NqRevFileSession,buffer: []u8,master: []u8,program: []u8,session: []u8): isize {
+    if nqRevSessionInit(ctx,buffer,master,program,session) < 0 as isize { return -928 as isize }
+    if len(buffer) > 16777216 as usize || nqRevJournalBegin(&ctx.writer,buffer) < 0 as isize { return -928 as isize }
+    ctx.mode = 1
+    return 0 as isize
+}
+export function nqRevSessionReplay(ctx: *NqRevFileSession,dirfd: i64,buffer: []u8,master: []u8,program: []u8,session: []u8): isize {
+    if nqRevSessionInit(ctx,buffer,master,program,session) < 0 as isize { return -928 as isize }
+    let got: isize = nqRevFileLoad(dirfd,buffer,master,program,session,&ctx.cursor)
+    if got < 0 as isize { return got }
+    ctx.activeLen = got as usize
+    ctx.mode = 2
+    return 0 as isize
+}
+export function nqRevSessionClock(ctx: *NqRevFileSession,buffer: []u8,master: []u8,program: []u8,session: []u8,id: []u8,out: *u64): isize {
+    if !nqRevSessionCheck(ctx,buffer,master,program,session) { return -928 as isize }
+    let st: isize = -928 as isize
+    if ctx.mode == 1 { st = nqRevClockRecord(&ctx.writer,buffer,id,out) }
+    else {
+        if ctx.activeLen > len(buffer) || ctx.activeLen < 124 as usize { ctx.mode = 3 return -928 as isize }
+        st = nqRevFileClockReplay(slice(buffer,ctx.activeLen),master,program,session,&ctx.cursor,id,out)
+    }
+    if st < 0 as isize { ctx.mode = 3 }
+    return st
+}
+export function nqRevSessionFinish(ctx: *NqRevFileSession,dirfd: i64,buffer: []u8,master: []u8,program: []u8,session: []u8,fileOut: []u8): isize {
+    if !nqRevSessionCheck(ctx,buffer,master,program,session) { return -928 as isize }
+    let st: isize = -928 as isize
+    if ctx.mode == 1 {
+        st = nqRevFileCommit(dirfd,&ctx.writer,buffer,master,program,session,fileOut)
+    } else {
+        if ctx.activeLen > len(buffer) || ctx.activeLen < 124 as usize { ctx.mode = 3 return -928 as isize }
+        st = nqRevFileFinish(slice(buffer,ctx.activeLen),master,program,session,&ctx.cursor)
+    }
+    if st == 0 as isize { ctx.mode = 0 }
+    else { ctx.mode = 3 }
+    return st
+}

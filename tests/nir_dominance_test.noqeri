@@ -1,0 +1,83 @@
+import "../Compiler/selfhost/native_analysis.noqeri"
+function test(): int {
+    let f: [NqNirFunction;1]
+    let a: [NqNirInstruction;8]
+    f[0].symbol = 42 as u64
+    f[0].nameStart = 0 as usize
+    f[0].nameEnd = 1 as usize
+    f[0].firstInstruction = 0 as usize
+    f[0].instructionCount = 8 as usize
+    // A diamond where value 0 dominates both paths; valid.
+    nqNirMakeConst(&a[0],0 as isize,1 as i64,3)
+    nqNirInstructionInit(&a[1],nqNirBranch(),nqNirNoValue())
+    a[1].left = 0 as isize a[1].immediate = 4 as i64
+    nqNirMakeConst(&a[2],1 as isize,42 as i64,3)
+    nqNirInstructionInit(&a[3],nqNirJump(),nqNirNoValue())
+    a[3].immediate = 5 as i64
+    nqNirMakeConst(&a[4],2 as isize,43 as i64,3)
+    nqNirInstructionInit(&a[5],nqNirMove(),3 as isize)
+    a[5].left = 0 as isize
+    nqNirInstructionInit(&a[6],nqNirNop(),nqNirNoValue())
+    nqNirInstructionInit(&a[7],nqNirReturn(),nqNirNoValue())
+    a[7].left = 3 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) != 0 as isize { return 1 }
+    // Definition exists, but neither branch-local value dominates the merge.
+    a[5].left = 1 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 2 }
+    a[5].left = 2 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 3 }
+    a[5].left = 0 as isize
+    // Forward reference and duplicate definitions are invalid.
+    a[1].left = 3 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 4 }
+    a[1].left = 0 as isize
+    a[4].dest = 1 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 5 }
+    a[4].dest = 2 as isize
+    // Backedge: entry dominates loop header, but body does not dominate
+    // condition on the first iteration.
+    a[1].immediate = 7 as i64
+    a[3].immediate = 1 as i64
+    a[7].left = 0 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) != 0 as isize { return 6 }
+    a[1].left = 1 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 7 }
+    a[1].left = 0 as isize
+    // Unreachable definitions cannot satisfy a reachable use.
+    a[7].left = 2 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 8 }
+    a[7].left = 0 as isize
+    // No predecessor-labelled Phi implementation in qualified native path.
+    a[5].opcode = nqNirPhi()
+    a[5].left = 0 as isize a[5].right = 1 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 9 }
+    return 0
+}
+function large(): int {
+    let f: [NqNirFunction;1]
+    let a: [NqNirInstruction;12002]
+    f[0].symbol = 88 as u64
+    f[0].nameStart = 0 as usize
+    f[0].nameEnd = 1 as usize
+    f[0].instructionCount = len(a)
+    nqNirMakeConst(&a[0],0 as isize,1 as i64,3)
+    let i: usize = 1 as usize
+    while i < 12001 as usize {
+        nqNirInstructionInit(&a[i],nqNirBranch(),nqNirNoValue())
+        a[i].left = 0 as isize a[i].immediate = (i+3 as usize) as i64
+        nqNirMakeConst(&a[i+1 as usize],i as isize,42 as i64,3)
+        nqNirInstructionInit(&a[i+2 as usize],nqNirJump(),nqNirNoValue())
+        a[i+2 as usize].immediate = (i+4 as usize) as i64
+        nqNirInstructionInit(&a[i+3 as usize],nqNirNop(),nqNirNoValue())
+        i = i+4 as usize
+    }
+    nqNirInstructionInit(&a[12001],nqNirReturn(),nqNirNoValue())
+    a[12001].left = 0 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) != 0 as isize { return 10 }
+    a[12001].left = 1 as isize
+    if nqNativeVerifyDefinedValues(slice(f),slice(a)) >= 0 as isize { return 11 }
+    return 0
+}
+let status: int = test()
+if status == 0 { status = large() }
+print(status)

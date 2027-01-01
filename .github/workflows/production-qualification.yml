@@ -35,6 +35,8 @@ jobs:
           python3 tests/nir_binding_manifest_test.py --compiler "$S" --lite "$L"
           "$S" build-exe --unsafe tests/nir_malformed_ir.noqeri -o /tmp/nir-malformed
           test "$(/tmp/nir-malformed)" = 0
+          "$S" build-exe --unsafe tests/nir_dominance_test.noqeri -o /tmp/nir-dominance
+          test "$(/tmp/nir-dominance)" = 0
           "$S" build-exe --unsafe tests/nir_analysis_hardening.noqeri -o /tmp/nir-analysis
           /tmp/nir-analysis
           for C in "$S" "$L"; do
@@ -53,6 +55,9 @@ jobs:
           python3 tests/rev_file_clock_test.py "$S"
           python3 tests/rev_file_clock_test.py "$S" --arm64
           python3 tests/rev_file_clock_test.py "$L"
+          python3 tests/rev_file_clock_test.py "$S" --session
+          python3 tests/rev_file_clock_test.py "$S" --session --arm64
+          python3 tests/rev_file_clock_test.py "$L" --session
           python3 tests/rev_legacy_hook_gate.py
           python3 tests/roc_linux_memory_limit.py "$S"
           python3 tests/roc_linux_memory_limit.py "$L" --lite
