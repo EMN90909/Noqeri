@@ -131,4 +131,80 @@ if "$SIRA" build --json >/dev/null 2>&1; then
     exit 1
 fi
 
+echo "7. Output artifact corruption must be detected and restored from cache"
+cat > src/mid.noqeri <<'EOF'
+import "leaf.noqeri"
+export function mid_val(): int { return leaf_val() + 5 }
+EOF
+cat > src/leaf.noqeri <<'EOF'
+export function leaf_val(): int { return 10 }
+EOF
+"$SIRA" build --json >/dev/null
+printf 'corrupted_binary' > target/linux/debug/cache_proof
+"$SIRA" build --json >/dev/null
+rcRestored=0
+./target/linux/debug/cache_proof || rcRestored=$?
+test "$rcRestored" -eq 15 || { echo "FAIL: corrupted output was not restored! Expected 15, got $rcRestored" >&2; exit 1; }
+
+echo "8. Wide transitive import graph (>64 modules: 80 reachable modules)"
+mkdir -p "$TMP/wide_proj/src"
+cd "$TMP/wide_proj"
+cat > project.nqon <<'EOF'
+name: "wide_proj"
+version: "0.1.0"
+kind: "app"
+EOF
+for idx in $(seq 0 79); do
+    printf 'export function wfn_%d(): int { return 1 }\n' "$idx" > "src/wmod_${idx}.noqeri"
+done
+{
+    for idx in $(seq 0 79); do
+        printf 'import "wmod_%d.noqeri"\n' "$idx"
+    done
+    printf 'export function main(): int {\n    let s: int = 0\n'
+    for idx in $(seq 0 79); do
+        printf '    s = s + wfn_%d()\n' "$idx"
+    done
+    printf '    return s\n}\n'
+} > src/main.noqeri
+assert_compiled
+rcW1=0
+./target/linux/debug/wide_proj || rcW1=$?
+test "$rcW1" -eq 80 || { echo "FAIL: expected 80 from 80 reachable modules, got $rcW1" >&2; exit 1; }
+assert_cached
+# Edit module #79 (past the old 64-module cap!) -> must invalidate cache and recompile
+printf 'export function wfn_79(): int { return 2 }\n' > src/wmod_79.noqeri
+assert_compiled
+rcW2=0
+./target/linux/debug/wide_proj || rcW2=$?
+test "$rcW2" -eq 81 || { echo "FAIL: expected 81 after editing module #79, got $rcW2" >&2; exit 1; }
+
+echo "9. Cross-release lse.lock enforcement inside Sira"
+NOQERI_SIBLING="$(dirname "$SIRA")/noqeri"
+if [ -x "$NOQERI_SIBLING" ]; then
+    mkdir -p "$TMP/lse_sira/src"
+    cd "$TMP/lse_sira"
+    cat > project.nqon <<'EOF'
+name: "lse_sira"
+version: "0.1.0"
+kind: "app"
+EOF
+    cat > src/main.noqeri <<'EOF'
+record LedgerV1 { id: i32; amount: int }
+export function main(): int { return 0 }
+EOF
+    "$NOQERI_SIBLING" continuity snapshot src/main.noqeri lse.lock
+    assert_compiled
+    assert_cached
+    # Mutate shipped LedgerV1 in-place -> Sira build MUST fail closed!
+    cat > src/main.noqeri <<'EOF'
+record LedgerV1 { id: i32; amount: i32 }
+export function main(): int { return 0 }
+EOF
+    if "$SIRA" build --json >/dev/null 2>&1; then
+        echo "FAIL: Sira should reject in-place mutation of locked LedgerV1 via lse.lock" >&2
+        exit 1
+    fi
+fi
+
 echo "ALL SIRA CACHE INVALIDATION PROOFS PASSED."

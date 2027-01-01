@@ -233,7 +233,7 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
             if ins.opcode == nqNirStackAlloc() {
                 let sz: u64 = 8 as u64
                 if ins.width > 0 as usize { sz = ins.width as u64 }
-                if ins.immediate > 0 as i64 { sz = sz * (ins.immediate as u64) }
+                else if ins.immediate > 0 as i64 { sz = (ins.immediate as u64) * 8 as u64 }
                 memBytes = memBytes + sz
             }
             if (ins.flags / nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {
@@ -242,6 +242,49 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
             pc = pc + 1 as usize
         }
         fi = fi + 1 as usize
+    }
+
+    // Also account for uninitialized local fixed-array declarations (`let x: [T; N]`) in source
+    let si: usize = 0 as usize
+    let sn: usize = len(source)
+    while si + 8 as usize < sn {
+        if source[si] == 108 as u8 && source[si + 1 as usize] == 101 as u8 && source[si + 2 as usize] == 116 as u8 &&
+           (source[si + 3 as usize] == 32 as u8 || source[si + 3 as usize] == 9 as u8) &&
+           (si == 0 as usize || source[si - 1 as usize] == 10 as u8 || source[si - 1 as usize] == 32 as u8 || source[si - 1 as usize] == 9 as u8 || source[si - 1 as usize] == 59 as u8 || source[si - 1 as usize] == 123 as u8) {
+            let lineEnd: usize = si + 4 as usize
+            while lineEnd < sn && source[lineEnd] != 10 as u8 { lineEnd = lineEnd + 1 as usize }
+            let p: usize = si + 4 as usize
+            while p < lineEnd && source[p] != 58 as u8 { p = p + 1 as usize }
+            if p < lineEnd && source[p] == 58 as u8 {
+                p = p + 1 as usize
+                while p < lineEnd && (source[p] == 32 as u8 || source[p] == 9 as u8) { p = p + 1 as usize }
+                if p < lineEnd && source[p] == 91 as u8 {
+                    let elemStart: usize = p + 1 as usize
+                    let semi: usize = elemStart
+                    while semi < lineEnd && source[semi] != 59 as u8 && source[semi] != 93 as u8 { semi = semi + 1 as usize }
+                    if semi < lineEnd && source[semi] == 59 as u8 {
+                        let eSz: u64 = 8 as u64
+                        if semi - elemStart == 2 as usize && (source[elemStart] == 117 as u8 || source[elemStart] == 105 as u8) && source[elemStart + 1 as usize] == 56 as u8 { eSz = 1 as u64 }
+                        else if semi - elemStart == 4 as usize && source[elemStart] == 98 as u8 { eSz = 1 as u64 }
+                        else if semi - elemStart == 3 as usize && source[elemStart + 1 as usize] == 49 as u8 && source[elemStart + 2 as usize] == 54 as u8 { eSz = 2 as u64 }
+                        else if semi - elemStart == 3 as usize && source[elemStart + 1 as usize] == 51 as u8 && source[elemStart + 2 as usize] == 50 as u8 { eSz = 4 as u64 }
+                        let cp: usize = semi + 1 as usize
+                        while cp < lineEnd && (source[cp] == 32 as u8 || source[cp] == 9 as u8) { cp = cp + 1 as usize }
+                        let cnt: u64 = nqRocParseU64(source, &cp, lineEnd)
+                        let hasInit: bool = false
+                        while cp < lineEnd {
+                            if source[cp] == 61 as u8 { hasInit = true break }
+                            cp = cp + 1 as usize
+                        }
+                        if !hasInit && cnt > 0 as u64 {
+                            memBytes = memBytes + cnt * eSz
+                        }
+                    }
+                }
+            }
+            si = lineEnd
+        }
+        si = si + 1 as usize
     }
 
     // Interprocedural call-graph closure via O(1) hash lookup & fixed-point propagation

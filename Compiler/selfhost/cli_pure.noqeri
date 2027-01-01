@@ -1,6 +1,9 @@
 module noqeri.compiler.selfhost.cli_pure
 import "rt_pure.noqeri"
+import "rev_pure_embed.noqeri"
 import "native_pipeline.noqeri"
+import "lse.noqeri"
+import "continuity.noqeri"
 import "diagnostic_catalog.noqeri"
 import "targets.noqeri"
 
@@ -326,9 +329,12 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     let npos: i64 = 0 as i64
     let flags: int = 0
     let isCheckFlag: bool = false
+    let isRevFlag: bool = false
+    let schemaLockPath: *u8 = null
     let chkPat: [u8; 7] = [45 as u8, 45 as u8, 99 as u8, 104 as u8, 101 as u8, 99 as u8, 107 as u8]
     let fsPat: [u8; 14] = [45 as u8, 45 as u8, 102 as u8, 114 as u8, 101 as u8, 101 as u8, 115 as u8, 116 as u8, 97 as u8, 110 as u8, 100 as u8, 105 as u8, 110 as u8, 103 as u8]
     let tgtFlagPat: [u8; 8] = [45 as u8, 45 as u8, 116 as u8, 97 as u8, 114 as u8, 103 as u8, 101 as u8, 116 as u8]
+    let lockFlagPat: [u8; 13] = [45 as u8, 45 as u8, 115 as u8, 99 as u8, 104 as u8, 101 as u8, 109 as u8, 97 as u8, 45 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8]
     let ai: i64 = argStart
     while ai < argc {
         let argPtr: *u8 = nqCliArg(argv, ai)
@@ -342,9 +348,10 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         } else if nqCliEq8(aslc, 28461 as u64, 2 as usize) {
             // "-o"
         } else if nqCliEq8(aslc, 508508122413 as u64, 5 as usize) {
-            let msg: [u8; 63] = [82 as u8, 69 as u8, 86 as u8, 32 as u8, 106 as u8, 111 as u8, 117 as u8, 114 as u8, 110 as u8, 97 as u8, 108 as u8, 32 as u8, 105 as u8, 110 as u8, 115 as u8, 116 as u8, 114 as u8, 117 as u8, 109 as u8, 101 as u8, 110 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8, 117 as u8, 110 as u8, 97 as u8, 118 as u8, 97 as u8, 105 as u8, 108 as u8, 97 as u8, 98 as u8, 108 as u8, 101 as u8, 32 as u8, 105 as u8, 110 as u8, 32 as u8, 112 as u8, 117 as u8, 114 as u8, 101 as u8, 32 as u8, 110 as u8, 97 as u8, 116 as u8, 105 as u8, 118 as u8, 101 as u8, 32 as u8, 98 as u8, 97 as u8, 99 as u8, 107 as u8, 101 as u8, 110 as u8, 100 as u8, 10 as u8]
-            nqPureWriteFd(2 as i64, slice(msg))
-            return 2 as i64
+            isRevFlag = true
+        } else if nqPureBytesEq(aslc, slice(lockFlagPat)) && ai + 1 as i64 < argc {
+            ai = ai + 1 as i64
+            schemaLockPath = nqCliArg(argv, ai)
         } else if nqPureBytesEq(aslc, slice(fsPat)) || nqCliEq8(aslc, 27987181939379501 as u64, 8 as usize) {
             // "--freestanding" | "--static"
         } else if nqPureBytesEq(aslc, slice(tgtFlagPat)) && ai + 1 as i64 < argc {
@@ -522,6 +529,19 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
             nqPureWriteFd(1 as i64, slice(nl))
             return 0 as i64
         }
+        // "snapshot" (8390039475830484595)
+        if nqCliEq8(subSlc, 8390039475830484595 as u64, 8 as usize) {
+            if npos < 3 as i64 { return 2 as i64 }
+            let snapSrcLen: usize = 0 as usize
+            let snapSrcPtr: *u8 = nqPureReadWithLocalImports(nqCliArg(argv, pos[1]), &snapSrcLen)
+            if snapSrcPtr == null || snapSrcLen == 0 as usize { return 1 as i64 }
+            let snapOutCap: usize = snapSrcLen + 4096 as usize
+            let snapOutPtr: *u8 = nqPureAlloc(snapOutCap)
+            let snapWritten: isize = nqLseEmitSnapshot(slice(snapSrcPtr, snapSrcLen), slice(snapOutPtr, snapOutCap))
+            if snapWritten <= 0 as isize { return 1 as i64 }
+            if !nqPureWriteFile(nqCliArg(argv, pos[2]), slice(snapOutPtr, snapWritten as usize), 420 as i64) { return 1 as i64 }
+            return 0 as i64
+        }
         if npos < 2 as i64 { return 2 as i64 }
         let fileIdx: i64 = 1 as i64
         // "--json" at pos[1]
@@ -537,6 +557,33 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     let sLen: usize = 0 as usize
     let sPtr: *u8 = nqPureReadWithLocalImports(srcPath, &sLen)
     if sPtr == null || sLen == 0 as usize { return 1 as i64 }
+
+    if schemaLockPath != null {
+        let lkLen: usize = 0 as usize
+        let lkPtr: *u8 = nqPureReadFile(schemaLockPath, &lkLen)
+        if lkPtr == null || lkLen == 0 as usize { return 1 as i64 }
+        let bnd: [u8; 23] = [10 as u8, 47 as u8, 47 as u8, 32 as u8, 64 as u8, 108 as u8, 115 as u8, 101 as u8, 45 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8, 45 as u8, 98 as u8, 111 as u8, 117 as u8, 110 as u8, 100 as u8, 97 as u8, 114 as u8, 121 as u8, 10 as u8]
+        let combLen: usize = lkLen + 23 as usize + sLen
+        let combPtr: *u8 = nqPureAlloc(combLen + 1 as usize)
+        let comb: []u8 = slice(combPtr, combLen + 1 as usize)
+        let lkSlc: []u8 = slice(lkPtr, lkLen)
+        let sSlc: []u8 = slice(sPtr, sLen)
+        let cp: usize = 0 as usize
+        let ci: usize = 0 as usize
+        while ci < lkLen { comb[cp] = lkSlc[ci] cp = cp + 1 as usize ci = ci + 1 as usize }
+        ci = 0 as usize
+        while ci < 23 as usize { comb[cp] = bnd[ci] cp = cp + 1 as usize ci = ci + 1 as usize }
+        ci = 0 as usize
+        while ci < sLen { comb[cp] = sSlc[ci] cp = cp + 1 as usize ci = ci + 1 as usize }
+        comb[cp] = 0 as u8
+        let lkRep: NqContinuityReport
+        nqContinuityReportInit(&lkRep)
+        let lkSt: isize = nqLseVerifySourceSchemas(slice(combPtr, combLen), &lkRep)
+        if lkSt < 0 as isize {
+            nqCliPrintDiagErr(lkSt)
+            return 1 as i64
+        }
+    }
 
     if isCont {
         let st: isize = nqNativeMainDispatch(13 + flags, sPtr, sLen, null, 0 as usize)
@@ -610,6 +657,11 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         mode = 6 + 1024 + flags
         if isShlite { mode = 9 + 1024 + flags }
         fmode = 493 as i64
+        if isRevFlag {
+            let wrapLen: usize = 0 as usize
+            sPtr = nqPureWrapRevSource(sPtr, sLen, &wrapLen)
+            sLen = wrapLen
+        }
     // "compile"
     } else if nqCliEq8(cmd, 28548172761362275 as u64, 7 as usize) {
         mode = 6 + flags

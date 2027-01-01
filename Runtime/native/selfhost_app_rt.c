@@ -165,33 +165,107 @@ int64_t nq_rev_replay_effect(uint64_t sym, int64_t arg, int64_t* out_res) {
     if (!trace || !mode || strcmp(mode, "replay") != 0) return 0;
     const char* redact_env = getenv("NOQERI_REV_REDACT");
     int redact = (redact_env && strcmp(redact_env, "1") == 0);
-    static FILE* g_rf = NULL;
     static int g_rf_init = 0;
-    static uint64_t g_rseq = 0;
+    static int g_rf_err = 0;
+    static uint64_t* g_recs = NULL;
+    static uint8_t* g_used = NULL;
+    static size_t g_rec_count = 0;
+    static size_t g_rseq = 0;
     pthread_mutex_lock(&g_rev_mutex);
     if (!g_rf_init) {
         g_rf_init = 1;
-        g_rev_chain = 14695981039346656037ULL;
+        g_rf_err = 0;
         g_rseq = 0;
-        g_rf = fopen(trace, "rb");
-        if (!g_rf) { pthread_mutex_unlock(&g_rev_mutex); return -1; }
+        g_rec_count = 0;
+        FILE* rf = fopen(trace, "rb");
+        if (!rf) { g_rf_err = -1; pthread_mutex_unlock(&g_rev_mutex); return -1; }
         uint8_t hdr[20];
-        if (fread(hdr, 1, sizeof(hdr), g_rf) != sizeof(hdr) || memcmp(hdr, "NQREV3\0\0", 8) != 0) {
-            fclose(g_rf);
-            g_rf = NULL;
+        if (fread(hdr, 1, sizeof(hdr), rf) != sizeof(hdr) || memcmp(hdr, "NQREV3\0\0", 8) != 0) {
+            fclose(rf);
+            g_rf_err = -2;
             pthread_mutex_unlock(&g_rev_mutex);
             return -2;
         }
+        size_t cap = 64;
+        g_recs = (uint64_t*)malloc(cap * 5 * sizeof(uint64_t));
+        if (!g_recs) { fclose(rf); g_rf_err = -1; pthread_mutex_unlock(&g_rev_mutex); return -1; }
+        uint64_t chain = 14695981039346656037ULL;
+        uint64_t seq = 0;
+        uint64_t rec[5];
+        for (;;) {
+            size_t got = fread(rec, 1, sizeof(rec), rf);
+            if (got == 0) break;
+            if (got != sizeof(rec)) {
+                fclose(rf);
+                free(g_recs);
+                g_recs = NULL;
+                g_rf_err = -3;
+                pthread_mutex_unlock(&g_rev_mutex);
+                return -3;
+            }
+            if (rec[0] != seq) {
+                fclose(rf);
+                free(g_recs);
+                g_recs = NULL;
+                g_rf_err = -4;
+                pthread_mutex_unlock(&g_rev_mutex);
+                return -4;
+            }
+            chain = (chain ^ rec[1] ^ rec[2] ^ rec[3] ^ rec[0]) * 1099511628211ULL;
+            if (rec[4] != chain) {
+                fclose(rf);
+                free(g_recs);
+                g_recs = NULL;
+                g_rf_err = -5;
+                pthread_mutex_unlock(&g_rev_mutex);
+                return -5;
+            }
+            if (g_rec_count >= cap) {
+                cap *= 2;
+                uint64_t* grown = (uint64_t*)realloc(g_recs, cap * 5 * sizeof(uint64_t));
+                if (!grown) {
+                    fclose(rf);
+                    free(g_recs);
+                    g_recs = NULL;
+                    g_rf_err = -1;
+                    pthread_mutex_unlock(&g_rev_mutex);
+                    return -1;
+                }
+                g_recs = grown;
+            }
+            memcpy(&g_recs[g_rec_count * 5], rec, sizeof(rec));
+            g_rec_count++;
+            seq++;
+        }
+        fclose(rf);
+        g_used = (uint8_t*)calloc(g_rec_count > 0 ? g_rec_count : 1, 1);
+        if (!g_used) {
+            free(g_recs);
+            g_recs = NULL;
+            g_rf_err = -1;
+            pthread_mutex_unlock(&g_rev_mutex);
+            return -1;
+        }
     }
-    if (!g_rf) { pthread_mutex_unlock(&g_rev_mutex); return -1; }
-    uint64_t rec[5];
-    if (fread(rec, sizeof(uint64_t), 5, g_rf) != 5) { pthread_mutex_unlock(&g_rev_mutex); return -3; }
+    if (g_rf_err < 0) { int err = g_rf_err; pthread_mutex_unlock(&g_rev_mutex); return err; }
     uint64_t expected_arg = redact ? (uint64_t)0x5245444143544544ULL : (uint64_t)arg;
-    if (rec[0] != g_rseq || rec[1] != sym || rec[2] != expected_arg) { pthread_mutex_unlock(&g_rev_mutex); return -4; }
-    g_rev_chain = (g_rev_chain ^ rec[1] ^ rec[2] ^ rec[3] ^ rec[0]) * 1099511628211ULL;
-    if (rec[4] != g_rev_chain) { pthread_mutex_unlock(&g_rev_mutex); return -5; }
-    g_rseq++;
-    if (out_res) *out_res = (int64_t)rec[3];
+    while (g_rseq < g_rec_count && g_used[g_rseq]) g_rseq++;
+    if (g_rseq >= g_rec_count) { pthread_mutex_unlock(&g_rev_mutex); return -3; }
+    size_t match_idx = g_rec_count;
+    if (!g_used[g_rseq] && g_recs[g_rseq * 5 + 1] == sym && g_recs[g_rseq * 5 + 2] == expected_arg) {
+        match_idx = g_rseq;
+    } else {
+        for (size_t i = g_rseq; i < g_rec_count; ++i) {
+            if (!g_used[i] && g_recs[i * 5 + 1] == sym && g_recs[i * 5 + 2] == expected_arg) {
+                match_idx = i;
+                break;
+            }
+        }
+    }
+    if (match_idx >= g_rec_count) { pthread_mutex_unlock(&g_rev_mutex); return -4; }
+    g_used[match_idx] = 1;
+    if (out_res) *out_res = (int64_t)g_recs[match_idx * 5 + 3];
+    while (g_rseq < g_rec_count && g_used[g_rseq]) g_rseq++;
     pthread_mutex_unlock(&g_rev_mutex);
     return 1;
 }

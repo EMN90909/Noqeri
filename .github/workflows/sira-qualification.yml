@@ -1,0 +1,71 @@
+name: Sira Qualification, Continuity & Multi-Language Stress Benchmarks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sira-qualification-and-benchmarks:
+    name: Sira, Continuity, Zero-Libc REV, Pure-Noqeri Runtimes & Multi-Lang Stress (Linux x64)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build, cross-ABI, and comparison compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build dpkg clang gcc g++ golang-go \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+          # Install Rust if missing
+          if ! command -v rustc >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          # Install Zig for real @abi("Zig") extern struct qualification
+          ZIG_VER="0.13.0"
+          curl -sSL "https://ziglang.org/download/${ZIG_VER}/zig-linux-x86_64-${ZIG_VER}.tar.xz" -o /tmp/zig.tar.xz
+          tar -xf /tmp/zig.tar.xz -C /tmp
+          sudo ln -sf "/tmp/zig-linux-x86_64-${ZIG_VER}/zig" /usr/local/bin/zig
+          zig version
+
+      - name: Pure-Noqeri Stage-2 -> Stage-5 Fixpoint Bootstrap
+        run: bash scripts/bootstrap-native.sh
+
+      - name: Build Sira with Pure-Noqeri Stage-4 Compiler
+        run: |
+          cp build-selfhost-native/noqeri-stage4-native build-selfhost-native/noqeri
+          ./build-selfhost-native/noqeri-stage4-native compile-manifest --unsafe . Tools/sira/sira-sources.txt build-selfhost-native/sira.o
+          gcc -O2 -no-pie -z noexecstack build-selfhost-native/sira.o Runtime/native/selfhost_native_rt.c -o build-selfhost-native/sira -lm -lpthread
+
+      - name: Sira End-to-End, Cache Correctness (A-B-A, >64 Modules, Tamper, lse.lock) & Cross-Compile Suite
+        run: |
+          SIRA_BIN="$PWD/build-selfhost-native/sira" NOQERI_BIN="$PWD/build-selfhost-native/noqeri-stage4-native" bash tests/sira/sira_test.sh
+          SIRA_BIN="$PWD/build-selfhost-native/sira" bash tests/sira/sira_cache_invalidation_test.sh
+          bash tests/sira/pure_noqeri_runtime_abi_test.sh build-selfhost-native/noqeri-stage4-native
+
+      - name: Full Continuity (Entry-Point Parity, ROC, LSE Cross-Release & Rollback, TIB C+Rust+Zig) & Zero-Libc REV
+        run: |
+          bash tests/continuity/continuity_test.sh build-selfhost-native/noqeri-stage4-native
+          bash tests/continuity/rev_native_journal_gate.sh build-selfhost-native/noqeri-stage4-native build-selfhost-native/noqeri-shlite
+
+      - name: Sira vs CMake/Cargo/Go/Node Benchmark
+        run: SIRA_BIN="$PWD/build-selfhost-native/sira" python3 benchmarks/sira/bench_sira.py
+
+      - name: Honest Reachable Workspace Benchmark (bench_4m.py)
+        run: SIRA_BIN="$PWD/build-selfhost-native/sira" python3 benchmarks/sira/bench_4m.py --lines 100000 --reachable-modules 60 --funcs-per-mod 20 --iters 3
+
+      - name: 10,000+ & 25,000+ Reachable-Line Stress Benchmark vs C/C++/Rust/Go
+        run: |
+          echo "=== 10,000+ Reachable Lines ==="
+          SIRA_BIN="$PWD/build-selfhost-native/sira" NOQERI_BIN="$PWD/build-selfhost-native/noqeri-stage4-native" \
+            python3 benchmarks/sira/bench_reachable_10k.py --lines 10000
+          echo "=== 25,000+ Reachable Lines Stress ==="
+          SIRA_BIN="$PWD/build-selfhost-native/sira" NOQERI_BIN="$PWD/build-selfhost-native/noqeri-stage4-native" \
+            python3 benchmarks/sira/bench_reachable_10k.py --lines 25000

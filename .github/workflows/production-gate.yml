@@ -37,8 +37,9 @@ jobs:
         run: |
           SIRA_BIN="$PWD/build-selfhost-native/sira" NOQERI_BIN="$PWD/build-selfhost-native/noqeri-stage4-native" bash tests/sira/sira_test.sh
           SIRA_BIN="$PWD/build-selfhost-native/sira" bash tests/sira/sira_cache_invalidation_test.sh
+          bash tests/sira/pure_noqeri_runtime_abi_test.sh build-selfhost-native/noqeri-stage4-native
           SIRA_BIN="$PWD/build-selfhost-native/sira" python3 benchmarks/sira/bench_sira.py
-          NOQERI_BIN="$PWD/build-selfhost-native/noqeri-stage4-native" python3 benchmarks/sira/bench_reachable_10k.py --lines 10000
+          SIRA_BIN="$PWD/build-selfhost-native/sira" NOQERI_BIN="$PWD/build-selfhost-native/noqeri-stage4-native" python3 benchmarks/sira/bench_reachable_10k.py --lines 10000
 
       - name: Security, Safe-by-Default, Leash, ASan/UBSan & Compiler Fuzzing
         run: bash tests/security/leash_fuzz_san_test.sh build-selfhost-native/noqeri-stage4-native build-selfhost-native/noqeri-shlite

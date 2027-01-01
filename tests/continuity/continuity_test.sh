@@ -465,7 +465,7 @@ if "$COMPILER" compile-arm64 "$TMP_DIR/tib_two_bad.noqeri" "$TMP_DIR/tib_bad_arm
 fi
 echo "PASS: compile-arm64 entry point enforces continuity checks identically"
 
-# 15. REV fail-closed record error & multi-threaded concurrent NQREV3 record/replay
+# 15. REV fail-closed record error & multi-threaded concurrent NQREV3 record AND replay
 if NOQERI_REV_MODE=record NOQERI_REV_TRACE="/nonexistent_rev_dir_xyz/fail.nqrev3" "$TMP_DIR/rev_rt_bin" >/dev/null 2>&1; then
   echo "FAIL: REV record to unwritable path should fail closed" >&2
   exit 1
@@ -474,30 +474,441 @@ cat > "$TMP_DIR/rev_mt_driver.c" <<'EOF'
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 int64_t nq_rev_record_effect(uint64_t sym, int64_t arg, int64_t res);
+int64_t nq_rev_replay_effect(uint64_t sym, int64_t arg, int64_t* out_res);
+static int g_replay_mode = 0;
+static int g_errors = 0;
 static void* worker(void* p) {
     int id = *(int*)p;
     for (int i = 0; i < 8; ++i) {
-        nq_rev_record_effect(0x5000ULL + (uint64_t)id, i, id * 100 + i);
+        uint64_t sym = 0x5000ULL + (uint64_t)id;
+        int64_t expected = (int64_t)(id * 100 + i);
+        if (g_replay_mode) {
+            int64_t out = -1;
+            int64_t rc = nq_rev_replay_effect(sym, i, &out);
+            if (rc != 1 || out != expected) {
+                __sync_fetch_and_add(&g_errors, 1);
+            }
+        } else {
+            nq_rev_record_effect(sym, i, expected);
+        }
     }
     return NULL;
 }
 int main(void) {
+    const char* mode = getenv("NOQERI_REV_MODE");
+    g_replay_mode = (mode && strcmp(mode, "replay") == 0);
     pthread_t th[4];
     int ids[4] = {1, 2, 3, 4};
-    for (int i = 0; i < 4; ++i) pthread_create(&th[i], NULL, worker, &ids[i]);
+    if (g_replay_mode) {
+        // Launch in reverse order during replay to exercise out-of-order concurrent thread scheduling
+        for (int i = 3; i >= 0; --i) pthread_create(&th[i], NULL, worker, &ids[i]);
+    } else {
+        for (int i = 0; i < 4; ++i) pthread_create(&th[i], NULL, worker, &ids[i]);
+    }
     for (int i = 0; i < 4; ++i) pthread_join(th[i], NULL);
-    printf("MT_OK\n");
+    if (g_errors != 0) {
+        printf("MT_FAIL:%d\n", g_errors);
+        return 2;
+    }
+    printf(g_replay_mode ? "MT_REPLAY_OK\n" : "MT_RECORD_OK\n");
     return 0;
 }
 EOF
 gcc -O2 -DNQ_APP_NO_MAIN "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/rev_mt_driver.c" -o "$TMP_DIR/rev_mt_bin" -lpthread
 MT_TRACE="$TMP_DIR/mt.nqrev3"
 MT_OUT="$(NOQERI_REV_MODE=record NOQERI_REV_TRACE="$MT_TRACE" "$TMP_DIR/rev_mt_bin")"
-test "$MT_OUT" = "MT_OK"
+test "$MT_OUT" = "MT_RECORD_OK"
 # Header (20 bytes) + 32 events x 40 bytes = 1300 bytes
 MT_SIZE="$(wc -c < "$MT_TRACE" | tr -d ' ')"
 test "$MT_SIZE" = "1300"
-echo "PASS: REV fail-closed record and 4-thread concurrent NQREV3 journal verified ($MT_SIZE bytes)"
+MT_REP="$(NOQERI_REV_MODE=replay NOQERI_REV_TRACE="$MT_TRACE" "$TMP_DIR/rev_mt_bin")"
+test "$MT_REP" = "MT_REPLAY_OK"
+# Tamper middle byte and verify concurrent replay rejects fail-closed
+python3 -c "
+p = '$MT_TRACE'
+b = bytearray(open(p, 'rb').read())
+b[600] ^= 0x01
+open(p, 'wb').write(b)
+"
+if NOQERI_REV_MODE=replay NOQERI_REV_TRACE="$MT_TRACE" "$TMP_DIR/rev_mt_bin" >/dev/null 2>&1; then
+  echo "FAIL: Tampered concurrent NQREV3 journal should have been rejected" >&2
+  exit 1
+fi
+echo "PASS: REV fail-closed record and 4-thread concurrent NQREV3 record+replay verified ($MT_SIZE bytes)"
+
+# 16. Entry-point continuity parity across ALL compile paths + ROC mem=/tasks=/replay=true/unknown/FFI enforcement
+cat > "$TMP_DIR/roc_mem_bad.noqeri" <<'EOF'
+// @roc(caps=none, mem=16)
+export function main(): int {
+    let big: [int; 32]
+    big[0] = 1
+    return big[0]
+}
+EOF
+cat > "$TMP_DIR/roc_tasks_bad.noqeri" <<'EOF'
+// @roc(caps=none, tasks=1)
+function spawn(x: int): int { return x }
+export function main(): int {
+    let a: int = spawn(1)
+    let b: int = spawn(2)
+    return a + b
+}
+EOF
+cat > "$TMP_DIR/roc_replay_ffi_bad.noqeri" <<'EOF'
+// @roc(caps=ffi, replay=true)
+// @tib(own=borrowed, caps=ffi)
+@abi("C") extern function c_ext(p: *u8): int
+export function main(): int { return 0 }
+EOF
+for bad_case in "$TMP_DIR/roc_mem_bad.noqeri" "$TMP_DIR/roc_tasks_bad.noqeri" "$TMP_DIR/roc_replay_ffi_bad.noqeri" "$TMP_DIR/tib_two_bad.noqeri" "$TMP_DIR/lse_narrow.noqeri"; do
+  for mode in check compile compile-arm64 compile-llvm emit-c build-exe; do
+    if [ "$mode" = "check" ]; then
+      if "$COMPILER" check "$bad_case" >/dev/null 2>&1; then
+        echo "FAIL: $mode accepted $bad_case" >&2
+        exit 1
+      fi
+    else
+      if "$COMPILER" "$mode" "$bad_case" "$TMP_DIR/ep_out" >/dev/null 2>&1; then
+        echo "FAIL: $mode accepted $bad_case" >&2
+        exit 1
+      fi
+    fi
+  done
+  if "$COMPILER" shlite check "$bad_case" >/dev/null 2>&1; then
+    echo "FAIL: shlite check accepted $bad_case" >&2
+    exit 1
+  fi
+  if "$COMPILER" shlite compile "$bad_case" "$TMP_DIR/ep_sh.o" >/dev/null 2>&1; then
+    echo "FAIL: shlite compile accepted $bad_case" >&2
+    exit 1
+  fi
+done
+echo "PASS: Full entry-point parity (check/compile/compile-arm64/compile-llvm/emit-c/build-exe/shlite) & ROC mem/tasks/replay+FFI verified"
+
+# 17. LSE scalability (>64 schemas, >32 fields), expanded types, cross-release --schema-lock, fn= migration check & transactional rollback
+python3 - <<PYEOF
+# 70 distinct versioned schemas + one schema with 40 fields
+parts = []
+for s in range(70):
+    parts.append(f"record Many{s}V1 {{\n    v: i32\n}}\n")
+parts.append("record WideV1 {\n")
+for f in range(40):
+    parts.append(f"    f{f}: int\n")
+parts.append("}\nexport function main(): int { return 0 }\n")
+open("$TMP_DIR/lse_scale.noqeri", "w").write("".join(parts))
+PYEOF
+"$COMPILER" check "$TMP_DIR/lse_scale.noqeri" >/dev/null
+
+# Named record type change (Foo -> Bar) and fixed-array narrowing ([i32; 8] -> [i32; 4]) must fail closed
+cat > "$TMP_DIR/lse_rec_bad.noqeri" <<'EOF'
+record Foo { a: int }
+record Bar { a: int }
+record HolderV1 { item: Foo }
+record HolderV2 { item: Bar }
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check "$TMP_DIR/lse_rec_bad.noqeri" >/dev/null 2>&1; then
+  echo "FAIL: LSE should reject incompatible named record field change (Foo -> Bar)" >&2
+  exit 1
+fi
+
+cat > "$TMP_DIR/lse_arr_bad.noqeri" <<'EOF'
+record BufV1 { data: [i32; 8] }
+record BufV2 { data: [i32; 4] }
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check "$TMP_DIR/lse_arr_bad.noqeri" >/dev/null 2>&1; then
+  echo "FAIL: LSE should reject fixed-array narrowing ([i32; 8] -> [i32; 4])" >&2
+  exit 1
+fi
+
+# Migration fn= presence verification
+cat > "$TMP_DIR/lse_fn_missing.noqeri" <<'EOF'
+// @lse(from=1, to=2, fn=migrate_missing)
+record AcctV1 { id: int }
+record AcctV2 { id: i32 }
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check "$TMP_DIR/lse_fn_missing.noqeri" >/dev/null 2>&1; then
+  echo "FAIL: LSE should reject @lse(from=1,to=2,fn=migrate_missing) when function is undefined" >&2
+  exit 1
+fi
+cat > "$TMP_DIR/lse_fn_present.noqeri" <<'EOF'
+// @lse(from=1, to=2, fn=migrate_acct_1_2)
+record AcctV1 { id: int }
+record AcctV2 { id: i32 }
+export function migrate_acct_1_2(v: int): int { return v }
+export function main(): int { return migrate_acct_1_2(0) }
+EOF
+"$COMPILER" check "$TMP_DIR/lse_fn_present.noqeri" >/dev/null
+
+# Cross-release schema lock persistence (Release 1 -> snapshot -> Release 2)
+cat > "$TMP_DIR/rel1.noqeri" <<'EOF'
+record OrderV1 {
+    id: i32
+    cents: int
+}
+export function main(): int { return 0 }
+EOF
+"$COMPILER" continuity snapshot "$TMP_DIR/rel1.noqeri" "$TMP_DIR/rel1.lse.lock"
+grep -q "NQLSE1 schema snapshot" "$TMP_DIR/rel1.lse.lock"
+
+# Release 2: safe evolution (V1 unchanged + V2 widened) passes against rel1.lse.lock
+cat > "$TMP_DIR/rel2_ok.noqeri" <<'EOF'
+record OrderV1 {
+    id: i32
+    cents: int
+}
+record OrderV2 {
+    id: int
+    cents: int
+    tag: int // = 0
+}
+export function main(): int { return 0 }
+EOF
+"$COMPILER" check --schema-lock "$TMP_DIR/rel1.lse.lock" "$TMP_DIR/rel2_ok.noqeri" >/dev/null
+
+# Release 2: mutating already-shipped OrderV1 in-place MUST fail closed against rel1.lse.lock
+cat > "$TMP_DIR/rel2_mutated.noqeri" <<'EOF'
+record OrderV1 {
+    id: i32
+    cents: i32
+}
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check --schema-lock "$TMP_DIR/rel1.lse.lock" "$TMP_DIR/rel2_mutated.noqeri" >/dev/null 2>&1; then
+  echo "FAIL: Cross-release --schema-lock should reject in-place mutation of shipped OrderV1" >&2
+  exit 1
+fi
+
+# Release 2: breaking V2 (without V1 even present in Release 2 source!) MUST fail closed against rel1.lse.lock
+cat > "$TMP_DIR/rel2_break.noqeri" <<'EOF'
+record OrderV2 {
+    id: i32
+}
+export function main(): int { return 0 }
+EOF
+if "$COMPILER" check --schema-lock "$TMP_DIR/rel1.lse.lock" "$TMP_DIR/rel2_break.noqeri" >/dev/null 2>&1; then
+  echo "FAIL: Cross-release --schema-lock should reject breaking OrderV2 against locked OrderV1" >&2
+  exit 1
+fi
+
+# Executable transactional migration + fault-injection rollback test (real compiled Noqeri migration fn)
+cat > "$TMP_DIR/lse_mig_exec.noqeri" <<'EOF'
+// @lse(from=1, to=2, fn=migrate_state_v1_to_v2)
+record StateV1 {
+    id: i32
+    balance: int
+}
+record StateV2 {
+    id: int
+    balance: int
+    tier: int
+}
+export function migrate_state_v1_to_v2(old_id: int, old_bal: int, fail_flag: int, out_tier: *int): int {
+    if fail_flag != 0 { return -1 }
+    unsafe {
+        if old_bal >= 1000 { out_tier[0] = 2 } else { out_tier[0] = 1 }
+    }
+    return old_id + old_bal
+}
+EOF
+"$COMPILER" compile "$TMP_DIR/lse_mig_exec.noqeri" "$TMP_DIR/lse_mig_exec.o"
+cat > "$TMP_DIR/lse_mig_driver.c" <<'EOF'
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+extern int64_t migrate_state_v1_to_v2(int64_t old_id, int64_t old_bal, int64_t fail_flag, int64_t* out_tier);
+typedef struct { uint32_t ver; int32_t id; int64_t balance; } DiskV1;
+typedef struct { uint32_t ver; int64_t id; int64_t balance; int64_t tier; } DiskV2;
+static int run_tx_migrate(const char* path, int fail_flag) {
+    FILE* f = fopen(path, "rb");
+    if (!f) return -10;
+    DiskV1 v1;
+    if (fread(&v1, sizeof(v1), 1, f) != 1 || v1.ver != 1) { fclose(f); return -11; }
+    fclose(f);
+    int64_t tier = 0;
+    int64_t rc = migrate_state_v1_to_v2(v1.id, v1.balance, fail_flag, &tier);
+    if (rc < 0) return -1; // abort before touching live state file -> clean rollback!
+    char tmp[256];
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE* tf = fopen(tmp, "wb");
+    if (!tf) return -12;
+    DiskV2 v2 = {2, (int64_t)v1.id, v1.balance, tier};
+    if (fwrite(&v2, sizeof(v2), 1, tf) != 1 || fflush(tf) != 0) { fclose(tf); remove(tmp); return -13; }
+    fclose(tf);
+    if (rename(tmp, path) != 0) { remove(tmp); return -14; }
+    return 0;
+}
+int main(int argc, char** argv) {
+    const char* path = argv[1];
+    DiskV1 orig = {1, 42, 2500};
+    FILE* f = fopen(path, "wb");
+    fwrite(&orig, sizeof(orig), 1, f);
+    fclose(f);
+    // 1. Fault-injected migration must fail and leave V1 untouched
+    if (run_tx_migrate(path, 1) == 0) return 1;
+    DiskV1 check1;
+    f = fopen(path, "rb"); fread(&check1, sizeof(check1), 1, f); fclose(f);
+    if (check1.ver != 1 || check1.id != 42 || check1.balance != 2500) return 2;
+    // 2. Successful transactional migration upgrades atomically to V2
+    if (run_tx_migrate(path, 0) != 0) return 3;
+    DiskV2 check2;
+    f = fopen(path, "rb"); fread(&check2, sizeof(check2), 1, f); fclose(f);
+    if (check2.ver != 2 || check2.id != 42 || check2.balance != 2500 || check2.tier != 2) return 4;
+    printf("LSE_TX_OK\n");
+    return 0;
+}
+EOF
+gcc -O2 -no-pie -z noexecstack -DNQ_APP_NO_MAIN "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/lse_mig_exec.o" "$TMP_DIR/lse_mig_driver.c" -o "$TMP_DIR/lse_mig_bin" -lpthread
+test "$("$TMP_DIR/lse_mig_bin" "$TMP_DIR/state.bin")" = "LSE_TX_OK"
+echo "PASS: LSE >64 schemas / >32 fields, expanded types, cross-release --schema-lock, fn= check, and transactional migration/rollback verified"
+
+# 18. TIB >64 pointer params (no fixed ceiling) + C, Rust, and Zig aggregate struct ABI qualification
+python3 - <<PYEOF
+owns = ", ".join(["own=borrowed"] * 70)
+params = ", ".join([f"p{i}: *u8" for i in range(70)])
+open("$TMP_DIR/tib_70_ok.noqeri", "w").write(
+    f"// @tib({owns})\n@abi(\"C\") extern function many_ptrs({params}): int\nexport function main(): int {{ return 0 }}\n"
+)
+owns_bad = ", ".join(["own=borrowed"] * 69)
+open("$TMP_DIR/tib_70_bad.noqeri", "w").write(
+    f"// @tib({owns_bad})\n@abi(\"C\") extern function many_ptrs({params}): int\nexport function main(): int {{ return 0 }}\n"
+)
+PYEOF
+"$COMPILER" check "$TMP_DIR/tib_70_ok.noqeri" >/dev/null
+if "$COMPILER" check "$TMP_DIR/tib_70_bad.noqeri" >/dev/null 2>&1; then
+  echo "FAIL: TIB should reject 70 pointer params with only 69 own= annotations" >&2
+  exit 1
+fi
+
+# Real C aggregate struct ABI qualification (mixed i32/i64/u8/i32 alignment & offsets)
+cat > "$TMP_DIR/tib_agg.c" <<'EOF'
+#include <stdint.h>
+#include <stddef.h>
+typedef struct {
+    int32_t id;
+    int64_t amount;
+    uint8_t flags;
+    int32_t tag;
+} LedgerAgg;
+int64_t tib_c_agg_eval(const LedgerAgg* a) {
+    if (!a) return -1;
+    return (int64_t)a->id * 1000 + a->amount + (int64_t)a->flags * 10 + (int64_t)a->tag + (int64_t)sizeof(LedgerAgg);
+}
+EOF
+cat > "$TMP_DIR/tib_agg_caller.noqeri" <<'EOF'
+record LedgerAgg {
+    id: i32
+    amount: i64
+    flags: u8
+    tag: i32
+}
+// @tib(own=borrowed)
+@abi("C") extern function tib_c_agg_eval(a: *LedgerAgg): int
+function run_agg(): int {
+    let x: LedgerAgg
+    x.id = 3 as i32
+    x.amount = 400 as i64
+    x.flags = 5 as u8
+    x.tag = 7 as i32
+    unsafe { return tib_c_agg_eval(&x) }
+}
+print(run_agg())
+EOF
+gcc -O2 -c "$TMP_DIR/tib_agg.c" -o "$TMP_DIR/tib_agg.o"
+"$COMPILER" compile "$TMP_DIR/tib_agg_caller.noqeri" "$TMP_DIR/tib_agg_caller.o"
+gcc -O2 -no-pie -z noexecstack "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/tib_agg_caller.o" "$TMP_DIR/tib_agg.o" -o "$TMP_DIR/tib_agg_bin" -lpthread
+# 3*1000 + 400 + 5*10 + 7 + sizeof(LedgerAgg)=24 => 3481
+AGG_RES="$("$TMP_DIR/tib_agg_bin" | tr -d '\r\n')"
+test "$AGG_RES" = "3481" || { echo "FAIL: C aggregate ABI mismatch! Expected 3481, got '$AGG_RES'" >&2; exit 1; }
+
+# Real Rust #[repr(C)] aggregate struct ABI qualification
+if command -v rustc >/dev/null 2>&1; then
+  cat > "$TMP_DIR/tib_rust_agg.rs" <<'EOF'
+#[repr(C)]
+pub struct LedgerAgg {
+    pub id: i32,
+    pub amount: i64,
+    pub flags: u8,
+    pub tag: i32,
+}
+#[no_mangle]
+pub unsafe extern "C" fn tib_rust_agg_eval(a: *const LedgerAgg) -> i64 {
+    if a.is_null() { return -1; }
+    let r = &*a;
+    (r.id as i64) * 1000 + r.amount + (r.flags as i64) * 10 + (r.tag as i64) + (core::mem::size_of::<LedgerAgg>() as i64)
+}
+EOF
+  cat > "$TMP_DIR/tib_rust_agg_caller.noqeri" <<'EOF'
+record LedgerAgg {
+    id: i32
+    amount: i64
+    flags: u8
+    tag: i32
+}
+// @tib(own=borrowed)
+@abi("Rust") extern function tib_rust_agg_eval(a: *LedgerAgg): int
+function run_ragg(): int {
+    let x: LedgerAgg
+    x.id = 3 as i32
+    x.amount = 400 as i64
+    x.flags = 5 as u8
+    x.tag = 7 as i32
+    unsafe { return tib_rust_agg_eval(&x) }
+}
+print(run_ragg())
+EOF
+  rustc --edition 2021 --crate-type staticlib -O "$TMP_DIR/tib_rust_agg.rs" -o "$TMP_DIR/libtib_rust_agg.a"
+  "$COMPILER" compile "$TMP_DIR/tib_rust_agg_caller.noqeri" "$TMP_DIR/tib_rust_agg_caller.o"
+  gcc -O2 -no-pie -z noexecstack "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/tib_rust_agg_caller.o" "$TMP_DIR/libtib_rust_agg.a" -lpthread -ldl -lm -o "$TMP_DIR/tib_rust_agg_bin"
+  RAGG_RES="$("$TMP_DIR/tib_rust_agg_bin" | tr -d '\r\n')"
+  test "$RAGG_RES" = "3481" || { echo "FAIL: Rust #[repr(C)] aggregate ABI mismatch! Expected 3481, got '$RAGG_RES'" >&2; exit 1; }
+  echo "PASS: TIB real Rust #[repr(C)] aggregate struct ABI layout verified (3481)"
+fi
+
+# Real Zig extern struct ABI qualification (when zig is installed)
+if command -v zig >/dev/null 2>&1; then
+  cat > "$TMP_DIR/tib_zig_agg.zig" <<'EOF'
+pub const LedgerAgg = extern struct {
+    id: i32,
+    amount: i64,
+    flags: u8,
+    tag: i32,
+};
+export fn tib_zig_agg_eval(a: *const LedgerAgg) i64 {
+    return @as(i64, a.id) * 1000 + a.amount + @as(i64, a.flags) * 10 + @as(i64, a.tag) + @as(i64, @sizeOf(LedgerAgg));
+}
+EOF
+  cat > "$TMP_DIR/tib_zig_agg_caller.noqeri" <<'EOF'
+record LedgerAgg {
+    id: i32
+    amount: i64
+    flags: u8
+    tag: i32
+}
+// @tib(own=borrowed)
+@abi("Zig") extern function tib_zig_agg_eval(a: *LedgerAgg): int
+function run_zagg(): int {
+    let x: LedgerAgg
+    x.id = 3 as i32
+    x.amount = 400 as i64
+    x.flags = 5 as u8
+    x.tag = 7 as i32
+    unsafe { return tib_zig_agg_eval(&x) }
+}
+print(run_zagg())
+EOF
+  (cd "$TMP_DIR" && zig build-obj -O ReleaseFast tib_zig_agg.zig)
+  "$COMPILER" compile "$TMP_DIR/tib_zig_agg_caller.noqeri" "$TMP_DIR/tib_zig_agg_caller.o"
+  gcc -O2 -no-pie -z noexecstack "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/tib_zig_agg_caller.o" "$TMP_DIR/tib_zig_agg.o" -lpthread -lm -o "$TMP_DIR/tib_zig_agg_bin"
+  ZAGG_RES="$("$TMP_DIR/tib_zig_agg_bin" | tr -d '\r\n')"
+  test "$ZAGG_RES" = "3481" || { echo "FAIL: Zig extern struct ABI mismatch! Expected 3481, got '$ZAGG_RES'" >&2; exit 1; }
+  echo "PASS: TIB real Zig extern struct ABI layout verified (3481)"
+fi
+echo "PASS: TIB >64 pointer params & C/Rust/Zig aggregate struct ABI layout parity verified (3481)"
 
 echo "[continuity_test] ALL PASSED"

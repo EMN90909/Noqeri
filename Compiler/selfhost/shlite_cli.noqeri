@@ -1,5 +1,6 @@
 module noqeri.compiler.selfhost.shlite_cli
 import "rt_pure.noqeri"
+import "rev_pure_embed.noqeri"
 import "shlite_main.noqeri"
 import "targets.noqeri"
 
@@ -65,6 +66,7 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     let pos: [i64; 8]
     let npos: i64 = 0 as i64
     let flags: int = 0
+    let isRevFlag: bool = false
     let ai: i64 = 2 as i64
     while ai < argc {
         let argPtr: *u8 = nqShliteArg(argv, ai)
@@ -73,9 +75,7 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         if nqPureBytesEq(aslc, slice(flagUnsafe)) {
             flags = flags + 256
         } else if nqPureBytesEq(aslc, slice(flagRev)) {
-            let msg: [u8; 63] = [82 as u8, 69 as u8, 86 as u8, 32 as u8, 106 as u8, 111 as u8, 117 as u8, 114 as u8, 110 as u8, 97 as u8, 108 as u8, 32 as u8, 105 as u8, 110 as u8, 115 as u8, 116 as u8, 114 as u8, 117 as u8, 109 as u8, 101 as u8, 110 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8, 117 as u8, 110 as u8, 97 as u8, 118 as u8, 97 as u8, 105 as u8, 108 as u8, 97 as u8, 98 as u8, 108 as u8, 101 as u8, 32 as u8, 105 as u8, 110 as u8, 32 as u8, 112 as u8, 117 as u8, 114 as u8, 101 as u8, 32 as u8, 110 as u8, 97 as u8, 116 as u8, 105 as u8, 118 as u8, 101 as u8, 32 as u8, 98 as u8, 97 as u8, 99 as u8, 107 as u8, 101 as u8, 110 as u8, 100 as u8, 10 as u8]
-            nqPureWriteFd(2 as i64, slice(msg))
-            return 2 as i64
+            isRevFlag = true
         } else if nqPureBytesEq(aslc, slice(flagDashO)) || nqPureBytesEq(aslc, slice(flagFreestanding)) || nqPureBytesEq(aslc, slice(flagStatic)) {
         } else if nqPureBytesEq(aslc, slice(flagTarget)) && ai + 1 as i64 < argc {
             ai = ai + 1 as i64
@@ -132,6 +132,11 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
     if nqPureBytesEq(cmd, slice(cmdBuildExe)) {
         mode = 9 + 1024 + flags
         fileMode = 493 as i64
+        if isRevFlag {
+            let wrapLen: usize = 0 as usize
+            sPtr = nqPureWrapRevSource(sPtr, sLen, &wrapLen)
+            sLen = wrapLen
+        }
     } else if !nqPureBytesEq(cmd, slice(cmdCompile)) {
         return 2 as i64
     }

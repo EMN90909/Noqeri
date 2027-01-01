@@ -352,7 +352,7 @@ function nqPureCanonicalPath(buf: []u8, n: usize): usize {
 }
 
 function nqPureAppendImportRecursive(path: *u8, out: []u8, pos: *usize, visited: []u64, visitedCount: *usize, depth: int): bool {
-    if depth > 32 || visitedCount[0] >= len(visited) { return false }
+    if depth > 256 || visitedCount[0] >= len(visited) { return false }
     let pLen: usize = nqPureCstrLen(path)
     if pLen == 0 as usize { return false }
     let h: u64 = nqPurePathHash(slice(path, pLen))
@@ -451,7 +451,7 @@ export function nqPureReadWithLocalImports(path: *u8, outLen: *usize): *u8 {
         return rawPtr
     }
 
-    let outCap: usize = 8388608 as usize
+    let outCap: usize = 16777216 as usize
     let outPtr: *u8 = nqPureAlloc(outCap)
     let out: []u8 = slice(outPtr, outCap)
     let pos: usize = 0 as usize
@@ -463,9 +463,13 @@ export function nqPureReadWithLocalImports(path: *u8, outLen: *usize): *u8 {
         98 as u8, 117 as u8, 110 as u8, 100 as u8, 108 as u8, 101 as u8, 10 as u8
     ]
     nqPureAppendBytes(out, &pos, slice(hdr), 0 as usize, 39 as usize)
-    let visited: [u64; 256]
+    let visitedCap: usize = 4096 as usize
+    let visitedPtr: *u64 = null
+    unsafe {
+        visitedPtr = nqPureAlloc(visitedCap * 8 as usize) as *u64
+    }
     let visitedCount: usize = 0 as usize
-    if !nqPureAppendImportRecursive(path, out, &pos, slice(visited), &visitedCount, 0) {
+    if visitedPtr == null || !nqPureAppendImportRecursive(path, out, &pos, slice(visitedPtr, visitedCap), &visitedCount, 0) {
         outLen[0] = rawLen
         return rawPtr
     }

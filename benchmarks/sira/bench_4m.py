@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
+"""
+Honest workspace-scale Sira benchmark.
+Explicitly separates:
+  - Total generated workspace lines vs. actually REACHABLE lines compiled from main.noqeri
+  - Cold compile+link time vs. warm cache hit time vs. incremental rebuild time
+  - Program startup/boot time (binary execution, clearly labeled as NOT compile time)
+Every reachable module is imported and called in main()'s verified checksum.
+"""
 import argparse
 import os
-import resource
 import subprocess
 import sys
 import tempfile
@@ -30,64 +37,117 @@ def pct(vals, p):
     return s[idx]
 
 
-def generate_4m_workspace(root_dir, target_lines=4_000_000):
+def generate_workspace(root_dir, workspace_lines=100_000, reachable_modules=60, funcs_per_reachable=20):
     src_dir = os.path.join(root_dir, "src")
     os.makedirs(src_dir, exist_ok=True)
     with open(os.path.join(root_dir, "project.nqon"), "w") as f:
-        f.write('name: "bench4m"\nversion: "0.1.0"\nkind: "app"\n')
-
-    # 2000 modules x 2000 lines = 4,000,000 lines
-    num_modules = max(20, target_lines // 2000)
-    lines_per_mod = target_lines // num_modules
+        f.write('name: "bench_sira_ws"\nversion: "0.1.0"\nkind: "app"\n')
 
     # Core modules: schema.noqeri, ffi.noqeri, effects.noqeri
-    with open(os.path.join(src_dir, "schema.noqeri"), "w") as f:
-        f.write("// @lse(migrate=true)\nrecord StateV1 {\n    id: i32\n}\n")
-        f.write("record StateV2 {\n    id: int\n    rev: int\n}\n")
-        f.write("export function schema_ver(): int { return 2 }\n")
-
-    with open(os.path.join(src_dir, "ffi.noqeri"), "w") as f:
-        f.write('// @tib(own=borrowed)\n@abi("C") extern function strlen(s: *u8): usize\n')
-        f.write("export function ffi_tag(): int { return 7 }\n")
-
-    with open(os.path.join(src_dir, "effects.noqeri"), "w") as f:
-        f.write("// @roc(caps=clock)\n// @rev(mode=deterministic)\n")
-        f.write("export function effect_tick(x: int): int { return x + 1 }\n")
-
-    # Mid-tier API module
-    with open(os.path.join(src_dir, "api.noqeri"), "w") as f:
-        f.write('import "schema.noqeri"\nimport "ffi.noqeri"\nimport "effects.noqeri"\n')
-        f.write("export function api_compute(v: int): int {\n    return schema_ver() + ffi_tag() + effect_tick(v)\n}\n")
-
-    # Leaf module imported by main
-    with open(os.path.join(src_dir, "leaf.noqeri"), "w") as f:
-        f.write('import "api.noqeri"\n')
-        f.write("function leaf_internal(): int { return 10 }\n")
-        f.write("export function leaf_entry(): int { return api_compute(leaf_internal()) }\n")
-
-    # Generate remaining modules to hit target_lines (realistic DAG partitions)
-    fn_block = "\n".join(
-        [f"export function mfn_{k}(a: int): int {{ return a + {k} }}" for k in range(lines_per_mod - 1)]
+    schema_src = (
+        "// @lse(migrate=true)\n"
+        "record StateV1 {\n    id: i32\n}\n"
+        "record StateV2 {\n    id: int\n    rev: int\n}\n"
+        "export function schema_ver(): int { return 2 }\n"
     )
-    total_lines = 0
-    for idx in range(num_modules):
-        mod_path = os.path.join(src_dir, f"mod_{idx:04d}.noqeri")
-        imp = 'import "api.noqeri"\n' if idx < 200 else f'import "mod_{(idx % 200):04d}.noqeri"\n'
-        content = f"{imp}export function mod_{idx}_id(): int {{ return {idx} }}\n{fn_block}\n"
+    ffi_src = (
+        '// @tib(own=borrowed)\n'
+        '@abi("C") extern function strlen(s: *u8): usize\n'
+        "export function ffi_tag(): int { return 7 }\n"
+    )
+    effects_src = (
+        "// @roc(caps=clock)\n"
+        "// @rev(mode=deterministic)\n"
+        "export function effect_tick(x: int): int { return x + 1 }\n"
+    )
+    api_src = (
+        'import "schema.noqeri"\nimport "ffi.noqeri"\nimport "effects.noqeri"\n'
+        "export function api_compute(v: int): int {\n"
+        "    return schema_ver() + ffi_tag() + effect_tick(v)\n}\n"
+    )
+    leaf_src = (
+        'import "api.noqeri"\n'
+        "function leaf_internal(): int { return 10 }\n"
+        "export function leaf_entry(): int { return api_compute(leaf_internal()) }\n"
+    )
+    for fn, txt in [
+        ("schema.noqeri", schema_src),
+        ("ffi.noqeri", ffi_src),
+        ("effects.noqeri", effects_src),
+        ("api.noqeri", api_src),
+        ("leaf.noqeri", leaf_src),
+    ]:
+        with open(os.path.join(src_dir, fn), "w") as f:
+            f.write(txt)
+
+    reachable_lines = sum(t.count("\n") for t in [schema_src, ffi_src, effects_src, api_src, leaf_src])
+
+    # Reachable module DAG: mod_0000 .. mod_{reachable_modules-1} all transitively imported & called from main.noqeri!
+    expected = (2 + 7 + (10 + 1))
+    for idx in range(reachable_modules):
+        mod_path = os.path.join(src_dir, f"rmod_{idx:04d}.noqeri")
+        imp = 'import "leaf.noqeri"\n' if idx == 0 else f'import "rmod_{(idx - 1):04d}.noqeri"\n'
+        prev_call = "leaf_entry()" if idx == 0 else f"rmod_{(idx - 1)}_sum()"
+        fns = []
+        acc = expected
+        for k in range(funcs_per_reachable):
+            x = (idx + k) % 13
+            a = x + (k % 17) + 1
+            acc += a * 2 - ((k % 5) + 1)
+            fns.append(
+                f"function rfn_{idx}_{k}(x: int): int {{\n"
+                f"    let a: int = x + {(k % 17) + 1}\n"
+                f"    return a * 2 - {(k % 5) + 1}\n"
+                f"}}\n"
+            )
+        expected = acc % 100000
+        calls = "\n".join(f"    acc = acc + rfn_{idx}_{k}({(idx + k) % 13})" for k in range(funcs_per_reachable))
+        content = (
+            f"{imp}"
+            + "".join(fns)
+            + f"export function rmod_{idx}_sum(): int {{\n"
+            + f"    let acc: int = {prev_call}\n"
+            + f"{calls}\n"
+            + "    return acc % 100000\n"
+            + "}\n"
+        )
         with open(mod_path, "w") as f:
             f.write(content)
-        total_lines += content.count("\n")
+        reachable_lines += content.count("\n")
 
+    main_src = (
+        f'import "rmod_{(reachable_modules - 1):04d}.noqeri"\n'
+        f"print(rmod_{(reachable_modules - 1)}_sum())\n"
+    )
     with open(os.path.join(src_dir, "main.noqeri"), "w") as f:
-        f.write('import "leaf.noqeri"\nexport function main(): int { return leaf_entry() - 20 }\n')
+        f.write(main_src)
+    reachable_lines += main_src.count("\n")
 
-    return total_lines
+    # Optional additional workspace background modules (clearly counted separately from reachable_lines!)
+    total_workspace_lines = reachable_lines
+    bg_idx = 0
+    if workspace_lines > reachable_lines:
+        lines_per_bg = 2000
+        bg_fn_block = "\n".join(
+            [f"export function bg_fn_{k}(a: int): int {{ return a + {k} }}" for k in range(lines_per_bg - 2)]
+        )
+        while total_workspace_lines < workspace_lines:
+            bg_path = os.path.join(src_dir, f"bg_mod_{bg_idx:04d}.noqeri")
+            content = f'import "api.noqeri"\nexport function bg_{bg_idx}_id(): int {{ return {bg_idx} }}\n{bg_fn_block}\n'
+            with open(bg_path, "w") as f:
+                f.write(content)
+            total_workspace_lines += content.count("\n")
+            bg_idx += 1
+
+    return total_workspace_lines, reachable_lines, reachable_modules + 6, bg_idx, expected
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--lines", type=int, default=4_000_000)
-    parser.add_argument("--iters", type=int, default=5)
+    parser.add_argument("--lines", type=int, default=100_000, help="Total workspace lines (reachable + background)")
+    parser.add_argument("--reachable-modules", type=int, default=60, help="Reachable transitive modules compiled from main")
+    parser.add_argument("--funcs-per-mod", type=int, default=20, help="Functions per reachable module")
+    parser.add_argument("--iters", type=int, default=3)
     args = parser.parse_args()
 
     root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -98,16 +158,32 @@ def main():
 
     with tempfile.TemporaryDirectory() as td:
         t_gen = time.perf_counter()
-        total_lines = generate_4m_workspace(td, args.lines)
+        ws_lines, reach_lines, reach_mods, bg_mods, expected_sum = generate_workspace(
+            td, args.lines, args.reachable_modules, args.funcs_per_mod
+        )
         gen_s = time.perf_counter() - t_gen
-        print(f"Generated {total_lines:,} lines across workspace in {gen_s:.2f}s")
+        print(
+            f"Generated workspace in {gen_s:.2f}s: "
+            f"reachable={reach_lines:,} lines ({reach_mods} modules compiled from main), "
+            f"total_workspace={ws_lines:,} lines (+{bg_mods} unreachable background modules)"
+        )
 
-        # Initial cold build & warm baseline
+        # Initial cold build (compile + link all reachable modules)
         rc, cold_ms, cold_rss, _, err = measure_cmd([sira, "build"], td)
         if rc != 0:
             print(f"Cold build failed ({rc}): {err}", file=sys.stderr)
             return 1
-        print(f"Cold build: {cold_ms:.2f} ms, maxRSS={cold_rss:.2f} MB")
+        print(f"Cold build (reachable={reach_lines:,}L): {cold_ms:.2f} ms, maxRSS={cold_rss:.2f} MB")
+
+        # Program startup/boot time + exact runtime checksum verification (explicitly separate from compile time!)
+        exe_path = os.path.join(td, "target", "linux", "debug", "bench_sira_ws")
+        boot_lat = []
+        for _ in range(args.iters):
+            rc, dt, _, out, _ = measure_cmd([exe_path], td)
+            assert rc == 0, f"Compiled binary exited {rc}"
+            assert out.strip() == str(expected_sum), f"Reachable checksum mismatch: got {out.strip()!r}, expected {expected_sum}"
+            boot_lat.append(dt)
+        print(f"Program startup/boot (NOT compile time, checksum={expected_sum} verified, n={args.iters}): p50={pct(boot_lat, 50):.2f}ms")
 
         # Warm check & warm build baselines
         warm_check_lat, warm_check_rss = [], []
@@ -123,18 +199,18 @@ def main():
             warm_build_rss.append(rss)
 
         print(
-            f"Warm check (n={args.iters}): p50={pct(warm_check_lat, 50):.2f}ms "
+            f"Warm check (reachable={reach_lines:,}L, n={args.iters}): p50={pct(warm_check_lat, 50):.2f}ms "
             f"p95={pct(warm_check_lat, 95):.2f}ms maxRSS={max(warm_check_rss):.2f}MB"
         )
         print(
-            f"Warm build (n={args.iters}): p50={pct(warm_build_lat, 50):.2f}ms "
+            f"Warm cache-hit build (n={args.iters}): p50={pct(warm_build_lat, 50):.2f}ms "
             f"p95={pct(warm_build_lat, 95):.2f}ms maxRSS={max(warm_build_rss):.2f}MB"
         )
 
-        # 5 incremental edit scenarios
+        # 5 incremental edit scenarios on REACHABLE modules
         scenarios = [
             (
-                "isolated_edit",
+                "isolated_leaf_edit",
                 os.path.join(td, "src", "leaf.noqeri"),
                 'import "api.noqeri"\nfunction leaf_internal(): int {{ return {v} }}\nexport function leaf_entry(): int {{ return api_compute(leaf_internal()) }}\n',
             ),
@@ -160,8 +236,8 @@ def main():
             ),
         ]
 
-        print("\nScenario                  | Check p50/p95 (ms) | Build p50/p95 (ms) | Check RSS | Build RSS")
-        print("-" * 92)
+        print("\nScenario                  | Check p50/p95 (ms) | Rebuild p50/p95 (ms) | Check RSS | Build RSS")
+        print("-" * 94)
         for name, path, tmpl in scenarios:
             chk_t, chk_r, bld_t, bld_r = [], [], [], []
             for it in range(1, args.iters + 1):
@@ -179,7 +255,7 @@ def main():
 
             print(
                 f"{name:<25} | {pct(chk_t,50):6.2f} / {pct(chk_t,95):6.2f}   | "
-                f"{pct(bld_t,50):6.2f} / {pct(bld_t,95):6.2f}   | "
+                f"{pct(bld_t,50):6.2f} / {pct(bld_t,95):6.2f}     | "
                 f"{max(chk_r):6.2f} MB | {max(bld_r):6.2f} MB"
             )
     return 0
