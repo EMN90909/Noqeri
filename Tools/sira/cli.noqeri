@@ -15,9 +15,13 @@ extern function nqHostWriteStderr(ptr: *u8, len: usize): void
 // @tib(own=borrowed)
 extern function nqHostFileExists(path: *u8): int
 // @tib(own=borrowed)
+extern function nqHostFileSize(path: *u8): isize
+// @tib(own=borrowed)
 extern function nqHostMkdirP(path: *u8): int
 // @tib(own=borrowed, own=borrowed)
 extern function nqHostReadFile(path: *u8, outPtr: *u8, cap: usize): isize
+// @tib(ret=owned)
+extern function nqHostAlloc(bytes: usize): isize
 // @tib(own=borrowed, own=borrowed)
 extern function nqHostWriteFile(path: *u8, dataPtr: *u8, len: usize): int
 // @tib(own=borrowed)
@@ -104,6 +108,37 @@ function nqCliArg(buf: []u8, idx: usize, out: []u8): usize {
     }
     out[0] = 0 as u8
     return 0 as usize
+}
+
+function nqCliArgLen(buf: []u8, idx: usize): usize {
+    let cur: usize = 0 as usize
+    let i: usize = 0 as usize
+    while i < len(buf) {
+        let s: usize = i
+        while i < len(buf) && buf[i] != 0 as u8 { i = i + 1 as usize }
+        if cur == idx { return i - s }
+        cur = cur + 1 as usize
+        i = i + 1 as usize
+    }
+    return 0 as usize
+}
+
+// Read exactly the file's current length. The returned storage belongs to
+// the native arena and therefore has no Sira-specific maximum size.
+function nqCliReadDynamic(path: *u8, outLen: *usize): *u8 {
+    let size: isize = nqHostFileSize(path)
+    if size < 0 as isize { outLen[0] = 0 as usize return null }
+    let cap: usize = size as usize + 1 as usize
+    let p: *u8 = nqHostAlloc(cap) as *u8
+    let got: isize = nqHostReadFile(path, p, size as usize)
+    if got < 0 as isize { outLen[0] = 0 as usize return null }
+    p[got as usize] = 0 as u8
+    outLen[0] = got as usize
+    return p
+}
+
+function nqCliDynamicOutputCap(sourceLen: usize, multiplier: usize, extra: usize): usize {
+    return sourceLen * multiplier + extra
 }
 
 function nqCliAppend(dst: []u8, pos: usize, src: []u8): usize {
@@ -220,15 +255,15 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
 
     let pMan: [u8; 32]
     nqCliManPath(slice(pMan))
-    let mBuf: [u8; 16384]
-    let mLen: isize = 0 as isize
+    let mLen: usize = 0 as usize
+    let mBuf: *u8 = null
     if nqHostFileExists(&pMan[0]) != 0 {
-        mLen = nqHostReadFile(&pMan[0], &mBuf[0], 16384 as usize)
-        if mLen <= 0 as isize { return 1 }
+        mBuf = nqCliReadDynamic(&pMan[0], &mLen)
+        if mBuf == null || mLen == 0 as usize { return 1 }
         let info: NqSiraManifestInfo
-        if nqSiraParseManifest(slice(mBuf, mLen as usize), &info) != 0 as isize { return 1 }
-        nameLen = nqCliExtractField(slice(mBuf, mLen as usize), 0x656d616e as u64, 4 as usize, outName, 0x707061 as u64, 3 as usize)
-        verLen = nqCliExtractField(slice(mBuf, mLen as usize), 0x6e6f6973726576 as u64, 7 as usize, outVer, 0x302e312e30 as u64, 5 as usize)
+        if nqSiraParseManifest(slice(mBuf, mLen), &info) != 0 as isize { return 1 }
+        nameLen = nqCliExtractField(slice(mBuf, mLen), 0x656d616e as u64, 4 as usize, outName, 0x707061 as u64, 3 as usize)
+        verLen = nqCliExtractField(slice(mBuf, mLen), 0x6e6f6973726576 as u64, 7 as usize, outVer, 0x302e312e30 as u64, 5 as usize)
         if info.isLib { isLib = true }
     }
 
@@ -256,25 +291,24 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
     if isLib && nqHostFileExists(&pLib[0]) != 0 { entryPtr = &pLib[0] }
     else if nqHostFileExists(&pMain[0]) == 0 { return 1 }
 
-    let srcBuf: [u8; 262144]
-    let srcLen: isize = nqHostReadFile(entryPtr, &srcBuf[0], 262144 as usize)
-    if srcLen <= 0 as isize { return 1 }
+    let srcLen: usize = 0 as usize
+    let srcBuf: *u8 = nqCliReadDynamic(entryPtr, &srcLen)
+    if srcBuf == null || srcLen == 0 as usize { return 1 }
 
     let pLock: [u8; 32]
     let lkp: usize = nqCliPack(slice(pLock), 0 as usize, 0x6c2e697265716f6e as u64, 8 as usize)
     nqCliPack(slice(pLock), lkp, 0x6b636f as u64, 3 as usize)
-    let lBuf: [u8; 16384]
-    let lLen: isize = 0 as isize
+    let lLen: usize = 0 as usize
+    let lBuf: *u8 = null
     if nqHostFileExists(&pLock[0]) != 0 {
-        lLen = nqHostReadFile(&pLock[0], &lBuf[0], 16384 as usize)
-        if lLen < 0 as isize { lLen = 0 as isize }
+        lBuf = nqCliReadDynamic(&pLock[0], &lLen)
     }
 
     let profId: int = 0
     if useShlite { profId = 1 }
     let optLvl: int = 1
     if isRelease { optLvl = 2 }
-    let key: u64 = nqSiraComputeCacheKeyFull(slice(srcBuf, srcLen as usize), slice(mBuf, mLen as usize), slice(lBuf, lLen as usize), tid, profId, optLvl)
+    let key: u64 = nqSiraComputeCacheKeyFull(slice(srcBuf, srcLen), slice(mBuf, mLen), slice(lBuf, lLen), tid, profId, optLvl)
     let hexBuf: [u8; 16]
     if nqSiraFormatHex64(key, slice(hexBuf)) != 16 as isize { return 1 }
 
@@ -324,19 +358,21 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
         nqHostMkdirP(&outDir[0])
         nqHostMkdirP(&tcDir[0])
 
-        let objBuf: [u8; 1048576]
+        let objCap: usize = nqCliDynamicOutputCap(srcLen, 64 as usize, 1048576 as usize)
+        if objCap == 0 as usize { return 1 }
+        let objBuf: *u8 = nqHostAlloc(objCap) as *u8
         let baseMode: int = 6
         if useShlite { baseMode = 9 }
         else if tid == 1 { baseMode = 7 }
         let flags: int = 0
         if allowUnsafe { flags = 256 }
-        let objLen: isize = nqHostCompileSource(baseMode + flags, &srcBuf[0], srcLen as usize, &objBuf[0], 1048576 as usize)
+        let objLen: isize = nqHostCompileSource(baseMode + flags, srcBuf, srcLen, objBuf, objCap)
         if objLen <= 4 as isize || objBuf[0] != 127 as u8 || objBuf[1] != 69 as u8 { return 1 }
         if isLib {
-            if nqHostWriteFile(&outArt[0], &objBuf[0], objLen as usize) != 0 { return 1 }
+            if nqHostWriteFile(&outArt[0], objBuf, objLen as usize) != 0 { return 1 }
         } else {
-            let hasMain: int = nqHostBufferHasMainElf64(&objBuf[0], objLen as usize)
-            if nqHostLinkElf(&objBuf[0], objLen as usize, &outArt[0], tid, hasMain) != 0 { return 1 }
+            let hasMain: int = nqHostBufferHasMainElf64(objBuf, objLen as usize)
+            if nqHostLinkElf(objBuf, objLen as usize, &outArt[0], tid, hasMain) != 0 { return 1 }
         }
         let okData: [u8; 4]
         nqCliPack(slice(okData), 0 as usize, 0x0a6b6f as u64, 3 as usize)
@@ -558,10 +594,10 @@ export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bo
         nqCliManPath(slice(pMan))
         let mOk: bool = true
         if nqHostFileExists(&pMan[0]) != 0 {
-            let mb: [u8; 16384]
-            let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
+            let ml: usize = 0 as usize
+            let mb: *u8 = nqCliReadDynamic(&pMan[0], &ml)
             let info: NqSiraManifestInfo
-            if ml <= 0 as isize || nqSiraParseManifest(slice(mb, ml as usize), &info) != 0 as isize { mOk = false }
+            if mb == null || ml == 0 as usize || nqSiraParseManifest(slice(mb, ml), &info) != 0 as isize { mOk = false }
         }
         let kCc: [u8; 4] nqCliPack(slice(kCc), 0 as usize, 0x6363 as u64, 2 as usize)
         if st == 0 as isize && mOk && nqHostHasTool(&kCc[0]) != 0 {
@@ -657,12 +693,12 @@ export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bo
         let pMain: [u8; 32]
         let pmp: usize = nqCliPack(slice(pMain), 0 as usize, 0x69616d2f637273 as u64, 7 as usize)
         nqCliPack(slice(pMain), pmp, 0x697265716f6e2e6e as u64, 8 as usize)
-        let srcBuf: [u8; 262144]
-        let slen: isize = nqHostReadFile(&pMain[0], &srcBuf[0], 262144 as usize)
-        if slen <= 0 as isize { return 1 }
+        let slen: usize = 0 as usize
+        let srcBuf: *u8 = nqCliReadDynamic(&pMain[0], &slen)
+        if srcBuf == null || slen == 0 as usize { return 1 }
         let m: int = 1
         if allowUnsafe { m = 257 }
-        if nqHostCompileSource(m, &srcBuf[0], slen as usize, null, 0 as usize) < 0 as isize { return 1 }
+        if nqHostCompileSource(m, srcBuf, slen, null, 0 as usize) < 0 as isize { return 1 }
         return 0
     }
     if nqCliEqPack(cmd, 0x74736574 as u64, 4 as usize, 0 as u64, 0 as usize) {
@@ -677,19 +713,21 @@ export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bo
         nqCliPack(slice(pMain), pmp, 0x697265716f6e2e6e as u64, 8 as usize)
         let ep: *u8 = &pMain[0]
         if nPos > 0 { ep = &pos1Buf[0] }
-        let srcBuf: [u8; 262144]
-        let slen: isize = nqHostReadFile(ep, &srcBuf[0], 262144 as usize)
-        if slen <= 0 as isize { return 1 }
-        let outBuf: [u8; 262144]
-        let wr: isize = nqHostCompileSource(14, &srcBuf[0], slen as usize, &outBuf[0], 262144 as usize)
+        let slen: usize = 0 as usize
+        let srcBuf: *u8 = nqCliReadDynamic(ep, &slen)
+        if srcBuf == null || slen == 0 as usize { return 1 }
+        let outCap: usize = nqCliDynamicOutputCap(slen, 2 as usize, 4096 as usize)
+        if outCap == 0 as usize { return 1 }
+        let outBuf: *u8 = nqHostAlloc(outCap) as *u8
+        let wr: isize = nqHostCompileSource(14, srcBuf, slen, outBuf, outCap)
         if wr <= 0 as isize { return 1 }
         if checkOnly {
-            if wr != slen { return 1 }
+            if wr != slen as isize { return 1 }
             let ci: usize = 0 as usize
-            while ci < slen as usize { if srcBuf[ci] != outBuf[ci] { return 1 } ci = ci + 1 as usize }
+            while ci < slen { if srcBuf[ci] != outBuf[ci] { return 1 } ci = ci + 1 as usize }
             return 0
         }
-        return nqHostWriteFile(ep, &outBuf[0], wr as usize)
+        return nqHostWriteFile(ep, outBuf, wr as usize)
     }
     if nqCliEqPack(cmd, 0x6567616b636170 as u64, 7 as usize, 0 as u64, 0 as usize) {
         let art: [u8; 512] let nm: [u8; 128] let vr: [u8; 64] let tid: int = 0
@@ -701,10 +739,10 @@ export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bo
             fId = 1
             let pMan: [u8; 32]
             nqCliManPath(slice(pMan))
-            let mb: [u8; 16384]
-            let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
-            if ml <= 0 as isize { return 1 }
-            debLen = nqSiraEmitDebControl(slice(mb, ml as usize), tid, slice(debCtrl))
+            let ml: usize = 0 as usize
+            let mb: *u8 = nqCliReadDynamic(&pMan[0], &ml)
+            if mb == null || ml == 0 as usize { return 1 }
+            debLen = nqSiraEmitDebControl(slice(mb, ml), tid, slice(debCtrl))
             if debLen <= 0 as isize { return 1 }
         }
         let tn: [u8; 8]
@@ -721,11 +759,11 @@ export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bo
         let pLock: [u8; 16]
         let plp: usize = nqCliPack(slice(pLock), 0 as usize, 0x6c2e697265716f6e as u64, 8 as usize)
         nqCliPack(slice(pLock), plp, 0x6b636f as u64, 3 as usize)
-        let mb: [u8; 16384]
-        let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
-        if ml <= 0 as isize { return 1 }
+        let ml: usize = 0 as usize
+        let mb: *u8 = nqCliReadDynamic(&pMan[0], &ml)
+        if mb == null || ml == 0 as usize { return 1 }
         if nqCliEqPack(cmd, 0x65657274 as u64, 4 as usize, 0 as u64, 0 as usize) {
-            nqHostWriteStdout(&mb[0], ml as usize)
+            nqHostWriteStdout(mb, ml)
             return 0
         }
         if nqCliEqPack(cmd, 0x646461 as u64, 3 as usize, 0 as u64, 0 as usize) {
@@ -733,7 +771,7 @@ export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bo
             let vp: usize = pos2Len
             if vp == 0 as usize { vp = nqCliPack(slice(pos2Buf), 0 as usize, 0x302e312e30 as u64, 5 as usize) }
             let nb: [u8; 16384]
-            let np: usize = nqCliAppend(slice(nb), 0 as usize, slice(mb, ml as usize))
+            let np: usize = nqCliAppend(slice(nb), 0 as usize, slice(mb, ml))
             np = nqCliPack(slice(nb), np, 0x22207065640a as u64, 6 as usize) // "\ndep \""
             np = nqCliAppend(slice(nb), np, slice(pos1Buf, pos1Len))
             np = nqCliPack(slice(nb), np, 0x22203d2022 as u64, 5 as usize) // "\" = \""
@@ -787,9 +825,9 @@ export function nqSiraCliEntry(argsBuf: []u8, argCount: usize, shliteDefault: bo
             let nl: usize = nqCliPack(slice(nm), 0 as usize, 0x707061 as u64, 3 as usize)
             let pMan: [u8; 32] nqCliManPath(slice(pMan))
             if nqHostFileExists(&pMan[0]) != 0 {
-                let mb: [u8; 16384]
-                let ml: isize = nqHostReadFile(&pMan[0], &mb[0], 16384 as usize)
-                if ml > 0 as isize { nl = nqCliExtractField(slice(mb, ml as usize), 0x656d616e as u64, 4 as usize, slice(nm), 0x707061 as u64, 3 as usize) }
+                let ml: usize = 0 as usize
+                let mb: *u8 = nqCliReadDynamic(&pMan[0], &ml)
+                if mb != null && ml > 0 as usize { nl = nqCliExtractField(slice(mb, ml), 0x656d616e as u64, 4 as usize, slice(nm), 0x707061 as u64, 3 as usize) }
             }
             let dst: [u8; 512]
             let dp: usize = nqCliAppend(slice(dst), 0 as usize, slice(binDir, bp))

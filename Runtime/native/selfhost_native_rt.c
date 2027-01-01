@@ -388,6 +388,23 @@ int64_t nqHostReadFile(const char* path, uint8_t* out, size_t cap) {
     return (int64_t)total;
 }
 
+/* Sira asks for the exact size before allocating its Noqeri-owned buffer.
+ * Keep the legacy bounded reader for other callers, but do not make Sira
+ * guess a project/source/lock-file size. */
+int64_t nqHostFileSize(const char* path) {
+    if (!path) return -1;
+    FILE* f = fopen(path, "rb");
+    if (!f) return -1;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return -1; }
+    long size = ftell(f);
+    fclose(f);
+    return size < 0 ? -1 : (int64_t)size;
+}
+
+uint8_t* nqHostAlloc(size_t size) {
+    return size ? (uint8_t*)malloc(size) : NULL;
+}
+
 int32_t nqHostWriteFile(const char* path, const uint8_t* data, size_t len) {
     if (!path) return -1;
     FILE* f = fopen(path, "wb");
@@ -645,21 +662,25 @@ static int run_sira_cli(int argc, char** argv, int idx, int shlite_default) {
         char sira_bin[512];
         sira_find_sibling(argc > 0 ? argv[0] : NULL, "sira", sira_bin, sizeof(sira_bin));
         if (sira_file_exists(sira_bin)) {
-            char* sargs[64];
+            char** sargs = (char**)calloc((size_t)(argc - idx + 2), sizeof(char*));
+            if (!sargs) return 1;
             sargs[0] = sira_bin;
             int k = 1;
-            for (int i = idx; i < argc && k < 63; ++i) sargs[k++] = argv[i];
+            for (int i = idx; i < argc; ++i) sargs[k++] = argv[i];
             sargs[k] = NULL;
             execv(sira_bin, sargs);
+            free(sargs);
         }
     }
     if (!nqNativeMainDispatch) return 1;
-    uint8_t args_buf[4096];
+    size_t args_cap = 1;
+    for (int i = idx; i < argc; ++i) args_cap += strlen(argv[i]) + 1;
+    uint8_t* args_buf = (uint8_t*)malloc(args_cap);
+    if (!args_buf) return 1;
     size_t pos = 0;
     size_t count = 0;
     for (int i = idx; i < argc; ++i) {
         size_t al = strlen(argv[i]);
-        if (pos + al + 1 > sizeof(args_buf)) break;
         memcpy(args_buf + pos, argv[i], al);
         pos += al;
         args_buf[pos++] = '\0';
@@ -667,7 +688,9 @@ static int run_sira_cli(int argc, char** argv, int idx, int shlite_default) {
     }
     if (pos == 0) { args_buf[0] = '\0'; pos = 1; }
     int mode = 15 + 6 * 16 + (shlite_default ? 256 : 0);
-    return (int)nqNativeMainDispatch(mode, args_buf, pos, NULL, count);
+    int rc = (int)nqNativeMainDispatch(mode, args_buf, pos, NULL, count);
+    free(args_buf);
+    return rc;
 }
 
 static uint16_t rd_u16(const uint8_t* p) {
