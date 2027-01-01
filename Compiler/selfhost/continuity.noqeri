@@ -1,5 +1,4 @@
 module noqeri.compiler.selfhost.continuity
-import "nir.noqeri"
 import "lexer.noqeri"
 
 // Noqeri Continuity — Canonical Side-Table Metadata Model for ROC + LSE + TIB.

@@ -763,8 +763,23 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
                     if functions[fi2].symbol == ins.symbol { targetFnIdx = fi2 as isize break }
                     fi2 = fi2 + 1 as usize
                 }
+                if arity > 64 as usize || pendingCount != arity { return -45 as isize }
                 let regArgs: usize = arity
-                if regArgs > 8 as usize { return -45 as isize }
+                let stackBytes: usize = 0 as usize
+                if arity > 8 as usize {
+                    regArgs = 8 as usize
+                    stackBytes = nqA64AlignUp((arity-8 as usize)*8 as usize,16 as usize)
+                    if !nqA64EmitSubImm(slice(textBuf),&textPos,31,31,stackBytes) { return -2 as isize }
+                    let siArg: usize = 8 as usize
+                    while siArg < arity {
+                        let r: isize = pendingArgRegs[siArg]
+                        if r < 0 as isize { return -45 as isize }
+                        if !nqA64EmitLoadFp(slice(textBuf),&textPos,16,regBaseOff+(r as usize)*8 as usize) { return -2 as isize }
+                        // STR x16,[sp,#(8*(siArg-8))], AAPCS64 stack slot.
+                        if !nqA64Put32(slice(textBuf),&textPos,0xf90003f0 as u32+((siArg-8 as usize) as u32)*1024 as u32) { return -2 as isize }
+                        siArg = siArg+1 as usize
+                    }
+                }
                 let ai: usize = 0 as usize
                 while ai < regArgs {
                     if !nqA64EmitLoadFp(slice(textBuf), &textPos, ai as int, regBaseOff + (pendingArgRegs[ai] as usize) * 8 as usize) { return -2 as isize }
@@ -795,6 +810,7 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
                 }
                 if !nqA64AddRela(slice(textRelas), &textRelaCount, textPos as u64, callSym as u32, 283 as u32, 0 as i64) { return -3 as isize }
                 if !nqA64Put32(slice(textBuf), &textPos, 0x94000000 as u32) { return -2 as isize } // BL 0
+                if stackBytes > 0 as usize && !nqA64EmitAddImm(slice(textBuf),&textPos,31,31,stackBytes) { return -2 as isize }
                 if ins.dest >= 0 as isize {
                     if !nqA64EmitStoreFp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
                 }

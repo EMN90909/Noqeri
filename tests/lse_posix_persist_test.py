@@ -12,6 +12,9 @@ import tempfile
 root=pathlib.Path(__file__).resolve().parents[1]
 compiler=pathlib.Path(sys.argv[1]).resolve()
 key=bytes(32)
+arm64="--arm64" in sys.argv[2:]
+prefix=["qemu-aarch64"] if arm64 else []
+cc=["aarch64-linux-gnu-gcc","-static"] if arm64 else ["cc","-no-pie"]
 def envelope(version,generation,fields,payload):
     h=14695981039346656037
     values=[77,version]
@@ -34,14 +37,14 @@ with tempfile.TemporaryDirectory() as td:
 int64_t host_dirfd(void){return open(getenv("NQ_LSE_TEST_DIR"),O_RDONLY|O_DIRECTORY|O_CLOEXEC);}
 int64_t host_phase(void){return atoi(getenv("NQ_LSE_TEST_PHASE"));}
 """)
-    subprocess.run([str(compiler),"compile","--unsafe",str(root/"tests/lse_posix_persist.noqeri"),str(obj)],check=True,timeout=90)
+    subprocess.run([str(compiler),"compile-arm64" if arm64 else "compile","--unsafe",str(root/"tests/lse_posix_persist.noqeri"),str(obj)],check=True,timeout=90)
     for exe,flag in [(normal,[]),(fault,["-DNQ_LSE_TEST_FAIL_BEFORE_RENAME"]),(crash,["-DNQ_LSE_TEST_CRASH_BEFORE_RENAME"]),(uncertain,["-DNQ_LSE_TEST_UNCERTAIN_AFTER_RENAME"])]:
-        subprocess.run(["cc","-O2","-no-pie","-z","noexecstack"]+flag+
+        subprocess.run(cc+["-O2","-z","noexecstack"]+flag+
                        [str(root/"Runtime/native/selfhost_app_rt.c"),str(root/"Runtime/native/lse_atomic_posix.c"),str(host),str(obj),"-o",str(exe)],check=True,timeout=90)
     def env(directory,phase):
         return dict(os.environ,NQ_LSE_TEST_DIR=str(directory),NQ_LSE_TEST_PHASE=str(phase))
     def run(exe,directory,phase):
-        return int(subprocess.check_output([str(exe)],env=env(directory,phase),text=True,timeout=20).strip())
+        return int(subprocess.check_output(prefix+[str(exe)],env=env(directory,phase),text=True,timeout=20).strip())
     work=d/"state";work.mkdir(mode=0o700);state=work/"state.nqlse"
     assert run(normal,work,0)==0 and state.read_bytes()==old
     assert run(normal,work,0)==1 and state.read_bytes()==old
@@ -50,13 +53,13 @@ int64_t host_phase(void){return atoi(getenv("NQ_LSE_TEST_PHASE"));}
     # A process dies after writing and fsyncing the staging file, before
     # rename. The original authenticated generation remains visible; the
     # uncommitted staging file cannot be read as committed state.
-    dead=subprocess.run([str(crash)],env=env(work,1),capture_output=True,timeout=20)
+    dead=subprocess.run(prefix+[str(crash)],env=env(work,1),capture_output=True,timeout=20)
     assert dead.returncode==77 and state.read_bytes()==old
     orphan=list(work.glob(".state.*.tmp"))
     assert len(orphan)==1 and orphan[0].read_bytes()==new
     # Independent processes start with the exact same authenticated expected
     # generation; only one wins the locked compare-and-swap.
-    children=[subprocess.Popen([str(normal)],env=env(work,1),text=True,stdout=subprocess.PIPE) for _ in range(2)]
+    children=[subprocess.Popen(prefix+[str(normal)],env=env(work,1),text=True,stdout=subprocess.PIPE) for _ in range(2)]
     results=[int(p.communicate(timeout=20)[0]) for p in children]
     assert sorted(results)==[0,1] and all(p.returncode==0 for p in children),results
     assert state.read_bytes()==new and list(work.glob(".state.*.tmp"))==orphan
