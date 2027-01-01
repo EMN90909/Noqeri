@@ -2191,11 +2191,35 @@ function nqX64EmitRocMemoryLimit(textBuf: []u8,textPos: *usize,limit: u64): bool
     return nqX64EmitBytes(textBuf,textPos,slice(code))
 }
 
+// RLIMIT_CPU, process CPU seconds (not elapsed wall time). Both limits
+// are tightened before main. An inherited zero budget rejects immediately.
+// On Linux the hard ceiling terminates a CPU-bound process via SIGKILL.
+function nqX64EmitRocCpuLimit(textBuf: []u8,textPos: *usize,limit: u64): bool {
+    let code: [u8;102] = [
+        0x48 as u8, 0x83 as u8, 0xec as u8, 0x10 as u8, 0xb8 as u8, 0x61 as u8, 0x00 as u8, 0x00 as u8,
+        0x00 as u8, 0x31 as u8, 0xff as u8, 0x48 as u8, 0x89 as u8, 0xe6 as u8, 0x0f as u8, 0x05 as u8,
+        0x48 as u8, 0x85 as u8, 0xc0 as u8, 0x75 as u8, 0x43 as u8, 0x48 as u8, 0xba as u8, 0x00 as u8,
+        0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x48 as u8,
+        0x39 as u8, 0x14 as u8, 0x24 as u8, 0x48 as u8, 0x0f as u8, 0x42 as u8, 0x14 as u8, 0x24 as u8,
+        0x48 as u8, 0x39 as u8, 0x54 as u8, 0x24 as u8, 0x08 as u8, 0x48 as u8, 0x0f as u8, 0x42 as u8,
+        0x54 as u8, 0x24 as u8, 0x08 as u8, 0x48 as u8, 0x85 as u8, 0xd2 as u8, 0x74 as u8, 0x20 as u8,
+        0x48 as u8, 0x89 as u8, 0x14 as u8, 0x24 as u8, 0x48 as u8, 0x89 as u8, 0x54 as u8, 0x24 as u8,
+        0x08 as u8, 0xb8 as u8, 0xa0 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x31 as u8, 0xff as u8,
+        0x48 as u8, 0x89 as u8, 0xe6 as u8, 0x0f as u8, 0x05 as u8, 0x48 as u8, 0x85 as u8, 0xc0 as u8,
+        0x75 as u8, 0x06 as u8, 0x48 as u8, 0x83 as u8, 0xc4 as u8, 0x10 as u8, 0xeb as u8, 0x0e as u8,
+        0xbf as u8, 0x68 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0xb8 as u8, 0x3c as u8, 0x00 as u8,
+        0x00 as u8, 0x00 as u8, 0x0f as u8, 0x05 as u8, 0x0f as u8, 0x0b as u8
+    ]
+    let immediate: usize = 23 as usize
+    if !nqX64PutI64(slice(code),&immediate,limit as i64) { return false }
+    return nqX64EmitBytes(textBuf,textPos,slice(code))
+}
+
 function nqElfFinishExecutable64(buffer: []u8, target: int, entrySymName: []u8,
         textBuf: []u8, textPosIn: usize, rodataBuf: []u8, rodataPos: usize, dataBuf: []u8, dataPos: usize,
         strtabBuf: []u8, strtabPos: usize, syms: []NqX64Sym, symCount: usize,
         textRelas: []NqX64Rela, textRelaCountIn: usize, dataRelas: []NqX64Rela, dataRelaCount: usize,
-        lastFnSymIdx: usize, memoryLimit: u64): isize {
+        lastFnSymIdx: usize, memoryLimit: u64, cpuLimit: u64): isize {
     let textPos: usize = textPosIn
     let textRelaCount: usize = textRelaCountIn
     let rtPrintLit: [u8; 15] = [110 as u8, 113 as u8, 95 as u8, 114 as u8, 116 as u8, 95 as u8, 112 as u8, 114 as u8, 105 as u8, 110 as u8, 116 as u8, 95 as u8, 105 as u8, 54 as u8, 52 as u8]
@@ -2274,6 +2298,7 @@ function nqElfFinishExecutable64(buffer: []u8, target: int, entrySymName: []u8,
 
     let startOff: usize = textPos
     if memoryLimit > 0 as u64 && !nqX64EmitRocMemoryLimit(textBuf,&textPos,memoryLimit) { return -2 as isize }
+    if cpuLimit > 0 as u64 && !nqX64EmitRocCpuLimit(textBuf,&textPos,cpuLimit) { return -2 as isize }
     let startPre: [u8; 13] = [
         0x48 as u8, 0x8b as u8, 0x3c as u8, 0x24 as u8,
         0x48 as u8, 0x8d as u8, 0x74 as u8, 0x24 as u8, 0x08 as u8,
@@ -2387,7 +2412,7 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
     if len(functions) == 0 as usize { return -1 as isize }
     let contract: NqRocContract
     nqRocParseSourceContract(source,&contract)
-    if contract.memoryLimitBytes > 0 as u64 && !emitExec { return nqContErrRoc() }
+    if (contract.memoryLimitBytes > 0 as u64 || contract.cpuLimitSeconds > 0 as u64) && !emitExec { return nqContErrRoc() }
 
     // Section buffers (allocated via arena when compiled natively)
     let textBuf: [u8; 4194304]
@@ -4807,7 +4832,7 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
             slice(textBuf), textPos, slice(rodataBuf), rodataPos, slice(dataBuf), dataPos,
             slice(strtabBuf), strtabPos, slice(syms), symCount,
             slice(textRelas), textRelaCount, slice(dataRelas), dataRelaCount,
-            fnLocalSymIdx[len(functions) - 1 as usize],contract.memoryLimitBytes)
+            fnLocalSymIdx[len(functions) - 1 as usize],contract.memoryLimitBytes,contract.cpuLimitSeconds)
     }
 
     // In ET_REL, if nqCliMain is exported, also emit global _start so `ld` needs zero C crt1.o

@@ -55,6 +55,7 @@ record NqRocContract {
     allowedCaps: u32
     observedCaps: u32
     memoryLimitBytes: u64
+    cpuLimitSeconds: u64
     maxConcurrentTasks: u32
     replayRequired: bool
     hasContract: bool

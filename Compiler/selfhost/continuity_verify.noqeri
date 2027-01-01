@@ -20,12 +20,13 @@ export function nqContinuityVerifyProgramWithLimit(source: []u8, functions: []Nq
     contract.allowedCaps = 0 as u32
     contract.observedCaps = 0 as u32
     contract.memoryLimitBytes = 0 as u64
+    contract.cpuLimitSeconds = 0 as u64
     contract.maxConcurrentTasks = 0 as u32
     contract.replayRequired = false
     contract.hasContract = false
 
     nqRocParseSourceContract(source, &contract)
-    if contract.memoryLimitBytes > 0 as u64 && !allowLimit { return nqContErrRoc() }
+    if (contract.memoryLimitBytes > 0 as u64 || contract.cpuLimitSeconds > 0 as u64) && !allowLimit { return nqContErrRoc() }
     let ro: isize = nqRocObserveProgramCaps(source, functions, instructions, &contract)
     if ro < 0 as isize { return ro }
 

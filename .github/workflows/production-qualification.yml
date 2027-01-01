@@ -53,6 +53,8 @@ jobs:
           python3 tests/rev_legacy_hook_gate.py
           python3 tests/roc_linux_memory_limit.py "$S"
           python3 tests/roc_linux_memory_limit.py "$L" --lite
+          python3 tests/roc_linux_cpu_limit.py "$S"
+          python3 tests/roc_linux_cpu_limit.py "$L" --lite
           python3 tests/native_arena_overflow.py
           bash tests/continuity/continuity_test.sh "$S"
           bash tests/continuity/rev_native_journal_gate.sh "$S" "$L"
