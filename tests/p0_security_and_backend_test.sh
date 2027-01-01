@@ -119,7 +119,7 @@ EOF
 
 "$STAGE4" compile "$TMP_DIR/llvm_features.noqeri" "$TMP_DIR/llvm_features_x64.o"
 "$STAGE4" compile-llvm "$TMP_DIR/llvm_features.noqeri" "$TMP_DIR/llvm_features.ll"
-clang -x ir -fsyntax-only "$TMP_DIR/llvm_features.ll"
+clang -x ir -Wno-override-module -c "$TMP_DIR/llvm_features.ll" -o "$TMP_DIR/llvm_features_verified.o"
 gcc -O2 -no-pie -z noexecstack "$ROOT/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/clock_mock.c" "$TMP_DIR/llvm_features_x64.o" -o "$TMP_DIR/llvm_features_x64"
 clang -O2 -Wno-override-module "$ROOT/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/clock_mock.c" "$TMP_DIR/llvm_features.ll" -o "$TMP_DIR/llvm_features_ll"
 x64_res=$("$TMP_DIR/llvm_features_x64" | tr -d '\r\n')
@@ -169,8 +169,9 @@ if [ "$evil_res" != "777" ]; then
 fi
 echo "PASS: Linker execvp immune to shell metacharacters, spaces, quotes, and UTF-8 paths"
 
-echo "=== 4. Provisional SHLite profile conformance & fail-closed gates ==="
-ln -sf "$STAGE4" "$TMP_DIR/noqeri-shlite"
+echo "=== 4. Standalone SHLite profile conformance & fail-closed gates ==="
+SHLITE="${NOQERI_SHLITE_BIN:-$ROOT/build-selfhost-native/noqeri-shlite}"
+[ -x "$SHLITE" ] || { echo "Missing standalone SHLite" >&2; exit 2; }
 cat << 'EOF' > "$TMP_DIR/shlite_ok.noqeri"
 function fib(n: int): int {
     if n <= 1 { return n }
@@ -178,8 +179,8 @@ function fib(n: int): int {
 }
 print(fib(10))
 EOF
-"$TMP_DIR/noqeri-shlite" check "$TMP_DIR/shlite_ok.noqeri"
-"$TMP_DIR/noqeri-shlite" build-exe "$TMP_DIR/shlite_ok.noqeri" -o "$TMP_DIR/shlite_ok_bin"
+"$SHLITE" check "$TMP_DIR/shlite_ok.noqeri"
+"$SHLITE" build-exe "$TMP_DIR/shlite_ok.noqeri" -o "$TMP_DIR/shlite_ok_bin"
 sl_res=$("$TMP_DIR/shlite_ok_bin" | tr -d '\r\n')
 if [ "$sl_res" != "55" ]; then
     echo "FAIL: noqeri-shlite returned '$sl_res', expected 55" >&2
@@ -191,7 +192,7 @@ effect Sensor { read() -> int }
 function f(): int { return Sensor.read() }
 print(f())
 EOF
-if "$TMP_DIR/noqeri-shlite" check "$TMP_DIR/shlite_bad_effect.noqeri" >/dev/null 2>"$TMP_DIR/shlite_bad.err"; then
+if "$SHLITE" check "$TMP_DIR/shlite_bad_effect.noqeri" >/dev/null 2>"$TMP_DIR/shlite_bad.err"; then
     echo "FAIL: SHLite silently accepted undeclared effect call!" >&2
     exit 1
 fi

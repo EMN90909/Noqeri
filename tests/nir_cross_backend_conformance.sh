@@ -44,7 +44,7 @@ EOF
 out_x64=$("$TMP_DIR/diff_x64" | tr -d '\r\n')
 
 "$STAGE4" compile-llvm "$TMP_DIR/diff_core.noqeri" "$TMP_DIR/diff_core.ll"
-clang -x ir -fsyntax-only "$TMP_DIR/diff_core.ll"
+clang -x ir -Wno-override-module -c "$TMP_DIR/diff_core.ll" -o "$TMP_DIR/diff_core_verified.o"
 clang -O2 -Wno-override-module "$ROOT/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/diff_core.ll" -o "$TMP_DIR/diff_ll"
 out_ll=$("$TMP_DIR/diff_ll" | tr -d '\r\n')
 
