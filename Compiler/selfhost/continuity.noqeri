@@ -68,6 +68,7 @@ record NqLseField {
     hasDefault: bool
     defaultValue: u64
     arrayCount: usize // zero denotes scalar; positive denotes fixed array
+    pathSym: u64 // zero for a root leaf; nested record path identity
 }
 
 record NqLseSchema {

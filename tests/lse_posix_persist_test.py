@@ -13,6 +13,7 @@ root=pathlib.Path(__file__).resolve().parents[1]
 compiler=pathlib.Path(sys.argv[1]).resolve()
 key=bytes(32)
 arm64="--arm64" in sys.argv[2:]
+nested="--nested" in sys.argv[2:]
 prefix=["qemu-aarch64"] if arm64 else []
 cc=["aarch64-linux-gnu-gcc","-static"] if arm64 else ["cc","-no-pie"]
 def envelope(version,generation,fields,payload):
@@ -27,6 +28,9 @@ def envelope(version,generation,fields,payload):
     return body+hmac.new(key,body,hashlib.sha256).digest()
 old=envelope(1,7,[(1,6,1,None),(2,9,2,None)],bytes([253,52,18]))
 new=envelope(2,8,[(2,11,4,None),(1,10,4,None),(3,7,1,42)],bytes([52,18,0,0,253,255,255,255,42]))
+if nested:
+    from lse_nested_oracle import nested_old, nested_new
+    old,new=nested_old,nested_new
 with tempfile.TemporaryDirectory() as td:
     d=pathlib.Path(td);obj=d/"app.o";normal=d/"normal";fault=d/"fault";crash=d/"crash";uncertain=d/"uncertain"
     host=d/"host.c"
@@ -37,7 +41,7 @@ with tempfile.TemporaryDirectory() as td:
 int64_t host_dirfd(void){return open(getenv("NQ_LSE_TEST_DIR"),O_RDONLY|O_DIRECTORY|O_CLOEXEC);}
 int64_t host_phase(void){return atoi(getenv("NQ_LSE_TEST_PHASE"));}
 """)
-    subprocess.run([str(compiler),"compile-arm64" if arm64 else "compile","--unsafe",str(root/"tests/lse_posix_persist.noqeri"),str(obj)],check=True,timeout=90)
+    subprocess.run([str(compiler),"compile-arm64" if arm64 else "compile","--unsafe",str(root/"tests"/("lse_nested_persist.noqeri" if nested else "lse_posix_persist.noqeri")),str(obj)],check=True,timeout=90)
     for exe,flag in [(normal,[]),(fault,["-DNQ_LSE_TEST_FAIL_BEFORE_RENAME"]),(crash,["-DNQ_LSE_TEST_CRASH_BEFORE_RENAME"]),(uncertain,["-DNQ_LSE_TEST_UNCERTAIN_AFTER_RENAME"])]:
         subprocess.run(cc+["-O2","-z","noexecstack"]+flag+
                        [str(root/"Runtime/native/selfhost_app_rt.c"),str(root/"Runtime/native/lse_atomic_posix.c"),str(host),str(obj),"-o",str(exe)],check=True,timeout=90)
@@ -76,4 +80,4 @@ int64_t host_phase(void){return atoi(getenv("NQ_LSE_TEST_PHASE"));}
     malicious=d/"symlink";malicious.mkdir(mode=0o700)
     (malicious/"state.nqlse").symlink_to(outside)
     assert run(normal,malicious,1)<0 and outside.read_bytes()==old
-    print("PASS persistent v1→v2, exact authenticated bytes, restart/stale CAS, two-writer race, pre-rename rollback/crash and symlink refusal")
+    print("PASS persistent nested v1→v2" if nested else "PASS persistent scalar v1→v2", "exact authenticated bytes, restart/stale CAS, two-writer race, pre-rename rollback/crash and symlink refusal")

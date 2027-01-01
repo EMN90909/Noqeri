@@ -45,6 +45,7 @@ jobs:
             python3 tests/lse_schema_migration.py "$C"
             python3 tests/lse_snapshot_migration_test.py "$C"
             python3 tests/lse_posix_persist_test.py "$C"
+            python3 tests/lse_posix_persist_test.py "$C" --nested
             python3 tests/tib_strict_boundary.py "$C"
           done
           python3 tests/rev_canonical_roundtrip.py "$S"
@@ -85,6 +86,7 @@ jobs:
           python3 tests/roc_function_contracts.py "$S" --arm64
           python3 tests/lse_snapshot_migration_test.py "$S" --arm64
           python3 tests/lse_posix_persist_test.py "$S" --arm64
+          python3 tests/lse_posix_persist_test.py "$S" --arm64 --nested
           bash tests/selfhost_rev_arm64_test.sh
           bash tests/shlite_conformance_test.sh
       - name: Qualify archived bootstrap hosts without changing production compiler

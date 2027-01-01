@@ -65,3 +65,9 @@ with tempfile.TemporaryDirectory() as td:
     actual=execute(root/"tests/lse_array_migration.noqeri",exe)
     assert actual==list(array_old+array_new)+[0],actual
     print("PASS independent array snapshot bytes/HMAC, widening, broadcast default, noninitial bool rejection, shape fingerprint")
+
+from lse_nested_oracle import nested_old, nested_new
+with tempfile.TemporaryDirectory() as td:
+    actual=execute(root/"tests/lse_nested_migration.noqeri",pathlib.Path(td)/"nested-snapshot")
+    assert actual==list(nested_old+nested_new)+[0],actual
+    print("PASS recursive named-record paths, forward reference, cycle rejection, widening, independent nested snapshot/HMAC")
