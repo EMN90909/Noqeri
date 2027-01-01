@@ -7,6 +7,11 @@ main = "\nexport function main(): int { return 0 }\n"
 negative = {
  "removed": "record StateV1 { count: i32; retained: i32 }\nrecord StateV2 { count: i32 }",
  "array-type-change": "record StateV1 { data: [u8; 4] }\nrecord StateV2 { data: [i32; 4] }",
+ "array-length-change": "record StateV1 { data: [u8; 4] }\nrecord StateV2 { data: [u16; 5] }",
+ "array-scalar-change": "record StateV1 { data: [u8; 1] }\nrecord StateV2 { data: u8 }",
+ "array-narrowing": "record StateV1 { data: [i16; 2] }\nrecord StateV2 { data: [i8; 2] }",
+ "array-new-no-default": "record StateV1 { count: i32 }\nrecord StateV2 { count: i32; data: [u8; 2] }",
+ "array-default-overflow": "record StateV1 { count: i32 }\nrecord StateV2 { count: i32\n data: [u8; 2] // = 256\n}",
  "fake-default": "record StateV1 { count: i32 }\nrecord StateV2 { count: i32\n extra: i32 // not a default = missing\n}",
  "bare-migration": "// @lse(migrate=true)\nrecord StateV1 { count: int }\nrecord StateV2 { count: i32 }",
  "default-overflow": "record StateV1 { count: i32 }\nrecord StateV2 { count: i32\n extra: u8 // = 256\n}",
@@ -17,6 +22,8 @@ negative = {
 positive = {
  "widen-reorder": "record StateV1 { count: i32; other: u8 }\nrecord StateV2 { other: u16; count: int }",
  "default": "record StateV1 { count: i32 }\nrecord StateV2 { count: int\n extra: i8 // = -128\n}",
+ "arrays": "record StateV1 { data: [u8; 4]; nums: [i8; 2] }\nrecord StateV2 { nums: [i16; 2]; data: [u16; 4] }",
+ "array-default": "record StateV1 { count: i32 }\nrecord StateV2 { count: int\n data: [i8; 3] // = -2\n}",
  "boolean": "record StateV1 { count: i32 }\nrecord StateV2 { count: int\n extra: bool // = true\n}",
 }
 with tempfile.TemporaryDirectory() as td:

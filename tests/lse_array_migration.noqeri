@@ -1,0 +1,88 @@
+import "../Compiler/selfhost/lse_snapshot.noqeri"
+function runArrays(): int {
+ let old: [NqLseField;3]
+ let new: [NqLseField;4]
+ let v1: NqLseSchema
+ let v2: NqLseSchema
+ v1.schemaSym = 888 as u64
+ v1.version = 1 as u32
+ v1.fieldCount = 3 as usize
+ v2.schemaSym = 888 as u64
+ v2.version = 2 as u32
+ v2.fieldCount = 4 as usize
+ old[0].nameSym = 1 as u64
+ old[0].typeCode = nqAstTypeI8()
+ old[0].byteAlign = 1 as usize
+ old[0].byteSize = 2 as usize
+ old[0].arrayCount = 2 as usize
+ old[1].nameSym = 2 as u64
+ old[1].typeCode = nqAstTypeU8()
+ old[1].byteAlign = 1 as usize
+ old[1].byteSize = 2 as usize
+ old[1].arrayCount = 2 as usize
+ old[2].nameSym = 3 as u64
+ old[2].typeCode = nqAstTypeBool()
+ old[2].byteAlign = 1 as usize
+ old[2].byteSize = 2 as usize
+ old[2].arrayCount = 2 as usize
+ new[0].nameSym = 2 as u64
+ new[0].typeCode = nqAstTypeU16()
+ new[0].byteAlign = 2 as usize
+ new[0].byteSize = 4 as usize
+ new[0].arrayCount = 2 as usize
+ new[1].nameSym = 1 as u64
+ new[1].typeCode = nqAstTypeI32()
+ new[1].byteAlign = 4 as usize
+ new[1].byteSize = 8 as usize
+ new[1].arrayCount = 2 as usize
+ new[2].nameSym = 3 as u64
+ new[2].typeCode = nqAstTypeBool()
+ new[2].byteAlign = 1 as usize
+ new[2].byteSize = 2 as usize
+ new[2].arrayCount = 2 as usize
+ new[3].nameSym = 4 as u64
+ new[3].typeCode = nqAstTypeI16()
+ new[3].byteAlign = 2 as usize
+ new[3].byteSize = 6 as usize
+ new[3].arrayCount = 3 as usize
+ new[3].hasDefault = true
+ new[3].defaultValue = 18446744073709551614 as u64
+ let src: [u8;6] = [128 as u8,127 as u8,255 as u8,42 as u8,0 as u8,1 as u8]
+ let expected: [u8;20] = [255 as u8,0 as u8,42 as u8,0 as u8,128 as u8,255 as u8,255 as u8,255 as u8,127 as u8,0 as u8,0 as u8,0 as u8,0 as u8,1 as u8,254 as u8,255 as u8,254 as u8,255 as u8,254 as u8,255 as u8]
+ let dest: [u8;20]
+ let snap: [u8;86]
+ let next: [u8;100]
+ let key: [u8;32]
+ let scratch: [u8;6]
+ if nqLseSnapshotSeal(&v1,slice(old),9 as u64,slice(src),slice(key),slice(snap)) != 0 as isize { return 1 }
+ if nqLseSnapshotMigrate(&v1,slice(old),&v2,slice(new),9 as u64,slice(snap),slice(key),slice(scratch),slice(dest),slice(next)) != 0 as isize { return 2 }
+ if nqLseSnapshotOpen(&v2,slice(new),10 as u64,slice(next),slice(key),slice(dest)) != 0 as isize { return 3 }
+ let i: usize = 0 as usize
+ while i < len(dest) { if dest[i] != expected[i] { return 4 } i = i+1 as usize }
+ i = 0 as usize
+ while i < len(snap) { print(snap[i] as int) i = i+1 as usize }
+ i = 0 as usize
+ while i < len(next) { print(next[i] as int) i = i+1 as usize }
+ src[5] = 2 as u8
+ if nqLseMigrateScalars(&v1,slice(old),slice(src),&v2,slice(new),slice(dest)) != nqContErrLse() { return 5 }
+ if nqLseSnapshotSeal(&v1,slice(old),9 as u64,slice(src),slice(key),slice(snap)) != nqContErrLse() { return 6 }
+ i = 0 as usize
+ while i < len(dest) { if dest[i] != expected[i] { return 7 } i = i+1 as usize }
+ new[0].arrayCount = 1 as usize
+ new[0].byteSize = 2 as usize
+ if nqLseVerifyEvolution(&v1,slice(old),&v2,slice(new),false) != nqContErrLse() { return 8 }
+ let one: [NqLseField;1]
+ let shape: NqLseSchema
+ shape.schemaSym = 777 as u64
+ shape.version = 1 as u32
+ shape.fieldCount = 1 as usize
+ one[0].nameSym = 1 as u64
+ one[0].typeCode = nqAstTypeU8()
+ one[0].byteAlign = 1 as usize
+ one[0].byteSize = 1 as usize
+ let scalarHash: u64 = nqLseComputeFingerprint(&shape,slice(one))
+ one[0].arrayCount = 1 as usize
+ if scalarHash == nqLseComputeFingerprint(&shape,slice(one)) { return 9 }
+ return 0
+}
+print(runArrays())

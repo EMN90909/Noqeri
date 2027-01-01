@@ -137,22 +137,22 @@ jobs:
           done
           for source in tests/native_float_cast_invalid_*.noqeri; do
             python3 - "$source" <<'PY'
-import subprocess, sys
-source = sys.argv[1]
-result = subprocess.run(["./build-typed/noqeri", "run", source],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-if result.returncode == 0:
-    raise SystemExit(f"reference accepted invalid cast: {source}")
-PY
+          import subprocess, sys
+          source = sys.argv[1]
+          result = subprocess.run(["./build-typed/noqeri", "run", source],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          if result.returncode == 0:
+              raise SystemExit(f"reference accepted invalid cast: {source}")
+          PY
             output="build-typed/$(basename "$source" .noqeri)"
             node scripts/native-build.mjs "$source" "$output" --compiler=build-typed/noqeri --opt=-O0
             python3 - "$output" "$source" <<'PY'
-import subprocess, sys
-output, source = sys.argv[1:]
-result = subprocess.run([output], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-if result.returncode == 0:
-    raise SystemExit(f"native accepted invalid cast: {source}")
-PY
+          import subprocess, sys
+          output, source = sys.argv[1:]
+          result = subprocess.run([output], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+          if result.returncode == 0:
+              raise SystemExit(f"native accepted invalid cast: {source}")
+          PY
           done
       - name: Qualify inferred anonymous local records
         shell: bash

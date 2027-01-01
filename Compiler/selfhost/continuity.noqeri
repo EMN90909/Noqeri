@@ -68,6 +68,7 @@ record NqLseField {
     byteAlign: usize
     hasDefault: bool
     defaultValue: u64
+    arrayCount: usize // zero denotes scalar; positive denotes fixed array
 }
 
 record NqLseSchema {

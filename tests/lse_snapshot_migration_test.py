@@ -33,3 +33,28 @@ with tempfile.TemporaryDirectory() as td:
     actual=[int(line) for line in subprocess.check_output([str(exe)],text=True,timeout=60).splitlines()]
     assert actual==list(old+new)+[0],actual
     print("PASS authenticated state headers and migration, wrong key, tamper, stale generation, truncation, independent bytes/HMAC")
+
+
+# Check the exact array descriptor and byte format without depending on the
+# implementation's encoder. Existing scalar format above must not change.
+def array_envelope(version,generation,fields,payload):
+    h=14695981039346656037
+    values=[888,version]
+    for name,tc,size,width,count,default in fields:
+        values.extend([name,tc,size,width,int(default is not None)])
+        if default is not None:
+            values.append(default)
+        values.extend([(1<<64)-1,count])
+    for value in values:
+        h=((h+value+0x9e3779b97f4a7c15)*1099511628211)&((1<<64)-1)
+    header=b"NQLSE1\0\1"+struct.pack("<QQQQQ",888,version,h,generation,len(payload))
+    body=header+payload
+    return body+hmac.new(key,body,hashlib.sha256).digest()
+array_old=array_envelope(1,9,[(1,6,2,1,2,None),(2,7,2,1,2,None),(3,2,2,1,2,None)],bytes([128,127,255,42,0,1]))
+array_new=array_envelope(2,10,[(2,9,4,2,2,None),(1,10,8,4,2,None),(3,2,2,1,2,None),(4,8,6,2,3,(1<<64)-2)],bytes([255,0,42,0,128,255,255,255,127,0,0,0,0,1,254,255,254,255,254,255]))
+with tempfile.TemporaryDirectory() as td:
+    exe=pathlib.Path(td)/"array-snapshot"
+    subprocess.run([str(compiler),"build-exe","--unsafe",str(root/"tests/lse_array_migration.noqeri"),str(exe)],check=True,timeout=90)
+    actual=[int(line) for line in subprocess.check_output([str(exe)],text=True,timeout=60).splitlines()]
+    assert actual==list(array_old+array_new)+[0],actual
+    print("PASS independent array snapshot bytes/HMAC, widening, broadcast default, noninitial bool rejection, shape fingerprint")

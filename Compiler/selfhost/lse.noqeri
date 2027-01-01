@@ -21,6 +21,11 @@ export function nqLseComputeFingerprint(schema: *NqLseSchema, fields: []NqLseFie
         h = nqContinuityHashStep(h, fields[i].byteSize as u64)
         h = nqContinuityHashStep(h, fields[i].byteAlign as u64)
         if fields[i].hasDefault { h = nqContinuityHashStep(h,1 as u64) h = nqContinuityHashStep(h,fields[i].defaultValue) } else { h = nqContinuityHashStep(h,0 as u64) }
+        // Preserve existing scalar fingerprints; tag the array shape explicitly.
+        if fields[i].arrayCount > 0 as usize {
+            h = nqContinuityHashStep(h, 18446744073709551615 as u64)
+            h = nqContinuityHashStep(h, fields[i].arrayCount as u64)
+        }
         i = i + 1 as usize
     }
     schema.fingerprint = h
@@ -50,13 +55,17 @@ export function nqLseFieldsValid(schema: *NqLseSchema,fields: []NqLseField): boo
     let i: usize = 0 as usize
     while i < len(fields) {
         let f: *NqLseField = &fields[i]
-        if f.nameSym == 0 as u64 || f.byteSize == 0 as usize || f.byteSize != nqLseWidth(f.typeCode) || f.byteAlign != f.byteSize { return false }
+        let width: usize = nqLseWidth(f.typeCode)
+        let count: usize = f.arrayCount
+        if count == 0 as usize { count = 1 as usize }
+        if f.nameSym == 0 as u64 || width == 0 as usize || f.byteAlign != width ||
+            count > 16777216 as usize/width || f.byteSize != count*width { return false }
         if f.hasDefault {
             if f.typeCode == nqAstTypeBool() && f.defaultValue > 1 as u64 { return false }
-            if f.byteSize < 8 as usize && f.typeCode != nqAstTypeBool() {
+            if width < 8 as usize && f.typeCode != nqAstTypeBool() {
                 let limit: u64 = 1 as u64
                 let k: usize = 0 as usize
-                while k < f.byteSize { limit = limit*256 as u64 k = k+1 as usize }
+                while k < width { limit = limit*256 as u64 k = k+1 as usize }
                 if nqLseUnsigned(f.typeCode) && f.defaultValue >= limit { return false }
                 if nqLseSigned(f.typeCode) && f.defaultValue >= limit/2 as u64 &&
                    f.defaultValue < (0 as u64-limit/2 as u64) { return false }
@@ -81,7 +90,7 @@ export function nqLseVerifyEvolution(oldSchema: *NqLseSchema, oldFields: []NqLse
         let ni: usize = 0 as usize
         while ni < len(newFields) {
             if oldFields[oi].nameSym == newFields[ni].nameSym {
-                if !nqLseTypesCompatible(oldFields[oi].typeCode,oldFields[oi].byteSize,newFields[ni].typeCode,newFields[ni].byteSize) { return nqContErrLse() }
+                if oldFields[oi].arrayCount != newFields[ni].arrayCount || !nqLseTypesCompatible(oldFields[oi].typeCode,oldFields[oi].byteAlign,newFields[ni].typeCode,newFields[ni].byteAlign) { return nqContErrLse() }
                 found = true
             }
             ni = ni+1 as usize
@@ -114,7 +123,13 @@ export function nqLseMigrateScalars(oldSchema: *NqLseSchema,oldFields: []NqLseFi
     let i: usize = 0 as usize
     while i < len(oldFields) {
         if oldSize > len(oldBytes) || oldFields[i].byteSize > len(oldBytes)-oldSize { return nqContErrLse() }
-        if oldFields[i].typeCode == nqAstTypeBool() && oldBytes[oldSize] > 1 as u8 { return nqContErrLse() }
+        if oldFields[i].typeCode == nqAstTypeBool() {
+            let boolIndex: usize = 0 as usize
+            while boolIndex < oldFields[i].byteSize {
+                if oldBytes[oldSize+boolIndex] > 1 as u8 { return nqContErrLse() }
+                boolIndex = boolIndex+1 as usize
+            }
+        }
         oldSize = oldSize+oldFields[i].byteSize
         i = i+1 as usize
     }
@@ -140,14 +155,22 @@ export function nqLseMigrateScalars(oldSchema: *NqLseSchema,oldFields: []NqLseFi
         while j < len(oldFields) {
             let of: *NqLseField = &oldFields[j]
             if of.nameSym == nf.nameSym {
-                let fill: u8 = 0 as u8
-                if nqLseSigned(of.typeCode) && oldBytes[off+of.byteSize-1 as usize] >= 128 as u8 { fill = 255 as u8 }
-                let k: usize = 0 as usize
-                while k < nf.byteSize {
-                    let byte: u8 = fill
-                    if k < of.byteSize { byte = oldBytes[off+k] }
-                    out[dest+k] = byte
-                    k = k+1 as usize
+                let count: usize = of.arrayCount
+                if count == 0 as usize { count = 1 as usize }
+                let e: usize = 0 as usize
+                while e < count {
+                    let from: usize = off+e*of.byteAlign
+                    let to: usize = dest+e*nf.byteAlign
+                    let fill: u8 = 0 as u8
+                    if nqLseSigned(of.typeCode) && oldBytes[from+of.byteAlign-1 as usize] >= 128 as u8 { fill = 255 as u8 }
+                    let k: usize = 0 as usize
+                    while k < nf.byteAlign {
+                        let byte: u8 = fill
+                        if k < of.byteAlign { byte = oldBytes[from+k] }
+                        out[to+k] = byte
+                        k = k+1 as usize
+                    }
+                    e = e+1 as usize
                 }
                 found = true
                 break
@@ -156,9 +179,19 @@ export function nqLseMigrateScalars(oldSchema: *NqLseSchema,oldFields: []NqLseFi
             j = j+1 as usize
         }
         if !found {
-            let value: u64 = nf.defaultValue
-            let k: usize = 0 as usize
-            while k < nf.byteSize { out[dest+k] = (value % 256 as u64) as u8 value = value/256 as u64 k = k+1 as usize }
+            let count: usize = nf.arrayCount
+            if count == 0 as usize { count = 1 as usize }
+            let e: usize = 0 as usize
+            while e < count {
+                let value: u64 = nf.defaultValue
+                let k: usize = 0 as usize
+                while k < nf.byteAlign {
+                    out[dest+e*nf.byteAlign+k] = (value % 256 as u64) as u8
+                    value = value/256 as u64
+                    k = k+1 as usize
+                }
+                e = e+1 as usize
+            }
         }
         dest = dest+nf.byteSize
         i = i+1 as usize
@@ -325,6 +358,29 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                         if colon.first != 58 as u8 { return nqContErrLse() }
                         let fieldType: NqToken
                         let afterType: usize = nqCompilerNextToken(source,afterColon,&fieldType)
+                        let arrayCount: usize = 0 as usize
+                        let defaultAt: usize = fieldType.end
+                        if fieldType.first == 91 as u8 {
+                            afterType = nqCompilerNextToken(source,afterType,&fieldType)
+                            if fieldType.kind != nqTokenIdentifier() { return nqContErrLse() }
+                            let sep: NqToken
+                            afterType = nqCompilerNextToken(source,afterType,&sep)
+                            if sep.first != 59 as u8 { return nqContErrLse() }
+                            let countTok: NqToken
+                            afterType = nqCompilerNextToken(source,afterType,&countTok)
+                            if countTok.kind != nqTokenInteger() { return nqContErrLse() }
+                            let cp: usize = countTok.start
+                            while cp < countTok.end {
+                                if source[cp] < 48 as u8 || source[cp] > 57 as u8 || arrayCount > 1677721 as usize { return nqContErrLse() }
+                                arrayCount = arrayCount*10 as usize+(source[cp]-48 as u8) as usize
+                                cp = cp+1 as usize
+                            }
+                            if arrayCount == 0 as usize || arrayCount > 16777216 as usize { return nqContErrLse() }
+                            let close: NqToken
+                            afterType = nqCompilerNextToken(source,afterType,&close)
+                            if close.first != 93 as u8 { return nqContErrLse() }
+                            defaultAt = close.end
+                        }
                         if fieldType.kind != nqTokenIdentifier() { return nqContErrLse() }
                         let fc: usize = schemas[sIdx].fieldCount
                         if fc >= 32 as usize { return nqContErrLse() }
@@ -333,12 +389,18 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                         let tc: int = nqLseParseType(source,fieldType.start,fieldType.end,&sz)
                         if nqLseWidth(tc) == 0 as usize { return nqContErrLse() }
                         let dv: u64 = 0 as u64
-                        let d: int = nqLseReadDefault(source,fieldType.end,tc,sz,&dv)
+                        let d: int = nqLseReadDefault(source,defaultAt,tc,sz,&dv)
                         if d < 0 { return nqContErrLse() }
                         fields[fSlot].nameSym = nqLseHashIdent(source,field.start,field.end)
                         fields[fSlot].typeCode = tc
-                        fields[fSlot].byteSize = sz
+                        let total: usize = sz
+                        if arrayCount > 0 as usize {
+                            if arrayCount > 16777216 as usize/sz { return nqContErrLse() }
+                            total = sz*arrayCount
+                        }
+                        fields[fSlot].byteSize = total
                         fields[fSlot].byteAlign = sz
+                        fields[fSlot].arrayCount = arrayCount
                         fields[fSlot].hasDefault = d == 1
                         fields[fSlot].defaultValue = dv
                         schemas[sIdx].fieldCount = fc+1 as usize
@@ -355,6 +417,7 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                         curFields[cf].byteAlign = fields[cSlot].byteAlign
                         curFields[cf].hasDefault = fields[cSlot].hasDefault
                         curFields[cf].defaultValue = fields[cSlot].defaultValue
+                        curFields[cf].arrayCount = fields[cSlot].arrayCount
                         cf = cf + 1 as usize
                     }
                     let curSlice: []NqLseField = slice(curFields, schemas[sIdx].fieldCount)
@@ -377,6 +440,7 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
                                 prevFields[pf].byteAlign = fields[pSlot].byteAlign
                                 prevFields[pf].hasDefault = fields[pSlot].hasDefault
                                 prevFields[pf].defaultValue = fields[pSlot].defaultValue
+                                prevFields[pf].arrayCount = fields[pSlot].arrayCount
                                 pf = pf + 1 as usize
                             }
                             let prevSlice: []NqLseField = slice(prevFields, schemas[pi].fieldCount)

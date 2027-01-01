@@ -29,7 +29,13 @@ function nqLseSnapshotScalarsValid(schema: *NqLseSchema,fields: []NqLseField,pay
     let i: usize = 0 as usize
     while i < len(fields) {
         if pos > len(payload) || fields[i].byteSize > len(payload)-pos { return false }
-        if fields[i].typeCode == nqAstTypeBool() && payload[pos] > 1 as u8 { return false }
+        if fields[i].typeCode == nqAstTypeBool() {
+            let k: usize = 0 as usize
+            while k < fields[i].byteSize {
+                if payload[pos+k] > 1 as u8 { return false }
+                k = k+1 as usize
+            }
+        }
         pos = pos+fields[i].byteSize
         i = i+1 as usize
     }
