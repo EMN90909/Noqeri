@@ -31,6 +31,7 @@ Compiler/selfhost/rev.noqeri
 Compiler/selfhost/roc.noqeri
 Compiler/selfhost/lse.noqeri
 Compiler/selfhost/tib.noqeri
+Compiler/selfhost/roc_scopes.noqeri
 Compiler/selfhost/continuity_verify.noqeri
 Compiler/selfhost/object_formats.noqeri
 Compiler/selfhost/abi.noqeri

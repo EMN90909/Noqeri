@@ -1,0 +1,172 @@
+module noqeri.compiler.selfhost.roc_scopes
+import "roc.noqeri"
+import "tib.noqeri"
+import "rt_pure.noqeri"
+
+// Per-function effect ceilings: // @fnroc(caps=clock,stdout) immediately
+// before a function declaration. Transitive closure includes recursion,
+// calls to declared foreign boundaries, and direct typed effects.
+// This is a static effect contract, not per-call OS resource isolation.
+function nqRocScopedSymbol(fns: []NqNirFunction,sym: u64,budget: *usize): isize {
+    let found: isize = -1 as isize
+    let i: usize = 0 as usize
+    while i < len(fns) {
+        if budget[0] == 0 as usize { return -3 as isize }
+        budget[0] = budget[0]-1 as usize
+        if fns[i].symbol == sym {
+            if found >= 0 as isize { return -2 as isize }
+            found = i as isize
+        }
+        i = i+1 as usize
+    }
+    return found
+}
+function nqRocScopedForeign(foreign: []NqTibBoundary,sym: u64,budget: *usize): isize {
+    let found: isize = -1 as isize
+    let i: usize = 0 as usize
+    while i < len(foreign) {
+        if budget[0] == 0 as usize { return -3 as isize }
+        budget[0] = budget[0]-1 as usize
+        if foreign[i].fnSym == sym {
+            if found >= 0 as isize { return -2 as isize }
+            found = i as isize
+        }
+        i = i+1 as usize
+    }
+    return found
+}
+function nqRocScopedSubset(used: u32,allowed: u32): bool {
+    if nqContinuityBitPresent(used,nqContCapUnknown()) { return false }
+    return nqRocBitUnion(used,allowed) == allowed
+}
+function nqRocScopeCore(source: []u8,fns: []NqNirFunction,insns: []NqNirInstruction,foreign: []NqTibBoundary,
+        masks: []u32,allowed: []u32,edges: []usize,rep: *NqContinuityReport): isize {
+    let marker: [u8;6] = [64 as u8,102 as u8,110 as u8,114 as u8,111 as u8,99 as u8]
+    let exportName: [u8;6] = [101 as u8,120 as u8,112 as u8,111 as u8,114 as u8,116 as u8]
+    let fnName: [u8;8] = [102 as u8,117 as u8,110 as u8,99 as u8,116 as u8,105 as u8,111 as u8,110 as u8]
+    let at: usize = nqContinuityFindDirective(source,0 as usize,slice(marker))
+    let annotated: usize = 0 as usize
+    let lookupBudget: usize = 16777216 as usize
+    while at < len(source) {
+        let end: usize = at
+        while end < len(source) && source[end] != 10 as u8 { end = end+1 as usize }
+        let limit: u32 = 0 as u32
+        if !nqRocParseFunctionCaps(source,at+6 as usize,end,&limit) { return nqContErrRoc() }
+        let keyword: NqToken
+        let pos: usize = nqCompilerNextToken(source,end,&keyword)
+        if nqTokenTextEqual(source,&keyword,slice(exportName)) { pos = nqCompilerNextToken(source,pos,&keyword) }
+        if !nqTokenTextEqual(source,&keyword,slice(fnName)) { return nqContErrRoc() }
+        let name: NqToken
+        nqCompilerNextToken(source,pos,&name)
+        if name.kind != nqTokenIdentifier() { return nqContErrRoc() }
+        let found: isize = nqRocScopedSymbol(fns,nqNirSymbolId(source,name.start,name.end),&lookupBudget)
+        if found < 0 as isize || fns[found as usize].nameStart != name.start || allowed[found as usize] != 0 as u32 { return nqContErrRoc() }
+        // Presence encoded by otherwise unused high bit; caps fit low bits.
+        allowed[found as usize] = limit+2147483648 as u32
+        annotated = annotated+1 as usize
+        at = nqContinuityFindDirective(source,end,slice(marker))
+    }
+    let printName: [u8;5] = [112 as u8,114 as u8,105 as u8,110 as u8,116 as u8]
+    let lenName: [u8;3] = [108 as u8,101 as u8,110 as u8]
+    let sliceName: [u8;5] = [115 as u8,108 as u8,105 as u8,99 as u8,101 as u8]
+    let printSym: u64 = nqNirSymbolId(slice(printName),0 as usize,5 as usize)
+    let lenSym: u64 = nqNirSymbolId(slice(lenName),0 as usize,3 as usize)
+    let sliceSym: u64 = nqNirSymbolId(slice(sliceName),0 as usize,5 as usize)
+    let fi: usize = 0 as usize
+    while fi < len(fns) {
+        let first: usize = fns[fi].firstInstruction
+        let n: usize = fns[fi].instructionCount
+        if first > len(insns) || n > len(insns)-first { return nqContErrRoc() }
+        let pc: usize = first
+        while pc < first+n {
+            let op: int = insns[pc].opcode
+            let sym: u64 = insns[pc].symbol
+            if op == nqNirEffectCall() || (op == nqNirCall() && (insns[pc].flags/nqNirFlagEffect())%2 as u32 == 1 as u32) {
+                masks[fi] = nqRocBitUnion(masks[fi],nqRocCapForEffectCategory(nqRevClassifyCall(source,insns[pc].sourceStart,insns[pc].sourceEnd)))
+            } else if op == nqNirCall() {
+                if (insns[pc].flags/nqNirFlagZeroInit())%2 as u32 == 0 as u32 {
+                    let callee: isize = nqRocScopedSymbol(fns,sym,&lookupBudget)
+                    let ext: isize = nqRocScopedForeign(foreign,sym,&lookupBudget)
+                    if sym == printSym || sym == lenSym || sym == sliceSym {
+                        if callee != -1 as isize || ext != -1 as isize { return nqContErrRoc() }
+                        if sym == printSym { masks[fi] = nqContinuityBitSet(masks[fi],nqContCapStdout()) }
+                    } else {
+                        if callee < -1 as isize || ext < -1 as isize || (callee >= 0 as isize && ext >= 0 as isize) { return nqContErrRoc() }
+                        if callee >= 0 as isize { edges[pc] = callee as usize+1 as usize }
+                        else if ext >= 0 as isize { masks[fi] = nqRocBitUnion(masks[fi],foreign[ext as usize].declaredCaps) }
+                        else { masks[fi] = nqContinuityBitSet(masks[fi],nqContCapUnknown()) }
+                    }
+                }
+            } else if op == nqNirAsm() || op == nqNirIntrinsic() {
+                masks[fi] = nqContinuityBitSet(masks[fi],nqContCapUnknown())
+            }
+            if (insns[pc].flags/nqNirFlagVolatile())%2 as u32 == 1 as u32 { masks[fi] = nqContinuityBitSet(masks[fi],nqContCapMmio()) }
+            pc = pc+1 as usize
+        }
+        fi = fi+1 as usize
+    }
+    // Finite monotone call-graph closure; reverse call order can take up to
+    // number-of-functions passes. Bound adversarial work rather than skip it.
+    let rounds: usize = 0 as usize
+    let budget: usize = 16777216 as usize
+    let changed: bool = true
+    while changed {
+        changed = false rounds = rounds+1 as usize
+        if rounds > len(fns)+1 as usize { return nqContErrRoc() }
+        fi = 0 as usize
+        while fi < len(fns) {
+            let pc: usize = fns[fi].firstInstruction
+            let end: usize = pc+fns[fi].instructionCount
+            while pc < end {
+                if budget == 0 as usize { return nqContErrRoc() }
+                budget = budget-1 as usize
+                let edge: usize = edges[pc]
+                if edge != 0 as usize {
+                    let next: u32 = nqRocBitUnion(masks[fi],masks[edge-1 as usize])
+                    if next != masks[fi] { masks[fi] = next changed = true }
+                }
+                pc = pc+1 as usize
+            }
+            fi = fi+1 as usize
+        }
+    }
+    fi = 0 as usize
+    while fi < len(fns) {
+        if allowed[fi] != 0 as u32 && !nqRocScopedSubset(masks[fi],allowed[fi]-2147483648 as u32) { return nqContErrRoc() }
+        fi = fi+1 as usize
+    }
+    rep.contractsChecked = rep.contractsChecked+annotated
+    return 0 as isize
+}
+export function nqRocVerifyScopes(source: []u8,fns: []NqNirFunction,insns: []NqNirInstruction,rep: *NqContinuityReport): isize {
+    let marker: [u8;6] = [64 as u8,102 as u8,110 as u8,114 as u8,111 as u8,99 as u8]
+    if nqContinuityFindDirective(source,0 as usize,slice(marker)) == len(source) { return 0 as isize }
+    if rep == null || len(fns) == 0 as usize || len(fns) > 1048576 as usize || len(insns) > 1048576 as usize { return nqContErrRoc() }
+    // Explicit scopes require declared capabilities on all foreign
+    // declarations; use TIB's exact parser rather than guessing from names.
+    let policy: NqRocContract
+    policy.hasContract = true
+    let dummy: [NqTibBoundary;2]
+    let count: usize = 0 as usize
+    let st: isize = nqTibCollectBoundaries(source,&policy,null,slice(dummy,0 as usize),&count)
+    if st < 0 as isize { return st }
+    if count > 65536 as usize { return nqContErrRoc() }
+    let stride: usize = ((&dummy[1]) as usize)-((&dummy[0]) as usize)
+    if stride == 0 as usize || stride > 1024 as usize { return nqContErrRoc() }
+    let foreignBytes: usize = (((count+1 as usize)*stride+7 as usize)/8 as usize)*8 as usize
+    let bytes: usize = foreignBytes+len(fns)*8 as usize+len(insns)*8 as usize
+    let ptr: *u8 = nq_sys_mmap(null,bytes,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let foreign: []NqTibBoundary = slice(ptr as *NqTibBoundary,count)
+    let used: usize = 0 as usize
+    let result: isize = nqTibCollectBoundaries(source,&policy,null,foreign,&used)
+    if result >= 0 as isize && count == used {
+        let masks: []u32 = slice((&ptr[foreignBytes]) as *u32,len(fns))
+        let allowed: []u32 = slice((&ptr[foreignBytes+len(fns)*4 as usize]) as *u32,len(fns))
+        let edges: []usize = slice((&ptr[foreignBytes+len(fns)*8 as usize]) as *usize,len(insns))
+        result = nqRocScopeCore(source,fns,insns,foreign,masks,allowed,edges,rep)
+    } else if result >= 0 as isize { result = nqContErrRoc() }
+    nq_sys_munmap(ptr,bytes)
+    return result
+}

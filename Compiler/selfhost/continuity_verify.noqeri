@@ -4,6 +4,7 @@ import "nir.noqeri"
 import "continuity.noqeri"
 import "rev.noqeri"
 import "roc.noqeri"
+import "roc_scopes.noqeri"
 import "lse.noqeri"
 import "tib.noqeri"
 
@@ -41,6 +42,8 @@ export function nqContinuityVerifyProgramWithLimit(source: []u8, functions: []Nq
 
     rep.observedCaps = contract.observedCaps
     rep.contractsChecked = 1 as usize
+    let scopes: isize = nqRocVerifyScopes(source,functions,instructions,rep)
+    if scopes < 0 as isize { return scopes }
     return (rep.observedCaps as isize)
 }
 

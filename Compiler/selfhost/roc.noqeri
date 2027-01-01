@@ -26,7 +26,7 @@ export function nqRocCapForEffectCategory(cat: int): u32 {
     return nqContCapUnknown()
 }
 
-function nqRocBitUnion(a: u32, b: u32): u32 {
+export function nqRocBitUnion(a: u32, b: u32): u32 {
     let res: u32 = a
     let bit: u32 = 1 as u32
     let i: usize = 0 as usize
@@ -141,8 +141,8 @@ function nqRocParseLimits(src: []u8,start: usize,end: usize,contract: *NqRocCont
     return false
 }
 
-function nqRocParseContractLine(src: []u8,start: usize,end: usize,contract: *NqRocContract): bool {
-    let pos: usize = start+4 as usize
+function nqRocParseContractLine(src: []u8,open: usize,end: usize,contract: *NqRocContract): bool {
+    let pos: usize = open
     if pos >= end || src[pos] != 40 as u8 { return false }
     pos = nqRocSkipHorizontal(src,pos+1 as usize,end)
     let capsKey: [u8;4] = [99 as u8,97 as u8,112 as u8,115 as u8]
@@ -185,6 +185,15 @@ function nqRocParseContractLine(src: []u8,start: usize,end: usize,contract: *NqR
     return false
 }
 
+// Function contracts may restrict effects but cannot promise local runtime
+// resource limits; these continue to be program-wide only.
+export function nqRocParseFunctionCaps(src: []u8,open: usize,end: usize,out: *u32): bool {
+    let c: NqRocContract
+    if !nqRocParseContractLine(src,open,end,&c) || c.memoryLimitBytes != 0 as u64 || c.cpuLimitSeconds != 0 as u64 { return false }
+    out[0] = c.allowedCaps
+    return true
+}
+
 export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract): void {
     if contract == null { return }
     let marker: [u8;4] = [64 as u8,114 as u8,111 as u8,99 as u8]
@@ -192,7 +201,7 @@ export function nqRocParseSourceContract(source: []u8, contract: *NqRocContract)
     while i < len(source) {
         let end: usize = i
         while end < len(source) && source[end] != 10 as u8 { end = end+1 as usize }
-        if contract.hasContract || !nqRocParseContractLine(source,i,end,contract) {
+        if contract.hasContract || !nqRocParseContractLine(source,i+4 as usize,end,contract) {
             contract.allowedCaps = nqContinuityBitSet(contract.allowedCaps,nqContCapUnknown())
         }
         contract.hasContract = true
@@ -209,6 +218,10 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
     let fi: usize = 0 as usize
     let printName: [u8;5] = [112 as u8,114 as u8,105 as u8,110 as u8,116 as u8]
     let printSym: u64 = nqNirSymbolId(slice(printName),0 as usize,5 as usize)
+    let asmName: [u8;3] = [97 as u8,115 as u8,109 as u8]
+    let intrName: [u8;9] = [105 as u8,110 as u8,116 as u8,114 as u8,105 as u8,110 as u8,115 as u8,105 as u8,99 as u8]
+    let asmSym: u64 = nqNirSymbolId(slice(asmName),0 as usize,3 as usize)
+    let intrSym: u64 = nqNirSymbolId(slice(intrName),0 as usize,9 as usize)
     while fi < len(functions) {
         let fnInfo: *NqNirFunction = &functions[fi]
         let firstPc: usize = fnInfo.firstInstruction
@@ -222,6 +235,9 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
                 if cap != 0 as u32 { observed = nqContinuityBitSet(observed,cap) }
             } else if ins.opcode == nqNirCall() && ins.symbol == printSym {
                 observed = nqContinuityBitSet(observed,nqContCapStdout())
+            } else if ins.opcode == nqNirAsm() || ins.opcode == nqNirIntrinsic() ||
+                (ins.opcode == nqNirCall() && (ins.symbol == asmSym || ins.symbol == intrSym)) {
+                observed = nqContinuityBitSet(observed,nqContCapUnknown())
             }
             if (ins.flags/nqNirFlagVolatile()) % 2 as u32 == 1 as u32 {
                 observed = nqContinuityBitSet(observed,nqContCapMmio())
