@@ -1083,6 +1083,7 @@ function nqLlEmitExternDecls(out: []u8, pos: *usize, source: []u8, functions: []
 
 export function nqLlvmEmitModuleForTarget(source: []u8, functions: []NqNirFunction, instructions: []NqNirInstruction, out: []u8, targetId: int): isize {
     if len(functions) == 0 as usize || !nqMatrixTargetHostedEmission(targetId) { return -960 as isize }
+    if !nqNirCheckedTargetWidthValid(instructions,nqMatrixTargetBits(targetId)) { return -960 as isize }
     let pos: usize = 0 as usize
 
     if targetId >= 0 && targetId < nqMatrixTargetCount() {

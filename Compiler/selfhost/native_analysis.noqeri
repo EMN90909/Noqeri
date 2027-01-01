@@ -39,10 +39,46 @@ export function nqNativeOptimizeSized(instructions: []NqNirInstruction, level: i
     return changes as isize
 }
 
+// A raw NIR program can bypass the source symbol table. Reject duplicate
+// function identities before any call graph, optimizer or emitter uses them.
+// Bound memory and adversarial probe chains; never choose an ambiguous callee.
+export function nqNativeVerifyFunctionSymbols(functions: []NqNirFunction): isize {
+    let count: usize = len(functions)
+    if count == 0 as usize { return 0 as isize }
+    if count > 1048576 as usize { return -944 as isize }
+    let cap: usize = count*2 as usize+1 as usize
+    let bytes: usize = cap*8 as usize
+    let ptr: *u8 = nq_sys_mmap(null,bytes,3 as i64,34 as i64,-1 as i64,0 as i64)
+    let raw: isize = ptr as isize
+    if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+    let table: []u64 = slice(ptr as *u64,cap)
+    let i: usize = 0 as usize
+    let status: isize = 0 as isize
+    while i < count && status == 0 as isize {
+        let sym: u64 = functions[i].symbol
+        if sym == 0 as u64 { status = nqBackendInvalidNir() }
+        else {
+            let slot: usize = (sym % cap as u64) as usize
+            let probes: usize = 0 as usize
+            while table[slot] != 0 as u64 && table[slot] != sym && probes < 256 as usize {
+                slot = (slot+1 as usize)%cap
+                probes = probes+1 as usize
+            }
+            if table[slot] != 0 as u64 { status = nqBackendInvalidNir() }
+            else { table[slot] = sym }
+        }
+        i = i+1 as usize
+    }
+    nq_sys_munmap(ptr,bytes)
+    return status
+}
+
 // Validate unique register definitions and dominance on reachable native paths.
 export function nqNativeVerifyDefinedValues(functions: []NqNirFunction,instructions: []NqNirInstruction): isize {
     let err: isize = -1 as isize
     if !nqNirVerifyProgram(functions,instructions,&err) { return nqBackendInvalidNir() }
+    let symbols: isize = nqNativeVerifyFunctionSymbols(functions)
+    if symbols < 0 as isize { return symbols }
     let fi: usize = 0 as usize
     while fi < len(functions) {
         let first: usize = functions[fi].firstInstruction

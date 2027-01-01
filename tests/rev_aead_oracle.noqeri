@@ -1,0 +1,43 @@
+import "../Compiler/selfhost/rev_core.noqeri"
+@abi("C") extern function oracle_byte(kind: int,idx: usize): i64
+@abi("C") extern function oracle_len(kind: int): i64
+@abi("C") extern function oracle_emit(kind: int,idx: usize,value: u8): void
+
+function run():int {
+    let key: [u8;32]
+    let nonce: [u8;12]
+    let aad: [u8;256]
+    let pt: [u8;256]
+    let ct: [u8;256]
+    let opened: [u8;256]
+    let tag: [u8;16]
+    let al: usize = oracle_len(2) as usize
+    let pl: usize = oracle_len(3) as usize
+    if al > 256 as usize || pl > 256 as usize { return 1 }
+    let i: usize = 0 as usize
+    while i < 32 as usize { key[i] = oracle_byte(0,i) as u8 i = i+1 as usize }
+    i = 0 as usize
+    while i < 12 as usize { nonce[i] = oracle_byte(1,i) as u8 i = i+1 as usize }
+    i = 0 as usize
+    while i < al { aad[i] = oracle_byte(2,i) as u8 i = i+1 as usize }
+    i = 0 as usize
+    while i < pl { pt[i] = oracle_byte(3,i) as u8 opened[i] = 165 as u8 i = i+1 as usize }
+    if nqRevAeadSeal(slice(key),slice(nonce),slice(aad,al),slice(pt,pl),slice(ct,pl),slice(tag)) != 0 as isize { return 2 }
+    i = 0 as usize
+    while i < pl { oracle_emit(0,i,ct[i]) i = i+1 as usize }
+    i = 0 as usize
+    while i < 16 as usize { oracle_emit(0,pl+i,tag[i]) i = i+1 as usize }
+    if nqRevAeadOpen(slice(key),slice(nonce),slice(aad,al),slice(ct,pl),slice(tag),slice(opened,pl)) != 0 as isize { return 3 }
+    i = 0 as usize
+    while i < pl {
+        if opened[i] != pt[i] { return 4 }
+        opened[i] = 165 as u8
+        i = i+1 as usize
+    }
+    tag[0] = nqRevXor8(tag[0],1 as u8)
+    if nqRevAeadOpen(slice(key),slice(nonce),slice(aad,al),slice(ct,pl),slice(tag),slice(opened,pl)) >= 0 as isize { return 5 }
+    i = 0 as usize
+    while i < pl { if opened[i] != 165 as u8 { return 6 } i = i+1 as usize }
+    return 0
+}
+print(run())

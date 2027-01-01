@@ -225,13 +225,26 @@ export function main(): int {
     return x + y
 }
 EOF
-"$COMPILER" emit-c "$TMP_DIR/c11_ovf.noqeri" "$TMP_DIR/c11_ovf.c"
+"$COMPILER" emit-c --overflow "$TMP_DIR/c11_ovf.noqeri" "$TMP_DIR/c11_ovf.c"
 cc -std=c11 -O2 "$TMP_DIR/c11_ovf.c" -o "$TMP_DIR/c11_ovf"
 if "$TMP_DIR/c11_ovf" >/dev/null 2>&1; then
   echo "FAIL: C11 emit-c binary should have aborted on signed integer overflow" >&2
   exit 1
 fi
-echo "PASS: C11 emit-c signed arithmetic overflow trap enforced"
+echo "PASS: C11 emit-c opt-in signed arithmetic overflow trap enforced"
+# Default arithmetic is wrapping, independently of the opt-in trap profile.
+cat > "$TMP_DIR/c11_wrap.noqeri" <<'EOF'
+export function main(): int {
+    let x: i64 = 9223372036854775807
+    let y: i64 = 1
+    print(x + y)
+    return 0
+}
+EOF
+"$COMPILER" emit-c "$TMP_DIR/c11_wrap.noqeri" "$TMP_DIR/c11_wrap.c"
+cc -std=c11 -O2 -fsanitize=undefined -fno-sanitize-recover=all "$TMP_DIR/c11_wrap.c" -o "$TMP_DIR/c11_wrap"
+test "$("$TMP_DIR/c11_wrap")" = "-9223372036854775808"
+echo "PASS: C11 emit-c default wrapping without signed-overflow UB"
 
 cat > "$TMP_DIR/c11_div0.noqeri" <<'EOF'
 export function main(): int {

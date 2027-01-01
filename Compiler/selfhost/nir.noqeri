@@ -117,6 +117,18 @@ export function nqNirCheckedWidth(tc: int): usize {
     return 0 as usize
 }
 
+// The checked op encoding uses 64-bit native isize today. Do not emit
+// a 32-bit target artifact that silently promises a different trap width.
+export function nqNirCheckedTargetWidthValid(instructions: []NqNirInstruction,bits: int): bool {
+    if bits == 64 { return true }
+    let i: usize = 0 as usize
+    while i < len(instructions) {
+        if nqNirCheckedArithmetic(instructions[i].opcode) && instructions[i].typeCode == nqAstTypeIsize() { return false }
+        i = i+1 as usize
+    }
+    return true
+}
+
 export function nqNirOpcodeValid(opcode: int): bool { return opcode >= nqNirNop() && opcode <= nqNirNarrowArithmetic() }
 export function nqNirHasSideEffect(opcode: int): bool {
     return nqNirCheckedArithmetic(opcode) || opcode == nqNirNarrowArithmetic() || opcode == nqNirStore() || opcode == nqNirStoreMemory() || opcode == nqNirCall() || opcode == nqNirEffectCall() || opcode == nqNirCallArg() || opcode == nqNirParameter() || opcode == nqNirReturn() || opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirTry() || opcode == nqNirThrow() || opcode == nqNirBoundsCheck() || opcode == nqNirOverflowCheck() || (opcode >= nqNirAtomicStore() && opcode <= nqNirAsm())

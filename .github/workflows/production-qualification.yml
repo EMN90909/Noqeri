@@ -19,7 +19,7 @@ jobs:
       - name: Install independent execution tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang gcc-aarch64-linux-gnu qemu-user
+          sudo apt-get install -y clang gcc-aarch64-linux-gnu qemu-user python3-cryptography
       - name: Build pure compiler, prove reproducibility
         run: bash scripts/bootstrap-native.sh
       - name: NIR, Continuity and independent oracle gates
@@ -49,6 +49,8 @@ jobs:
             python3 tests/tib_strict_boundary.py "$C"
           done
           python3 tests/rev_canonical_roundtrip.py "$S"
+          /usr/bin/python3 tests/rev_aead_oracle.py "$S" --arm64
+          /usr/bin/python3 tests/rev_aead_oracle.py "$L"
           python3 tests/rev_scalar_clock_test.py "$S" --arm64
           "$S" compile-arm64 tests/nir_arm64_slice_zero.noqeri /tmp/a64-slice.o
           aarch64-linux-gnu-gcc -O2 -static -z noexecstack Runtime/native/selfhost_app_rt.c /tmp/a64-slice.o -o /tmp/a64-slice

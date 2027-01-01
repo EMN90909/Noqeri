@@ -136,3 +136,16 @@ print(calc())
         r=subprocess.run([str(compiler),"check",str(src)],capture_output=True,timeout=60)
         assert r.returncode!=0,r
     print("PASS constant overflow, unreachable branch and strict directive")
+    # A 32-bit hosted emitter must reject checked isize until its pointer-width
+    # trap semantics have been qualified; fixed-width i64 remains available.
+    if not args.lite:
+        for cmd,suffix in (("emit-c",".c"),("compile-llvm",".ll")):
+            obj=d/(cmd+suffix)
+            src.write_text("function f(a:isize,b:isize):isize { return a+b }\nprint(f(1 as isize,2 as isize))\n")
+            obj.unlink(missing_ok=True)
+            r=subprocess.run([str(compiler),cmd,"--target=linux-32","--overflow",str(src),str(obj)],capture_output=True,timeout=60)
+            assert r.returncode!=0 and not obj.exists(),(cmd,r)
+            src.write_text("function f(a:i64,b:i64):i64 { return a+b }\nprint(f(1 as i64,2 as i64))\n")
+            subprocess.run([str(compiler),cmd,"--target=linux-32","--overflow",str(src),str(obj)],check=True,timeout=60)
+            assert obj.is_file(),cmd
+        print("PASS 32-bit hosted checked isize fails closed; fixed i64 emits")

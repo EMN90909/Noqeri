@@ -29,6 +29,28 @@ function probe(): int {
     nqNirInstructionInit(&ins[0],nqNirOverflowCheck(),nqNirNoValue())
     ins[0].left = 0 as isize
     if nqBackendInstructionValid(nqTargetLinuxX64(),&ins[0],true) >= 0 as isize { return 5 }
+    // Nonoverlapping functions with the same symbol ID used to pass.
+    let pair: [NqNirInstruction;4]
+    nqNirMakeConst(&pair[0],0 as isize,7 as i64,3)
+    nqNirInstructionInit(&pair[1],nqNirReturn(),nqNirNoValue())
+    pair[1].left = 0 as isize
+    nqNirMakeConst(&pair[2],0 as isize,8 as i64,3)
+    nqNirInstructionInit(&pair[3],nqNirReturn(),nqNirNoValue())
+    pair[3].left = 0 as isize
+    fns[1].firstInstruction = 2 as usize
+    if nqNativeVerifyDefinedValues(slice(fns),slice(pair)) != 0 as isize { return 6 }
+    fns[1].symbol = fns[0].symbol
+    if nqNativeVerifyDefinedValues(slice(fns),slice(pair)) >= 0 as isize { return 7 }
+    // The function-ID table is linear in input, and bounded on crafted collisions.
+    let many: [NqNirFunction;512]
+    let i: usize = 0 as usize
+    while i < len(many) { many[i].symbol = i as u64+1 as u64 i = i+1 as usize }
+    if nqNativeVerifyFunctionSymbols(slice(many)) != 0 as isize { return 8 }
+    many[511].symbol = many[0].symbol
+    if nqNativeVerifyFunctionSymbols(slice(many)) >= 0 as isize { return 9 }
+    i = 0 as usize
+    while i < len(many) { many[i].symbol = (i as u64+1 as u64)*1025 as u64 i = i+1 as usize }
+    if nqNativeVerifyFunctionSymbols(slice(many)) >= 0 as isize { return 10 }
     return 0
 }
 print(probe())
