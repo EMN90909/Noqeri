@@ -51,6 +51,8 @@ jobs:
           python3 tests/rev_canonical_roundtrip.py "$S"
           /usr/bin/python3 tests/rev_aead_oracle.py "$S" --arm64
           /usr/bin/python3 tests/rev_aead_oracle.py "$L"
+          /usr/bin/python3 tests/rev_secret_random_test.py "$S" --arm64
+          /usr/bin/python3 tests/rev_secret_random_test.py "$L"
           python3 tests/rev_scalar_clock_test.py "$S" --arm64
           "$S" compile-arm64 tests/nir_arm64_slice_zero.noqeri /tmp/a64-slice.o
           aarch64-linux-gnu-gcc -O2 -static -z noexecstack Runtime/native/selfhost_app_rt.c /tmp/a64-slice.o -o /tmp/a64-slice
