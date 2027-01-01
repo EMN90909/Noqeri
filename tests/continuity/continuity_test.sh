@@ -451,6 +451,11 @@ if NOQERI_REV_MODE=replay NOQERI_REV_TRACE="$REV_TRACE" NOQERI_REV_REDACT=1 "$TM
   exit 1
 fi
 grep -q "REPLAY_ERR:-5" "$TMP_DIR/rev_tamper.out"
-echo "PASS: Native REV NQREV3 record, redaction, replay, and tamper-rejection verified"
+CLI_TRACE="$TMP_DIR/cli_test.nqrev3"
+CLI_REC="$("$COMPILER" rev record "$CLI_TRACE" "$TMP_DIR/rev_rt_bin")"
+test "$CLI_REC" = "RECORD:777"
+CLI_REP="$("$COMPILER" rev replay "$CLI_TRACE" "$TMP_DIR/rev_rt_bin")"
+test "$CLI_REP" = "REPLAY:777"
+echo "PASS: Native REV NQREV3 record, redaction, replay, CLI dispatch, and tamper-rejection verified"
 
 echo "[continuity_test] ALL PASSED"

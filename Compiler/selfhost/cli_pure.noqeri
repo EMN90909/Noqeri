@@ -450,7 +450,51 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
             return 0 as i64
         }
         // "record" (110442657834354) | "replay" (133459338093938)
-        if nqCliEq8(subSlc, 110442657834354 as u64, 6 as usize) || nqCliEq8(subSlc, 133459338093938 as u64, 6 as usize) {
+        let isRec: bool = nqCliEq8(subSlc, 110442657834354 as u64, 6 as usize)
+        let isRep: bool = nqCliEq8(subSlc, 133459338093938 as u64, 6 as usize)
+        if isRec || isRep {
+            if npos >= 3 as i64 {
+                let trPath: *u8 = nqCliArg(argv, pos[1])
+                let exPath: *u8 = nqCliArg(argv, pos[2])
+                let exLen: usize = 0 as usize
+                let exPtr: *u8 = nqPureReadFile(exPath, &exLen)
+                let hasRev: bool = false
+                if exPtr != null && exLen >= 8 as usize {
+                    let exSlc: []u8 = slice(exPtr, exLen)
+                    let si: usize = 0 as usize
+                    while si + 8 as usize <= exLen {
+                        if exSlc[si] == 78 as u8 && exSlc[si + 1 as usize] == 81 as u8 &&
+                           exSlc[si + 2 as usize] == 82 as u8 && exSlc[si + 3 as usize] == 69 as u8 &&
+                           exSlc[si + 4 as usize] == 86 as u8 && exSlc[si + 5 as usize] == 51 as u8 &&
+                           exSlc[si + 6 as usize] == 0 as u8 && exSlc[si + 7 as usize] == 0 as u8 {
+                            hasRev = true
+                            break
+                        }
+                        si = si + 1 as usize
+                    }
+                }
+                if hasRev {
+                    let recCmd: [u8; 64] = [78 as u8, 79 as u8, 81 as u8, 69 as u8, 82 as u8, 73 as u8, 95 as u8, 82 as u8, 69 as u8, 86 as u8, 95 as u8, 77 as u8, 79 as u8, 68 as u8, 69 as u8, 61 as u8, 114 as u8, 101 as u8, 99 as u8, 111 as u8, 114 as u8, 100 as u8, 32 as u8, 78 as u8, 79 as u8, 81 as u8, 69 as u8, 82 as u8, 73 as u8, 95 as u8, 82 as u8, 69 as u8, 86 as u8, 95 as u8, 84 as u8, 82 as u8, 65 as u8, 67 as u8, 69 as u8, 61 as u8, 34 as u8, 36 as u8, 49 as u8, 34 as u8, 32 as u8, 101 as u8, 120 as u8, 101 as u8, 99 as u8, 32 as u8, 34 as u8, 36 as u8, 50 as u8, 34 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8, 0 as u8]
+                    if isRep {
+                        recCmd[18] = 112 as u8
+                        recCmd[19] = 108 as u8
+                        recCmd[20] = 97 as u8
+                        recCmd[21] = 121 as u8
+                    }
+                    let uScore: [u8; 2] = [95 as u8, 0 as u8]
+                    let rArgv: [*u8; 7]
+                    rArgv[0] = &shPath[0]
+                    rArgv[1] = &shDashC[0]
+                    rArgv[2] = &recCmd[0]
+                    rArgv[3] = &uScore[0]
+                    rArgv[4] = trPath
+                    rArgv[5] = exPath
+                    rArgv[6] = null
+                    let rp: **u8 = &rArgv[0]
+                    unsafe { nq_sys_execve(&shPath[0], rp as *u8, envPtr) }
+                    return 127 as i64
+                }
+            }
             let msg: [u8; 63] = [82 as u8, 69 as u8, 86 as u8, 32 as u8, 106 as u8, 111 as u8, 117 as u8, 114 as u8, 110 as u8, 97 as u8, 108 as u8, 32 as u8, 105 as u8, 110 as u8, 115 as u8, 116 as u8, 114 as u8, 117 as u8, 109 as u8, 101 as u8, 110 as u8, 116 as u8, 97 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8, 117 as u8, 110 as u8, 97 as u8, 118 as u8, 97 as u8, 105 as u8, 108 as u8, 97 as u8, 98 as u8, 108 as u8, 101 as u8, 32 as u8, 105 as u8, 110 as u8, 32 as u8, 112 as u8, 117 as u8, 114 as u8, 101 as u8, 32 as u8, 110 as u8, 97 as u8, 116 as u8, 105 as u8, 118 as u8, 101 as u8, 32 as u8, 98 as u8, 97 as u8, 99 as u8, 107 as u8, 101 as u8, 110 as u8, 100 as u8, 10 as u8]
             nqPureWriteFd(2 as i64, slice(msg))
             return 2 as i64

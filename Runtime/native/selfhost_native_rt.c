@@ -535,6 +535,37 @@ int64_t nqHostCompileSource(int32_t mode, const uint8_t* src, size_t srcLen, uin
     return rd;
 }
 
+int64_t nqHostCompileFile(int32_t mode, const char* src_path, uint8_t* out, size_t outCap) {
+    if (!src_path) return -1;
+    char out_path[512], nq_bin[512];
+    char tmp_o[] = "/tmp/sira_out_XXXXXX";
+    int fd = mkstemp(tmp_o);
+    if (fd < 0) return -1;
+    close(fd);
+    snprintf(out_path, sizeof(out_path), "%s.o", tmp_o);
+    remove(tmp_o);
+    sira_find_sibling(g_sira_self_argv0, "noqeri", nq_bin, sizeof(nq_bin));
+    int base = mode % 16;
+    int allow_unsafe = ((mode / 256) % 2) == 1;
+    int rc = 1;
+    if (base == 1) {
+        const char* la[] = {nq_bin, "check", allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : NULL, NULL};
+        rc = run_argv(la);
+        remove(out_path);
+        return rc == 0 ? 0 : -1;
+    } else if (base == 9) {
+        const char* la[] = {nq_bin, "shlite", "compile", allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : out_path, allow_unsafe ? out_path : NULL, NULL};
+        rc = run_argv(la);
+    } else {
+        const char* sub = (base == 7) ? "compile-arm64" : "compile";
+        const char* la[] = {nq_bin, sub, allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : out_path, allow_unsafe ? out_path : NULL, NULL};
+        rc = run_argv(la);
+    }
+    int64_t rd = (rc == 0 && out && outCap > 0) ? nqHostReadFile(out_path, out, outCap) : -1;
+    remove(out_path);
+    return rd;
+}
+
 int32_t nqHostBufferHasMainElf64(const uint8_t* buf, size_t len) {
     return buffer_has_main_elf64(buf, len);
 }

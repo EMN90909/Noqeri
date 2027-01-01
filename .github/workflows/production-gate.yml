@@ -36,6 +36,7 @@ jobs:
       - name: Sira Build System Tests & Benchmarks
         run: |
           SIRA_BIN="$PWD/build-selfhost-native/sira" NOQERI_BIN="$PWD/build-selfhost-native/noqeri-stage4-native" bash tests/sira/sira_test.sh
+          SIRA_BIN="$PWD/build-selfhost-native/sira" bash tests/sira/sira_cache_invalidation_test.sh
           SIRA_BIN="$PWD/build-selfhost-native/sira" python3 benchmarks/sira/bench_sira.py
 
       - name: Security, Safe-by-Default, Leash, ASan/UBSan & Compiler Fuzzing

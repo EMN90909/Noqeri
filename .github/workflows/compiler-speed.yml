@@ -28,7 +28,7 @@ jobs:
       - name: Run selfhost check and C++ compiler pass timing
         shell: bash
         run: |
-          time ./build/noqeri check Compiler/selfhost/main.noqeri --time-passes
+          time ./build/noqeri check --unsafe Compiler/selfhost/main.noqeri --time-passes
           ./build/noqeri doctor .
           ccache -s || true
       - name: Selfhost NIR bootstrap & native compile speed gate

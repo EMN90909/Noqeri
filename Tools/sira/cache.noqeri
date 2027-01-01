@@ -19,7 +19,7 @@ function nqSiraHashLane(src: []u8, seed: u64, prime: u64, targetId: int, profile
     return h
 }
 
-function nqSiraHashFeed(h: u64, data: []u8, prime: u64): u64 {
+export function nqSiraHashFeed(h: u64, data: []u8, prime: u64): u64 {
     let mod31: u64 = 2147483647 as u64
     let i: usize = 0 as usize
     while i < len(data) {
@@ -27,6 +27,10 @@ function nqSiraHashFeed(h: u64, data: []u8, prime: u64): u64 {
         i = i + 1 as usize
     }
     return h
+}
+
+export function nqSiraPackKey62(hi: u64, lo: u64): u64 {
+    return (hi * (2147483648 as u64)) + lo
 }
 
 export function nqSiraComputeCacheKey(src: []u8, targetId: int, profileId: int, optLevel: int): u64 {
