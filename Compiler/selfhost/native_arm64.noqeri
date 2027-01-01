@@ -230,6 +230,13 @@ function nqA64InvertCond(cond: int): int {
     return cond - 1
 }
 
+function nqA64EmitArithmeticTrap(text: []u8,pos: *usize,relas: []NqA64RelocEntry,count: *usize,sym: isize): bool {
+    if sym >= 0 as isize {
+        if !nqA64AddRela(relas,count,pos[0] as u64,sym as u32,283 as u32,0 as i64) || !nqA64Put32(text,pos,0x94000000 as u32) { return false }
+    } else if !nqA64Put32(text,pos,0xd4200000 as u32) { return false }
+    return nqA64Put32(text,pos,0xd4200000 as u32)
+}
+
 export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
         functions: []NqNirFunction, instructions: []NqNirInstruction,
         entryAsNoqeriEntry: bool): isize {
@@ -309,6 +316,8 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
     let symPrintId: u64 = nqNirSymbolId(slice(printBytes), 0 as usize, 5 as usize)
     let symPrintInt: isize = -1 as isize
     let symBoundsTrap: isize = -1 as isize
+    let rtArithmeticName: [u8;21] = [110 as u8,113 as u8,95 as u8,114 as u8,116 as u8,95 as u8,97 as u8,114 as u8,105 as u8,116 as u8,104 as u8,109 as u8,101 as u8,116 as u8,105 as u8,99 as u8,95 as u8,116 as u8,114 as u8,97 as u8,112 as u8]
+    let symArithmeticTrap: isize = -1 as isize
 
     let varSymbols: [u64; 2048]
     let varIsPtr: [bool; 2048]
@@ -460,6 +469,7 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
             instrOffsets[pc] = textPos
             let ins: *NqNirInstruction = &instructions[firstPc + pc]
             let op: int = ins.opcode
+            if ins.typeCode == nqAstTypeFloat() { return -401 as isize }
 
             if op == nqNirNop() || op == nqNirLabel() {
                 // label anchor
@@ -613,6 +623,24 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
                 if !nqA64EmitLoadFp(slice(textBuf), &textPos, 0, regBaseOff + (ins.left as usize) * 8 as usize) { return -2 as isize }
                 if !nqA64EmitLoadFp(slice(textBuf), &textPos, 1, regBaseOff + (ins.right as usize) * 8 as usize) { return -2 as isize }
                 let isUns: bool = (ins.flags / nqNirFlagUnsigned()) % 2 as u32 == 1 as u32
+                if op == nqNirDiv() || op == nqNirMod() {
+                    if target == nqTargetLinuxArm64() && symArithmeticTrap < 0 as isize {
+                        symArithmeticTrap = nqA64FindOrAddExtern(slice(syms),&symCount,slice(strtabBuf),&strtabPos,slice(rtArithmeticName),0 as u64)
+                        if symArithmeticTrap < 0 as isize { return -3 as isize }
+                    }
+                    // cbnz x1, +12; call trap; brk (unreachable if host traps).
+                    if !nqA64Put32(slice(textBuf),&textPos,0xb5000061 as u32) ||
+                        !nqA64EmitArithmeticTrap(slice(textBuf),&textPos,slice(textRelas),&textRelaCount,symArithmeticTrap) { return -2 as isize }
+                    if !isUns {
+                        // Signed INT64_MIN / -1 (and remainder) must trap too.
+                        if !nqA64Put32(slice(textBuf),&textPos,0xb100043f as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0x540000c1 as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0xd2f00002 as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0xeb02001f as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0x54000061 as u32) ||
+                            !nqA64EmitArithmeticTrap(slice(textBuf),&textPos,slice(textRelas),&textRelaCount,symArithmeticTrap) { return -2 as isize }
+                    }
+                }
                 if op == nqNirAdd() {
                     if !nqA64Put32(slice(textBuf), &textPos, 0x8b010000 as u32) { return -2 as isize }
                 } else if op == nqNirSub() {
@@ -786,7 +814,9 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
                 if !nqA64Put32(slice(textBuf), &textPos, 0xa8c17bfd as u32) { return -2 as isize } // ldp x29, x30, [sp], #16
                 if !nqA64Put32(slice(textBuf), &textPos, 0xd65f03c0 as u32) { return -2 as isize } // ret
             } else if op == nqNirOverflowCheck() {
-                // no-op
+                // No generic overflow-check lowering contract exists here.
+                // Do not silently discard explicit NIR verification operations.
+                return -401 as isize
             } else {
                 return -1000 as isize-op as isize
             }
@@ -817,6 +847,7 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
             while bi < boundsFailCount {
                 let pOff: usize = boundsFailPatches[bi]
                 let dispWords: i64 = (trapOff as i64 - pOff as i64) / 4 as i64
+                if dispWords < -262144 as i64 || dispWords > 262143 as i64 { return -3 as isize }
                 let imm19: u32 = ((dispWords as u64) % 524288 as u64) as u32
                 if !nqA64Patch32(slice(textBuf), pOff, 0x54000002 as u32 + imm19 * 32 as u32) { return -3 as isize }
                 bi = bi + 1 as usize
@@ -830,11 +861,13 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
             let targetAddr: usize = instrOffsets[targetPc]
             let dispWords: i64 = (targetAddr as i64 - pOff as i64) / 4 as i64
             if jumpPatches[ji].isBranchZero {
+                if dispWords < -262144 as i64 || dispWords > 262143 as i64 { return -3 as isize }
                 let imm19: u32 = 0 as u32
                 if dispWords >= 0 as i64 { imm19 = (dispWords as u32) % 524288 as u32 }
                 else { imm19 = (((524288 as i64) + (dispWords % 524288 as i64)) % 524288 as i64) as u32 }
                 if !nqA64Patch32(slice(textBuf), pOff, 0xb4000000 as u32 + imm19 * 32 as u32) { return -3 as isize }
             } else {
+                if dispWords < -33554432 as i64 || dispWords > 33554431 as i64 { return -3 as isize }
                 let imm26: u32 = 0 as u32
                 if dispWords >= 0 as i64 { imm26 = (dispWords as u32) % 67108864 as u32 }
                 else { imm26 = (((67108864 as i64) + (dispWords % 67108864 as i64)) % 67108864 as i64) as u32 }

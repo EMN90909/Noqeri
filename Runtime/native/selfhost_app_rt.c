@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include <pthread.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,6 +74,13 @@ void nq_rt_arena_reset(uint64_t mark_idx) {
 void nq_rt_bounds_trap(void) {
     fprintf(stderr, "noqeri native app runtime: array bounds check failed\n");
     exit(103);
+}
+
+// AArch64 integer divide does not trap like x86-64. The emitted guard calls
+// this OS capability only on division/remainder by zero or signed overflow.
+void nq_rt_arithmetic_trap(void) {
+    raise(SIGFPE);
+    _Exit(136);
 }
 
 // Swarm POSIX pthread parallel-for dispatch helper.

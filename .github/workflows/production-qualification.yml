@@ -69,6 +69,7 @@ jobs:
           bash tests/nir_cross_backend_conformance.sh
           command -v qemu-aarch64
           command -v aarch64-linux-gnu-gcc
+          python3 tests/nir_arm64_arithmetic_traps.py "$S"
           bash tests/selfhost_rev_arm64_test.sh
           bash tests/shlite_conformance_test.sh
       - name: Qualify archived bootstrap hosts without changing production compiler
