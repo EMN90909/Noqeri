@@ -118,8 +118,7 @@ node --test tests/web-hydration.test.mjs tests/web-views.test.mjs
 ```
 
 Tighten budgets and test more demanding workloads on intended deployment
-hardware. The internal native preview server binds to `127.0.0.1`; no
-public-facing/TLS deployment is qualified by these tests.
+hardware. The native preview server defaults to `127.0.0.1`. Actual local Nginx TLS termination to two same-host SQLite workers is now qualified by a dedicated integration test, covering principal-bound sessions, concurrent CSRF replay rejection, strict public Host/Origin, Secure cookies, request smuggling framing and body limits. No public-facing production deployment is qualified by these tests.
 
 ### Reference HTTPS reverse proxy
 
@@ -153,7 +152,7 @@ operations are qualified.
    structured error telemetry, load/shedding and uptime/rollback procedures.
 4. Test p50/p95/p99 response and interactive latency under the intended real
    workload, including network RTT, CSS/JS cold-cache and slow devices.
-5. Optional SQLite WAL sessions now allow **same-host workers** to share CSRF,
+5. Bounded SQLite WAL sessions now allow **same-host workers** to share CSRF,
    identity and ephemeral state. Complete a truly distributed TLS-enabled
    session backend, cross-host atomic updates, recovery/load tests and tenant
    consistency qualification before running across machines or regions.

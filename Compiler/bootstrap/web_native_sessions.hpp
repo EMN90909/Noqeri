@@ -6,25 +6,51 @@
 struct NativeSqliteSessions {
     sqlite3* handle=nullptr;
     explicit NativeSqliteSessions(const fs::path& file) {
-        fs::create_directories(file.parent_path());
-        // Prevent symlink redirection and reject world/group-readable session
-        // databases: cookie IDs and rotating CSRF tokens are credentials.
-        const int fd=::open(file.c_str(),O_RDWR|O_CREAT|O_NOFOLLOW,0600);
-        if(fd<0)throw std::runtime_error("cannot securely open SQLite sessions");
+        // The database, WAL and SHM contain bearer-like session credentials.
+        // Require a pre-created owner-private directory; a public or
+        // writable parent permits path replacement between open and SQLite.
+        const int dirfd=::open(file.parent_path().c_str(),O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
+        if(dirfd<0)throw std::runtime_error("SQLite sessions require an existing private directory");
+        struct stat dirInfo{};
+        const bool privateDir=::fstat(dirfd,&dirInfo)==0 && S_ISDIR(dirInfo.st_mode) &&
+            dirInfo.st_uid==::geteuid() && (dirInfo.st_mode&0077)==0;
+        if(!privateDir){::close(dirfd);throw std::runtime_error("SQLite session directory requires owner-private permissions");}
+        const std::string basename=file.filename().string();
+        const int fd=::openat(dirfd,basename.c_str(),O_RDWR|O_CREAT|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC,0600);
+        if(fd<0){::close(dirfd);throw std::runtime_error("cannot securely open SQLite sessions");}
+        auto privateRegular=[](const struct stat& st) {
+            return S_ISREG(st.st_mode)&&st.st_uid==::geteuid()&&st.st_nlink==1&&(st.st_mode&0077)==0;
+        };
         struct stat info{};
-        const bool safe=::fstat(fd,&info)==0 && S_ISREG(info.st_mode) &&
-                        (info.st_mode&0077)==0;
+        const bool safe=::fstat(fd,&info)==0 && privateRegular(info);
         ::close(fd);
-        if(!safe)throw std::runtime_error("SQLite session file requires private 0600 permissions");
-        if(sqlite3_open_v2(file.string().c_str(),&handle,
-           SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX,nullptr)!=SQLITE_OK)
+        if(!safe){::close(dirfd);throw std::runtime_error("SQLite session file requires private owned regular file");}
+        for(const char* suffix:{"-wal","-shm","-journal"}) {
+            const auto side=basename+suffix;
+            struct stat sideInfo{};
+            if(::fstatat(dirfd,side.c_str(),&sideInfo,AT_SYMLINK_NOFOLLOW)==0) {
+                if(!privateRegular(sideInfo)){::close(dirfd);throw std::runtime_error("unsafe SQLite session sidecar");}
+            }else if(errno!=ENOENT){::close(dirfd);throw std::runtime_error("cannot inspect SQLite session sidecar");}
+        }
+        ::close(dirfd);
+        int flags=SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE|SQLITE_OPEN_FULLMUTEX;
+#ifdef SQLITE_OPEN_NOFOLLOW
+        flags|=SQLITE_OPEN_NOFOLLOW;
+#endif
+        if(sqlite3_open_v2(file.string().c_str(),&handle,flags,nullptr)!=SQLITE_OK) {
+            if(handle)sqlite3_close(handle);
+            handle=nullptr;
             throw std::runtime_error("cannot open SQLite session storage");
-        sqlite3_busy_timeout(handle,5000);
-        run("PRAGMA journal_mode=WAL;");
-        run("CREATE TABLE IF NOT EXISTS nq_web_sessions("
-            "sid TEXT PRIMARY KEY NOT NULL, principal TEXT NOT NULL,"
-            "csrf TEXT NOT NULL, session_values TEXT NOT NULL,"
-            "updated_at INTEGER NOT NULL);");
+        }
+        try {
+            sqlite3_busy_timeout(handle,5000);
+            run("PRAGMA journal_mode=WAL;");
+            run("CREATE TABLE IF NOT EXISTS nq_web_sessions("
+                "sid TEXT PRIMARY KEY NOT NULL, principal TEXT NOT NULL,"
+                "csrf TEXT NOT NULL, session_values TEXT NOT NULL,"
+                "updated_at INTEGER NOT NULL);");
+            run("CREATE INDEX IF NOT EXISTS nq_web_sessions_updated ON nq_web_sessions(updated_at,sid);");
+        }catch(...){sqlite3_close(handle);handle=nullptr;throw;}
     }
     ~NativeSqliteSessions(){if(handle)sqlite3_close(handle);}
     NativeSqliteSessions(const NativeSqliteSessions&)=delete;
@@ -105,18 +131,19 @@ struct NativeSqliteSessions {
         };
         try {
             const auto timestamp=sqlite3_column_int64(stmt,3);
-            if(timestamp>epoch()||epoch()-timestamp>ttl.count()){
+            const auto now=epoch();
+            if(timestamp<=0||timestamp>now||now-timestamp>ttl.count()){
                 cleanup();return false;
             }
             value.principal=text(0);
             value.csrf=text(1);
             if(value.csrf.size()!=48)throw std::runtime_error("invalid SQLite CSRF token");
             value.values=decode(text(2));
-            value.seen=std::chrono::steady_clock::now();
+            value.seen=std::chrono::steady_clock::now()-std::chrono::seconds(now-timestamp);
         }catch(...){cleanup();throw;}
         cleanup();return true;
     }
-    void prune(std::chrono::seconds ttl) {
+    void prune(std::chrono::seconds ttl,unsigned capacity) {
         sqlite3_stmt* stmt=nullptr;
         if(sqlite3_prepare_v2(handle,
             "DELETE FROM nq_web_sessions WHERE updated_at < ?1",-1,&stmt,nullptr)!=SQLITE_OK)
@@ -125,8 +152,20 @@ struct NativeSqliteSessions {
         const auto status=sqlite3_step(stmt);
         sqlite3_finalize(stmt);
         if(status!=SQLITE_DONE)throw std::runtime_error("cannot prune expired sessions");
+        // Under the same BEGIN IMMEDIATE lease as new-session insertion.
+        // Reserve one slot and evict oldest deterministically across workers.
+        stmt=nullptr;
+        if(sqlite3_prepare_v2(handle,
+            "DELETE FROM nq_web_sessions WHERE sid IN (SELECT sid FROM nq_web_sessions "
+            "ORDER BY updated_at DESC,sid DESC LIMIT -1 OFFSET ?1)",-1,&stmt,nullptr)!=SQLITE_OK)
+            throw std::runtime_error("cannot prepare SQLite session capacity pruning");
+        sqlite3_bind_int64(stmt,1,static_cast<sqlite3_int64>(capacity-1));
+        const auto pruned=sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+        if(pruned!=SQLITE_DONE)throw std::runtime_error("cannot bound SQLite sessions");
     }
     void save(const std::string& sid,const AppSession& session) {
+        const auto serialized=encode(session);
         sqlite3_stmt* stmt=nullptr;
         const char* sql="INSERT INTO nq_web_sessions(sid,principal,csrf,session_values,updated_at) "
           "VALUES(?1,?2,?3,?4,?5) ON CONFLICT(sid) DO UPDATE SET "
@@ -134,7 +173,6 @@ struct NativeSqliteSessions {
           "session_values=excluded.session_values,updated_at=excluded.updated_at";
         if(sqlite3_prepare_v2(handle,sql,-1,&stmt,nullptr)!=SQLITE_OK)
             throw std::runtime_error("cannot prepare SQLite session write");
-        const auto serialized=encode(session);
         sqlite3_bind_text(stmt,1,sid.c_str(),static_cast<int>(sid.size()),SQLITE_TRANSIENT);
         sqlite3_bind_text(stmt,2,session.principal.c_str(),static_cast<int>(session.principal.size()),SQLITE_TRANSIENT);
         sqlite3_bind_text(stmt,3,session.csrf.c_str(),static_cast<int>(session.csrf.size()),SQLITE_TRANSIENT);

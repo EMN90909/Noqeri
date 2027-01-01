@@ -1383,6 +1383,16 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
             throw std::runtime_error("session TTL must be 1..3600 seconds");
         sessionTtl=std::chrono::seconds(seconds);
     }
+    [[maybe_unused]] unsigned sharedSessionMax=4096;
+    if(const char* setting=std::getenv("NOQERI_WEB_SESSION_MAX")) {
+        const std::string value(setting);
+        if(value.empty()||value.size()>5||
+           !std::all_of(value.begin(),value.end(),[](char c){return c>='0'&&c<='9';}))
+            throw std::runtime_error("shared session max must be 1..65536");
+        sharedSessionMax=static_cast<unsigned>(std::stoul(value));
+        if(sharedSessionMax<1||sharedSessionMax>65536)
+            throw std::runtime_error("shared session max must be 1..65536");
+    }
     AppStore app;
     app.stateFile=fs::absolute(stateFile).lexically_normal();
     Parser(sourceOverride?*sourceOverride:readText(webEntry(input)),app.project).parse();
@@ -1553,7 +1563,13 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
     const auto allowedPublicHost=publicOrigin.empty()?std::string{}:publicOrigin.substr(8);
     auto dispatchRequest=[&](int client,const AppRequest& req) {
             const auto routePath=req.path.substr(0,req.path.find('?'));
+            if(!req.host.empty()&&req.host!=allowedHostA&&req.host!=allowedHostB&&
+               (allowedPublicHost.empty()||req.host!=allowedPublicHost))
+                throw std::runtime_error("Host is not a configured native origin");
             if(routePath=="/healthz"||routePath=="/readyz") {
+                if(req.method!="GET"&&req.method!="HEAD") {
+                    appReply(client,405,"Method Not Allowed","","",false,"text/plain; charset=utf-8","Allow: GET, HEAD");return;
+                }
                 const bool ready=routePath=="/readyz";
                 appReply(client,200,ready?"{\"status\":\"ready\"}":"{\"status\":\"ok\"}","","",req.method=="HEAD","application/json; charset=utf-8");
                 return;
@@ -1572,9 +1588,6 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                          std::string("anonymous"):authorization.principal)) {
                 appReply(client,429,"Too Many Requests");
             } else {
-            if(!req.host.empty()&&req.host!=allowedHostA&&req.host!=allowedHostB&&
-               (allowedPublicHost.empty()||req.host!=allowedPublicHost))
-                throw std::runtime_error("Host is not a configured native origin");
             auto path=routePath;
             if(path.size()>1&&path.back()=='/')path.pop_back();
             const bool head=req.method=="HEAD";
@@ -1682,6 +1695,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
 #if defined(NOQERI_WEB_SQLITE)
                     std::unique_ptr<NativeSqliteSessions::Lease> sessionLease;
                     if(sqliteSessions) {
+                        sessionPrune(app,sessionTtl,false);
                         sessionLease=std::make_unique<NativeSqliteSessions::Lease>(*sqliteSessions);
                         AppSession loaded;
                         if(sqliteSessions->load(sid,loaded,sessionTtl))
@@ -1838,7 +1852,11 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
 #if defined(NOQERI_WEB_SQLITE)
                     std::unique_ptr<NativeSqliteSessions::Lease> sessionLease;
                     if(sqliteSessions) {
-                        sessionLease=std::make_unique<NativeSqliteSessions::Lease>(*sqliteSessions,false);
+                        sessionPrune(app,sessionTtl,false);
+                        // GET can refresh, prune or create a session. Start
+                        // IMMEDIATE so concurrent workers never upgrade a
+                        // stale WAL read snapshot into a write transaction.
+                        sessionLease=std::make_unique<NativeSqliteSessions::Lease>(*sqliteSessions);
                         AppSession loaded;
                         if(sqliteSessions->load(sid,loaded,sessionTtl))
                             app.sessions[sid]=std::move(loaded);
@@ -1858,7 +1876,7 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                     if(session==app.sessions.end()&&needsSession) {
                         sessionPrune(app,sessionTtl,localSessions);
 #if defined(NOQERI_WEB_SQLITE)
-                        if(sqliteSessions)sqliteSessions->prune(sessionTtl);
+                        if(sqliteSessions)sqliteSessions->prune(sessionTtl,sharedSessionMax);
 #endif
                         sid=randomToken();
                         AppSession created;
@@ -1872,7 +1890,8 @@ void serveApp(const fs::path& input,int port,const fs::path& stateFile,const cha
                     }
                     if(session!=app.sessions.end()) {
                         const auto nowSeen=std::chrono::steady_clock::now();
-                        const bool needsTouch=!newCookie.empty()||(nowSeen-session->second.seen>std::chrono::seconds(30));
+                        const auto touchInterval=std::chrono::seconds(std::max<std::int64_t>(1,std::min<std::int64_t>(30,sessionTtl.count()/2)));
+                        const bool needsTouch=!newCookie.empty()||(nowSeen-session->second.seen>=touchInterval);
                         session->second.seen=nowSeen;
                         if(localSessions)touchLocalSession(app,sid);
 #if defined(NOQERI_WEB_SQLITE)

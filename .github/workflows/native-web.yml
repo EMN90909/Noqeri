@@ -15,7 +15,7 @@ jobs:
       - name: Install optional SQL SDKs
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y libsqlite3-dev libpq-dev libmariadb-dev redis-server
+          sudo apt-get install -y libsqlite3-dev libpq-dev libmariadb-dev redis-server nginx openssl
           redis-server --daemonize yes --port 16379 --requirepass release-password
       - name: Configure native C++ bootstrap
         run: cmake -S . -B build-native-web -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
@@ -69,6 +69,10 @@ jobs:
         run: python3 tests/native_web_rate_limit.py ./build-native-web/noqeri-web examples/native_web_actions
       - name: Test shared SQLite WAL session state, CSRF replay defense and process restart
         run: python3 tests/native_web_shared_sessions.py ./build-native-web/noqeri-web examples/native_web_sessions
+      - name: Qualify bounded same-host SQLite sessions and actual TLS ingress
+        run: |
+          python3 tests/native_web_session_storage_security.py ./build-native-web/noqeri-web examples/native_web_sessions
+          python3 tests/native_web_tls_proxy.py ./build-native-web/noqeri-web examples/native_web_sessions /usr/sbin/nginx
       - name: Test native web database adapters without changing NoeSQL
         run: python3 tests/native_web_database.py ./build-native-web/noqeri-web
       - name: Verify Supabase Firebase and Neon provider safety boundaries

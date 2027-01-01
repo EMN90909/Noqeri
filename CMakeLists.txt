@@ -286,6 +286,9 @@ install(FILES
  Compiler/bootstrap/web_native_db.hpp
  Compiler/bootstrap/web_native_cloud.hpp
  Compiler/bootstrap/web_native_bundle.hpp
+ Compiler/bootstrap/web_native_authz.hpp
+ Compiler/bootstrap/web_native_sessions.hpp
+ Compiler/bootstrap/web_native_client.hpp
  Compiler/bootstrap/web_native_noesql_v2.hpp
  DESTINATION ${CMAKE_INSTALL_DATADIR}/noqeri/Compiler/bootstrap)
 install(FILES LICENSES.md LICENSES/Apache-2.0.txt
@@ -298,16 +301,16 @@ option(NOQERI_WEB_SQL_DRIVERS "Enable discovered native SQL client libraries" ON
 if(NOQERI_WEB_SQL_DRIVERS)
  find_package(SQLite3 QUIET)
  if(SQLite3_FOUND)
-  target_compile_definitions(noqeri-web PRIVATE NOQERI_WEB_SQLITE=1)
   # FindSQLite3 provides SQLite3::SQLite3 on current CMake releases. Keep a
   # compatibility fallback for older FindSQLite3 modules.
   if(TARGET SQLite3::SQLite3)
+   target_compile_definitions(noqeri-web PRIVATE NOQERI_WEB_SQLITE=1)
    target_link_libraries(noqeri-web PRIVATE SQLite3::SQLite3)
   elseif(TARGET SQLite::SQLite3)
+   target_compile_definitions(noqeri-web PRIVATE NOQERI_WEB_SQLITE=1)
    target_link_libraries(noqeri-web PRIVATE SQLite::SQLite3)
   else()
    message(WARNING "SQLite3 was found but no imported target was provided; disabling native SQLite web adapter")
-   target_compile_definitions(noqeri-web PRIVATE NOQERI_WEB_SQLITE=0)
   endif()
  endif()
  find_package(PostgreSQL QUIET)

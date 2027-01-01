@@ -109,6 +109,10 @@ jobs:
         run: |
           g++ -std=c++17 -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -pthread -IInclude Runtime/native/http_runtime.cpp tests/cpp/http_runtime_test.cpp -o /tmp/http-sanitized
           ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/http-sanitized
+      - name: Install actual TLS ingress and SQLite headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libsqlite3-dev nginx openssl
       - name: Build real web preview executable and runtime tests
         run: |
           cmake -S . -B build-web -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release -DNOQERI_THINLTO=OFF
@@ -126,3 +130,6 @@ jobs:
           python3 tests/native_web_route_authz.py "$W" examples/native_web_actions
           python3 tests/native_web_rate_limit.py "$W" examples/native_web_actions
           python3 tests/native_web_http_deadline.py "$W" examples/native_web_actions
+          python3 tests/native_web_shared_sessions.py "$W" examples/native_web_sessions
+          python3 tests/native_web_session_storage_security.py "$W" examples/native_web_sessions
+          python3 tests/native_web_tls_proxy.py "$W" examples/native_web_sessions /usr/sbin/nginx

@@ -167,6 +167,10 @@ tokens must be provisioned via a secrets manager and rotated operationally.
 
 ```sh
 # Must use a build with the optional NOQERI_WEB_SQLITE driver enabled.
+# Provision an existing directory owned by the service user, mode 0700:
+install -d -m 0700 /var/lib/noqeri
+# Optional global shared-session admission bound (default 4096, 1..65536):
+export NOQERI_WEB_SESSION_MAX=4096
 export NOQERI_WEB_SESSION_SQLITE=/var/lib/noqeri/web-sessions.sqlite
 # Use the same path from multiple noqeri-web workers on the SAME machine.
 ./build/noqeri-web serve-app examples/native_web_sessions 8080
@@ -176,8 +180,7 @@ When enabled, session values, principal identities and rotating CSRF tokens
 are stored in a **private 0600 SQLite database** using WAL, prepared statements
 and write transactions. Multiple workers sharing that database observe each
 other's sessions, serialized state updates, single-use CSRF rotation and
-session expiry. The backend rejects symlinked or excessively permissive session
-files and removes expired rows as new sessions are issued.
+session expiry. The backend requires an existing owner-private directory and owner-private regular files (including SQLite WAL/SHM sidecars); it rejects symbolic/hard links and permissive files. Idle timestamp refresh is persisted, including across workers, with a bounded refresh interval. New sessions remove expired rows and evict oldest rows to respect the configured global cap. GET and POST sessions use an immediate transaction to avoid stale WAL write-upgrades. The process-local cache remains bounded.
 
 The backend **disallows global `persist` state backed by process-local
 `.nqkv`**. This prevents accidentally presenting non-coordinated cross-worker
@@ -195,7 +198,7 @@ and testing, not a substitute for distributed production architecture.
 
 Native CI tests Node-free compilation, static output, client and persisted
 browser state, session/CSRF isolation, two SQLite-backed processes, request
-bounds, and route permissions. Chromium tests SSR hydration and route navigation
+bounds, and route permissions. A local real Nginx TLS termination test routes authenticated traffic to two SQLite workers, races identical forms, validates origin/Host/cookies, and rejects ambiguous framing and oversized bodies. This qualifies the tested configuration, not an actual public deployment. Chromium tests SSR hydration and route navigation
 with no document reload; the experimental Node compiler still has its own
 separate regression suite.
 
