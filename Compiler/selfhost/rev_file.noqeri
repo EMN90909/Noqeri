@@ -1,0 +1,147 @@
+module noqeri.compiler.selfhost.rev_file
+import "rev_clock.noqeri"
+
+// Explicit durable public-clock profile. Expected program identity (32-byte
+// digest of the pinned artifact) and unique session identity (32 bytes) come
+// from the caller's trusted deployment/run metadata. No implicit CLI fallback.
+// NQREVF1\0 | program[32] | session[32] | length LE64 | NQREV3 | proof[32].
+// A domain-separated per-run key binds the proof to both identities.
+// Only public monotonic-clock entries are accepted. Not a sensitive-data store.
+
+// @tib(own=borrowed,caps=file)
+@abi("C") extern function nq_rev_file_publish(dirfd: i64,data: *u8,size: usize): i64
+// @tib(own=borrowed,caps=file)
+@abi("C") extern function nq_rev_file_read(dirfd: i64,data: *u8,capacity: usize): i64
+
+function nqRevFileOverlap(a: []u8,b: []u8): bool {
+    if len(a) == 0 as usize || len(b) == 0 as usize { return false }
+    let x: usize = (&a[0]) as usize
+    let y: usize = (&b[0]) as usize
+    return (x <= y && y-x < len(a)) || (y < x && x-y < len(b))
+}
+function nqRevFileIdentityValid(id: []u8): bool {
+    if len(id) != 32 as usize { return false }
+    let any: bool = false
+    let i: usize = 0 as usize
+    while i < 32 as usize { if id[i] != 0 as u8 { any = true } i = i+1 as usize }
+    return any
+}
+function nqRevFileKey(master: []u8,program: []u8,session: []u8,out: []u8): isize {
+    if len(master) != 32 as usize || len(out) != 32 as usize ||
+        !nqRevFileIdentityValid(program) || !nqRevFileIdentityValid(session) { return -928 as isize }
+    let msg: [u8;72]
+    msg[0] = 78 as u8 msg[1] = 81 as u8 msg[2] = 82 as u8 msg[3] = 69 as u8
+    msg[4] = 86 as u8 msg[5] = 70 as u8 msg[6] = 49 as u8 msg[7] = 0 as u8
+    let i: usize = 0 as usize
+    while i < 32 as usize {
+        msg[8 as usize+i] = program[i]
+        msg[40 as usize+i] = session[i]
+        i = i+1 as usize
+    }
+    return nqRevHmacSha256(master,slice(msg),out)
+}
+function nqRevFileRead64(b: []u8,p: usize): u64 {
+    return nqRevLoadLe32(b,p) as u64+(nqRevLoadLe32(b,p+4 as usize) as u64)*4294967296 as u64
+}
+function nqRevFileClockTraceValid(trace: []u8): bool {
+    if len(trace) > 16777216 as usize || nqRevValidateTraceBuffer(trace) < 0 as isize { return false }
+    let n: usize = nqRevLoadLe32(trace,8 as usize) as usize
+    let p: usize = 12 as usize
+    let i: usize = 0 as usize
+    while i < n {
+        let idLen: usize = nqRevLoadLe32(trace,p+1 as usize) as usize
+        let pl: usize = nqRevLoadLe32(trace,p+5 as usize) as usize
+        if trace[p] != 0 as u8 || idLen == 0 as usize || pl != 24 as usize { return false }
+        let body: usize = p+9 as usize+idLen
+        if nqRevFileRead64(trace,body) != 1 as u64 || nqRevFileRead64(trace,body+8 as usize) != 0 as u64 { return false }
+        let digest: [u8;32]
+        if nqRevSha256Range(trace,body+16 as usize,8 as usize,slice(digest)) < 0 as isize { return false }
+        let j: usize = 0 as usize
+        while j < 32 as usize {
+            if digest[j] != trace[body+24 as usize+j] { return false }
+            j = j+1 as usize
+        }
+        p = body+24 as usize+64 as usize
+        i = i+1 as usize
+    }
+    return p == len(trace)
+}
+// Seal and publish exactly one immutable run. 0 durable; 1 already exists;
+// 2 publication occurred but directory sync failed (reload before deciding);
+// negative means no publication. A failed publish does not re-enable writer.
+export function nqRevFileCommit(dirfd: i64,writer: *NqRevJournalWriter,backing: []u8,master: []u8,program: []u8,session: []u8,out: []u8): isize {
+    if writer == null || writer.sealed || writer.head < 12 as usize || writer.head > len(backing) ||
+        writer.head > 16777216 as usize || len(out) != writer.head+112 as usize ||
+        nqRevFileOverlap(backing,out) || nqRevFileOverlap(master,out) ||
+        nqRevFileOverlap(program,out) || nqRevFileOverlap(session,out) { return -928 as isize }
+    let trace: []u8 = slice(backing,writer.head)
+    if !nqRevFileClockTraceValid(trace) { return -928 as isize }
+    let key: [u8;32]
+    if nqRevFileKey(master,program,session,slice(key)) < 0 as isize { return -928 as isize }
+    let proof: [u8;32]
+    if nqRevJournalSeal(writer,backing,slice(key),slice(proof)) < 0 as isize { return -928 as isize }
+    out[0] = 78 as u8 out[1] = 81 as u8 out[2] = 82 as u8 out[3] = 69 as u8
+    out[4] = 86 as u8 out[5] = 70 as u8 out[6] = 49 as u8 out[7] = 0 as u8
+    let i: usize = 0 as usize
+    while i < 32 as usize {
+        out[8 as usize+i] = program[i]
+        out[40 as usize+i] = session[i]
+        i = i+1 as usize
+    }
+    nqRevStoreLe64(out,72 as usize,len(trace) as u64)
+    i = 0 as usize
+    while i < len(trace) { out[80 as usize+i] = trace[i] i = i+1 as usize }
+    i = 0 as usize
+    while i < 32 as usize { out[80 as usize+len(trace)+i] = proof[i] i = i+1 as usize }
+    return nq_rev_file_publish(dirfd,&out[0],len(out)) as isize
+}
+function nqRevFileHeaderValid(file: []u8,program: []u8,session: []u8): bool {
+    if len(file) < 124 as usize || len(file) > 16777328 as usize ||
+        !nqRevFileIdentityValid(program) || !nqRevFileIdentityValid(session) { return false }
+    if file[0] != 78 as u8 || file[1] != 81 as u8 || file[2] != 82 as u8 ||
+        file[3] != 69 as u8 || file[4] != 86 as u8 || file[5] != 70 as u8 ||
+        file[6] != 49 as u8 || file[7] != 0 as u8 ||
+        nqRevFileRead64(file,72 as usize) != (len(file)-112 as usize) as u64 { return false }
+    let i: usize = 0 as usize
+    while i < 32 as usize {
+        if file[8 as usize+i] != program[i] || file[40 as usize+i] != session[i] { return false }
+        i = i+1 as usize
+    }
+    return true
+}
+export function nqRevFileOpen(file: []u8,master: []u8,program: []u8,session: []u8,cursor: *NqRevReplayCheck): isize {
+    if cursor == null { return -928 as isize }
+    cursor.ready = false
+    if !nqRevFileHeaderValid(file,program,session) { return -928 as isize }
+    let trace: []u8 = slice(&file[80],len(file)-112 as usize)
+    let proof: []u8 = slice(&file[len(file)-32 as usize],32 as usize)
+    if !nqRevFileClockTraceValid(trace) { return -928 as isize }
+    let key: [u8;32]
+    if nqRevFileKey(master,program,session,slice(key)) < 0 as isize { return -928 as isize }
+    return nqRevReplayOpen(trace,slice(key),proof,cursor)
+}
+// Read into caller-exclusive scratch only. Return exact authenticated length
+// on success, negative on any failure. Partial/untrusted scratch is not usable.
+export function nqRevFileLoad(dirfd: i64,scratch: []u8,master: []u8,program: []u8,session: []u8,cursor: *NqRevReplayCheck): isize {
+    if cursor == null { return -928 as isize }
+    cursor.ready = false
+    if len(scratch) < 124 as usize || len(scratch) > 16777328 as usize ||
+        nqRevFileOverlap(scratch,master) || nqRevFileOverlap(scratch,program) ||
+        nqRevFileOverlap(scratch,session) { return -928 as isize }
+    let got: i64 = nq_rev_file_read(dirfd,&scratch[0],len(scratch))
+    if got < 124 as i64 || (got as usize) > len(scratch) { return -928 as isize }
+    if nqRevFileOpen(slice(scratch,got as usize),master,program,session,cursor) < 0 as isize { return -928 as isize }
+    return got as isize
+}
+export function nqRevFileClockReplay(file: []u8,master: []u8,program: []u8,session: []u8,cursor: *NqRevReplayCheck,id: []u8,out: *u64): isize {
+    if !nqRevFileHeaderValid(file,program,session) { return -928 as isize }
+    let key: [u8;32]
+    if nqRevFileKey(master,program,session,slice(key)) < 0 as isize { return -928 as isize }
+    return nqRevClockReplay(slice(&file[80],len(file)-112 as usize),slice(key),slice(&file[len(file)-32 as usize],32 as usize),cursor,id,out)
+}
+export function nqRevFileFinish(file: []u8,master: []u8,program: []u8,session: []u8,cursor: *NqRevReplayCheck): isize {
+    if !nqRevFileHeaderValid(file,program,session) { return -928 as isize }
+    let key: [u8;32]
+    if nqRevFileKey(master,program,session,slice(key)) < 0 as isize { return -928 as isize }
+    return nqRevReplayFinish(slice(&file[80],len(file)-112 as usize),slice(key),slice(&file[len(file)-32 as usize],32 as usize),cursor)
+}

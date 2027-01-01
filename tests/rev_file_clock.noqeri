@@ -1,0 +1,59 @@
+import "../Compiler/selfhost/rev_file.noqeri"
+@abi("C") extern function host_dirfd(): i64
+@abi("C") extern function host_phase(): i64
+@abi("C") extern function host_program_byte(i: usize): i64
+@abi("C") extern function host_call_count(): i64
+function run(): int {
+    let key: [u8;32]
+    let program: [u8;32]
+    let session: [u8;32]
+    let j: usize = 0 as usize
+    while j < 32 as usize { program[j] = host_program_byte(j) as u8 session[j] = (j+1 as usize) as u8 j = j+1 as usize }
+    let phase: i64 = host_phase()
+    if phase == 2 as i64 { key[0] = 1 as u8 }
+    if phase == 3 as i64 { program[0] = (program[0]+1 as u8) as u8 }
+    if phase == 4 as i64 { session[0] = 99 as u8 }
+    let first: [u8;4] = [118 as u8,49 as u8,58 as u8,97 as u8]
+    let second: [u8;4] = [118 as u8,49 as u8,58 as u8,98 as u8]
+    let backing: [u8;315]
+    let file: [u8;427]
+    let value: u64 = 999 as u64
+    let dir: i64 = host_dirfd()
+    if phase == 0 as i64 || phase == 5 as i64 {
+        let writer: NqRevJournalWriter
+        if nqRevJournalBegin(&writer,slice(backing)) < 0 as isize { return -100 }
+        if phase == 5 as i64 {
+            // A valid generic scalar journal with unsupported operation ID
+            // cannot become a durable public clock journal.
+            if nqRevScalarRecord(&writer,slice(backing),slice(first),2 as u64,0 as u64,123 as u64) < 0 as isize { return -101 }
+            let reject: [u8;225]
+            if nqRevFileCommit(dir,&writer,slice(backing),slice(key),slice(program),slice(session),slice(reject)) >= 0 as isize { return -102 }
+            if writer.sealed || host_call_count() != 0 as i64 { return -103 }
+            return -10
+        }
+        if nqRevClockRecord(&writer,slice(backing),slice(first),&value) < 0 as isize ||
+            nqRevClockRecord(&writer,slice(backing),slice(second),&value) < 0 as isize ||
+            nqRevClockRecord(&writer,slice(backing),slice(first),&value) < 0 as isize { return -104 }
+        if host_call_count() != 3 as i64 { return -105 }
+        return nqRevFileCommit(dir,&writer,slice(backing),slice(key),slice(program),slice(session),slice(file)) as int
+    }
+    let c: NqRevReplayCheck
+    let n: isize = nqRevFileLoad(dir,slice(file),slice(key),slice(program),slice(session),&c)
+    if n < 0 as isize {
+        if c.ready || host_call_count() != 0 as i64 || value != 999 as u64 { return -106 }
+        return -10
+    }
+    if n != 427 as isize || phase != 1 as i64 { return -107 }
+    if nqRevFileClockReplay(slice(file),slice(key),slice(program),slice(session),&c,slice(second),&value) >= 0 as isize || value != 999 as u64 || c.seen != 0 as usize { return -108 }
+    if nqRevFileClockReplay(slice(file),slice(key),slice(program),slice(session),&c,slice(first),&value) != 0 as isize || value != 123 as u64 { return -109 }
+    if nqRevFileFinish(slice(file),slice(key),slice(program),slice(session),&c) >= 0 as isize { return -110 }
+    if nqRevFileClockReplay(slice(file),slice(key),slice(program),slice(session),&c,slice(second),&value) != 0 as isize || value != 124 as u64 { return -111 }
+    file[8] = (file[8]+1 as u8) as u8
+    if nqRevFileClockReplay(slice(file),slice(key),slice(program),slice(session),&c,slice(first),&value) >= 0 as isize || value != 124 as u64 { return -112 }
+    file[8] = program[0]
+    if nqRevFileClockReplay(slice(file),slice(key),slice(program),slice(session),&c,slice(first),&value) != 0 as isize || value as i64 != -1 as i64 { return -113 }
+    if nqRevFileClockReplay(slice(file),slice(key),slice(program),slice(session),&c,slice(first),&value) >= 0 as isize { return -114 }
+    if nqRevFileFinish(slice(file),slice(key),slice(program),slice(session),&c) != 0 as isize || host_call_count() != 0 as i64 { return -115 }
+    return 0
+}
+print(run())

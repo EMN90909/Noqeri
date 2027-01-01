@@ -50,6 +50,9 @@ jobs:
           aarch64-linux-gnu-gcc -O2 -static -z noexecstack Runtime/native/selfhost_app_rt.c /tmp/a64-slice.o -o /tmp/a64-slice
           test "$(qemu-aarch64 /tmp/a64-slice)" = "$(printf '1895\n42')"
           python3 tests/rev_scalar_clock_test.py "$L"
+          python3 tests/rev_file_clock_test.py "$S"
+          python3 tests/rev_file_clock_test.py "$S" --arm64
+          python3 tests/rev_file_clock_test.py "$L"
           python3 tests/rev_legacy_hook_gate.py
           python3 tests/roc_linux_memory_limit.py "$S"
           python3 tests/roc_linux_memory_limit.py "$L" --lite
