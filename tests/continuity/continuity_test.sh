@@ -458,4 +458,46 @@ CLI_REP="$("$COMPILER" rev replay "$CLI_TRACE" "$TMP_DIR/rev_rt_bin")"
 test "$CLI_REP" = "REPLAY:777"
 echo "PASS: Native REV NQREV3 record, redaction, replay, CLI dispatch, and tamper-rejection verified"
 
+# 14. Entry-point continuity parity (compile-arm64 enforces ROC/LSE/TIB identically to compile/check)
+if "$COMPILER" compile-arm64 "$TMP_DIR/tib_two_bad.noqeri" "$TMP_DIR/tib_bad_arm64.o" >/dev/null 2>&1; then
+  echo "FAIL: compile-arm64 should reject TIB ownership violation (NQR-TIB1004)" >&2
+  exit 1
+fi
+echo "PASS: compile-arm64 entry point enforces continuity checks identically"
+
+# 15. REV fail-closed record error & multi-threaded concurrent NQREV3 record/replay
+if NOQERI_REV_MODE=record NOQERI_REV_TRACE="/nonexistent_rev_dir_xyz/fail.nqrev3" "$TMP_DIR/rev_rt_bin" >/dev/null 2>&1; then
+  echo "FAIL: REV record to unwritable path should fail closed" >&2
+  exit 1
+fi
+cat > "$TMP_DIR/rev_mt_driver.c" <<'EOF'
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+int64_t nq_rev_record_effect(uint64_t sym, int64_t arg, int64_t res);
+static void* worker(void* p) {
+    int id = *(int*)p;
+    for (int i = 0; i < 8; ++i) {
+        nq_rev_record_effect(0x5000ULL + (uint64_t)id, i, id * 100 + i);
+    }
+    return NULL;
+}
+int main(void) {
+    pthread_t th[4];
+    int ids[4] = {1, 2, 3, 4};
+    for (int i = 0; i < 4; ++i) pthread_create(&th[i], NULL, worker, &ids[i]);
+    for (int i = 0; i < 4; ++i) pthread_join(th[i], NULL);
+    printf("MT_OK\n");
+    return 0;
+}
+EOF
+gcc -O2 -DNQ_APP_NO_MAIN "$ROOT_DIR/Runtime/native/selfhost_app_rt.c" "$TMP_DIR/rev_mt_driver.c" -o "$TMP_DIR/rev_mt_bin" -lpthread
+MT_TRACE="$TMP_DIR/mt.nqrev3"
+MT_OUT="$(NOQERI_REV_MODE=record NOQERI_REV_TRACE="$MT_TRACE" "$TMP_DIR/rev_mt_bin")"
+test "$MT_OUT" = "MT_OK"
+# Header (20 bytes) + 32 events x 40 bytes = 1300 bytes
+MT_SIZE="$(wc -c < "$MT_TRACE" | tr -d ' ')"
+test "$MT_SIZE" = "1300"
+echo "PASS: REV fail-closed record and 4-thread concurrent NQREV3 journal verified ($MT_SIZE bytes)"
+
 echo "[continuity_test] ALL PASSED"

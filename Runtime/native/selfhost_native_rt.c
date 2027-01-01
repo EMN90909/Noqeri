@@ -566,6 +566,47 @@ int64_t nqHostCompileFile(int32_t mode, const char* src_path, uint8_t* out, size
     return rd;
 }
 
+int64_t nqHostCompilerIdentity(uint8_t* out, size_t cap) {
+    if (!out || cap < 17) return -1;
+    char nq_bin[512];
+    sira_find_sibling(g_sira_self_argv0, "noqeri", nq_bin, sizeof(nq_bin));
+    FILE* f = fopen(nq_bin, "rb");
+    if (!f) f = fopen("/proc/self/exe", "rb");
+    if (!f) return -1;
+    uint64_t h = 14695981039346656037ULL;
+    uint8_t buf[8192];
+    size_t n = 0;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        for (size_t i = 0; i < n; ++i) {
+            h ^= (uint64_t)buf[i];
+            h *= 1099511628211ULL;
+        }
+    }
+    fclose(f);
+    return (int64_t)snprintf((char*)out, cap, "%016llx", (unsigned long long)h);
+}
+
+int32_t nqHostCopyFile(const char* srcPath, const char* dstPath) {
+    if (!srcPath || !dstPath) return -1;
+    FILE* in = fopen(srcPath, "rb");
+    if (!in) return -1;
+    FILE* out = fopen(dstPath, "wb");
+    if (!out) { fclose(in); return -1; }
+    uint8_t buf[16384];
+    size_t n = 0;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) {
+            fclose(in);
+            fclose(out);
+            return -1;
+        }
+    }
+    fclose(in);
+    fclose(out);
+    chmod(dstPath, 0755);
+    return 0;
+}
+
 int32_t nqHostBufferHasMainElf64(const uint8_t* buf, size_t len) {
     return buffer_has_main_elf64(buf, len);
 }

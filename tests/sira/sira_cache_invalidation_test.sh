@@ -91,4 +91,44 @@ sed -i 's/0.1.0/0.1.1/' project.nqon
 assert_compiled
 assert_cached
 
+echo "5. A -> B -> revert-to-A cache correctness (must restore A binary, not keep B)"
+cat > src/leaf.noqeri <<'EOF'
+export function leaf_val(): int { return 10 }
+EOF
+cat > src/main.noqeri <<'EOF'
+import "mid.noqeri"
+export function main(): int { return mid_val() }
+EOF
+assert_compiled
+rcA=0
+./target/linux/debug/cache_proof || rcA=$?
+test "$rcA" -eq 15 || { echo "FAIL: expected exit 15 for A, got $rcA" >&2; exit 1; }
+
+cat > src/leaf.noqeri <<'EOF'
+export function leaf_val(): int { return 30 }
+EOF
+assert_compiled
+rcB=0
+./target/linux/debug/cache_proof || rcB=$?
+test "$rcB" -eq 35 || { echo "FAIL: expected exit 35 for B, got $rcB" >&2; exit 1; }
+
+# Revert leaf.noqeri back to A: even if cached, target/linux/debug/cache_proof MUST execute A (15), never B (35)
+cat > src/leaf.noqeri <<'EOF'
+export function leaf_val(): int { return 10 }
+EOF
+"$SIRA" build --json >/dev/null
+rcA2=0
+./target/linux/debug/cache_proof || rcA2=$?
+test "$rcA2" -eq 15 || { echo "FAIL: A->B->A stale binary! Expected 15, got $rcA2" >&2; exit 1; }
+
+echo "6. Missing transitive import must fail closed"
+cat > src/mid.noqeri <<'EOF'
+import "does_not_exist.noqeri"
+export function mid_val(): int { return 1 }
+EOF
+if "$SIRA" build --json >/dev/null 2>&1; then
+    echo "FAIL: missing transitive import should fail closed" >&2
+    exit 1
+fi
+
 echo "ALL SIRA CACHE INVALIDATION PROOFS PASSED."

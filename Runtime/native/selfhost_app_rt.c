@@ -115,7 +115,8 @@ int64_t noqeri_swarm_run(int64_t count, int64_t (*fn)(int64_t, int64_t), int64_t
     return count;
 }
 
-// Deterministic REV binary journal hooks ("NQREV3\0\0" framing with sequence, redaction, and hash chain).
+// Deterministic REV binary journal hooks ("NQREV3\0\0" framing with sequence, redaction, mutex concurrency safety, and fail-closed I/O).
+static pthread_mutex_t g_rev_mutex = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_rev_chain = 14695981039346656037ULL;
 static uint64_t g_rev_seq = 0;
 int64_t nq_rev_record_effect(uint64_t sym, int64_t arg, int64_t res) {
@@ -124,22 +125,37 @@ int64_t nq_rev_record_effect(uint64_t sym, int64_t arg, int64_t res) {
     if (!trace || !mode || strcmp(mode, "record") != 0) return res;
     const char* redact_env = getenv("NOQERI_REV_REDACT");
     int redact = (redact_env && strcmp(redact_env, "1") == 0);
+    pthread_mutex_lock(&g_rev_mutex);
     FILE* f = fopen(trace, "ab+");
-    if (!f) return res;
+    if (!f) {
+        pthread_mutex_unlock(&g_rev_mutex);
+        fprintf(stderr, "NQREV3 fail-closed: cannot open trace '%s' for recording\n", trace);
+        abort();
+    }
     fseek(f, 0, SEEK_END);
     if (ftell(f) == 0) {
         const uint8_t hdr[20] = {'N','Q','R','E','V','3',0,0, 3,0,0,0, 0,0,0,0, 32,0,0,0};
-        fwrite(hdr, 1, sizeof(hdr), f);
+        if (fwrite(hdr, 1, sizeof(hdr), f) != sizeof(hdr)) {
+            fclose(f);
+            pthread_mutex_unlock(&g_rev_mutex);
+            fprintf(stderr, "NQREV3 fail-closed: header write failed\n");
+            abort();
+        }
         g_rev_chain = 14695981039346656037ULL;
         g_rev_seq = 0;
     }
     uint64_t logged_arg = redact ? (uint64_t)0x5245444143544544ULL : (uint64_t)arg;
     g_rev_chain = (g_rev_chain ^ sym ^ logged_arg ^ (uint64_t)res ^ g_rev_seq) * 1099511628211ULL;
     uint64_t rec[5] = {g_rev_seq, sym, logged_arg, (uint64_t)res, g_rev_chain};
-    fwrite(rec, sizeof(uint64_t), 5, f);
-    fflush(f);
+    if (fwrite(rec, sizeof(uint64_t), 5, f) != 5 || fflush(f) != 0) {
+        fclose(f);
+        pthread_mutex_unlock(&g_rev_mutex);
+        fprintf(stderr, "NQREV3 fail-closed: event write failed\n");
+        abort();
+    }
     fclose(f);
     g_rev_seq++;
+    pthread_mutex_unlock(&g_rev_mutex);
     return res;
 }
 
@@ -152,28 +168,31 @@ int64_t nq_rev_replay_effect(uint64_t sym, int64_t arg, int64_t* out_res) {
     static FILE* g_rf = NULL;
     static int g_rf_init = 0;
     static uint64_t g_rseq = 0;
+    pthread_mutex_lock(&g_rev_mutex);
     if (!g_rf_init) {
         g_rf_init = 1;
         g_rev_chain = 14695981039346656037ULL;
         g_rseq = 0;
         g_rf = fopen(trace, "rb");
-        if (!g_rf) return -1;
+        if (!g_rf) { pthread_mutex_unlock(&g_rev_mutex); return -1; }
         uint8_t hdr[20];
         if (fread(hdr, 1, sizeof(hdr), g_rf) != sizeof(hdr) || memcmp(hdr, "NQREV3\0\0", 8) != 0) {
             fclose(g_rf);
             g_rf = NULL;
+            pthread_mutex_unlock(&g_rev_mutex);
             return -2;
         }
     }
-    if (!g_rf) return -1;
+    if (!g_rf) { pthread_mutex_unlock(&g_rev_mutex); return -1; }
     uint64_t rec[5];
-    if (fread(rec, sizeof(uint64_t), 5, g_rf) != 5) return -3;
+    if (fread(rec, sizeof(uint64_t), 5, g_rf) != 5) { pthread_mutex_unlock(&g_rev_mutex); return -3; }
     uint64_t expected_arg = redact ? (uint64_t)0x5245444143544544ULL : (uint64_t)arg;
-    if (rec[0] != g_rseq || rec[1] != sym || rec[2] != expected_arg) return -4;
+    if (rec[0] != g_rseq || rec[1] != sym || rec[2] != expected_arg) { pthread_mutex_unlock(&g_rev_mutex); return -4; }
     g_rev_chain = (g_rev_chain ^ rec[1] ^ rec[2] ^ rec[3] ^ rec[0]) * 1099511628211ULL;
-    if (rec[4] != g_rev_chain) return -5;
+    if (rec[4] != g_rev_chain) { pthread_mutex_unlock(&g_rev_mutex); return -5; }
     g_rseq++;
     if (out_res) *out_res = (int64_t)rec[3];
+    pthread_mutex_unlock(&g_rev_mutex);
     return 1;
 }
 

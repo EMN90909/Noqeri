@@ -12,7 +12,7 @@ export function nqTibValidateBoundary(boundary: *NqTibBoundary, paramOwnership: 
     if boundary == null { return nqContErrTib() }
     if !boundary.isCAbi && boundary.abiKind != nqTibAbiRust() && boundary.abiKind != nqTibAbiZig() { return nqContErrTib() }
     if boundary.isVariadic { return nqContErrTib() }
-    if boundary.paramCount > len(paramOwnership) || boundary.paramCount > 16 as usize {
+    if boundary.paramCount > len(paramOwnership) || boundary.paramCount > 64 as usize {
         return nqContErrTib()
     }
 
@@ -125,7 +125,7 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                 while lookStart < lookEnd && (source[lookStart] == 32 as u8 || source[lookStart] == 9 as u8) { lookStart = lookStart + 1 as usize }
             } else { lookStart = lookEnd }
             let ownCount: usize = 0 as usize
-            let dirs: [u8; 16]
+            let dirs: [u8; 64]
             let retOwn: u8 = nqContOwnUnspecified()
             let ownEq: [u8; 4] = [111 as u8, 119 as u8, 110 as u8, 61 as u8]
             let retEq: [u8; 4] = [114 as u8, 101 as u8, 116 as u8, 61 as u8]
@@ -154,7 +154,7 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                             if end - m == 8 as usize && nqTibEqLit(source, m, slice(pBorr)) { direction = nqContOwnBorrowed() }
                             if end - m == 5 as usize && nqTibEqLit(source, m, slice(pOwned)) { direction = nqContOwnOwned() }
                             if end - m == 11 as usize && nqTibEqLit(source, m, slice(pTrans)) { direction = nqContOwnTransferred() }
-                            if direction == nqContOwnUnspecified() || ownCount >= 16 as usize { return nqContErrTib() }
+                            if direction == nqContOwnUnspecified() || ownCount >= 64 as usize { return nqContErrTib() }
                             dirs[ownCount] = direction
                             ownCount = ownCount + 1 as usize
                             m = end

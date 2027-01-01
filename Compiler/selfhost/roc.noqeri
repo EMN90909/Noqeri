@@ -2,6 +2,7 @@ module noqeri.compiler.selfhost.roc
 import "nir.noqeri"
 import "continuity.noqeri"
 import "rev.noqeri"
+import "rt_pure.noqeri"
 
 // ROC — Resource & Operational Contracts Verifier.
 // Uses the shared typed effect taxonomy (nqEffectCat*), computes interprocedural
@@ -173,17 +174,22 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
         contract.observedCaps = 0 as u32
         return 0 as isize
     }
-    if fnCount > 2048 as usize { return nqContErrRoc() }
-
-    // Build O(1) open-addressing hash table from function symbol -> function index
-    let hashCap: usize = 4096 as usize
+    // Build dynamically sized O(1) open-addressing hash table from function symbol -> function index
+    let hashCap: usize = 64 as usize
+    while hashCap < fnCount * 2 as usize { hashCap = hashCap * 2 as usize }
     let hashMask: usize = hashCap - 1 as usize
-    let hashKeys: [u64; 4096]
-    let hashVals: [usize; 4096]
+    let keysBytes: usize = hashCap * 8 as usize
+    let valsBytes: usize = hashCap * 8 as usize
+    let capsBytes: usize = fnCount * 4 as usize
+    let totalBytes: usize = keysBytes + valsBytes + capsBytes
+    let memPtr: *u8 = null
+    unsafe { memPtr = nq_sys_mmap(null, totalBytes, 3 as i64, 34 as i64, -1 as i64, 0 as i64) }
+    if memPtr == null { return nqContErrRoc() }
+    let hashKeys: []u64 = slice(memPtr as *u64, hashCap)
+    let hashVals: []usize = slice(((memPtr as usize) + keysBytes) as *usize, hashCap)
+    let fnCaps: []u32 = slice(((memPtr as usize) + keysBytes + valsBytes) as *u32, fnCount)
     let hi: usize = 0 as usize
     while hi < hashCap { hashKeys[hi] = 0 as u64 hi = hi + 1 as usize }
-
-    let fnCaps: [u32; 2048]
     let memBytes: u64 = 0 as u64
     let taskCount: u32 = 0 as u32
     let openFiles: isize = 0 as isize
@@ -207,7 +213,10 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
         }
         let firstPc: usize = fnInfo.firstInstruction
         let countPc: usize = fnInfo.instructionCount
-        if firstPc + countPc > len(instructions) { return nqContErrRoc() }
+        if firstPc + countPc > len(instructions) {
+            unsafe { nq_sys_munmap(memPtr, totalBytes) }
+            return nqContErrRoc()
+        }
         let pc: usize = 0 as usize
         while pc < countPc {
             let ins: *NqNirInstruction = &instructions[firstPc + pc]
@@ -249,7 +258,7 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
             while pc < countPc {
                 let ins: *NqNirInstruction = &instructions[firstPc + pc]
                 if ins.opcode == nqNirCall() && ins.symbol != 0 as u64 {
-                    let cj: isize = nqRocFindFnBySym(functions, fnCount, ins.symbol, slice(hashKeys), slice(hashVals), hashMask)
+                    let cj: isize = nqRocFindFnBySym(functions, fnCount, ins.symbol, hashKeys, hashVals, hashMask)
                     if cj >= 0 as isize {
                         let merged: u32 = nqRocBitUnion(fnCaps[fi], fnCaps[cj as usize])
                         if merged != fnCaps[fi] {
@@ -271,6 +280,7 @@ export function nqRocObserveProgramCaps(source: []u8, functions: []NqNirFunction
         observed = nqRocBitUnion(observed, fnCaps[fi])
         fi = fi + 1 as usize
     }
+    unsafe { nq_sys_munmap(memPtr, totalBytes) }
     contract.observedCaps = observed
     contract.observedMemoryBytes = memBytes
     contract.observedConcurrentTasks = taskCount

@@ -46,6 +46,14 @@ extern function nqHostCompileSource(mode: int, srcPtr: *u8, srcLen: usize, outPt
 // @tib(own=borrowed, own=borrowed)
 @abi("C")
 extern function nqHostCompileFile(mode: int, srcPath: *u8, outPtr: *u8, outCap: usize): isize
+
+// @tib(own=borrowed)
+@abi("C")
+extern function nqHostCompilerIdentity(outPtr: *u8, cap: usize): isize
+
+// @tib(own=borrowed, own=borrowed)
+@abi("C")
+extern function nqHostCopyFile(srcPath: *u8, dstPath: *u8): int
 // @tib(own=borrowed)
 extern function nqHostBufferHasMainElf64(bufPtr: *u8, bufLen: usize): int
 // @tib(own=borrowed)
@@ -251,11 +259,12 @@ function nqSiraCmdTargets(): int {
     return 0
 }
 
-function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64, loPtr: *u64): void {
-    // Queue up to 64 transitive imported .noqeri paths (each 128 bytes)
-    let qPaths: [u8; 8192]
-    let qLens: [usize; 64]
-    let visHash: [u64; 64]
+function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64, loPtr: *u64): isize {
+    let maxMods: usize = 1024 as usize
+    let qPaths: *u8 = nqHostAlloc(maxMods * 128 as usize) as *u8
+    let qLens: *usize = nqHostAlloc(maxMods * 8 as usize) as *usize
+    let visHash: *u64 = nqHostAlloc(maxMods * 8 as usize) as *u64
+    if qPaths == null || qLens == null || visHash == null { return -1 as isize }
     let qHead: usize = 0 as usize
     let qTail: usize = 0 as usize
     let vCount: usize = 0 as usize
@@ -272,24 +281,18 @@ function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64
     qTail = 1 as usize
     vCount = 1 as usize
 
-    let tmpBuf: [u8; 131072]
     while qHead < qTail {
         let baseOff: usize = qHead * 128 as usize
         let curLen: usize = qLens[qHead]
         let curSrc: []u8 = entrySrc
         let curN: usize = len(entrySrc)
         if qHead > 0 as usize {
-            if nqHostFileExists(&qPaths[baseOff]) == 0 {
-                qHead = qHead + 1 as usize
-                continue
-            }
-            let rLen: isize = nqHostReadFile(&qPaths[baseOff], &tmpBuf[0], 131072 as usize)
-            if rLen <= 0 as isize {
-                qHead = qHead + 1 as usize
-                continue
-            }
-            curSrc = slice(tmpBuf, rLen as usize)
-            curN = rLen as usize
+            if nqHostFileExists(&qPaths[baseOff]) == 0 { return -1 as isize }
+            let rLen: usize = 0 as usize
+            let rPtr: *u8 = nqCliReadDynamic(&qPaths[baseOff], &rLen)
+            if rPtr == null || rLen == 0 as usize { return -1 as isize }
+            curSrc = slice(rPtr, rLen)
+            curN = rLen
             hiPtr[0] = nqSiraHashFeed(hiPtr[0], curSrc, 16777619 as u64)
             loPtr[0] = nqSiraHashFeed(loPtr[0], curSrc, 33 as u64)
         }
@@ -315,7 +318,8 @@ function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64
                     j = j + 1 as usize
                     let sStart: usize = j
                     while j < curN && curSrc[j] != 34 as u8 && curSrc[j] != 10 as u8 { j = j + 1 as usize }
-                    if j < curN && curSrc[j] == 34 as u8 && j > sStart && qTail < 64 as usize {
+                    if j < curN && curSrc[j] == 34 as u8 && j > sStart {
+                        if qTail >= maxMods { return -1 as isize }
                         let nOff: usize = qTail * 128 as usize
                         let k: usize = 0 as usize
                         while k < dirLen && k < 127 as usize {
@@ -336,7 +340,8 @@ function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64
                             if visHash[vi] == nh { seen = true break }
                             vi = vi + 1 as usize
                         }
-                        if !seen && vCount < 64 as usize {
+                        if !seen {
+                            if vCount >= maxMods { return -1 as isize }
                             visHash[vCount] = nh
                             vCount = vCount + 1 as usize
                             qLens[qTail] = k
@@ -350,6 +355,7 @@ function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64
         }
         qHead = qHead + 1 as usize
     }
+    return 0 as isize
 }
 
 function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLib: bool, allowUnsafe: bool, jsonMode: bool, quietMode: bool, outArt: []u8, outName: []u8, outVer: []u8, outTid: *int): int {
@@ -425,7 +431,13 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
     vtLen = nqCliPack(slice(verTag), vtLen, 0x362e as u64, 2 as usize) // ".6"
     hi = nqSiraHashFeed(hi, slice(verTag, vtLen), 16777619 as u64)
     lo = nqSiraHashFeed(lo, slice(verTag, vtLen), 33 as u64)
-    nqSiraMixTransitiveImports(entrySlice, slice(srcBuf, srcLen), &hi, &lo)
+    let compId: [u8; 32]
+    let compLen: isize = nqHostCompilerIdentity(&compId[0], 32 as usize)
+    if compLen > 0 as isize {
+        hi = nqSiraHashFeed(hi, slice(compId, compLen as usize), 16777619 as u64)
+        lo = nqSiraHashFeed(lo, slice(compId, compLen as usize), 33 as u64)
+    }
+    if nqSiraMixTransitiveImports(entrySlice, slice(srcBuf, srcLen), &hi, &lo) < 0 as isize { return 1 }
     let key: u64 = nqSiraPackKey62(hi, lo)
     let hexBuf: [u8; 16]
     if nqSiraFormatHex64(key, slice(hexBuf)) != 16 as isize { return 1 }
@@ -454,21 +466,56 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
     ap = nqCliAppend(outArt, ap, slice(outName, nameLen))
     if isLib { outArt[ap] = 46 as u8 outArt[ap + 1 as usize] = 111 as u8 outArt[ap + 2 as usize] = 0 as u8 ap = ap + 2 as usize }
 
-    let stampPath: [u8; 256]
-    let sp: usize = nqCliPack(slice(stampPath), 0 as usize, 0x632f746567726174 as u64, 8 as usize) // "target/c"
-    sp = nqCliPack(slice(stampPath), sp, 0x2f65686361 as u64, 5 as usize) // "ache/"
-    sp = nqCliAppend(slice(stampPath), sp, slice(hexBuf, 16 as usize))
-    stampPath[sp] = 95 as u8 sp = sp + 1 as usize
-    sp = nqCliAppend(slice(stampPath), sp, slice(tName, tLen))
-    stampPath[sp] = 95 as u8 sp = sp + 1 as usize
-    sp = nqCliAppend(slice(stampPath), sp, slice(pName, pLen))
-    if isLib { stampPath[sp] = 49 as u8 } else { stampPath[sp] = 48 as u8 }
+    let cachedArt: [u8; 256]
+    let sp: usize = nqCliPack(slice(cachedArt), 0 as usize, 0x632f746567726174 as u64, 8 as usize) // "target/c"
+    sp = nqCliPack(slice(cachedArt), sp, 0x2f65686361 as u64, 5 as usize) // "ache/"
+    sp = nqCliAppend(slice(cachedArt), sp, slice(hexBuf, 16 as usize))
+    cachedArt[sp] = 95 as u8 sp = sp + 1 as usize
+    sp = nqCliAppend(slice(cachedArt), sp, slice(tName, tLen))
+    cachedArt[sp] = 95 as u8 sp = sp + 1 as usize
+    sp = nqCliAppend(slice(cachedArt), sp, slice(pName, pLen))
+    if isLib { cachedArt[sp] = 49 as u8 } else { cachedArt[sp] = 48 as u8 }
     sp = sp + 1 as usize
-    if allowUnsafe { stampPath[sp] = 49 as u8 } else { stampPath[sp] = 48 as u8 }
+    if allowUnsafe { cachedArt[sp] = 49 as u8 } else { cachedArt[sp] = 48 as u8 }
     sp = sp + 1 as usize
-    sp = nqCliPack(slice(stampPath), sp, 0x706d6174732e as u64, 6 as usize) // ".stamp"
+    sp = nqCliPack(slice(cachedArt), sp, 0x7472612e as u64, 4 as usize) // ".art"
 
-    let cached: bool = nqHostFileExists(&outArt[0]) != 0 && nqHostFileExists(&stampPath[0]) != 0
+    let activePath: [u8; 256]
+    let akp: usize = nqCliPack(slice(activePath), 0 as usize, 0x632f746567726174 as u64, 8 as usize) // "target/c"
+    akp = nqCliPack(slice(activePath), akp, 0x63612f65686361 as u64, 7 as usize) // "ache/ac"
+    akp = nqCliPack(slice(activePath), akp, 0x5f65766974 as u64, 5 as usize) // "tive_"
+    akp = nqCliAppend(slice(activePath), akp, slice(tName, tLen))
+    activePath[akp] = 95 as u8 akp = akp + 1 as usize
+    akp = nqCliAppend(slice(activePath), akp, slice(pName, pLen))
+    if isLib { activePath[akp] = 49 as u8 } else { activePath[akp] = 48 as u8 }
+    akp = akp + 1 as usize
+    if allowUnsafe { activePath[akp] = 49 as u8 } else { activePath[akp] = 48 as u8 }
+    akp = akp + 1 as usize
+    akp = nqCliPack(slice(activePath), akp, 0x79656b2e as u64, 4 as usize) // ".key"
+
+    let activeMatch: bool = false
+    if nqHostFileExists(&outArt[0]) != 0 && nqHostFileExists(&activePath[0]) != 0 {
+        let actBuf: [u8; 32]
+        let actLen: isize = nqHostReadFile(&activePath[0], &actBuf[0], 32 as usize)
+        if actLen == 16 as isize {
+            let eq: bool = true
+            let ki: usize = 0 as usize
+            while ki < 16 as usize {
+                if actBuf[ki] != hexBuf[ki] { eq = false break }
+                ki = ki + 1 as usize
+            }
+            activeMatch = eq
+        }
+    }
+
+    let cached: bool = activeMatch
+    if !cached && nqHostFileExists(&cachedArt[0]) != 0 {
+        nqHostMkdirP(&outDir[0])
+        if nqHostCopyFile(&cachedArt[0], &outArt[0]) == 0 {
+            nqHostWriteFile(&activePath[0], &hexBuf[0], 16 as usize)
+            cached = true
+        }
+    }
     if !cached {
         let tcDir: [u8; 16]
         let tcp: usize = nqCliPack(slice(tcDir), 0 as usize, 0x632f746567726174 as u64, 8 as usize)
@@ -492,9 +539,8 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
             let hasMain: int = nqHostBufferHasMainElf64(objBuf, objLen as usize)
             if nqHostLinkElf(objBuf, objLen as usize, &outArt[0], tid, hasMain) != 0 { return 1 }
         }
-        let okData: [u8; 4]
-        nqCliPack(slice(okData), 0 as usize, 0x0a6b6f as u64, 3 as usize)
-        nqHostWriteFile(&stampPath[0], &okData[0], 3 as usize)
+        nqHostCopyFile(&outArt[0], &cachedArt[0])
+        nqHostWriteFile(&activePath[0], &hexBuf[0], 16 as usize)
     }
 
     let t1: u64 = nqHostNowMs()
