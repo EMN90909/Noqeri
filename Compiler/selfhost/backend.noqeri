@@ -46,7 +46,7 @@ export function nqBackendOpcodeClass(opcode: int): int {
     if opcode == nqNirConstI64() || opcode == nqNirConstF64() || opcode == nqNirConstString() { return nqBackendClassConstant() }
     if opcode == nqNirMove() || opcode == nqNirCast() { return nqBackendClassMove() }
     if opcode == nqNirLoad() || opcode == nqNirStore() || opcode == nqNirAddr() || opcode == nqNirPtrAdd() || opcode == nqNirStackAlloc() || opcode == nqNirLoadMemory() || opcode == nqNirStoreMemory() || opcode == nqNirSliceData() || opcode == nqNirSliceLen() || opcode == nqNirMakeSlice() { return nqBackendClassMemory() }
-    if nqNirIsPureArithmetic(opcode) || opcode == nqNirNeg() || opcode == nqNirNot() { return nqBackendClassArithmetic() }
+    if nqNirIsPureArithmetic(opcode) || nqNirCheckedArithmetic(opcode) || opcode == nqNirNarrowArithmetic() || opcode == nqNirNeg() || opcode == nqNirNot() { return nqBackendClassArithmetic() }
     if opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirReturn() || opcode == nqNirPhi() { return nqBackendClassControl() }
     if opcode == nqNirCall() || opcode == nqNirEffectCall() || opcode == nqNirCallArg() { return nqBackendClassCall() }
     if opcode == nqNirParameter() { return nqBackendClassAbi() }
@@ -73,6 +73,9 @@ export function nqBackendInstructionValid(target: int, instruction: *NqNirInstru
     if !nqBackendTargetReady(target) { return nqBackendUnsupportedTarget() }
     if !nqNirInstructionValid(instruction) { return nqBackendInvalidNir() }
     if nqBackendOpcodeClass(instruction.opcode) == nqBackendClassNone() && instruction.opcode != nqNirNop() && instruction.opcode != nqNirLabel() { return nqBackendUnsupportedOpcode() }
+    // No agreed semantics for the old standalone overflow sentinel.
+    // Explicit checked arithmetic uses value-producing, trapping opcodes.
+    if instruction.opcode == nqNirOverflowCheck() { return nqBackendUnsupportedOpcode() }
     if instruction.opcode == nqNirAsm() && !unsafeAllowed { return nqBackendUnsafeOpcode() }
     if (instruction.flags / nqNirFlagUnsafe()) % 2 as u32 == 1 as u32 && !unsafeAllowed { return nqBackendUnsafeOpcode() }
     return nqBackendOk()

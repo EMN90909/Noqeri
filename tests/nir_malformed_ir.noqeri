@@ -26,6 +26,9 @@ function probe(): int {
     if nqNirVerifyProgram(slice(fns),slice(ins),&err) { return 3 }
     nqNirInstructionInit(&ins[0],nqNirNeg(),0 as isize)
     if nqNirVerifyProgram(slice(fns,1 as usize),slice(ins),&err) { return 4 }
+    nqNirInstructionInit(&ins[0],nqNirOverflowCheck(),nqNirNoValue())
+    ins[0].left = 0 as isize
+    if nqBackendInstructionValid(nqTargetLinuxX64(),&ins[0],true) >= 0 as isize { return 5 }
     return 0
 }
 print(probe())

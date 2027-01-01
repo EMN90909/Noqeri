@@ -50,18 +50,20 @@ echo "[2/5] Stage 2 -> Stage 3 (capacity-limited x64-only pure-Noqeri compiler)"
 # The immutable seed has a fixed NIR workspace. Build an explicitly limited
 # x64 bootstrap compiler with the enlarged workspace, then rebuild the complete
 # source. The intermediate is never a packaged compiler.
-test "$(grep -c '^Compiler/selfhost/native_arm64.noqeri$' "$MANIFEST")" = 1
-sed 's@^Compiler/selfhost/native_arm64.noqeri$@Compiler/selfhost/native_arm64_bootstrap.noqeri@' "$MANIFEST" > "$BOOTSTRAP_MANIFEST"
+bash "$ROOT/scripts/bootstrap-native-projection.sh" "$MANIFEST" "$BOOTSTRAP_MANIFEST"
 "$STAGE2_BIN" compile-manifest-exe --unsafe "$ROOT" "$BOOTSTRAP_MANIFEST" "$STAGE3_BIN"
 "$STAGE3_BIN" --version >/dev/null
 "$STAGE3_BIN" --selftest
 printf 'function main(): int { return 42 }\n' > "$OUT_DIR/stage3-reject-arm64.noqeri"
-rm -f "$OUT_DIR/stage3-reject-arm64.o"
-if "$STAGE3_BIN" compile-arm64 "$OUT_DIR/stage3-reject-arm64.noqeri" "$OUT_DIR/stage3-reject-arm64.o"; then
-  echo "Stage-3 x64-only intermediate incorrectly accepted an ARM64 artifact" >&2
-  exit 1
-fi
-test ! -e "$OUT_DIR/stage3-reject-arm64.o"
+for mode in compile-arm64 compile-llvm emit-c; do
+  candidate="$OUT_DIR/stage3-reject-$mode"
+  rm -f "$candidate"
+  if "$STAGE3_BIN" "$mode" "$OUT_DIR/stage3-reject-arm64.noqeri" "$candidate"; then
+    echo "Stage-3 x64-only intermediate incorrectly accepted $mode" >&2
+    exit 1
+  fi
+  test ! -e "$candidate"
+done
 
 echo "[3/5] Stage 3 -> Stage 4 & SHLite (pure-Noqeri ET_EXEC, zero C/C++/libc)"
 "$STAGE3_BIN" compile-manifest-exe --unsafe --trusted-bootstrap "$ROOT" "$MANIFEST" "$STAGE4_BIN"

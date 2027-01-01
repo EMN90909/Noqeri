@@ -250,7 +250,7 @@ jobs:
           # Noqeri-written native codegen module; do not substitute Stage-0.
           # The immutable Stage-1 NQRI workspace qualifies the x64 bootstrap
           # fixture; Stage-4/5 separately qualify the complete native compiler.
-          sed 's@^Compiler/selfhost/native_arm64.noqeri$@Compiler/selfhost/native_arm64_bootstrap.noqeri@' Compiler/selfhost/native-codegen-sources.txt > build-native/stage1-x64-sources.txt
+          bash scripts/bootstrap-native-projection.sh Compiler/selfhost/native-codegen-sources.txt build-native/stage1-x64-sources.txt
           ./build-native/noqeri-nqri compile-manifest --unsafe build-native/noqeri-stage1.nqri "$PWD" build-native/stage1-x64-sources.txt build-native/noqeri-stage1-native-codegen.nqri 3
           ./build-native/noqeri-nqri has-export build-native/noqeri-stage1-native-codegen.nqri nativeElfWriteSourceFixture
           ./build-native/noqeri-nqri write-buffer build-native/noqeri-stage1-native-codegen.nqri nativeElfWriteSourceFixture build-native/noqeri-stage1-owned-native.o

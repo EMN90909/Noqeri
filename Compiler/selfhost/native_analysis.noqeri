@@ -6,6 +6,7 @@ import "rt_pure.noqeri"
 import "backend.noqeri"
 import "rev.noqeri"
 import "nir_dominance.noqeri"
+import "continuity.noqeri"
 
 // Native analysis workspace is sized by the actual NIR, not by a fixed
 // 262144-register allocation. The independent NQRI seed retains its portable
@@ -62,6 +63,51 @@ export function nqNativeVerifyDefinedValues(functions: []NqNirFunction,instructi
     return 0 as isize
 }
 
+// Explicit source profile; CLI --overflow is normalized to the same marker.
+// Default arithmetic stays wrapping. Unknown/duplicated directives fail.
+export function nqNativeOverflowProfile(source: []u8): isize {
+    let marker: [u8;9] = [64 as u8,111 as u8,118 as u8,101 as u8,114 as u8,102 as u8,108 as u8,111 as u8,119 as u8]
+    let tail: [u8;9] = [40 as u8,99 as u8,104 as u8,101 as u8,99 as u8,107 as u8,101 as u8,100 as u8,41 as u8]
+    let p: usize = nqContinuityFindDirective(source,0 as usize,slice(marker))
+    if p == len(source) { return 0 as isize }
+    p = p+9 as usize
+    if p+9 as usize > len(source) { return nqBackendInvalidNir() }
+    let j: usize = 0 as usize
+    while j < 9 as usize {
+        if source[p+j] != tail[j] { return nqBackendInvalidNir() }
+        j = j+1 as usize
+    }
+    p = p+9 as usize
+    while p < len(source) && (source[p] == 32 as u8 || source[p] == 9 as u8 || source[p] == 13 as u8) { p = p+1 as usize }
+    if p < len(source) && source[p] != 10 as u8 { return nqBackendInvalidNir() }
+    if nqContinuityFindDirective(source,p,slice(marker)) < len(source) { return nqBackendInvalidNir() }
+    return 1 as isize
+}
+function nqNativeNormalizeArithmetic(instructions: []NqNirInstruction,checked: bool): void {
+    let i: usize = 0 as usize
+    while i < len(instructions) {
+        let ins: *NqNirInstruction = &instructions[i]
+        let op: int = ins.opcode
+        let signed: bool = nqNirCheckedWidth(ins.typeCode) > 0 as usize &&
+            (ins.flags/nqNirFlagUnsigned())%2 as u32 == 0 as u32
+        if checked && signed {
+            if op == nqNirAdd() { ins.opcode = nqNirCheckedAdd() }
+            else if op == nqNirSub() { ins.opcode = nqNirCheckedSub() }
+            else if op == nqNirMul() { ins.opcode = nqNirCheckedMul() }
+            else if op == nqNirNeg() { ins.opcode = nqNirCheckedNeg() }
+        }
+        if ins.opcode == op && nqNirNarrowWidth(ins.typeCode) > 0 as usize &&
+            ((op >= nqNirAdd() && op <= nqNirMod()) || op == nqNirNeg()) {
+            ins.opcode = nqNirNarrowArithmetic()
+            ins.immediate = op as i64
+            if checked && signed && (op == nqNirDiv() || op == nqNirMod()) {
+                ins.flags = ins.flags+nqNirFlagNarrowCheckedDiv()
+            }
+        }
+        i = i+1 as usize
+    }
+}
+
 export function nqNativeAnalyzeAndOptimize(source: []u8, target: int, debug: bool, unsafeAllowed: bool,
         nodes: []NqAstNode, instructions: []NqNirInstruction, functions: []NqNirFunction, out: *NqCompileResult): isize {
     return nqNativeAnalyzeAndOptimizeInternal(source,target,debug,unsafeAllowed,false,nodes,instructions,functions,out)
@@ -73,6 +119,9 @@ export function nqNativeAnalyzeAndOptimizeInternal(source: []u8,target: int,debu
     let status: isize = nqPipelineCompileToNir(source, target, true, unsafeAllowed, nodes, instructions, functions, out)
     if status < 0 as isize { return status }
     let active: []NqNirInstruction = slice(&instructions[0], out.instructionCount)
+    let profile: isize = nqNativeOverflowProfile(source)
+    if profile < 0 as isize { out.status = profile return profile }
+    nqNativeNormalizeArithmetic(active,profile == 1 as isize)
     let fns: []NqNirFunction = slice(&functions[0], out.functionCount)
     let defs: isize = nqNativeVerifyDefinedValues(fns,active)
     if defs < 0 as isize { out.status = defs return defs }

@@ -619,6 +619,97 @@ export function nqArm64WriteModule64(buffer: []u8, target: int, source: []u8,
                 boundsFailPatches[boundsFailCount] = textPos
                 boundsFailCount = boundsFailCount + 1 as usize
                 if !nqA64Put32(slice(textBuf), &textPos, 0x54000002 as u32) { return -2 as isize } // b.hs trap
+            } else if nqNirCheckedArithmetic(op) {
+                if !nqA64EmitLoadFp(slice(textBuf),&textPos,0,regBaseOff+(ins.left as usize)*8 as usize) { return -2 as isize }
+                if op != nqNirCheckedNeg() && !nqA64EmitLoadFp(slice(textBuf),&textPos,1,regBaseOff+(ins.right as usize)*8 as usize) { return -2 as isize }
+                if target == nqTargetLinuxArm64() && symArithmeticTrap < 0 as isize {
+                    symArithmeticTrap = nqA64FindOrAddExtern(slice(syms),&symCount,slice(strtabBuf),&strtabPos,slice(rtArithmeticName),0 as u64)
+                    if symArithmeticTrap < 0 as isize { return -3 as isize }
+                }
+                let guard: u32 = 0x54000067 as u32 // b.vc +12
+                if op == nqNirCheckedAdd() {
+                    if !nqA64Put32(slice(textBuf),&textPos,0xab010000 as u32) { return -2 as isize }
+                } else if op == nqNirCheckedSub() {
+                    if !nqA64Put32(slice(textBuf),&textPos,0xeb010000 as u32) { return -2 as isize }
+                } else if op == nqNirCheckedNeg() {
+                    if !nqA64Put32(slice(textBuf),&textPos,0xeb0003e0 as u32) { return -2 as isize }
+                } else {
+                    // Full signed 128-bit product fits i64 iff the high
+                    // half equals the sign extension of the low half.
+                    if !nqA64Put32(slice(textBuf),&textPos,0x9b417c02 as u32) ||
+                        !nqA64Put32(slice(textBuf),&textPos,0x9b017c00 as u32) ||
+                        !nqA64Put32(slice(textBuf),&textPos,0x937ffc03 as u32) ||
+                        !nqA64Put32(slice(textBuf),&textPos,0xeb03005f as u32) { return -2 as isize }
+                    guard = 0x54000060 as u32 // b.eq +12
+                }
+                if !nqA64Put32(slice(textBuf),&textPos,guard) ||
+                    !nqA64EmitArithmeticTrap(slice(textBuf),&textPos,slice(textRelas),&textRelaCount,symArithmeticTrap) { return -2 as isize }
+                let bits: usize = nqNirCheckedWidth(ins.typeCode)
+                if bits < 64 as usize {
+                    let extend: u32 = 0x93401c02 as u32
+                    if bits == 16 as usize { extend = 0x93403c02 as u32 }
+                    else if bits == 32 as usize { extend = 0x93407c02 as u32 }
+                    else if bits != 8 as usize { return -401 as isize }
+                    if !nqA64Put32(slice(textBuf),&textPos,extend) ||
+                        !nqA64Put32(slice(textBuf),&textPos,0xeb02001f as u32) ||
+                        !nqA64Put32(slice(textBuf),&textPos,0x54000060 as u32) ||
+                        !nqA64EmitArithmeticTrap(slice(textBuf),&textPos,slice(textRelas),&textRelaCount,symArithmeticTrap) { return -2 as isize }
+                }
+                if !nqA64EmitStoreFp(slice(textBuf),&textPos,regBaseOff+(ins.dest as usize)*8 as usize,0) { return -2 as isize }
+            } else if op == nqNirNarrowArithmetic() {
+                let arith: int = ins.immediate as int
+                let bits: usize = nqNirNarrowWidth(ins.typeCode)
+                let uns: bool = nqNirNarrowUnsigned(ins.typeCode)
+                if !nqA64EmitLoadFp(slice(textBuf),&textPos,0,regBaseOff+(ins.left as usize)*8 as usize) { return -2 as isize }
+                if arith != nqNirNeg() && !nqA64EmitLoadFp(slice(textBuf),&textPos,1,regBaseOff+(ins.right as usize)*8 as usize) { return -2 as isize }
+                if arith == nqNirAdd() {
+                    if !nqA64Put32(slice(textBuf),&textPos,0x8b010000 as u32) { return -2 as isize }
+                } else if arith == nqNirSub() {
+                    if !nqA64Put32(slice(textBuf),&textPos,0xcb010000 as u32) { return -2 as isize }
+                } else if arith == nqNirMul() {
+                    if !nqA64Put32(slice(textBuf),&textPos,0x9b017c00 as u32) { return -2 as isize }
+                } else if arith == nqNirNeg() {
+                    if !nqA64Put32(slice(textBuf),&textPos,0xcb0003e0 as u32) { return -2 as isize }
+                } else {
+                    if target == nqTargetLinuxArm64() && symArithmeticTrap < 0 as isize {
+                        symArithmeticTrap = nqA64FindOrAddExtern(slice(syms),&symCount,slice(strtabBuf),&strtabPos,slice(rtArithmeticName),0 as u64)
+                        if symArithmeticTrap < 0 as isize { return -3 as isize }
+                    }
+                    if !nqA64Put32(slice(textBuf),&textPos,0xb5000061 as u32) ||
+                        !nqA64EmitArithmeticTrap(slice(textBuf),&textPos,slice(textRelas),&textRelaCount,symArithmeticTrap) { return -2 as isize }
+                    if !uns && (ins.flags/nqNirFlagNarrowCheckedDiv())%2 as u32 == 1 as u32 {
+                        let min: i64 = -128 as i64
+                        if bits == 16 as usize { min = -32768 as i64 }
+                        else if bits == 32 as usize { min = -2147483648 as i64 }
+                        if !nqA64EmitMovImm64(slice(textBuf),&textPos,2,min) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0xb100043f as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0x540000a1 as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0xeb02001f as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0x54000061 as u32) ||
+                            !nqA64EmitArithmeticTrap(slice(textBuf),&textPos,slice(textRelas),&textRelaCount,symArithmeticTrap) { return -2 as isize }
+                    }
+                    let divOp: u32 = 0x9ac10c00 as u32
+                    if uns { divOp = 0x9ac10800 as u32 }
+                    if arith == nqNirDiv() {
+                        if !nqA64Put32(slice(textBuf),&textPos,divOp) { return -2 as isize }
+                    } else {
+                        if !nqA64Put32(slice(textBuf),&textPos,divOp+2 as u32) ||
+                            !nqA64Put32(slice(textBuf),&textPos,0x9b018040 as u32) { return -2 as isize }
+                    }
+                }
+                let narrow: u32 = 0 as u32
+                if bits == 8 as usize {
+                    narrow = 0x93401c00 as u32
+                    if uns { narrow = 0x92401c00 as u32 }
+                } else if bits == 16 as usize {
+                    narrow = 0x93403c00 as u32
+                    if uns { narrow = 0x92403c00 as u32 }
+                } else if bits == 32 as usize {
+                    narrow = 0x93407c00 as u32
+                    if uns { narrow = 0x2a0003e0 as u32 }
+                } else { return -401 as isize }
+                if !nqA64Put32(slice(textBuf),&textPos,narrow) ||
+                    !nqA64EmitStoreFp(slice(textBuf),&textPos,regBaseOff+(ins.dest as usize)*8 as usize,0) { return -2 as isize }
             } else if op >= nqNirAdd() && op <= nqNirMod() {
                 if !nqA64EmitLoadFp(slice(textBuf), &textPos, 0, regBaseOff + (ins.left as usize) * 8 as usize) { return -2 as isize }
                 if !nqA64EmitLoadFp(slice(textBuf), &textPos, 1, regBaseOff + (ins.right as usize) * 8 as usize) { return -2 as isize }

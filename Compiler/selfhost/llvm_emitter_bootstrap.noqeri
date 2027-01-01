@@ -1,0 +1,12 @@
+module noqeri.compiler.selfhost.llvm_emitter_bootstrap
+import "nir.noqeri"
+
+// Internal pinned-seed x64 projection only. The complete Stage-4/5 compiler
+// always uses the real LLVM emitter. This intermediate fails closed.
+export function nqLlvmEmitModuleForTarget(source: []u8,functions: []NqNirFunction,
+        instructions: []NqNirInstruction,out: []u8,targetId: int): isize {
+    return -905 as isize
+}
+export function nqLlvmEmitModule(source: []u8,functions: []NqNirFunction,instructions: []NqNirInstruction,out: []u8): isize {
+    return -905 as isize
+}

@@ -82,6 +82,8 @@ jobs:
           command -v qemu-aarch64
           command -v aarch64-linux-gnu-gcc
           python3 tests/nir_arm64_arithmetic_traps.py "$S"
+          python3 tests/nir_checked_arithmetic.py "$S" --arm64 --clang clang
+          python3 tests/nir_checked_arithmetic.py "$L" --lite
           python3 tests/nir_arm64_stack_args.py "$S"
           python3 tests/roc_function_contracts.py "$S" --arm64
           python3 tests/lse_snapshot_migration_test.py "$S" --arm64

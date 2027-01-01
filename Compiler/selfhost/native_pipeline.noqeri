@@ -259,6 +259,27 @@ function nqNativeMainDispatchLarge(mode: int, src: []u8, out: []u8): isize {
 //   +512 = debug / fast O0 optimization
 export function nqNativeMainDispatch(mode: int, sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
     let baseMode: int = mode % 16
+    if (mode / 4096) % 2 == 1 {
+        if baseMode == 3 || baseMode == 10 || baseMode == 12 || baseMode == 14 || baseMode == 15 ||
+            sourcePtr == null || sourceLen == 0 as usize || sourceLen > 8388608 as usize { return -905 as isize }
+        let original: []u8 = slice(sourcePtr,sourceLen)
+        let profile: isize = nqNativeOverflowProfile(original)
+        if profile < 0 as isize { return profile }
+        if profile == 1 as isize { return nqNativeMainDispatch(mode-4096,sourcePtr,sourceLen,outPtr,outCap) }
+        let hdr: [u8;22] = [47 as u8,47 as u8,32 as u8,64 as u8,111 as u8,118 as u8,101 as u8,114 as u8,102 as u8,108 as u8,111 as u8,119 as u8,40 as u8,99 as u8,104 as u8,101 as u8,99 as u8,107 as u8,101 as u8,100 as u8,41 as u8,10 as u8]
+        let bytes: usize = sourceLen+len(hdr)
+        let ptr: *u8 = nq_sys_mmap(null,bytes,3 as i64,34 as i64,-1 as i64,0 as i64)
+        let raw: isize = ptr as isize
+        if ptr == null || (raw < 0 as isize && raw >= -4095 as isize) { return -944 as isize }
+        let dst: []u8 = slice(ptr,bytes)
+        let i: usize = 0 as usize
+        while i < len(hdr) { dst[i] = hdr[i] i = i+1 as usize }
+        i = 0 as usize
+        while i < sourceLen { dst[len(hdr)+i] = original[i] i = i+1 as usize }
+        let st: isize = nqNativeMainDispatch(mode-4096,ptr,bytes,outPtr,outCap)
+        nq_sys_munmap(ptr,bytes)
+        return st
+    }
     if (mode / 2048) % 2 == 1 && (baseMode != 6 || (mode / 256) % 2 != 1 || (mode / 1024) % 2 != 1 || (mode / 65536) % 32 != 0) { return -905 as isize }
 
     let matrix: int = (mode / 65536) % 32

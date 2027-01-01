@@ -146,7 +146,8 @@ function nqLlEmitRevBarrier(buf: []u8, pos: *usize): bool {
 }
 
 function nqLlEmitHeader(out: []u8, pos: *usize): bool {
-    return nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) &&
+    return nqLlPutPack(out,pos,0x206572616c636564 as u64,8 as usize) && nqLlPutPack(out,pos,0x716e402064696f76 as u64,8 as usize) && nqLlPutPack(out,pos,0x746972615f74725f as u64,8 as usize) && nqLlPutPack(out,pos,0x745f636974656d68 as u64,8 as usize) && nqLlPutPack(out,pos,0xa2928706172 as u64,6 as usize) &&
+           nqLlPutPack(out, pos, 0x206572616c636564 as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0x716e402064696f76 as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0x6e6972705f74725f as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0x3669283436695f74 as u64, 8 as usize) &&
@@ -161,6 +162,99 @@ function nqLlEmitHeader(out: []u8, pos: *usize): bool {
            nqLlPutPack(out, pos, 0x6e756f625f74725f as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0x28706172745f7364 as u64, 8 as usize) &&
            nqLlPutPack(out, pos, 0xa0a29 as u64, 3 as usize)
+}
+
+function nqLlTemp(buf: []u8,pos: *usize,value: usize): bool {
+    return nqLlPutPrefixWord(buf,pos,1) && nqLlPutU64(buf,pos,value as u64)
+}
+function nqLlArithmeticGuard(buf: []u8,pos: *usize,bad: usize,tid: *usize): bool {
+    let fail: usize = tid[0]
+    let ok: usize = fail+1 as usize
+    tid[0] = fail+2 as usize
+    if !(nqLlPutPack(buf,pos,0x2031692072622020 as u64,8 as usize) && nqLlTemp(buf,pos,bad) && nqLlPutPack(buf,pos,0x206c6562616c202c as u64,8 as usize) && nqLlPutPack(buf,pos,0x4225 as u64,2 as usize) && nqLlPutU64(buf,pos,fail as u64) && nqLlPutPack(buf,pos,0x206c6562616c202c as u64,8 as usize) && nqLlPutPack(buf,pos,0x4225 as u64,2 as usize) && nqLlPutU64(buf,pos,ok as u64) && nqLlPutPack(buf,pos,0x420a as u64,2 as usize) && nqLlPutU64(buf,pos,fail as u64) && nqLlPutPack(buf,pos,0x6c6c616320200a3a as u64,8 as usize) && nqLlPutPack(buf,pos,0x6e402064696f7620 as u64,8 as usize) && nqLlPutPack(buf,pos,0x6972615f74725f71 as u64,8 as usize) && nqLlPutPack(buf,pos,0x5f636974656d6874 as u64,8 as usize) && nqLlPutPack(buf,pos,0x200a292870617274 as u64,8 as usize) && nqLlPutPack(buf,pos,0x68636165726e7520 as u64,8 as usize) && nqLlPutPack(buf,pos,0x420a656c6261 as u64,6 as usize) && nqLlPutU64(buf,pos,ok as u64) && nqLlPutPack(buf,pos,0xa3a as u64,2 as usize)) { return false }
+    return true
+}
+function nqLlEmitCheckedArithmetic(buf: []u8,pos: *usize,op: int,width: usize,l: usize,r: usize,tid: *usize,result: *usize): bool {
+    if width != 8 as usize && width != 16 as usize && width != 32 as usize && width != 64 as usize { return false }
+    let la: usize = tid[0]
+    let rb: usize = la+1 as usize
+    let wide: usize = la+2 as usize
+    let narrow: usize = la+3 as usize
+    let back: usize = la+4 as usize
+    let bad: usize = la+5 as usize
+    tid[0] = la+6 as usize
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,la) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x3436692074786573 as u64,8 as usize) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,l) && nqLlPutPack(buf,pos,0x38323169206f7420 as u64,8 as usize) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    if op != nqNirCheckedNeg() {
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,rb) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x3436692074786573 as u64,8 as usize) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,r) && nqLlPutPack(buf,pos,0x38323169206f7420 as u64,8 as usize) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,wide) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize)) { return false }
+    if op == nqNirCheckedAdd() {
+    if !(nqLlPutPack(buf,pos,0x3832316920646461 as u64,8 as usize) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,la) && nqLlPutPack(buf,pos,0x202c as u64,2 as usize) && nqLlTemp(buf,pos,rb) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    } else if op == nqNirCheckedSub() {
+    if !(nqLlPutPack(buf,pos,0x3832316920627573 as u64,8 as usize) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,la) && nqLlPutPack(buf,pos,0x202c as u64,2 as usize) && nqLlTemp(buf,pos,rb) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    } else if op == nqNirCheckedMul() {
+    if !(nqLlPutPack(buf,pos,0x38323169206c756d as u64,8 as usize) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,la) && nqLlPutPack(buf,pos,0x202c as u64,2 as usize) && nqLlTemp(buf,pos,rb) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    } else {
+    if !(nqLlPutPack(buf,pos,0x3832316920627573 as u64,8 as usize) && nqLlPutPack(buf,pos,0x202c3020 as u64,4 as usize) && nqLlTemp(buf,pos,la) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,narrow) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x316920636e757274 as u64,8 as usize) && nqLlPutPack(buf,pos,0x203832 as u64,3 as usize) && nqLlTemp(buf,pos,wide) && nqLlPutPack(buf,pos,0x69206f7420 as u64,5 as usize) && nqLlPutU64(buf,pos,width as u64) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,back) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x692074786573 as u64,6 as usize) && nqLlPutU64(buf,pos,width as u64) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,narrow) && nqLlPutPack(buf,pos,0x38323169206f7420 as u64,8 as usize) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,bad) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x20656e20706d6369 as u64,8 as usize) && nqLlPutPack(buf,pos,0x2038323169 as u64,5 as usize) && nqLlTemp(buf,pos,wide) && nqLlPutPack(buf,pos,0x202c as u64,2 as usize) && nqLlTemp(buf,pos,back) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    if !nqLlArithmeticGuard(buf,pos,bad,tid) { return false }
+    if width == 64 as usize { result[0] = narrow }
+    else {
+        let final: usize = tid[0]
+        tid[0] = final+1 as usize
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,final) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x692074786573 as u64,6 as usize) && nqLlPutU64(buf,pos,width as u64) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,narrow) && nqLlPutPack(buf,pos,0xa343669206f7420 as u64,8 as usize)) { return false }
+        result[0] = final
+    }
+    return true
+}
+function nqLlEmitDivGuard(buf: []u8,pos: *usize,l: usize,r: usize,uns: bool,width: usize,tid: *usize): bool {
+    let zero: usize = tid[0]
+    tid[0] = zero+1 as usize
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,zero) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x20716520706d6369 as u64,8 as usize) && nqLlPutPack(buf,pos,0x20343669 as u64,4 as usize) && nqLlTemp(buf,pos,r) && nqLlPutPack(buf,pos,0xa30202c as u64,4 as usize)) { return false }
+    if uns { return nqLlArithmeticGuard(buf,pos,zero,tid) }
+    let min: usize = tid[0]
+    let neg: usize = min+1 as usize
+    let ov: usize = min+2 as usize
+    let bad: usize = min+3 as usize
+    tid[0] = min+4 as usize
+    let limit: i64 = -9223372036854775807 as i64-1 as i64
+    if width == 8 as usize { limit = -128 as i64 }
+    else if width == 16 as usize { limit = -32768 as i64 }
+    else if width == 32 as usize { limit = -2147483648 as i64 }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,min) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x20716520706d6369 as u64,8 as usize) && nqLlPutPack(buf,pos,0x20343669 as u64,4 as usize) && nqLlTemp(buf,pos,l) && nqLlPutPack(buf,pos,0x202c as u64,2 as usize) && nqLlPutI64(buf,pos,limit) && nqLlPut8(buf,pos,10 as u8)) { return false }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,neg) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x20716520706d6369 as u64,8 as usize) && nqLlPutPack(buf,pos,0x20343669 as u64,4 as usize) && nqLlTemp(buf,pos,r) && nqLlPutPack(buf,pos,0xa312d202c as u64,5 as usize)) { return false }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,ov) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x20316920646e61 as u64,7 as usize) && nqLlTemp(buf,pos,min) && nqLlPutPack(buf,pos,0x202c as u64,2 as usize) && nqLlTemp(buf,pos,neg) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,bad) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x20316920726f as u64,6 as usize) && nqLlTemp(buf,pos,zero) && nqLlPutPack(buf,pos,0x202c as u64,2 as usize) && nqLlTemp(buf,pos,ov) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    return nqLlArithmeticGuard(buf,pos,bad,tid)
+}
+
+function nqLlEmitNarrowOp(buf: []u8,pos: *usize,ins: *NqNirInstruction,l: usize,r: usize,tid: *usize,result: *usize): bool {
+    let op: int = ins.immediate as int
+    let width: usize = nqNirNarrowWidth(ins.typeCode)
+    let uns: bool = nqNirNarrowUnsigned(ins.typeCode)
+    let guardedWidth: usize = 64 as usize
+    if !uns && (ins.flags/nqNirFlagNarrowCheckedDiv())%2 as u32 == 1 as u32 { guardedWidth = width }
+    if (op == nqNirDiv() || op == nqNirMod()) && !nqLlEmitDivGuard(buf,pos,l,r,uns,guardedWidth,tid) { return false }
+    let wide: usize = tid[0]
+    let narrow: usize = wide+1 as usize
+    let final: usize = wide+2 as usize
+    tid[0] = wide+3 as usize
+    if op == nqNirNeg() {
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,wide) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x2034366920627573 as u64,8 as usize) && nqLlPutPack(buf,pos,0x202c30 as u64,3 as usize) && nqLlTemp(buf,pos,l) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    } else if !nqLlEmitBinOp(buf,pos,op,uns,wide,l,r) { return false }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,narrow) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize) && nqLlPutPack(buf,pos,0x366920636e757274 as u64,8 as usize) && nqLlPutPack(buf,pos,0x2034 as u64,2 as usize) && nqLlTemp(buf,pos,wide) && nqLlPutPack(buf,pos,0x69206f7420 as u64,5 as usize) && nqLlPutU64(buf,pos,width as u64) && nqLlPutPack(buf,pos,0xa as u64,1 as usize)) { return false }
+    if !(nqLlPutPack(buf,pos,0x2020 as u64,2 as usize) && nqLlTemp(buf,pos,final) && nqLlPutPack(buf,pos,0x203d20 as u64,3 as usize)) { return false }
+    if uns {
+    if !(nqLlPutPack(buf,pos,0x69207478657a as u64,6 as usize)) { return false }
+    } else {
+    if !(nqLlPutPack(buf,pos,0x692074786573 as u64,6 as usize)) { return false }
+    }
+    if !(nqLlPutU64(buf,pos,width as u64) && nqLlPutPack(buf,pos,0x20 as u64,1 as usize) && nqLlTemp(buf,pos,narrow) && nqLlPutPack(buf,pos,0xa343669206f7420 as u64,8 as usize)) { return false }
+    result[0] = final
+    return true
 }
 
 function nqLlEmitBinOp(buf: []u8, pos: *usize, op: int, isUns: bool, d: usize, l: usize, r: usize): bool {
@@ -642,7 +736,7 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
                !nqLlPutPack(buf, pos, 0x6165726e7520200a as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0xa656c62616863 as u64, 7 as usize) ||
                !nqLlPut8(buf, pos, 66 as u8) || !nqLlPutU64(buf, pos, okLbl as u64) || !nqLlPut8(buf, pos, 58 as u8) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
         } else if op == nqNirOverflowCheck() {
-            // Checked integer sentinel: value validated at arithmetic flag boundary
+            return -962 as isize // unsupported standalone overflow sentinel
         } else if op == nqNirTry() {
             let tv: usize = 0 as usize
             if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &tv) { return -961 as isize }
@@ -672,12 +766,28 @@ function nqLlEmitFunction(buf: []u8, pos: *usize, source: []u8, fnInfo: *NqNirFu
                !nqLlPutPack(buf, pos, 0x3669207465722020 as u64, 8 as usize) || !nqLlPutPack(buf, pos, 0x2034 as u64, 2 as usize) ||
                !nqLlPutPrefixWord(buf, pos, 1) || !nqLlPutU64(buf, pos, nv as u64) || !nqLlPut8(buf, pos, 10 as u8) { return -961 as isize }
             blockDead = true
+        } else if op == nqNirNarrowArithmetic() {
+            let l: usize = 0 as usize
+            let r: usize = 0 as usize
+            let d: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf,pos,ins.left,&tid,&l) { return -961 as isize }
+            if ins.immediate != nqNirNeg() as i64 && !nqLlEmitLoadReg(buf,pos,ins.right,&tid,&r) { return -961 as isize }
+            if !nqLlEmitNarrowOp(buf,pos,ins,l,r,&tid,&d) || !nqLlEmitStoreReg(buf,pos,ins.dest,d) { return -961 as isize }
+        } else if nqNirCheckedArithmetic(op) {
+            let l: usize = 0 as usize
+            let r: usize = 0 as usize
+            let d: usize = 0 as usize
+            if !nqLlEmitLoadReg(buf,pos,ins.left,&tid,&l) { return -961 as isize }
+            if op != nqNirCheckedNeg() && !nqLlEmitLoadReg(buf,pos,ins.right,&tid,&r) { return -961 as isize }
+            if !nqLlEmitCheckedArithmetic(buf,pos,op,nqNirCheckedWidth(ins.typeCode),l,r,&tid,&d) ||
+                !nqLlEmitStoreReg(buf,pos,ins.dest,d) { return -961 as isize }
         } else if op >= nqNirAdd() && op <= nqNirMod() {
             let l: usize = 0 as usize
             let r: usize = 0 as usize
             if !nqLlEmitLoadReg(buf, pos, ins.left, &tid, &l) { return -961 as isize }
             if !nqLlEmitLoadReg(buf, pos, ins.right, &tid, &r) { return -961 as isize }
             let isUns: bool = (ins.flags / nqNirFlagUnsigned()) % 2 as u32 == 1 as u32
+            if (op == nqNirDiv() || op == nqNirMod()) && !nqLlEmitDivGuard(buf,pos,l,r,isUns,64 as usize,&tid) { return -961 as isize }
             let d: usize = tid
             tid = tid + 1 as usize
             if !nqLlEmitBinOp(buf, pos, op, isUns, d, l, r) { return -961 as isize }

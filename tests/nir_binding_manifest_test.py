@@ -43,6 +43,14 @@ with tempfile.TemporaryDirectory() as td:
                 output = run([exe])
                 assert output.returncode == 0 and output.stdout == expected, ("C11", name, output.stdout)
                 print("PASS C11", name)
+        # A source-level function symbol collision must fail closed rather than
+        # bind the second declaration/call to the first function.
+        colliding_funcs = root / "function-collision.noqeri"
+        colliding_funcs.write_text("function fn_Iq5s3a2q12(): int { return 17 }\nfunction fn_vswKhfB8yf(): int { return 42 }\nprint(fn_Iq5s3a2q12())\nprint(fn_vswKhfB8yf())\n")
+        exe.unlink(missing_ok=True)
+        rejected = run([c, "build-exe", colliding_funcs, "-o", exe])
+        assert rejected.returncode != 0 and "-212" in rejected.stderr and not exe.exists(), (label, rejected)
+        print("PASS", label, "function symbol collision rejected")
         manifest = root / "manifest.txt"
         src = root / "unsafe.noqeri"
         src.write_text("function f(p: *int): int { return p[0] }\nexport function main(): int { return 0 }\n")

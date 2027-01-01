@@ -1,4 +1,5 @@
 module noqeri.compiler.selfhost.nir
+import "ast.noqeri"
 
 // Stable, host-independent NIR. Registers are integer arena ids; -1 means
 // "no value". New operations are appended so existing opcode ids stay stable.
@@ -38,6 +39,7 @@ export function nqNirFlagEffect(): u32 { return 32 as u32 }
 // Call-only marker emitted by the zero-initialization AST pass. External
 // zero-argument calls must never be mistaken for a synthetic initializer.
 export function nqNirFlagZeroInit(): u32 { return 64 as u32 }
+export function nqNirFlagNarrowCheckedDiv(): u32 { return 128 as u32 }
 
 export function nqNirNop(): int { return 0 }
 export function nqNirConstI64(): int { return 1 }
@@ -88,10 +90,36 @@ export function nqNirConstString(): int { return 45 }
 export function nqNirCallArg(): int { return 46 }
 export function nqNirParameter(): int { return 47 }
 export function nqNirEffectCall(): int { return 48 }
+export function nqNirCheckedAdd(): int { return 49 }
+export function nqNirCheckedSub(): int { return 50 }
+export function nqNirCheckedMul(): int { return 51 }
+export function nqNirCheckedNeg(): int { return 52 }
+// immediate contains the original arithmetic operation; low bits are
+// normalized to the declared signed/unsigned narrow integer width.
+export function nqNirNarrowArithmetic(): int { return 53 }
+export function nqNirNarrowWidth(tc: int): usize {
+    if tc == nqAstTypeI8() || tc == nqAstTypeU8() { return 8 as usize }
+    if tc == nqAstTypeI16() || tc == nqAstTypeU16() { return 16 as usize }
+    if tc == nqAstTypeI32() || tc == nqAstTypeU32() { return 32 as usize }
+    return 0 as usize
+}
+export function nqNirNarrowUnsigned(tc: int): bool {
+    return tc == nqAstTypeU8() || tc == nqAstTypeU16() || tc == nqAstTypeU32()
+}
+export function nqNirCheckedArithmetic(op: int): bool {
+    return op >= nqNirCheckedAdd() && op <= nqNirCheckedNeg()
+}
+export function nqNirCheckedWidth(tc: int): usize {
+    if tc == nqAstTypeI8() { return 8 as usize }
+    if tc == nqAstTypeI16() { return 16 as usize }
+    if tc == nqAstTypeI32() { return 32 as usize }
+    if tc == nqAstTypeI64() || tc == nqAstTypeInt() || tc == nqAstTypeIsize() { return 64 as usize }
+    return 0 as usize
+}
 
-export function nqNirOpcodeValid(opcode: int): bool { return opcode >= nqNirNop() && opcode <= nqNirEffectCall() }
+export function nqNirOpcodeValid(opcode: int): bool { return opcode >= nqNirNop() && opcode <= nqNirNarrowArithmetic() }
 export function nqNirHasSideEffect(opcode: int): bool {
-    return opcode == nqNirStore() || opcode == nqNirStoreMemory() || opcode == nqNirCall() || opcode == nqNirEffectCall() || opcode == nqNirCallArg() || opcode == nqNirParameter() || opcode == nqNirReturn() || opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirTry() || opcode == nqNirThrow() || opcode == nqNirBoundsCheck() || opcode == nqNirOverflowCheck() || (opcode >= nqNirAtomicStore() && opcode <= nqNirAsm())
+    return nqNirCheckedArithmetic(opcode) || opcode == nqNirNarrowArithmetic() || opcode == nqNirStore() || opcode == nqNirStoreMemory() || opcode == nqNirCall() || opcode == nqNirEffectCall() || opcode == nqNirCallArg() || opcode == nqNirParameter() || opcode == nqNirReturn() || opcode == nqNirJump() || opcode == nqNirBranch() || opcode == nqNirTry() || opcode == nqNirThrow() || opcode == nqNirBoundsCheck() || opcode == nqNirOverflowCheck() || (opcode >= nqNirAtomicStore() && opcode <= nqNirAsm())
 }
 export function nqNirInstructionHasSideEffect(instruction: *NqNirInstruction): bool {
     if instruction == null { return true }
@@ -119,6 +147,8 @@ export function nqNirDefinesValue(opcode: int): bool {
         || (opcode >= nqNirSliceData() && opcode <= nqNirCast())
         || opcode == nqNirConstString()
         || opcode == nqNirParameter()
+        || nqNirCheckedArithmetic(opcode)
+        || opcode == nqNirNarrowArithmetic()
 }
 
 export function nqNirInstructionInit(out: *NqNirInstruction, opcode: int, dest: isize): void {
@@ -141,6 +171,15 @@ export function nqNirInstructionInvalidReason(instruction: *NqNirInstruction): i
     if !nqNirOpcodeValid(instruction.opcode) { return 2 }
     if instruction.sourceEnd < instruction.sourceStart { return 3 }
     if nqNirDefinesValue(instruction.opcode) && instruction.dest < 0 as isize { return 4 }
+    if nqNirCheckedArithmetic(instruction.opcode) &&
+        (instruction.left < 0 as isize || (instruction.opcode != nqNirCheckedNeg() && instruction.right < 0 as isize) ||
+         nqNirCheckedWidth(instruction.typeCode) == 0 as usize) { return 21 }
+    if instruction.opcode == nqNirNarrowArithmetic() {
+        let arithmetic: i64 = instruction.immediate
+        if instruction.left < 0 as isize || nqNirNarrowWidth(instruction.typeCode) == 0 as usize ||
+            !((arithmetic >= nqNirAdd() as i64 && arithmetic <= nqNirMod() as i64 && instruction.right >= 0 as isize) ||
+              (arithmetic == nqNirNeg() as i64 && instruction.right == nqNirNoValue())) { return 22 }
+    }
     if instruction.opcode == nqNirMove() && instruction.left < 0 as isize { return 5 }
     if nqNirIsPureArithmetic(instruction.opcode) && (instruction.left < 0 as isize || instruction.right < 0 as isize) { return 6 }
     if instruction.opcode == nqNirTry() && instruction.left < 0 as isize { return 7 }

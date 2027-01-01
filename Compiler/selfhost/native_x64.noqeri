@@ -4116,6 +4116,92 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
                 boundsFailPatches[boundsFailCount] = textPos
                 boundsFailCount = boundsFailCount + 1 as usize
                 if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+            } else if nqNirCheckedArithmetic(op) {
+                if op != nqNirCheckedNeg() && raxReg == ins.right && ins.left != ins.right {
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                } else {
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    if op != nqNirCheckedNeg() && !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, ins.left, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                }
+                if op == nqNirCheckedAdd() {
+                    if !nqX64EmitAluRR(slice(textBuf),&textPos,0x01 as u8,0,1) { return -2 as isize }
+                } else if op == nqNirCheckedSub() {
+                    if !nqX64EmitAluRR(slice(textBuf),&textPos,0x29 as u8,0,1) { return -2 as isize }
+                } else if op == nqNirCheckedMul() {
+                    if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x0f as u8,0xaf as u8,0xc1 as u8])) { return -2 as isize }
+                } else {
+                    if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0xf7 as u8,0xd8 as u8])) { return -2 as isize }
+                }
+                // jno +7; otherwise force hardware division trap, never
+                // continue into a later effect. No new host dependency.
+                let trap: [u8;9] = [0x71 as u8,7 as u8,0x31 as u8,0xc9 as u8,0x48 as u8,0xf7 as u8,0xf9 as u8,0x0f as u8,0x0b as u8]
+                if !nqX64EmitBytes(slice(textBuf),&textPos,slice(trap)) { return -2 as isize }
+                let bits: usize = nqNirCheckedWidth(ins.typeCode)
+                if bits < 64 as usize {
+                    if bits == 8 as usize {
+                        if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x0f as u8,0xbe as u8,0xc8 as u8])) { return -2 as isize }
+                    } else if bits == 16 as usize {
+                        if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x0f as u8,0xbf as u8,0xc8 as u8])) { return -2 as isize }
+                    } else if bits == 32 as usize {
+                        if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x63 as u8,0xc8 as u8])) { return -2 as isize }
+                    } else { return -1 as isize }
+                    if !nqX64EmitAluRR(slice(textBuf),&textPos,0x39 as u8,0,1) { return -2 as isize }
+                    trap[0] = 0x74 as u8 // je +7
+                    if !nqX64EmitBytes(slice(textBuf),&textPos,slice(trap)) { return -2 as isize }
+                }
+                if !nqX64StoreSsaDest(slice(textBuf), &textPos, pc, regBaseOff, ins.dest, 0, numRegs, slice(regDefCount), slice(regSingleBlock), slice(regLastUsePc), slice(poolSsa), slice(poolHw)) { return -2 as isize }
+                raxReg = ins.dest
+            } else if op == nqNirNarrowArithmetic() {
+                let arith: int = ins.immediate as int
+                if arith != nqNirNeg() && raxReg == ins.right && ins.left != ins.right {
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                } else {
+                    if !nqX64LoadSsaReg(slice(textBuf), &textPos, 0, regBaseOff, ins.left, numRegs, raxReg, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                    if arith != nqNirNeg() && !nqX64LoadSsaReg(slice(textBuf), &textPos, 1, regBaseOff, ins.right, numRegs, ins.left, slice(regIsConst), slice(regConstVal), slice(poolSsa), slice(poolHw), slice(regAliasHw)) { return -2 as isize }
+                }
+                let bits: usize = nqNirNarrowWidth(ins.typeCode)
+                let uns: bool = nqNirNarrowUnsigned(ins.typeCode)
+                if arith == nqNirAdd() {
+                    if !nqX64EmitAluRR(slice(textBuf),&textPos,0x01 as u8,0,1) { return -2 as isize }
+                } else if arith == nqNirSub() {
+                    if !nqX64EmitAluRR(slice(textBuf),&textPos,0x29 as u8,0,1) { return -2 as isize }
+                } else if arith == nqNirMul() {
+                    if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x0f as u8,0xaf as u8,0xc1 as u8])) { return -2 as isize }
+                } else if arith == nqNirNeg() {
+                    if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0xf7 as u8,0xd8 as u8])) { return -2 as isize }
+                } else {
+                    if !uns && (ins.flags/nqNirFlagNarrowCheckedDiv())%2 as u32 == 1 as u32 {
+                        let min: i64 = -128 as i64
+                        if bits == 16 as usize { min = -32768 as i64 }
+                        else if bits == 32 as usize { min = -2147483648 as i64 }
+                        // cmp rax,min; jne over second compare+trap; cmp rcx,-1; jne over trap
+                        if !nqX64EmitAluRegImm32(slice(textBuf),&textPos,7,0,min) ||
+                            !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x75 as u8,13 as u8])) ||
+                            !nqX64EmitAluRegImm32(slice(textBuf),&textPos,7,1,-1 as i64) ||
+                            !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x75 as u8,7 as u8,0x31 as u8,0xc9 as u8,0x48 as u8,0xf7 as u8,0xf9 as u8,0x0f as u8,0x0b as u8])) { return -2 as isize }
+                    }
+                    if uns {
+                        if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x31 as u8,0xd2 as u8,0x48 as u8,0xf7 as u8,0xf1 as u8])) { return -2 as isize }
+                    } else if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x99 as u8,0x48 as u8,0xf7 as u8,0xf9 as u8])) { return -2 as isize }
+                    if arith == nqNirMod() && !nqX64EmitMovRR(slice(textBuf),&textPos,0,2) { return -2 as isize }
+                }
+                if bits == 8 as usize {
+                    let op2: u8 = 0xbe as u8
+                    if uns { op2 = 0xb6 as u8 }
+                    if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x0f as u8,op2,0xc0 as u8])) { return -2 as isize }
+                } else if bits == 16 as usize {
+                    let op2: u8 = 0xbf as u8
+                    if uns { op2 = 0xb7 as u8 }
+                    if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x0f as u8,op2,0xc0 as u8])) { return -2 as isize }
+                } else if bits == 32 as usize {
+                    if uns {
+                        if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x89 as u8,0xc0 as u8])) { return -2 as isize }
+                    } else if !nqX64EmitBytes(slice(textBuf),&textPos,slice([0x48 as u8,0x63 as u8,0xc0 as u8])) { return -2 as isize }
+                } else { return -1 as isize }
+                if !nqX64StoreSsaDest(slice(textBuf),&textPos,pc,regBaseOff,ins.dest,0,numRegs,slice(regDefCount),slice(regSingleBlock),slice(regLastUsePc),slice(poolSsa),slice(poolHw)) { return -2 as isize }
+                raxReg = ins.dest
             } else if op >= nqNirAdd() && op <= nqNirMod() {
                 let isUns: bool = (ins.flags / nqNirFlagUnsigned()) % 2 as u32 == 1 as u32
                 let hasRConst: bool = ins.typeCode != nqAstTypeFloat() && ins.right >= 0 as isize && (ins.right as usize) < numRegs && regIsConst[ins.right as usize]
@@ -4747,7 +4833,7 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
                 if !nqX64Put8(slice(textBuf), &textPos, 0xc9 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xc3 as u8) { return -2 as isize }
                 raxReg = -1 as isize
             } else if op == nqNirOverflowCheck() {
-                // Overflow checks are handled inline or no-op
+                return -1 as isize // unsupported standalone sentinel; fail closed
             } else {
                 return -1 as isize
             }

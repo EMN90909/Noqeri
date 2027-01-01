@@ -338,6 +338,8 @@ export function nqCliMain(argc: i64, argv: **u8): i64 {
         // "--unsafe"
         if nqCliEq8(aslc, 7306634593857514797 as u64, 8 as usize) {
             if (flags / 256) % 2 == 0 { flags = flags + 256 }
+        } else if nqPureBytesEq(aslc,slice([45 as u8,45 as u8,111 as u8,118 as u8,101 as u8,114 as u8,102 as u8,108 as u8,111 as u8,119 as u8])) {
+            if (flags / 4096) % 2 == 0 { flags = flags+4096 }
         } else if nqPureBytesEq(aslc, slice([45 as u8, 45 as u8, 116 as u8, 114 as u8, 117 as u8, 115 as u8, 116 as u8, 101 as u8, 100 as u8, 45 as u8, 98 as u8, 111 as u8, 111 as u8, 116 as u8, 115 as u8, 116 as u8, 114 as u8, 97 as u8, 112 as u8])) {
             trustedBootstrap = true
         } else if nqPureBytesEq(aslc, slice(chkPat)) {
