@@ -1,0 +1,20 @@
+module noqeri.compiler.selfhost.lse_persist_posix
+import "lse_snapshot.noqeri"
+
+// A pre-opened, owner-controlled directory is the OS capability. The provider
+// performs only exact-byte compare, locked staging, fsync and atomic rename.
+// @tib(own=borrowed,own=borrowed,caps=file)
+@abi("C") extern function nq_lse_compare_replace(dirfd: i64,expected: *u8,expectedLen: usize,next: *u8,nextLen: usize): i64
+
+export function nqLsePersistInit(dirfd: i64,schema: *NqLseSchema,fields: []NqLseField,generation: u64,
+        payload: []u8,key: []u8,out: []u8): isize {
+    if nqLseSnapshotSeal(schema,fields,generation,payload,key,out) < 0 as isize { return nqContErrLse() }
+    return nq_lse_compare_replace(dirfd,null,0 as usize,&out[0],len(out)) as isize
+}
+
+export function nqLsePersistMigration(dirfd: i64,oldSchema: *NqLseSchema,oldFields: []NqLseField,
+        newSchema: *NqLseSchema,newFields: []NqLseField,generation: u64,snapshot: []u8,key: []u8,
+        oldScratch: []u8,newScratch: []u8,out: []u8): isize {
+    if nqLseSnapshotMigrate(oldSchema,oldFields,newSchema,newFields,generation,snapshot,key,oldScratch,newScratch,out) < 0 as isize { return nqContErrLse() }
+    return nq_lse_compare_replace(dirfd,&snapshot[0],len(snapshot),&out[0],len(out)) as isize
+}

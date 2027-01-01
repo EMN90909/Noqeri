@@ -45,7 +45,7 @@ export function nqLseTypesCompatible(oldType: int, oldSize: usize, newType: int,
     if oldType == newType { return true }
     return (nqLseSigned(oldType) && nqLseSigned(newType)) || (nqLseUnsigned(oldType) && nqLseUnsigned(newType))
 }
-function nqLseFieldsValid(schema: *NqLseSchema,fields: []NqLseField): bool {
+export function nqLseFieldsValid(schema: *NqLseSchema,fields: []NqLseField): bool {
     if schema == null || schema.schemaSym == 0 as u64 || schema.version == 0 as u32 || schema.fieldCount != len(fields) { return false }
     let i: usize = 0 as usize
     while i < len(fields) {

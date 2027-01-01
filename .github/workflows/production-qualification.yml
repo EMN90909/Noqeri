@@ -40,6 +40,8 @@ jobs:
           for C in "$S" "$L"; do
             python3 tests/roc_fail_closed.py "$C"
             python3 tests/lse_schema_migration.py "$C"
+            python3 tests/lse_snapshot_migration_test.py "$C"
+            python3 tests/lse_posix_persist_test.py "$C"
             python3 tests/tib_strict_boundary.py "$C"
           done
           python3 tests/rev_canonical_roundtrip.py "$S"

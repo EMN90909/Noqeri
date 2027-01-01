@@ -1,0 +1,97 @@
+module noqeri.compiler.selfhost.lse_snapshot
+import "lse.noqeri"
+import "rev_core.noqeri"
+
+// The bounded scalar snapshot format is canonical, authenticated (HMAC-SHA256),
+// and version/generation bound. It does not encrypt public/sensitive state;
+// applications requiring confidentiality must encrypt storage separately.
+// File replacement and transaction isolation are separate OS capabilities.
+function nqLseSnapshotWrite64(out: []u8,at: usize,value: u64): void {
+    let v: u64 = value
+    let i: usize = 0 as usize
+    while i < 8 as usize { out[at+i] = (v%256 as u64) as u8 v = v/256 as u64 i = i+1 as usize }
+}
+function nqLseSnapshotRead64(src: []u8,at: usize): u64 {
+    let v: u64 = 0 as u64
+    let i: usize = 8 as usize
+    while i > 0 as usize { i = i-1 as usize v = v*256 as u64+src[at+i] as u64 }
+    return v
+}
+function nqLseSnapshotOverlap(a: []u8,b: []u8): bool {
+    if len(a) == 0 as usize || len(b) == 0 as usize { return false }
+    let x: usize = (&a[0]) as usize
+    let y: usize = (&b[0]) as usize
+    return (x <= y && y-x < len(a)) || (y < x && x-y < len(b))
+}
+function nqLseSnapshotScalarsValid(schema: *NqLseSchema,fields: []NqLseField,payload: []u8): bool {
+    if !nqLseFieldsValid(schema,fields) || len(payload) > 16777216 as usize { return false }
+    let pos: usize = 0 as usize
+    let i: usize = 0 as usize
+    while i < len(fields) {
+        if pos > len(payload) || fields[i].byteSize > len(payload)-pos { return false }
+        if fields[i].typeCode == nqAstTypeBool() && payload[pos] > 1 as u8 { return false }
+        pos = pos+fields[i].byteSize
+        i = i+1 as usize
+    }
+    return pos == len(payload)
+}
+export function nqLseSnapshotSeal(schema: *NqLseSchema,fields: []NqLseField,generation: u64,
+        payload: []u8,key: []u8,out: []u8): isize {
+    if generation == 0 as u64 || len(key) != 32 as usize ||
+        !nqLseSnapshotScalarsValid(schema,fields,payload) || len(out) != 80 as usize+len(payload) ||
+        nqLseSnapshotOverlap(payload,out) || nqLseSnapshotOverlap(key,out) { return nqContErrLse() }
+    out[0] = 78 as u8 out[1] = 81 as u8 out[2] = 76 as u8 out[3] = 83 as u8
+    out[4] = 69 as u8 out[5] = 49 as u8 out[6] = 0 as u8 out[7] = 1 as u8
+    nqLseSnapshotWrite64(out,8 as usize,schema.schemaSym)
+    nqLseSnapshotWrite64(out,16 as usize,schema.version as u64)
+    nqLseSnapshotWrite64(out,24 as usize,nqLseComputeFingerprint(schema,fields))
+    nqLseSnapshotWrite64(out,32 as usize,generation)
+    nqLseSnapshotWrite64(out,40 as usize,len(payload) as u64)
+    let i: usize = 0 as usize
+    while i < len(payload) { out[48 as usize+i] = payload[i] i = i+1 as usize }
+    let end: usize = 48 as usize+len(payload)
+    let proof: [u8;32]
+    if nqRevHmacSha256(key,slice(out,end),slice(proof)) < 0 as isize { return nqContErrLse() }
+    i = 0 as usize
+    while i < 32 as usize { out[end+i] = proof[i] i = i+1 as usize }
+    return 0 as isize
+}
+export function nqLseSnapshotOpen(schema: *NqLseSchema,fields: []NqLseField,generation: u64,
+        snapshot: []u8,key: []u8,out: []u8): isize {
+    if generation == 0 as u64 || len(key) != 32 as usize || len(snapshot) < 80 as usize ||
+        len(snapshot)-80 as usize > 16777216 as usize || !nqLseFieldsValid(schema,fields) ||
+        len(out) != len(snapshot)-80 as usize || nqLseSnapshotOverlap(out,snapshot) ||
+        nqLseSnapshotOverlap(key,out) { return nqContErrLse() }
+    if snapshot[0] != 78 as u8 || snapshot[1] != 81 as u8 || snapshot[2] != 76 as u8 ||
+        snapshot[3] != 83 as u8 || snapshot[4] != 69 as u8 || snapshot[5] != 49 as u8 ||
+        snapshot[6] != 0 as u8 || snapshot[7] != 1 as u8 { return nqContErrLse() }
+    if nqLseSnapshotRead64(snapshot,8 as usize) != schema.schemaSym ||
+        nqLseSnapshotRead64(snapshot,16 as usize) != schema.version as u64 ||
+        nqLseSnapshotRead64(snapshot,24 as usize) != nqLseComputeFingerprint(schema,fields) ||
+        nqLseSnapshotRead64(snapshot,32 as usize) != generation ||
+        nqLseSnapshotRead64(snapshot,40 as usize) != len(out) as u64 { return nqContErrLse() }
+    let proof: [u8;32]
+    let end: usize = len(snapshot)-32 as usize
+    if nqRevHmacSha256(key,slice(snapshot,end),slice(proof)) < 0 as isize { return nqContErrLse() }
+    let bad: bool = false
+    let i: usize = 0 as usize
+    while i < 32 as usize { if proof[i] != snapshot[end+i] { bad = true } i = i+1 as usize }
+    if bad { return nqContErrLse() }
+    let payload: []u8 = slice(&snapshot[48 as usize],len(out))
+    if !nqLseSnapshotScalarsValid(schema,fields,payload) { return nqContErrLse() }
+    i = 0 as usize
+    while i < len(out) { out[i] = payload[i] i = i+1 as usize }
+    return 0 as isize
+}
+export function nqLseSnapshotMigrate(oldSchema: *NqLseSchema,oldFields: []NqLseField,newSchema: *NqLseSchema,newFields: []NqLseField,
+        generation: u64,snapshot: []u8,key: []u8,oldScratch: []u8,newScratch: []u8,out: []u8): isize {
+    if generation == 18446744073709551615 as u64 || len(newScratch) > 16777216 as usize ||
+        len(out) != 80 as usize+len(newScratch) ||
+        nqLseSnapshotOverlap(snapshot,out) || nqLseSnapshotOverlap(snapshot,newScratch) ||
+        nqLseSnapshotOverlap(oldScratch,newScratch) || nqLseSnapshotOverlap(oldScratch,out) ||
+        nqLseSnapshotOverlap(newScratch,out) || nqLseSnapshotOverlap(key,newScratch) || nqLseSnapshotOverlap(key,out) { return nqContErrLse() }
+    if nqLseVerifyEvolution(oldSchema,oldFields,newSchema,newFields,false) < 0 as isize { return nqContErrLse() }
+    if nqLseSnapshotOpen(oldSchema,oldFields,generation,snapshot,key,oldScratch) < 0 as isize { return nqContErrLse() }
+    if nqLseMigrateScalars(oldSchema,oldFields,oldScratch,newSchema,newFields,newScratch) < 0 as isize { return nqContErrLse() }
+    return nqLseSnapshotSeal(newSchema,newFields,generation+1 as u64,newScratch,key,out)
+}
