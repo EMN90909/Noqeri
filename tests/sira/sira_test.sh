@@ -141,4 +141,44 @@ if [ -n "${NOQERI_BIN:-}" ] && [ -x "${NOQERI_BIN:-}" ]; then
     echo "Sira self-host object reproducible: $(sha256sum "$TMP_WORK/sira_b1.o" | awk '{print $1}')"
 fi
 
+echo "=== 10. Nested Manifest, Tasks Runner, Duplicate Rejection & Zero-Libc Check ==="
+if readelf -l "$SIRA" 2>/dev/null | grep -q "INTERP"; then
+    echo "FAIL: Sira binary must be zero-libc ET_EXEC (no PT_INTERP)" >&2
+    exit 1
+fi
+mkdir -p "$TMP_WORK/ws_test/src"
+cat > "$TMP_WORK/ws_test/src/main.noqeri" <<'EOF'
+export function main(): int { return 0 }
+EOF
+cat > "$TMP_WORK/ws_test/project.nqon" <<'EOF'
+project {
+  name: "ws_test"
+  version: "0.2.0"
+  kind: "app"
+}
+workspace {
+  members: ["crates/a", "crates/b"]
+}
+dependencies {
+  noqeri-json: "0.1.6"
+}
+target "linux" {
+  opt: "release"
+}
+tasks {
+  hello: "echo SIRA_TASK_OK"
+}
+EOF
+(cd "$TMP_WORK/ws_test" && "$SIRA" check && "$SIRA" task hello | grep -q "SIRA_TASK_OK")
+cat > "$TMP_WORK/ws_test/project.nqon" <<'EOF'
+name: "ws_test"
+name: "dup_fail"
+version: "0.2.0"
+kind: "app"
+EOF
+if (cd "$TMP_WORK/ws_test" && "$SIRA" check >/dev/null 2>&1); then
+    echo "FAIL: duplicate manifest field should be rejected" >&2
+    exit 1
+fi
+
 echo "ALL SIRA TESTS PASSED."

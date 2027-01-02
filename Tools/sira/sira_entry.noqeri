@@ -1,8 +1,38 @@
 module noqeri.tools.sira.entry
+import "host_pure.noqeri"
 import "sira_core.noqeri"
 import "cli.noqeri"
 
-// Standalone entry point for the pure-Noqeri `sira` binary.
+// Standalone pure-Noqeri entry point for `sira` (zero C, zero C++, zero libc).
+
+export function nqCliMain(argc: i64, argv: **u8): i64 {
+    nqPureHostSetEntryEnv(argc, argv)
+    let buf: *u8 = nqPureHostAlloc(16384 as usize) as *u8
+    let pos: usize = 0 as usize
+    let i: i64 = 1 as i64
+    unsafe {
+        while i < argc && pos + 2 as usize < 16384 as usize {
+            let arg: *u8 = argv[i as usize]
+            let j: usize = 0 as usize
+            while arg != null && arg[j] != 0 as u8 && pos + 2 as usize < 16384 as usize {
+                buf[pos] = arg[j]
+                pos = pos + 1 as usize
+                j = j + 1 as usize
+            }
+            buf[pos] = 0 as u8
+            pos = pos + 1 as usize
+            i = i + 1 as i64
+        }
+    }
+    if pos == 0 as usize {
+        unsafe { buf[0] = 0 as u8 }
+        pos = 1 as usize
+    }
+    let argCount: usize = 0 as usize
+    if argc > 1 as i64 { argCount = (argc - 1 as i64) as usize }
+    let shDef: bool = false
+    return nqSiraCliEntry(slice(buf, pos), argCount, shDef) as i64
+}
 
 export function nqNativeMainCompile(sourcePtr: *u8, sourceLen: usize, outPtr: *u8, outCap: usize): isize {
     return -1 as isize

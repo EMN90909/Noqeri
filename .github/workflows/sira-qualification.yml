@@ -38,11 +38,16 @@ jobs:
       - name: Pure-Noqeri Stage-2 -> Stage-5 Fixpoint Bootstrap
         run: bash scripts/bootstrap-native.sh
 
-      - name: Build Sira with Pure-Noqeri Stage-4 Compiler
+      - name: Build Sira with Pure-Noqeri Stage-4 Compiler (Zero C/C++/Libc)
         run: |
           cp build-selfhost-native/noqeri-stage4-native build-selfhost-native/noqeri
-          ./build-selfhost-native/noqeri-stage4-native compile-manifest --unsafe . Tools/sira/sira-sources.txt build-selfhost-native/sira.o
-          gcc -O2 -no-pie -z noexecstack build-selfhost-native/sira.o Runtime/native/selfhost_native_rt.c -o build-selfhost-native/sira -lm -lpthread
+          ./build-selfhost-native/noqeri-stage4-native compile-manifest-exe --unsafe . Tools/sira/sira-sources.txt build-selfhost-native/sira
+          chmod +x build-selfhost-native/sira
+          if readelf -l build-selfhost-native/sira 2>/dev/null | grep -q "INTERP"; then
+            echo "FAIL: Sira must be zero-libc ET_EXEC" >&2
+            exit 1
+          fi
+          (ldd build-selfhost-native/sira 2>&1 || true) | grep -q "not a dynamic executable"
 
       - name: Sira End-to-End, Cache Correctness (A-B-A, >64 Modules, Tamper, lse.lock) & Cross-Compile Suite
         run: |
@@ -58,8 +63,8 @@ jobs:
       - name: Sira vs CMake/Cargo/Go/Node Benchmark
         run: SIRA_BIN="$PWD/build-selfhost-native/sira" python3 benchmarks/sira/bench_sira.py
 
-      - name: Honest Reachable Workspace Benchmark (bench_4m.py)
-        run: SIRA_BIN="$PWD/build-selfhost-native/sira" python3 benchmarks/sira/bench_4m.py --lines 100000 --reachable-modules 60 --funcs-per-mod 20 --iters 3
+      - name: Honest 100k+ Reachable-Line Workspace Benchmark (bench_4m.py)
+        run: SIRA_BIN="$PWD/build-selfhost-native/sira" python3 -u benchmarks/sira/bench_4m.py
 
       - name: 10,000+ & 25,000+ Reachable-Line Stress Benchmark vs C/C++/Rust/Go
         run: |
