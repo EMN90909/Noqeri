@@ -1,9 +1,10 @@
 module noqeri.tools.sira.manifest
 
 // Sira project.nqon Manifest Parser & Schema Validator.
-// Supports both canonical `project { name: "...", version: "...", type: "app"|"lib" }`
-// and top-level `name: "..."` / `version: "..."` / `entry: "..."` project.nqon layouts.
-// Returns 0 on valid manifest, -980..-982 on invalid/malformed manifest.
+// Supports canonical `project { ... }`, flat `name: "..."` / `version: "..."`,
+// nested `workspace { members: [...] }`, `dependencies { ... }`, `target "<t>" { ... }`,
+// `tasks { ... }`, duplicate-field rejection, bracket/brace/quote balance, and comments.
+// Returns 0 on valid manifest, -980..-986 on invalid/malformed manifest.
 
 record NqSiraManifestInfo {
     nameStart: usize
@@ -14,7 +15,15 @@ record NqSiraManifestInfo {
     hasProject: bool
     hasName: bool
     hasVersion: bool
+    hasType: bool
+    hasWorkspace: bool
+    workspaceMemberCount: usize
     depCount: usize
+    targetCfgCount: usize
+    taskCount: usize
+    entryStart: usize
+    entryEnd: usize
+    hasEntry: bool
 }
 
 export function nqSiraManifestInit(info: *NqSiraManifestInfo): void {
@@ -26,7 +35,15 @@ export function nqSiraManifestInit(info: *NqSiraManifestInfo): void {
     info.hasProject = false
     info.hasName = false
     info.hasVersion = false
+    info.hasType = false
+    info.hasWorkspace = false
+    info.workspaceMemberCount = 0 as usize
     info.depCount = 0 as usize
+    info.targetCfgCount = 0 as usize
+    info.taskCount = 0 as usize
+    info.entryStart = 0 as usize
+    info.entryEnd = 0 as usize
+    info.hasEntry = false
 }
 
 function nqSiraManEq(src: []u8, pos: usize, lit: []u8): bool {
@@ -39,7 +56,30 @@ function nqSiraManEq(src: []u8, pos: usize, lit: []u8): bool {
     return true
 }
 
-function nqSiraReadValue(src: []u8, pos: usize, outStart: *usize, outEnd: *usize): bool {
+function nqSiraIsIdentChar(c: u8): bool {
+    if c >= 97 as u8 && c <= 122 as u8 { return true }
+    if c >= 65 as u8 && c <= 90 as u8 { return true }
+    if c >= 48 as u8 && c <= 57 as u8 { return true }
+    return c == 95 as u8 || c == 45 as u8 || c == 46 as u8
+}
+
+function nqSiraSkipWs(src: []u8, posIn: usize): usize {
+    let i: usize = posIn
+    let n: usize = len(src)
+    while i < n {
+        let c: u8 = src[i]
+        if c == 32 as u8 || c == 9 as u8 || c == 10 as u8 || c == 13 as u8 || c == 44 as u8 {
+            i = i + 1 as usize
+        } else if c == 35 as u8 || (c == 47 as u8 && i + 1 as usize < n && src[i + 1 as usize] == 47 as u8) {
+            while i < n && src[i] != 10 as u8 { i = i + 1 as usize }
+        } else {
+            break
+        }
+    }
+    return i
+}
+
+function nqSiraReadValue(src: []u8, pos: usize, outStart: *usize, outEnd: *usize, outNext: *usize): bool {
     let i: usize = pos
     let n: usize = len(src)
     while i < n && (src[i] == 32 as u8 || src[i] == 9 as u8) { i = i + 1 as usize }
@@ -50,20 +90,145 @@ function nqSiraReadValue(src: []u8, pos: usize, outStart: *usize, outEnd: *usize
     if src[i] == 34 as u8 {
         i = i + 1 as usize
         let s: usize = i
-        while i < n && src[i] != 34 as u8 && src[i] != 10 as u8 { i = i + 1 as usize }
+        while i < n && src[i] != 34 as u8 && src[i] != 10 as u8 {
+            if src[i] == 92 as u8 && i + 1 as usize < n { i = i + 2 as usize }
+            else { i = i + 1 as usize }
+        }
         if i >= n || src[i] != 34 as u8 || i <= s { return false }
         outStart[0] = s
         outEnd[0] = i
+        outNext[0] = i + 1 as usize
         return true
     }
     let s: usize = i
-    while i < n && src[i] != 32 as u8 && src[i] != 9 as u8 && src[i] != 10 as u8 && src[i] != 13 as u8 && src[i] != 44 as u8 && src[i] != 125 as u8 {
+    while i < n && src[i] != 32 as u8 && src[i] != 9 as u8 && src[i] != 10 as u8 && src[i] != 13 as u8 && src[i] != 44 as u8 && src[i] != 125 as u8 && src[i] != 93 as u8 {
         i = i + 1 as usize
     }
     if i <= s { return false }
     outStart[0] = s
     outEnd[0] = i
+    outNext[0] = i
     return true
+}
+
+function nqSiraSkipBalanced(src: []u8, posIn: usize, openCh: u8, closeCh: u8, outCount: *usize): isize {
+    let i: usize = posIn
+    let n: usize = len(src)
+    if i >= n || src[i] != openCh { return -1 as isize }
+    let depth: isize = 0 as isize
+    let inStr: bool = false
+    let elems: usize = 0 as usize
+    let sawToken: bool = false
+    while i < n {
+        let c: u8 = src[i]
+        if inStr {
+            if c == 92 as u8 && i + 1 as usize < n { i = i + 2 as usize continue }
+            if c == 34 as u8 { inStr = false }
+            i = i + 1 as usize
+            continue
+        }
+        if c == 35 as u8 || (c == 47 as u8 && i + 1 as usize < n && src[i + 1 as usize] == 47 as u8) {
+            while i < n && src[i] != 10 as u8 { i = i + 1 as usize }
+            continue
+        }
+        if c == 34 as u8 {
+            inStr = true
+            if depth == 1 as isize { sawToken = true }
+            i = i + 1 as usize
+            continue
+        }
+        if c == openCh {
+            depth = depth + 1 as isize
+        } else if c == closeCh {
+            depth = depth - 1 as isize
+            if depth == 0 as isize {
+                if sawToken { elems = elems + 1 as usize }
+                if outCount != null { outCount[0] = elems }
+                return (i + 1 as usize) as isize
+            }
+        } else if depth == 1 as isize {
+            if c == 44 as u8 || c == 10 as u8 {
+                if sawToken { elems = elems + 1 as usize sawToken = false }
+            } else if c != 32 as u8 && c != 9 as u8 && c != 13 as u8 {
+                sawToken = true
+            }
+        }
+        i = i + 1 as usize
+    }
+    return -1 as isize
+}
+
+function nqSiraCountBlockEntries(src: []u8, openPos: usize, outEnd: *usize, outCount: *usize): bool {
+    let n: usize = len(src)
+    if openPos >= n || src[openPos] != 123 as u8 { return false }
+    let i: usize = openPos + 1 as usize
+    let entries: usize = 0 as usize
+    let seenHashes: [u64; 64]
+    let seenCount: usize = 0 as usize
+    while i < n {
+        i = nqSiraSkipWs(src, i)
+        if i >= n { return false }
+        if src[i] == 125 as u8 {
+            outEnd[0] = i + 1 as usize
+            outCount[0] = entries
+            return true
+        }
+        // Key must be identifier or quoted string
+        let ks: usize = i
+        if src[i] == 34 as u8 {
+            i = i + 1 as usize
+            ks = i
+            while i < n && src[i] != 34 as u8 && src[i] != 10 as u8 { i = i + 1 as usize }
+            if i >= n || src[i] != 34 as u8 || i <= ks { return false }
+            let ke: usize = i
+            i = i + 1 as usize
+            let kh: u64 = 14695981039346656037 as u64
+            let k: usize = ks
+            while k < ke { kh = (kh + (src[k] as u64)) * 1099511628211 as u64 k = k + 1 as usize }
+            let si: usize = 0 as usize
+            while si < seenCount { if seenHashes[si] == kh { return false } si = si + 1 as usize }
+            if seenCount < 64 as usize { seenHashes[seenCount] = kh seenCount = seenCount + 1 as usize }
+        } else {
+            while i < n && nqSiraIsIdentChar(src[i]) { i = i + 1 as usize }
+            if i <= ks { return false }
+            let ke: usize = i
+            let kh: u64 = 14695981039346656037 as u64
+            let k: usize = ks
+            while k < ke { kh = (kh + (src[k] as u64)) * 1099511628211 as u64 k = k + 1 as usize }
+            let si: usize = 0 as usize
+            while si < seenCount { if seenHashes[si] == kh { return false } si = si + 1 as usize }
+            if seenCount < 64 as usize { seenHashes[seenCount] = kh seenCount = seenCount + 1 as usize }
+        }
+        while i < n && (src[i] == 32 as u8 || src[i] == 9 as u8) { i = i + 1 as usize }
+        if i >= n || (src[i] != 58 as u8 && src[i] != 61 as u8) { return false }
+        i = i + 1 as usize
+        while i < n && (src[i] == 32 as u8 || src[i] == 9 as u8) { i = i + 1 as usize }
+        if i >= n { return false }
+        if src[i] == 123 as u8 {
+            let subCnt: usize = 0 as usize
+            let nx: isize = nqSiraSkipBalanced(src, i, 123 as u8, 125 as u8, &subCnt)
+            if nx < 0 as isize { return false }
+            i = nx as usize
+        } else if src[i] == 91 as u8 {
+            let arrCnt: usize = 0 as usize
+            let nx: isize = nqSiraSkipBalanced(src, i, 91 as u8, 93 as u8, &arrCnt)
+            if nx < 0 as isize { return false }
+            i = nx as usize
+        } else if src[i] == 34 as u8 {
+            i = i + 1 as usize
+            while i < n && src[i] != 34 as u8 && src[i] != 10 as u8 {
+                if src[i] == 92 as u8 && i + 1 as usize < n { i = i + 2 as usize } else { i = i + 1 as usize }
+            }
+            if i >= n || src[i] != 34 as u8 { return false }
+            i = i + 1 as usize
+        } else {
+            while i < n && src[i] != 10 as u8 && src[i] != 13 as u8 && src[i] != 44 as u8 && src[i] != 125 as u8 {
+                i = i + 1 as usize
+            }
+        }
+        entries = entries + 1 as usize
+    }
+    return false
 }
 
 export function nqSiraParseManifest(src: []u8, info: *NqSiraManifestInfo): isize {
@@ -73,63 +238,191 @@ export function nqSiraParseManifest(src: []u8, info: *NqSiraManifestInfo): isize
     let pName: [u8; 4] = [110 as u8, 97 as u8, 109 as u8, 101 as u8]
     let pVer: [u8; 7] = [118 as u8, 101 as u8, 114 as u8, 115 as u8, 105 as u8, 111 as u8, 110 as u8]
     let pType: [u8; 4] = [116 as u8, 121 as u8, 112 as u8, 101 as u8]
+    let pKind: [u8; 4] = [107 as u8, 105 as u8, 110 as u8, 100 as u8]
     let pLib: [u8; 3] = [108 as u8, 105 as u8, 98 as u8]
+    let pApp: [u8; 3] = [97 as u8, 112 as u8, 112 as u8]
     let pProj: [u8; 7] = [112 as u8, 114 as u8, 111 as u8, 106 as u8, 101 as u8, 99 as u8, 116 as u8]
+    let pEntry: [u8; 5] = [101 as u8, 110 as u8, 116 as u8, 114 as u8, 121 as u8]
+    let pWs: [u8; 9] = [119 as u8, 111 as u8, 114 as u8, 107 as u8, 115 as u8, 112 as u8, 97 as u8, 99 as u8, 101 as u8]
+    let pDeps: [u8; 12] = [100 as u8, 101 as u8, 112 as u8, 101 as u8, 110 as u8, 100 as u8, 101 as u8, 110 as u8, 99 as u8, 105 as u8, 101 as u8, 115 as u8]
+    let pDep: [u8; 3] = [100 as u8, 101 as u8, 112 as u8]
+    let pTasks: [u8; 5] = [116 as u8, 97 as u8, 115 as u8, 107 as u8, 115 as u8]
+    let pTarget: [u8; 6] = [116 as u8, 97 as u8, 114 as u8, 103 as u8, 101 as u8, 116 as u8]
+    let pMembers: [u8; 7] = [109 as u8, 101 as u8, 109 as u8, 98 as u8, 101 as u8, 114 as u8, 115 as u8]
 
+    // Pass 1: Verify overall brace, bracket, and quote balance (skipping comments)
     let braceBal: isize = 0 as isize
+    let brackBal: isize = 0 as isize
     let inStr: bool = false
     let i: usize = 0 as usize
     let n: usize = len(src)
-
     while i < n {
         let ch: u8 = src[i]
-        if ch == 34 as u8 && (i == 0 as usize || src[i - 1 as usize] != 92 as u8) {
-            inStr = !inStr
+        if inStr {
+            if ch == 92 as u8 && i + 1 as usize < n { i = i + 2 as usize continue }
+            if ch == 34 as u8 { inStr = false }
             i = i + 1 as usize
             continue
         }
-        if inStr { i = i + 1 as usize continue }
-        if ch == 123 as u8 { braceBal = braceBal + 1 as isize }
-        else if ch == 125 as u8 {
-            braceBal = braceBal - 1 as isize
-            if braceBal < 0 as isize { return -981 as isize }
+        if ch == 35 as u8 || (ch == 47 as u8 && i + 1 as usize < n && src[i + 1 as usize] == 47 as u8) {
+            while i < n && src[i] != 10 as u8 { i = i + 1 as usize }
+            continue
         }
-
-        if nqSiraManEq(src, i, slice(pProj, 7 as usize)) {
-            info.hasProject = true
-        }
-        let atWordStart: bool = i == 0 as usize || src[i - 1 as usize] == 32 as u8 || src[i - 1 as usize] == 9 as u8 || src[i - 1 as usize] == 10 as u8 || src[i - 1 as usize] == 123 as u8 || src[i - 1 as usize] == 44 as u8
-        if atWordStart && !info.hasName && nqSiraManEq(src, i, slice(pName, 4 as usize)) {
-            let ns: usize = 0 as usize
-            let ne: usize = 0 as usize
-            if nqSiraReadValue(src, i + 4 as usize, &ns, &ne) {
-                info.nameStart = ns
-                info.nameEnd = ne
-                info.hasName = true
-            }
-        }
-        if atWordStart && !info.hasVersion && nqSiraManEq(src, i, slice(pVer, 7 as usize)) {
-            let vs: usize = 0 as usize
-            let ve: usize = 0 as usize
-            if nqSiraReadValue(src, i + 7 as usize, &vs, &ve) {
-                info.versionStart = vs
-                info.versionEnd = ve
-                info.hasVersion = true
-            }
-        }
-        if atWordStart && nqSiraManEq(src, i, slice(pType, 4 as usize)) {
-            let ts: usize = 0 as usize
-            let te: usize = 0 as usize
-            if nqSiraReadValue(src, i + 4 as usize, &ts, &te) {
-                if te - ts == 3 as usize && nqSiraManEq(src, ts, slice(pLib, 3 as usize)) {
-                    info.isLib = true
-                }
-            }
-        }
+        if ch == 34 as u8 { inStr = true }
+        else if ch == 123 as u8 { braceBal = braceBal + 1 as isize }
+        else if ch == 125 as u8 { braceBal = braceBal - 1 as isize if braceBal < 0 as isize { return -981 as isize } }
+        else if ch == 91 as u8 { brackBal = brackBal + 1 as isize }
+        else if ch == 93 as u8 { brackBal = brackBal - 1 as isize if brackBal < 0 as isize { return -981 as isize } }
         i = i + 1 as usize
     }
+    if inStr || braceBal != 0 as isize || brackBal != 0 as isize { return -981 as isize }
 
-    if braceBal != 0 as isize { return -981 as isize }
-    if !info.hasName { return -982 as isize }
+    // Pass 2: Structured token parsing & duplicate/section validation
+    i = 0 as usize
+    let depth: isize = 0 as isize
+    while i < n {
+        i = nqSiraSkipWs(src, i)
+        if i >= n { break }
+        if src[i] == 123 as u8 { depth = depth + 1 as isize i = i + 1 as usize continue }
+        if src[i] == 125 as u8 { depth = depth - 1 as isize i = i + 1 as usize continue }
+        if src[i] == 34 as u8 {
+            i = i + 1 as usize
+            while i < n && src[i] != 34 as u8 { if src[i] == 92 as u8 && i + 1 as usize < n { i = i + 2 as usize } else { i = i + 1 as usize } }
+            if i < n { i = i + 1 as usize }
+            continue
+        }
+        if !nqSiraIsIdentChar(src[i]) { i = i + 1 as usize continue }
+
+        let ks: usize = i
+        while i < n && nqSiraIsIdentChar(src[i]) { i = i + 1 as usize }
+        let ke: usize = i
+        let klen: usize = ke - ks
+
+        let afterKey: usize = i
+        while afterKey < n && (src[afterKey] == 32 as u8 || src[afterKey] == 9 as u8) { afterKey = afterKey + 1 as usize }
+
+        if klen == 7 as usize && nqSiraManEq(src, ks, slice(pProj)) && afterKey < n && src[afterKey] == 123 as u8 {
+            if info.hasProject { return -984 as isize }
+            info.hasProject = true
+            i = afterKey
+            continue
+        }
+        if klen == 9 as usize && nqSiraManEq(src, ks, slice(pWs)) && afterKey < n && src[afterKey] == 123 as u8 {
+            if info.hasWorkspace { return -984 as isize }
+            info.hasWorkspace = true
+            let wEnd: usize = 0 as usize
+            let wEntries: usize = 0 as usize
+            if !nqSiraCountBlockEntries(src, afterKey, &wEnd, &wEntries) { return -985 as isize }
+            // Count members inside workspace { members: [...] }
+            let scan: usize = afterKey + 1 as usize
+            while scan < wEnd {
+                if scan + 7 as usize <= wEnd && nqSiraManEq(src, scan, slice(pMembers)) {
+                    let sp: usize = scan + 7 as usize
+                    while sp < wEnd && (src[sp] == 32 as u8 || src[sp] == 9 as u8 || src[sp] == 58 as u8 || src[sp] == 61 as u8) { sp = sp + 1 as usize }
+                    if sp < wEnd && src[sp] == 91 as u8 {
+                        let mCnt: usize = 0 as usize
+                        if nqSiraSkipBalanced(src, sp, 91 as u8, 93 as u8, &mCnt) >= 0 as isize {
+                            info.workspaceMemberCount = mCnt
+                        }
+                    }
+                    break
+                }
+                scan = scan + 1 as usize
+            }
+            i = wEnd
+            continue
+        }
+        if klen == 12 as usize && nqSiraManEq(src, ks, slice(pDeps)) && afterKey < n && src[afterKey] == 123 as u8 {
+            let dEnd: usize = 0 as usize
+            let dCnt: usize = 0 as usize
+            if !nqSiraCountBlockEntries(src, afterKey, &dEnd, &dCnt) { return -984 as isize }
+            info.depCount = info.depCount + dCnt
+            i = dEnd
+            continue
+        }
+        if klen == 5 as usize && nqSiraManEq(src, ks, slice(pTasks)) && afterKey < n && src[afterKey] == 123 as u8 {
+            let tEnd: usize = 0 as usize
+            let tCnt: usize = 0 as usize
+            if !nqSiraCountBlockEntries(src, afterKey, &tEnd, &tCnt) { return -984 as isize }
+            info.taskCount = info.taskCount + tCnt
+            i = tEnd
+            continue
+        }
+        if klen == 6 as usize && nqSiraManEq(src, ks, slice(pTarget)) {
+            let tp: usize = afterKey
+            if tp < n && src[tp] == 34 as u8 {
+                tp = tp + 1 as usize
+                let ts: usize = tp
+                while tp < n && src[tp] != 34 as u8 && src[tp] != 10 as u8 { tp = tp + 1 as usize }
+                if tp >= n || src[tp] != 34 as u8 || tp <= ts { return -986 as isize }
+                tp = tp + 1 as usize
+                while tp < n && (src[tp] == 32 as u8 || src[tp] == 9 as u8) { tp = tp + 1 as usize }
+            }
+            if tp < n && src[tp] == 123 as u8 {
+                let tcEnd: usize = 0 as usize
+                let tcCnt: usize = 0 as usize
+                if !nqSiraCountBlockEntries(src, tp, &tcEnd, &tcCnt) { return -986 as isize }
+                info.targetCfgCount = info.targetCfgCount + 1 as usize
+                i = tcEnd
+                continue
+            }
+        }
+        if klen == 3 as usize && nqSiraManEq(src, ks, slice(pDep)) && afterKey < n && src[afterKey] == 34 as u8 {
+            info.depCount = info.depCount + 1 as usize
+        }
+
+        if klen == 4 as usize && nqSiraManEq(src, ks, slice(pName)) {
+            if info.hasName { return -984 as isize }
+            let ns: usize = 0 as usize
+            let ne: usize = 0 as usize
+            let nx: usize = 0 as usize
+            if !nqSiraReadValue(src, ke, &ns, &ne, &nx) { return -982 as isize }
+            info.nameStart = ns
+            info.nameEnd = ne
+            info.hasName = true
+            i = nx
+            continue
+        }
+        if klen == 7 as usize && nqSiraManEq(src, ks, slice(pVer)) {
+            if info.hasVersion { return -984 as isize }
+            let vs: usize = 0 as usize
+            let ve: usize = 0 as usize
+            let nx: usize = 0 as usize
+            if !nqSiraReadValue(src, ke, &vs, &ve, &nx) { return -982 as isize }
+            info.versionStart = vs
+            info.versionEnd = ve
+            info.hasVersion = true
+            i = nx
+            continue
+        }
+        if klen == 4 as usize && (nqSiraManEq(src, ks, slice(pType)) || nqSiraManEq(src, ks, slice(pKind))) {
+            if info.hasType { return -984 as isize }
+            let ts: usize = 0 as usize
+            let te: usize = 0 as usize
+            let nx: usize = 0 as usize
+            if !nqSiraReadValue(src, ke, &ts, &te, &nx) { return -982 as isize }
+            let isL: bool = (te - ts == 3 as usize) && nqSiraManEq(src, ts, slice(pLib))
+            let isA: bool = (te - ts == 3 as usize) && nqSiraManEq(src, ts, slice(pApp))
+            if !isL && !isA { return -986 as isize }
+            info.isLib = isL
+            info.hasType = true
+            i = nx
+            continue
+        }
+        if klen == 5 as usize && nqSiraManEq(src, ks, slice(pEntry)) {
+            if info.hasEntry { return -984 as isize }
+            let es: usize = 0 as usize
+            let ee: usize = 0 as usize
+            let nx: usize = 0 as usize
+            if !nqSiraReadValue(src, ke, &es, &ee, &nx) { return -982 as isize }
+            info.entryStart = es
+            info.entryEnd = ee
+            info.hasEntry = true
+            i = nx
+            continue
+        }
+    }
+
+    if !info.hasName && !info.hasWorkspace { return -982 as isize }
     return 0 as isize
 }

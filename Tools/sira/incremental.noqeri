@@ -1,0 +1,459 @@
+module noqeri.tools.sira.incremental
+import "cache.noqeri"
+import "host_pure.noqeri"
+
+// Sira True Incremental Compilation Engine:
+// - Extracts per-module public interface headers (records, enums, @lse/@roc/@tib/@rev, exported fn prototypes)
+// - Computes public interface SHA-256 fingerprints (body edits do not invalidate dependents!)
+// - Caches per-module .o files in .sira/cache/objs/<sha256>.o
+// - Selectively recompiles only invalidated modules and relinks cached + new .o files.
+
+function nqIncStartsWith(src: []u8, s: usize, e: usize, pat: []u8): bool {
+    if e - s < len(pat) { return false }
+    let i: usize = 0 as usize
+    while i < len(pat) {
+        if src[s + i] != pat[i] { return false }
+        i = i + 1 as usize
+    }
+    return true
+}
+
+function nqIncTrimLine(src: []u8, ls: usize, le: usize, outS: *usize, outE: *usize): void {
+    let s: usize = ls
+    let e: usize = le
+    while s < e && (src[s] == 32 as u8 || src[s] == 9 as u8 || src[s] == 13 as u8) { s = s + 1 as usize }
+    while e > s && (src[e - 1 as usize] == 32 as u8 || src[e - 1 as usize] == 9 as u8 || src[e - 1 as usize] == 13 as u8) { e = e - 1 as usize }
+    outS[0] = s
+    outE[0] = e
+}
+
+function nqIncAppend(dst: *u8, pos: *usize, cap: usize, src: []u8, s: usize, e: usize): bool {
+    let n: usize = e - s
+    if pos[0] + n + 2 as usize >= cap { return false }
+    let i: usize = 0 as usize
+    unsafe {
+        while i < n {
+            dst[pos[0] + i] = src[s + i]
+            i = i + 1 as usize
+        }
+    }
+    pos[0] = pos[0] + n
+    return true
+}
+
+function nqIncAppendNl(dst: *u8, pos: *usize, cap: usize): bool {
+    if pos[0] + 2 as usize >= cap { return false }
+    unsafe { dst[pos[0]] = 10 as u8 }
+    pos[0] = pos[0] + 1 as usize
+    return true
+}
+
+// Extracts public interface header of a Noqeri module:
+// - Keeps // @lse / // @roc / // @tib / // @rev annotations
+// - Keeps record / enum blocks (top-level brace-balanced)
+// - Keeps @abi(...) extern function ... declarations
+// - Converts `export function name(params): ret { ... }` into bodyless `function name(params): ret`
+// - Strips private functions and function bodies so body-only edits keep the exact same interface!
+export function nqSiraExtractInterface(src: []u8, outBuf: *u8, outCap: usize): isize {
+    let pMod: [u8; 7] = [109 as u8, 111 as u8, 100 as u8, 117 as u8, 108 as u8, 101 as u8, 32 as u8]
+    let pImp: [u8; 7] = [105 as u8, 109 as u8, 112 as u8, 111 as u8, 114 as u8, 116 as u8, 32 as u8]
+    let pAnn: [u8; 4] = [47 as u8, 47 as u8, 32 as u8, 64 as u8]
+    let pAnn2: [u8; 3] = [47 as u8, 47 as u8, 64 as u8]
+    let pRec: [u8; 7] = [114 as u8, 101 as u8, 99 as u8, 111 as u8, 114 as u8, 100 as u8, 32 as u8]
+    let pEnum: [u8; 5] = [101 as u8, 110 as u8, 117 as u8, 109 as u8, 32 as u8]
+    let pAbi: [u8; 4] = [64 as u8, 97 as u8, 98 as u8, 105 as u8]
+    let pExt: [u8; 7] = [101 as u8, 120 as u8, 116 as u8, 101 as u8, 114 as u8, 110 as u8, 32 as u8]
+    let pExpFn: [u8; 16] = [101 as u8, 120 as u8, 112 as u8, 111 as u8, 114 as u8, 116 as u8, 32 as u8, 102 as u8, 117 as u8, 110 as u8, 99 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8]
+
+    let pos: usize = 0 as usize
+    let i: usize = 0 as usize
+    let n: usize = len(src)
+    let braceDepth: isize = 0 as isize
+    let inRecord: bool = false
+
+    while i < n {
+        let le: usize = i
+        while le < n && src[le] != 10 as u8 { le = le + 1 as usize }
+        let cs: usize = 0 as usize
+        let ce: usize = 0 as usize
+        nqIncTrimLine(src, i, le, &cs, &ce)
+
+        if inRecord {
+            if !nqIncAppend(outBuf, &pos, outCap, src, i, le) || !nqIncAppendNl(outBuf, &pos, outCap) { return -1 as isize }
+            let k: usize = cs
+            while k < ce {
+                if src[k] == 123 as u8 { braceDepth = braceDepth + 1 as isize }
+                else if src[k] == 125 as u8 { braceDepth = braceDepth - 1 as isize }
+                k = k + 1 as usize
+            }
+            if braceDepth <= 0 as isize { inRecord = false braceDepth = 0 as isize }
+            i = le + 1 as usize
+            continue
+        }
+
+        if braceDepth == 0 as isize && ce > cs {
+            if nqIncStartsWith(src, cs, ce, slice(pMod)) || nqIncStartsWith(src, cs, ce, slice(pImp)) {
+                i = le + 1 as usize
+                continue
+            }
+            if nqIncStartsWith(src, cs, ce, slice(pAnn)) || nqIncStartsWith(src, cs, ce, slice(pAnn2)) ||
+               nqIncStartsWith(src, cs, ce, slice(pAbi)) || nqIncStartsWith(src, cs, ce, slice(pExt)) {
+                if !nqIncAppend(outBuf, &pos, outCap, src, cs, ce) || !nqIncAppendNl(outBuf, &pos, outCap) { return -1 as isize }
+                i = le + 1 as usize
+                continue
+            }
+            if nqIncStartsWith(src, cs, ce, slice(pRec)) || nqIncStartsWith(src, cs, ce, slice(pEnum)) {
+                if !nqIncAppend(outBuf, &pos, outCap, src, i, le) || !nqIncAppendNl(outBuf, &pos, outCap) { return -1 as isize }
+                let k: usize = cs
+                while k < ce {
+                    if src[k] == 123 as u8 { braceDepth = braceDepth + 1 as isize }
+                    else if src[k] == 125 as u8 { braceDepth = braceDepth - 1 as isize }
+                    k = k + 1 as usize
+                }
+                if braceDepth > 0 as isize { inRecord = true }
+                i = le + 1 as usize
+                continue
+            }
+            if nqIncStartsWith(src, cs, ce, slice(pExpFn)) {
+                // Emit `function <sig>` without `{ ... }` body
+                let sigStart: usize = cs + 7 as usize
+                let sigEnd: usize = sigStart
+                while sigEnd < ce && src[sigEnd] != 123 as u8 { sigEnd = sigEnd + 1 as usize }
+                while sigEnd > sigStart && (src[sigEnd - 1 as usize] == 32 as u8 || src[sigEnd - 1 as usize] == 9 as u8) { sigEnd = sigEnd - 1 as usize }
+                if sigEnd > sigStart {
+                    if !nqIncAppend(outBuf, &pos, outCap, src, sigStart, sigEnd) || !nqIncAppendNl(outBuf, &pos, outCap) { return -1 as isize }
+                }
+                let k: usize = cs
+                while k < ce {
+                    if src[k] == 123 as u8 { braceDepth = braceDepth + 1 as isize }
+                    else if src[k] == 125 as u8 { braceDepth = braceDepth - 1 as isize }
+                    k = k + 1 as usize
+                }
+                i = le + 1 as usize
+                continue
+            }
+        }
+
+        // Track braces for skipped private/exported function bodies
+        let k: usize = cs
+        let inS: bool = false
+        while k < ce {
+            let c: u8 = src[k]
+            if inS {
+                if c == 92 as u8 && k + 1 as usize < ce { k = k + 2 as usize continue }
+                if c == 34 as u8 { inS = false }
+            } else {
+                if c == 34 as u8 { inS = true }
+                else if c == 123 as u8 { braceDepth = braceDepth + 1 as isize }
+                else if c == 125 as u8 { if braceDepth > 0 as isize { braceDepth = braceDepth - 1 as isize } }
+            }
+            k = k + 1 as usize
+        }
+        i = le + 1 as usize
+    }
+    return pos as isize
+}
+
+// Strips `module ...` and `import "..."` lines from a module's source so it can be compiled
+// cleanly as a standalone unit with prepended dependency interface headers.
+export function nqSiraStripModuleHeader(src: []u8, outBuf: *u8, outCap: usize): isize {
+    let pMod: [u8; 7] = [109 as u8, 111 as u8, 100 as u8, 117 as u8, 108 as u8, 101 as u8, 32 as u8]
+    let pImp: [u8; 7] = [105 as u8, 109 as u8, 112 as u8, 111 as u8, 114 as u8, 116 as u8, 32 as u8]
+    let pos: usize = 0 as usize
+    let i: usize = 0 as usize
+    let n: usize = len(src)
+    while i < n {
+        let le: usize = i
+        while le < n && src[le] != 10 as u8 { le = le + 1 as usize }
+        let cs: usize = 0 as usize
+        let ce: usize = 0 as usize
+        nqIncTrimLine(src, i, le, &cs, &ce)
+        if !nqIncStartsWith(src, cs, ce, slice(pMod)) && !nqIncStartsWith(src, cs, ce, slice(pImp)) {
+            if !nqIncAppend(outBuf, &pos, outCap, src, i, le) || !nqIncAppendNl(outBuf, &pos, outCap) { return -1 as isize }
+        }
+        i = le + 1 as usize
+    }
+    return pos as isize
+}
+
+function nqSiraWriteFnMap(src: []u8, hexKey: []u8): int {
+    let kFuncsDir: [u8; 18] = [46 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 47 as u8, 99 as u8, 97 as u8, 99 as u8, 104 as u8, 101 as u8, 47 as u8, 102 as u8, 117 as u8, 110 as u8, 99 as u8, 115 as u8, 0 as u8]
+    if nqPureHostMkdirP(&kFuncsDir[0]) != 0 { return -1 }
+    let fPath: [u8; 128]
+    let fp: usize = 0 as usize
+    while fp < 17 as usize { fPath[fp] = kFuncsDir[fp] fp = fp + 1 as usize }
+    fPath[fp] = 47 as u8
+    fp = fp + 1 as usize
+    let hi: usize = 0 as usize
+    while hi < 32 as usize && hi < len(hexKey) { fPath[fp + hi] = hexKey[hi] hi = hi + 1 as usize }
+    fp = fp + hi
+    fPath[fp] = 46 as u8
+    fPath[fp + 1 as usize] = 102 as u8
+    fPath[fp + 2 as usize] = 110 as u8
+    fPath[fp + 3 as usize] = 109 as u8
+    fPath[fp + 4 as usize] = 97 as u8
+    fPath[fp + 5 as usize] = 112 as u8
+    fPath[fp + 6 as usize] = 0 as u8
+
+    let pFn: [u8; 9] = [102 as u8, 117 as u8, 110 as u8, 99 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8]
+    let pExpFn: [u8; 16] = [101 as u8, 120 as u8, 112 as u8, 111 as u8, 114 as u8, 116 as u8, 32 as u8, 102 as u8, 117 as u8, 110 as u8, 99 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8]
+    let outCap: usize = 16384 as usize
+    let outBuf: *u8 = nqPureHostAlloc(outCap) as *u8
+    let outPos: usize = 0 as usize
+    let n: usize = len(src)
+    let i: usize = 0 as usize
+    while i < n {
+        let le: usize = i
+        while le < n && src[le] != 10 as u8 { le = le + 1 as usize }
+        let cs: usize = i
+        let ce: usize = le
+        nqIncTrimLine(src, i, le, &cs, &ce)
+        let nameStart: usize = 0 as usize
+        let isFn: bool = false
+        if nqIncStartsWith(src, cs, ce, slice(pExpFn)) {
+            isFn = true
+            nameStart = cs + 16 as usize
+        } else if nqIncStartsWith(src, cs, ce, slice(pFn)) {
+            isFn = true
+            nameStart = cs + 9 as usize
+        }
+        if isFn {
+            while nameStart < ce && src[nameStart] == 32 as u8 { nameStart = nameStart + 1 as usize }
+            let nameEnd: usize = nameStart
+            while nameEnd < ce && src[nameEnd] != 40 as u8 && src[nameEnd] != 32 as u8 && src[nameEnd] != 60 as u8 {
+                nameEnd = nameEnd + 1 as usize
+            }
+            // Scan brace span of function body
+            let fnStart: usize = cs
+            let scan: usize = cs
+            let depth: int = 0
+            let seenBrace: bool = false
+            while scan < n {
+                let ch: u8 = src[scan]
+                if ch == 123 as u8 {
+                    depth = depth + 1
+                    seenBrace = true
+                } else if ch == 125 as u8 {
+                    depth = depth - 1
+                    if seenBrace && depth <= 0 {
+                        scan = scan + 1 as usize
+                        break
+                    }
+                }
+                scan = scan + 1 as usize
+            }
+            if nameEnd > nameStart && scan > fnStart && outPos + (nameEnd - nameStart) + 70 as usize < outCap {
+                let fnHex: [u8; 65]
+                if nqSiraSha256Hex(slice(&src[fnStart], scan - fnStart), slice(fnHex)) == 64 as isize {
+                    if !nqIncAppend(outBuf, &outPos, outCap, src, nameStart, nameEnd) { break }
+                    unsafe {
+                        outBuf[outPos] = 58 as u8
+                        outPos = outPos + 1 as usize
+                    }
+                    let ki: usize = 0 as usize
+                    while ki < 64 as usize {
+                        unsafe { outBuf[outPos + ki] = fnHex[ki] }
+                        ki = ki + 1 as usize
+                    }
+                    outPos = outPos + 64 as usize
+                    if !nqIncAppendNl(outBuf, &outPos, outCap) { break }
+                }
+            }
+            i = scan
+        } else {
+            i = le + 1 as usize
+        }
+    }
+    return nqPureHostAtomicWriteFile(&fPath[0], outBuf, outPos)
+}
+
+export function nqSiraIncrementalBuild(
+    modCount: usize,
+    qPaths: *u8, pathStride: usize,
+    modPtrs: *usize, modLens: *usize,
+    compIdHex: []u8, lseLockBytes: []u8,
+    baseMode: int, flags: int, tid: int,
+    outArt: *u8
+): int {
+    if modCount == 0 as usize { return 1 }
+
+    let kObjsDir: [u8; 17] = [46 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 47 as u8, 99 as u8, 97 as u8, 99 as u8, 104 as u8, 101 as u8, 47 as u8, 111 as u8, 98 as u8, 106 as u8, 115 as u8, 0 as u8]
+    nqPureHostMkdirP(&kObjsDir[0])
+
+    // Allocate per-module interface buffers and hashes
+    let ifacePtrs: *usize = nqPureHostAlloc(modCount * 8 as usize) as *usize
+    let ifaceLens: *usize = nqPureHostAlloc(modCount * 8 as usize) as *usize
+    let ifaceHashes: *u8 = nqPureHostAlloc(modCount * 64 as usize) as *u8
+    let objPathBufs: *u8 = nqPureHostAlloc(modCount * 128 as usize) as *u8
+    let objPathPtrs: **u8 = nqPureHostAlloc(modCount * 8 as usize) as **u8
+
+    let mi: usize = 0 as usize
+    while mi < modCount {
+        let mPtr: *u8 = null
+        let mLen: usize = 0 as usize
+        unsafe {
+            mPtr = modPtrs[mi] as *u8
+            mLen = modLens[mi]
+        }
+        let iCap: usize = mLen + 4096 as usize
+        let iBuf: *u8 = nqPureHostAlloc(iCap) as *u8
+        let iLen: isize = nqSiraExtractInterface(slice(mPtr, mLen), iBuf, iCap)
+        if iLen < 0 as isize { return 1 }
+        unsafe {
+            ifacePtrs[mi] = iBuf as usize
+            ifaceLens[mi] = iLen as usize
+            nqSiraSha256Hex(slice(iBuf, iLen as usize), slice(&ifaceHashes[mi * 64 as usize], 64 as usize))
+        }
+        mi = mi + 1 as usize
+    }
+
+    // Also compute total dependency interface footprint for each module
+    // In BFS order, qPaths[0] is main, qPaths[1..modCount-1] are transitive dependencies.
+    // For module mi, we include all dependencies (indices > mi in BFS order, emitted reverse-BFS so leaves come first).
+    let hasMain: int = 0
+    mi = modCount
+    while mi > 0 as usize {
+        mi = mi - 1 as usize
+        let mPtr: *u8 = null
+        let mLen: usize = 0 as usize
+        unsafe {
+            mPtr = modPtrs[mi] as *u8
+            mLen = modLens[mi]
+        }
+
+        // Compute SHA-256 key for module mi's .o:
+        // domain || compiler_id || mode || flags || tid || lse_lock || own_source || dep_iface_hashes
+        let ctx: NqSha256Ctx
+        nqSha256Init(&ctx)
+        let dom: [u8; 14] = [78 as u8, 81 as u8, 83 as u8, 73 as u8, 82 as u8, 65 as u8, 95 as u8, 77 as u8, 79 as u8, 68 as u8, 95 as u8, 86 as u8, 49 as u8, 0 as u8]
+        nqSha256Update(&ctx, slice(dom))
+        nqSha256FeedFramed(&ctx, 1 as u8, compIdHex)
+        nqSha256FeedU32LE(&ctx, baseMode as u64)
+        nqSha256FeedU32LE(&ctx, flags as u64)
+        nqSha256FeedU32LE(&ctx, tid as u64)
+        nqSha256FeedFramed(&ctx, 2 as u8, lseLockBytes)
+        nqSha256FeedFramed(&ctx, 3 as u8, slice(mPtr, mLen))
+
+        let di: usize = modCount
+        while di > mi + 1 as usize {
+            di = di - 1 as usize
+            unsafe {
+                nqSha256FeedFramed(&ctx, 4 as u8, slice(&ifaceHashes[di * 64 as usize], 64 as usize))
+            }
+        }
+        let dig: [u8; 32]
+        nqSha256Final(&ctx, slice(dig))
+        let hexKey: [u8; 64]
+        nqSiraDigestToHex(slice(dig), slice(hexKey))
+
+        // Path: .sira/cache/objs/<hexKey>.o
+        let oPath: *u8 = null
+        unsafe { oPath = &objPathBufs[mi * 128 as usize] }
+        let op: usize = 0 as usize
+        while op < 16 as usize { unsafe { oPath[op] = kObjsDir[op] } op = op + 1 as usize }
+        unsafe { oPath[op] = 47 as u8 } op = op + 1 as usize
+        let hi: usize = 0 as usize
+        while hi < 64 as usize { unsafe { oPath[op + hi] = hexKey[hi] } hi = hi + 1 as usize }
+        op = op + 64 as usize
+        unsafe {
+            oPath[op] = 46 as u8
+            oPath[op + 1 as usize] = 111 as u8
+            oPath[op + 2 as usize] = 0 as u8
+            objPathPtrs[mi] = oPath
+        }
+
+        let needCompile: bool = true
+        if nqPureHostFileExists(oPath) != 0 {
+            let osz: isize = nqPureHostFileSize(oPath)
+            if osz > 64 as isize {
+                needCompile = false
+                if mi == 0 as usize {
+                    let hdr: [u8; 4]
+                    if nqPureHostReadFile(oPath, &hdr[0], 4 as usize) == 4 as isize &&
+                       hdr[0] == 0x7f as u8 && hdr[1] == 69 as u8 && hdr[2] == 76 as u8 && hdr[3] == 70 as u8 {
+                        let fullObj: *u8 = nqPureHostAlloc((osz as usize) + 16 as usize) as *u8
+                        if nqPureHostReadFile(oPath, fullObj, osz as usize) == osz {
+                            hasMain = nqPureHostBufferHasMainElf64(fullObj, osz as usize)
+                        }
+                    } else {
+                        needCompile = true
+                    }
+                }
+            }
+        }
+
+        if needCompile {
+            // Assemble isolated compilation unit: [dep interfaces (reverse BFS)] + [stripped module source]
+            let totalIfaceBytes: usize = 0 as usize
+            let dj: usize = modCount
+            while dj > mi + 1 as usize {
+                dj = dj - 1 as usize
+                unsafe { totalIfaceBytes = totalIfaceBytes + ifaceLens[dj] + 4 as usize }
+            }
+            let unitCap: usize = totalIfaceBytes + mLen + 4096 as usize
+            let unitBuf: *u8 = nqPureHostAlloc(unitCap) as *u8
+            let uPos: usize = 0 as usize
+            dj = modCount
+            while dj > mi + 1 as usize {
+                dj = dj - 1 as usize
+                unsafe {
+                    let dPtr: *u8 = ifacePtrs[dj] as *u8
+                    let dLen: usize = ifaceLens[dj]
+                    if dLen > 0 as usize {
+                        if !nqIncAppend(unitBuf, &uPos, unitCap, slice(dPtr, dLen), 0 as usize, dLen) { return 1 }
+                        if !nqIncAppendNl(unitBuf, &uPos, unitCap) { return 1 }
+                    }
+                }
+            }
+            let strippedLen: isize = 0 as isize
+            unsafe {
+                strippedLen = nqSiraStripModuleHeader(slice(mPtr, mLen), &unitBuf[uPos], unitCap - uPos)
+            }
+            if strippedLen < 0 as isize { return 1 }
+            uPos = uPos + (strippedLen as usize)
+
+            let tmpSrc: [u8; 160]
+            let tmpObj: [u8; 160]
+            let kTmpPref: [u8; 20] = [46 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 47 as u8, 99 as u8, 97 as u8, 99 as u8, 104 as u8, 101 as u8, 47 as u8, 111 as u8, 98 as u8, 106 as u8, 115 as u8, 47 as u8, 116 as u8, 109 as u8, 112 as u8]
+            let tp: usize = 0 as usize
+            while tp < 20 as usize { tmpSrc[tp] = kTmpPref[tp] tmpObj[tp] = kTmpPref[tp] tp = tp + 1 as usize }
+            let hi2: usize = 0 as usize
+            while hi2 < 16 as usize { tmpSrc[tp + hi2] = hexKey[hi2] tmpObj[tp + hi2] = hexKey[hi2] hi2 = hi2 + 1 as usize }
+            tp = tp + 16 as usize
+            let kNqExt: [u8; 8] = [46 as u8, 110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 0 as u8]
+            let kOExt: [u8; 3] = [46 as u8, 111 as u8, 0 as u8]
+            let ei: usize = 0 as usize
+            while ei < 8 as usize { tmpSrc[tp + ei] = kNqExt[ei] ei = ei + 1 as usize }
+            ei = 0 as usize
+            while ei < 3 as usize { tmpObj[tp + ei] = kOExt[ei] ei = ei + 1 as usize }
+
+            if nqPureHostWriteFile(&tmpSrc[0], unitBuf, uPos) != 0 { return 1 }
+            let crc: int = nqPureHostCompileFileToPath(baseMode + flags, &tmpSrc[0], &tmpObj[0])
+            nqPureHostRemovePath(&tmpSrc[0])
+            if crc != 0 {
+                nqPureHostRemovePath(&tmpObj[0])
+                return 1
+            }
+            if mi == 0 as usize {
+                let osz2: isize = nqPureHostFileSize(&tmpObj[0])
+                if osz2 > 0 as isize {
+                    let ob2: *u8 = nqPureHostAlloc((osz2 as usize) + 16 as usize) as *u8
+                    if nqPureHostReadFile(&tmpObj[0], ob2, osz2 as usize) == osz2 {
+                        hasMain = nqPureHostBufferHasMainElf64(ob2, osz2 as usize)
+                    }
+                }
+            }
+            let rrc: isize = -1 as isize
+            unsafe { rrc = nq_sys_rename(&tmpObj[0], oPath) }
+            if rrc != 0 as isize {
+                nqPureHostRemovePath(&tmpObj[0])
+                return 1
+            }
+            let _fnRc: int = nqSiraWriteFnMap(slice(mPtr, mLen), slice(hexKey))
+        }
+    }
+
+    let _qpUnused: *u8 = qPaths
+    let _psUnused: usize = pathStride
+    return nqPureHostLinkObjects(objPathPtrs, modCount, outArt, tid, hasMain)
+}

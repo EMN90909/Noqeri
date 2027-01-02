@@ -2,6 +2,8 @@ Tools/sira/targets.noqeri
 Tools/sira/manifest.noqeri
 Tools/sira/cache.noqeri
 Tools/sira/package.noqeri
+Tools/sira/host_pure.noqeri
+Tools/sira/incremental.noqeri
 Tools/sira/sira_core.noqeri
 Tools/sira/cli.noqeri
 Tools/sira/sira_entry.noqeri

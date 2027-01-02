@@ -1795,7 +1795,7 @@ function nqX64ResolveTypeSize(source: []u8, rawStart: usize, rawEnd: usize,
         }
         pos = pos + 1 as usize
     }
-    outKind[0] = 0
+    outKind[0] = -1
     return 8 as usize
 }
 
@@ -2027,31 +2027,38 @@ function nqX64SyscallNumber(strtab: []u8, strLen: usize, nameOff: u32): int {
        strtab[off + 6 as usize] != 95 as u8 { return -1 }
     let c0: u8 = strtab[off + 7 as usize]
     let c1: u8 = strtab[off + 8 as usize]
-    // read(0), write(1), open(2), close(3), stat(4), fstat(5), lseek(8), mmap(9), munmap(11), access(21), fork(57), execve(59), exit(60), wait4(61), getcwd(79), mkdir(83), rmdir(84), unlink(87), chmod(90), clock_gettime(228)
-    if c0 == 114 as u8 && c1 == 101 as u8 { return 0 }  // read
-    if c0 == 119 as u8 && c1 == 114 as u8 { return 1 }  // write
-    if c0 == 111 as u8 && c1 == 112 as u8 { return 2 }  // open
+    if c0 == 114 as u8 && c1 == 101 as u8 {
+        if strtab[off + 9 as usize] == 110 as u8 { return 82 }
+        if off + 11 as usize < strLen && strtab[off + 11 as usize] == 108 as u8 { return 89 }
+        return 0
+    }
+    if c0 == 119 as u8 && c1 == 114 as u8 { return 1 }
+    if c0 == 111 as u8 && c1 == 112 as u8 { return 2 }
     if c0 == 99 as u8 && c1 == 108 as u8 {
-        if off + 10 as usize < strLen && strtab[off + 10 as usize] == 99 as u8 { return 228 } // clock_gettime
-        return 3 // close
+        if off + 10 as usize < strLen && strtab[off + 10 as usize] == 99 as u8 { return 228 }
+        return 3
     }
-    if c0 == 115 as u8 && c1 == 116 as u8 { return 4 }  // stat
-    if c0 == 102 as u8 && c1 == 115 as u8 { return 5 }  // fstat
-    if c0 == 108 as u8 && c1 == 115 as u8 { return 8 }  // lseek
-    if c0 == 109 as u8 && c1 == 109 as u8 { return 9 }  // mmap
-    if c0 == 109 as u8 && c1 == 117 as u8 { return 11 } // munmap
-    if c0 == 97 as u8 && c1 == 99 as u8 { return 21 }   // access
-    if c0 == 102 as u8 && c1 == 111 as u8 { return 57 } // fork
+    if c0 == 115 as u8 && c1 == 116 as u8 { return 4 }
+    if c0 == 102 as u8 && c1 == 115 as u8 { return 5 }
+    if c0 == 108 as u8 && c1 == 115 as u8 { return 8 }
+    if c0 == 109 as u8 && c1 == 109 as u8 { return 9 }
+    if c0 == 109 as u8 && c1 == 117 as u8 { return 11 }
+    if c0 == 97 as u8 && c1 == 99 as u8 { return 21 }
+    if c0 == 102 as u8 && c1 == 111 as u8 { return 57 }
     if c0 == 101 as u8 && c1 == 120 as u8 {
-        if off + 9 as usize < strLen && strtab[off + 9 as usize] == 101 as u8 { return 59 } // execve
-        return 60 // exit
+        if strtab[off + 9 as usize] == 101 as u8 { return 59 }
+        return 60
     }
-    if c0 == 119 as u8 && c1 == 97 as u8 { return 61 }  // wait4
-    if c0 == 103 as u8 && c1 == 101 as u8 { return 79 } // getcwd
-    if c0 == 109 as u8 && c1 == 107 as u8 { return 83 } // mkdir
-    if c0 == 114 as u8 && c1 == 109 as u8 { return 84 } // rmdir
-    if c0 == 117 as u8 && c1 == 110 as u8 { return 87 } // unlink
-    if c0 == 99 as u8 && c1 == 104 as u8 { return 90 }  // chmod
+    if c0 == 119 as u8 && c1 == 97 as u8 { return 61 }
+    if c0 == 103 as u8 && c1 == 101 as u8 {
+        if off + 10 as usize < strLen && strtab[off + 10 as usize] == 100 as u8 { return 217 }
+        if off + 10 as usize < strLen && strtab[off + 10 as usize] == 112 as u8 { return 39 }
+        return 79
+    }
+    if c0 == 109 as u8 && c1 == 107 as u8 { return 83 }
+    if c0 == 114 as u8 && c1 == 109 as u8 { return 84 }
+    if c0 == 117 as u8 && c1 == 110 as u8 { return 87 }
+    if c0 == 99 as u8 && c1 == 104 as u8 { return 90 }
     return -1
 }
 
@@ -2077,21 +2084,19 @@ function nqX64EmitBytes(textBuf: []u8, textPos: *usize, bytes: []u8): bool {
 }
 
 function nqX64EmitPrintI64Stub(textBuf: []u8, textPos: *usize): bool {
-    let code: [u8; 95] = [
-        0x53 as u8, 0x48 as u8, 0x83 as u8, 0xec as u8, 0x20 as u8, 0x48 as u8, 0x89 as u8, 0xf8 as u8,
-        0x48 as u8, 0x8d as u8, 0x74 as u8, 0x24 as u8, 0x1f as u8, 0xc6 as u8, 0x06 as u8, 0x0a as u8,
-        0x48 as u8, 0xc7 as u8, 0xc1 as u8, 0x0a as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x45 as u8,
-        0x31 as u8, 0xc0 as u8, 0x48 as u8, 0x85 as u8, 0xc0 as u8, 0x7d as u8, 0x09 as u8, 0x41 as u8,
-        0xb8 as u8, 0x01 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x48 as u8, 0xf7 as u8, 0xd8 as u8,
-        0x48 as u8, 0xff as u8, 0xce as u8, 0x31 as u8, 0xd2 as u8, 0x48 as u8, 0xf7 as u8, 0xf1 as u8,
-        0x80 as u8, 0xc2 as u8, 0x30 as u8, 0x88 as u8, 0x16 as u8, 0x48 as u8, 0x85 as u8, 0xc0 as u8,
-        0x75 as u8, 0xee as u8, 0x45 as u8, 0x85 as u8, 0xc0 as u8, 0x74 as u8, 0x06 as u8, 0x48 as u8,
-        0xff as u8, 0xce as u8, 0xc6 as u8, 0x06 as u8, 0x2d as u8, 0x48 as u8, 0x8d as u8, 0x54 as u8,
-        0x24 as u8, 0x20 as u8, 0x48 as u8, 0x29 as u8, 0xf2 as u8, 0xbf as u8, 0x01 as u8, 0x00 as u8,
-        0x00 as u8, 0x00 as u8, 0xb8 as u8, 0x01 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x0f as u8,
-        0x05 as u8, 0x48 as u8, 0x83 as u8, 0xc4 as u8, 0x20 as u8, 0x5b as u8, 0xc3 as u8
-    ]
-    return nqX64EmitBytes(textBuf, textPos, slice(code))
+    if !nqX64PutU64(textBuf, textPos, 0xf8894820ec834853 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x0a06c61f24748d48 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x450000000ac1c748 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x41097dc08548c031 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0xd8f74800000001b8 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0xf1f748d231ceff48 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0xc08548168830c280 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x480674c08545ee75 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x548d482d06c6ceff as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x0001bff229482024 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x0f00000001b80000 as u64) { return false }
+    if !nqX64PutI32(textBuf, textPos, 0xc4834805 as i64) { return false }
+    return nqX64Put8(textBuf, textPos, 0x20 as u8) && nqX64Put8(textBuf, textPos, 0x5b as u8) && nqX64Put8(textBuf, textPos, 0xc3 as u8)
 }
 
 function nqX64EmitBoundsTrapStub(textBuf: []u8, textPos: *usize): bool {
@@ -2113,16 +2118,13 @@ function nqX64EmitArenaResetStub(textBuf: []u8, textPos: *usize): bool {
 }
 
 function nqX64EmitArenaAllocStub(textBuf: []u8, textPos: *usize): bool {
-    let code: [u8; 50] = [
-        0x48 as u8, 0x89 as u8, 0xfe as u8, 0x48 as u8, 0x81 as u8, 0xfe as u8, 0x00 as u8, 0x10 as u8,
-        0x00 as u8, 0x00 as u8, 0x73 as u8, 0x07 as u8, 0x48 as u8, 0xc7 as u8, 0xc6 as u8, 0x00 as u8,
-        0x10 as u8, 0x00 as u8, 0x00 as u8, 0x31 as u8, 0xff as u8, 0xba as u8, 0x03 as u8, 0x00 as u8,
-        0x00 as u8, 0x00 as u8, 0x41 as u8, 0xba as u8, 0x22 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8,
-        0x49 as u8, 0xc7 as u8, 0xc0 as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0xff as u8, 0x45 as u8,
-        0x31 as u8, 0xc9 as u8, 0xb8 as u8, 0x09 as u8, 0x00 as u8, 0x00 as u8, 0x00 as u8, 0x0f as u8,
-        0x05 as u8, 0xc3 as u8
-    ]
-    return nqX64EmitBytes(textBuf, textPos, slice(code))
+    if !nqX64PutU64(textBuf, textPos, 0x1000fe8148fe8948 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x00c6c74807730000 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x0003baff31000010 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x00000022ba410000 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x45ffffffffc0c749 as u64) { return false }
+    if !nqX64PutU64(textBuf, textPos, 0x0f00000009b8c931 as u64) { return false }
+    return nqX64Put8(textBuf, textPos, 0x05 as u8) && nqX64Put8(textBuf, textPos, 0xc3 as u8)
 }
 
 function nqElfWriteProgramHeader64(buffer: []u8, offset: usize, pType: u32, pFlags: u32,
@@ -4536,59 +4538,64 @@ function nqElfWriteModule64Impl(buffer: []u8, target: int, source: []u8,
                         if functions[fi2].symbol == ins.symbol { targetFnIdx = fi2 as isize break }
                         fi2 = fi2 + 1 as usize
                     }
+                    let didZeroInit: bool = false
                     if op == nqNirCall() && targetFnIdx < 0 as isize && arity == 0 as usize && ins.sourceEnd > ins.sourceStart {
-                        // Zero-init call!
+                        // Zero-init call only when identifier resolves to a known type (zk >= 0)
                         let zk: int = 0
                         let zc: usize = 0 as usize
                         let zsz: usize = nqX64ResolveTypeSize(source, ins.sourceStart, ins.sourceEnd, slice(recCache), &recCount, &zk, &zc)
-                        if zk == 0 {
-                            if !nqX64EmitMovImm64(slice(textBuf), &textPos, 0, 0 as i64) { return -2 as isize }
-                            if ins.dest >= 0 as isize {
-                                if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
-                            }
-                        } else if zk == 1 {
-                            let sDisp: usize = nextSliceDisp + 16 as usize
-                            nextSliceDisp = nextSliceDisp + 16 as usize
-                            if !nqX64EmitMovImm64(slice(textBuf), &textPos, 0, 0 as i64) { return -2 as isize }
-                            if !nqX64EmitStoreRbp(slice(textBuf), &textPos, sDisp, 0) { return -2 as isize }
-                            if !nqX64EmitStoreRbp(slice(textBuf), &textPos, sDisp - 8 as usize, 0) { return -2 as isize }
-                            if !nqX64EmitLeaRbp(slice(textBuf), &textPos, 0, sDisp) { return -2 as isize }
-                            if ins.dest >= 0 as isize {
-                                if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
-                                regIsSlice[ins.dest as usize] = true
-                            }
-                        } else {
-                            if zc > 0 as usize { regArrayLen[ins.dest as usize] = zc }
-                            else { regArrayLen[ins.dest as usize] = 1 as usize }
-                            if zsz > 4096 as usize {
-                                if symArenaAlloc < 0 as isize {
-                                    symArenaAlloc = nqX64FindOrAddExtern(slice(syms), &symCount, slice(strtabBuf), &strtabPos, slice(rtAllocName), 0 as u64)
-                                    if symArenaAlloc < 0 as isize { return -3 as isize }
-                                }
-                                if !nqX64EmitMovImm64(slice(textBuf), &textPos, 7, zsz as i64) { return -2 as isize }
-                                if !nqX64Put8(slice(textBuf), &textPos, 0xe8 as u8) { return -2 as isize }
-                                if !nqX64AddRela(slice(textRelas), &textRelaCount, textPos as u64, symArenaAlloc as u32, 4 as u32, -4 as i64) { return -3 as isize }
-                                if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+                        if zk >= 0 {
+                            didZeroInit = true
+                            if zk == 0 {
+                                if !nqX64EmitMovImm64(slice(textBuf), &textPos, 0, 0 as i64) { return -2 as isize }
                                 if ins.dest >= 0 as isize {
                                     if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
+                                }
+                            } else if zk == 1 {
+                                let sDisp: usize = nextSliceDisp + 16 as usize
+                                nextSliceDisp = nextSliceDisp + 16 as usize
+                                if !nqX64EmitMovImm64(slice(textBuf), &textPos, 0, 0 as i64) { return -2 as isize }
+                                if !nqX64EmitStoreRbp(slice(textBuf), &textPos, sDisp, 0) { return -2 as isize }
+                                if !nqX64EmitStoreRbp(slice(textBuf), &textPos, sDisp - 8 as usize, 0) { return -2 as isize }
+                                if !nqX64EmitLeaRbp(slice(textBuf), &textPos, 0, sDisp) { return -2 as isize }
+                                if ins.dest >= 0 as isize {
+                                    if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
+                                    regIsSlice[ins.dest as usize] = true
                                 }
                             } else {
-                                if zsz == 0 as usize { zsz = 8 as usize }
-                                let alignedZsz: usize = nqX64AlignUp(zsz, 16 as usize)
-                                nextAllocDisp = nextAllocDisp + alignedZsz
-                                let disp: usize = nextAllocDisp
-                                if !nqX64EmitLeaRbp(slice(textBuf), &textPos, 7, disp) { return -2 as isize }
-                                if !nqX64Put8(slice(textBuf), &textPos, 0x31 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xc0 as u8) { return -2 as isize }
-                                if !nqX64EmitMovImm64(slice(textBuf), &textPos, 1, (alignedZsz / 8 as usize) as i64) { return -2 as isize }
-                                if !nqX64Put8(slice(textBuf), &textPos, 0xf3 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xab as u8) { return -2 as isize }
-                                if !nqX64EmitLeaRbp(slice(textBuf), &textPos, 0, disp) { return -2 as isize }
-                                if ins.dest >= 0 as isize {
-                                    if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
+                                if zc > 0 as usize { regArrayLen[ins.dest as usize] = zc }
+                                else { regArrayLen[ins.dest as usize] = 1 as usize }
+                                if zsz > 4096 as usize {
+                                    if symArenaAlloc < 0 as isize {
+                                        symArenaAlloc = nqX64FindOrAddExtern(slice(syms), &symCount, slice(strtabBuf), &strtabPos, slice(rtAllocName), 0 as u64)
+                                        if symArenaAlloc < 0 as isize { return -3 as isize }
+                                    }
+                                    if !nqX64EmitMovImm64(slice(textBuf), &textPos, 7, zsz as i64) { return -2 as isize }
+                                    if !nqX64Put8(slice(textBuf), &textPos, 0xe8 as u8) { return -2 as isize }
+                                    if !nqX64AddRela(slice(textRelas), &textRelaCount, textPos as u64, symArenaAlloc as u32, 4 as u32, -4 as i64) { return -3 as isize }
+                                    if !nqX64PutI32(slice(textBuf), &textPos, 0 as i64) { return -2 as isize }
+                                    if ins.dest >= 0 as isize {
+                                        if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
+                                    }
+                                } else {
+                                    if zsz == 0 as usize { zsz = 8 as usize }
+                                    let alignedZsz: usize = nqX64AlignUp(zsz, 16 as usize)
+                                    nextAllocDisp = nextAllocDisp + alignedZsz
+                                    let disp: usize = nextAllocDisp
+                                    if !nqX64EmitLeaRbp(slice(textBuf), &textPos, 7, disp) { return -2 as isize }
+                                    if !nqX64Put8(slice(textBuf), &textPos, 0x31 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xc0 as u8) { return -2 as isize }
+                                    if !nqX64EmitMovImm64(slice(textBuf), &textPos, 1, (alignedZsz / 8 as usize) as i64) { return -2 as isize }
+                                    if !nqX64Put8(slice(textBuf), &textPos, 0xf3 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0x48 as u8) || !nqX64Put8(slice(textBuf), &textPos, 0xab as u8) { return -2 as isize }
+                                    if !nqX64EmitLeaRbp(slice(textBuf), &textPos, 0, disp) { return -2 as isize }
+                                    if ins.dest >= 0 as isize {
+                                        if !nqX64EmitStoreRbp(slice(textBuf), &textPos, regBaseOff + (ins.dest as usize) * 8 as usize, 0) { return -2 as isize }
+                                    }
                                 }
                             }
+                            pendingCount = 0 as usize
                         }
-                        pendingCount = 0 as usize
-                    } else {
+                    }
+                    if !didZeroInit {
                         // Normal ABI call
                         let stackArgs: usize = 0 as usize
                         if arity > 6 as usize { stackArgs = arity - 6 as usize }

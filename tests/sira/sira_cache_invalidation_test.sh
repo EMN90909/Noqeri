@@ -168,13 +168,19 @@ done
     printf '    return s\n}\n'
 } > src/main.noqeri
 assert_compiled
+OBJ_BEFORE=$(ls -1 .sira/cache/objs/*.o 2>/dev/null | wc -l)
+FN_BEFORE=$(ls -1 .sira/cache/funcs/*.fnmap 2>/dev/null | wc -l)
+test "$OBJ_BEFORE" -eq 81 || { echo "FAIL: expected 81 cached .o files, got $OBJ_BEFORE" >&2; exit 1; }
+test "$FN_BEFORE" -eq 81 || { echo "FAIL: expected 81 .fnmap files, got $FN_BEFORE" >&2; exit 1; }
 rcW1=0
 ./target/linux/debug/wide_proj || rcW1=$?
 test "$rcW1" -eq 80 || { echo "FAIL: expected 80 from 80 reachable modules, got $rcW1" >&2; exit 1; }
 assert_cached
-# Edit module #79 (past the old 64-module cap!) -> must invalidate cache and recompile
+# Edit module #79 body only (public signature unchanged) -> must recompile only wmod_79 (81 -> 82 .o files)
 printf 'export function wfn_79(): int { return 2 }\n' > src/wmod_79.noqeri
 assert_compiled
+OBJ_AFTER=$(ls -1 .sira/cache/objs/*.o 2>/dev/null | wc -l)
+test "$OBJ_AFTER" -eq 82 || { echo "FAIL: expected only 1 new .o (total 82), got $OBJ_AFTER" >&2; exit 1; }
 rcW2=0
 ./target/linux/debug/wide_proj || rcW2=$?
 test "$rcW2" -eq 81 || { echo "FAIL: expected 81 after editing module #79, got $rcW2" >&2; exit 1; }

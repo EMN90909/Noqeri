@@ -1,9 +1,10 @@
 module noqeri.tools.sira.host_pure
+import "cache.noqeri"
 
-// Stage-1 Pure-Noqeri Sira Host OS Layer (zero C, zero libc).
-// Moves core host file, directory, clock, ELF inspection, copy, and compiler-identity
-// operations from Runtime/native/selfhost_native_rt.c into pure Noqeri using Linux x86-64 syscalls.
-// External linker invocation remains an explicit process boundary (gcc/cc via fork+execve+wait4).
+// Pure-Noqeri Sira Host OS Layer (zero C, zero C++, zero libc).
+// Compiled directly into a standalone ET_EXEC ELF binary via `noqeri compile-manifest-exe`.
+// External linker invocation (gcc/aarch64-linux-gnu-gcc) for user target binaries
+// remains an explicit, documented process boundary via fork + execve + wait4.
 
 // @tib(own=borrowed)
 @abi("C") extern function nq_sys_read(fd: i64, buf: *u8, count: usize): isize
@@ -17,17 +18,143 @@ module noqeri.tools.sira.host_pure
 @abi("C") extern function nq_sys_mmap(addr: *u8, len: usize, prot: i64, flags: i64, fd: i64, off: i64): *u8
 // @tib(own=borrowed)
 @abi("C") extern function nq_sys_access(path: *u8, mode: i64): isize
+// @tib(own=borrowed, own=borrowed)
+@abi("C") extern function nq_sys_stat(path: *u8, statbuf: *u8): isize
+@abi("C") extern function nq_sys_getpid(unused: i64): isize
+@abi("C") extern function nq_sys_fork(unused: i64): isize
+// @tib(own=borrowed, own=borrowed, own=borrowed)
+@abi("C") extern function nq_sys_execve(path: *u8, argv: *u8, envp: *u8): isize
+// @tib(own=borrowed, own=borrowed)
+@abi("C") extern function nq_sys_wait4(pid: isize, status: *i32, options: i64, rusage: *u8): isize
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_getcwd(buf: *u8, size: usize): isize
+// @tib(own=borrowed, own=borrowed)
+@abi("C") extern function nq_sys_rename(oldPath: *u8, newPath: *u8): isize
 // @tib(own=borrowed)
 @abi("C") extern function nq_sys_mkdir(path: *u8, mode: i64): isize
 // @tib(own=borrowed)
+@abi("C") extern function nq_sys_rmdir(path: *u8): isize
+// @tib(own=borrowed)
 @abi("C") extern function nq_sys_unlink(path: *u8): isize
+// @tib(own=borrowed, own=borrowed)
+@abi("C") extern function nq_sys_readlink(path: *u8, buf: *u8, bufsiz: usize): isize
 // @tib(own=borrowed)
 @abi("C") extern function nq_sys_chmod(path: *u8, mode: i64): isize
 // @tib(own=borrowed)
-@abi("C") extern function nq_sys_getcwd(buf: *u8, size: usize): isize
+@abi("C") extern function nq_sys_getdents64(fd: i64, dirp: *u8, count: usize): isize
 // @tib(own=borrowed)
 @abi("C") extern function nq_sys_clock_gettime(clkId: i64, tp: *u8): isize
 @abi("C") extern function nq_sys_exit(code: i64): void
+// @tib(ret=borrowed)
+@abi("C") extern function nq_rt_state_page(slot: i64): *u8
+
+// State page layout (4096 bytes at nq_rt_state_page(0)):
+//   [0..8]   : argv[0] (*u8)
+//   [8..16]  : envp (**u8)
+//   [16..24] : temp file monotonic sequence counter (u64)
+
+function nqPureHostStatePtr(): *usize {
+    unsafe {
+        let p: *u8 = nq_rt_state_page(0 as i64)
+        return p as *usize
+    }
+}
+
+export function nqPureHostSetEntryEnv(argc: i64, argv: **u8): void {
+    unsafe {
+        let st: *usize = nqPureHostStatePtr()
+        let a0: *u8 = argv[0]
+        let envAddr: usize = (argv as usize) + ((argc + 1 as i64) as usize) * 8 as usize
+        st[0] = a0 as usize
+        st[1] = envAddr
+        st[2] = 1 as usize
+    }
+}
+
+function nqPureHostArgv0(): *u8 {
+    unsafe {
+        let st: *usize = nqPureHostStatePtr()
+        return st[0] as *u8
+    }
+}
+
+function nqPureHostEnvp(): *u8 {
+    unsafe {
+        let st: *usize = nqPureHostStatePtr()
+        return st[1] as *u8
+    }
+}
+
+function nqPureHostNextSeq(): u64 {
+    unsafe {
+        let st: *usize = nqPureHostStatePtr()
+        let s: usize = st[2]
+        st[2] = s + 1 as usize
+        return s as u64
+    }
+}
+
+function nqPureHostCstrLen(p: *u8): usize {
+    if p == null { return 0 as usize }
+    let i: usize = 0 as usize
+    unsafe {
+        while p[i] != 0 as u8 { i = i + 1 as usize }
+    }
+    return i
+}
+
+function nqPureHostAppendU64(buf: *u8, posIn: usize, cap: usize, valIn: u64): usize {
+    let pos: usize = posIn
+    let tmp: [u8; 24]
+    let lenD: usize = 0 as usize
+    let v: u64 = valIn
+    if v == 0 as u64 {
+        tmp[0] = 48 as u8
+        lenD = 1 as usize
+    } else {
+        while v > 0 as u64 && lenD < 24 as usize {
+            tmp[lenD] = (48 as u64 + (v % 10 as u64)) as u8
+            v = v / 10 as u64
+            lenD = lenD + 1 as usize
+        }
+    }
+    unsafe {
+        while lenD > 0 as usize && pos + 1 as usize < cap {
+            lenD = lenD - 1 as usize
+            buf[pos] = tmp[lenD]
+            pos = pos + 1 as usize
+        }
+        buf[pos] = 0 as u8
+    }
+    return pos
+}
+
+function nqPureHostCopyStr(dst: *u8, posIn: usize, cap: usize, src: *u8): usize {
+    let pos: usize = posIn
+    if src == null { return pos }
+    let i: usize = 0 as usize
+    unsafe {
+        while src[i] != 0 as u8 && pos + 1 as usize < cap {
+            dst[pos] = src[i]
+            pos = pos + 1 as usize
+            i = i + 1 as usize
+        }
+        dst[pos] = 0 as u8
+    }
+    return pos
+}
+
+function nqPureHostStrEqLit(a: *u8, b: []u8): bool {
+    if a == null { return false }
+    let i: usize = 0 as usize
+    unsafe {
+        while i < len(b) {
+            if a[i] != b[i] { return false }
+            i = i + 1 as usize
+        }
+        return a[i] == 0 as u8
+    }
+}
 
 export function nqPureHostWriteStdout(ptr: *u8, n: usize): void {
     unsafe { nq_sys_write(1 as i64, ptr, n) }
@@ -56,14 +183,14 @@ export function nqPureHostFileSize(path: *u8): isize {
     return sz
 }
 
-export function nqPureHostAlloc(bytes: usize): *u8 {
+export function nqPureHostAlloc(bytes: usize): isize {
     let sz: usize = bytes
     if sz < 4096 as usize { sz = 4096 as usize }
     unsafe {
         let p: *u8 = nq_sys_mmap(null, sz, 3 as i64, 34 as i64, -1 as i64, 0 as i64)
         let raw: isize = p as isize
         if raw < 0 as isize && raw >= -4095 as isize { nq_sys_exit(137 as i64) }
-        return p
+        return raw
     }
 }
 
@@ -99,15 +226,51 @@ export function nqPureHostWriteFile(path: *u8, dataPtr: *u8, n: usize): int {
     return 0
 }
 
+export function nqPureHostAtomicWriteFile(path: *u8, dataPtr: *u8, n: usize): int {
+    let tmp: [u8; 640]
+    let p: usize = nqPureHostCopyStr(&tmp[0], 0 as usize, 560 as usize, path)
+    let dotTmp: [u8; 5] = [46 as u8, 116 as u8, 109 as u8, 112 as u8, 46 as u8] // ".tmp."
+    let di: usize = 0 as usize
+    while di < 5 as usize && p + 1 as usize < 640 as usize {
+        tmp[p] = dotTmp[di]
+        p = p + 1 as usize
+        di = di + 1 as usize
+    }
+    let pid: isize = 0 as isize
+    unsafe { pid = nq_sys_getpid(0 as i64) }
+    p = nqPureHostAppendU64(&tmp[0], p, 640 as usize, pid as u64)
+    if p + 1 as usize < 640 as usize { tmp[p] = 46 as u8 p = p + 1 as usize }
+    p = nqPureHostAppendU64(&tmp[0], p, 640 as usize, nqPureHostNextSeq())
+    if nqPureHostWriteFile(&tmp[0], dataPtr, n) != 0 {
+        unsafe { nq_sys_unlink(&tmp[0]) }
+        return -1
+    }
+    let rc: isize = -1 as isize
+    unsafe { rc = nq_sys_rename(&tmp[0], path) }
+    if rc != 0 as isize {
+        unsafe { nq_sys_unlink(&tmp[0]) }
+        return -1
+    }
+    return 0
+}
+
 export function nqPureHostCopyFile(srcPath: *u8, dstPath: *u8): int {
     let sz: isize = nqPureHostFileSize(srcPath)
     if sz < 0 as isize { return -1 }
-    let buf: *u8 = nqPureHostAlloc((sz as usize) + 16 as usize)
+    let buf: *u8 = nqPureHostAlloc((sz as usize) + 16 as usize) as *u8
     let got: isize = nqPureHostReadFile(srcPath, buf, sz as usize)
     if got != sz { return -1 }
-    if nqPureHostWriteFile(dstPath, buf, sz as usize) != 0 { return -1 }
+    if nqPureHostAtomicWriteFile(dstPath, buf, sz as usize) != 0 { return -1 }
     unsafe { nq_sys_chmod(dstPath, 493 as i64) }
     return 0
+}
+
+export function nqPureHostRemovePath(path: *u8): int {
+    unsafe {
+        if nq_sys_unlink(path) == 0 as isize { return 0 }
+        if nq_sys_rmdir(path) == 0 as isize { return 0 }
+    }
+    return -1
 }
 
 export function nqPureHostMkdirP(path: *u8): int {
@@ -147,32 +310,6 @@ export function nqPureHostNowMs(): u64 {
     return sec * (1000 as u64) + nsec / (1000000 as u64)
 }
 
-export function nqPureHostFileHashHex(path: *u8, outHex: *u8): isize {
-    let sz: isize = nqPureHostFileSize(path)
-    if sz <= 0 as isize { return -1 as isize }
-    let buf: *u8 = nqPureHostAlloc((sz as usize) + 16 as usize)
-    let got: isize = nqPureHostReadFile(path, buf, sz as usize)
-    if got != sz { return -1 as isize }
-    let h: u64 = 14695981039346656037 as u64
-    let i: usize = 0 as usize
-    unsafe {
-        while i < got as usize {
-            h = (h + (buf[i] as u64) + (0x9e3779b97f4a7c15 as u64)) * (1099511628211 as u64)
-            i = i + 1 as usize
-        }
-        let hex: [u8; 16] = [48 as u8, 49 as u8, 50 as u8, 51 as u8, 52 as u8, 53 as u8, 54 as u8, 55 as u8, 56 as u8, 57 as u8, 97 as u8, 98 as u8, 99 as u8, 100 as u8, 101 as u8, 102 as u8]
-        let pos: usize = 16 as usize
-        let v: u64 = h
-        while pos > 0 as usize {
-            pos = pos - 1 as usize
-            outHex[pos] = hex[(v % 16 as u64) as usize]
-            v = v / 16 as u64
-        }
-        outHex[16] = 0 as u8
-    }
-    return 16 as isize
-}
-
 export function nqPureHostCwdName(outPtr: *u8, cap: usize): isize {
     let cwd: [u8; 512]
     let r: isize = -1 as isize
@@ -191,4 +328,735 @@ export function nqPureHostCwdName(outPtr: *u8, cap: usize): isize {
         outPtr[k] = 0 as u8
     }
     return k as isize
+}
+
+export function nqPureHostGetEnv(name: *u8, outPtr: *u8, cap: usize): isize {
+    let envBase: *u8 = nqPureHostEnvp()
+    if envBase == null || name == null || outPtr == null || cap == 0 as usize { return -1 as isize }
+    let nlen: usize = nqPureHostCstrLen(name)
+    if nlen == 0 as usize { return -1 as isize }
+    unsafe {
+        let envArr: **u8 = envBase as **u8
+        let idx: usize = 0 as usize
+        while envArr[idx] != null {
+            let entry: *u8 = envArr[idx]
+            let ok: bool = true
+            let k: usize = 0 as usize
+            while k < nlen {
+                if entry[k] != name[k] { ok = false break }
+                k = k + 1 as usize
+            }
+            if ok && entry[nlen] == 61 as u8 {
+                let vstart: usize = nlen + 1 as usize
+                let o: usize = 0 as usize
+                while entry[vstart + o] != 0 as u8 && o + 1 as usize < cap {
+                    outPtr[o] = entry[vstart + o]
+                    o = o + 1 as usize
+                }
+                outPtr[o] = 0 as u8
+                return o as isize
+            }
+            idx = idx + 1 as usize
+        }
+    }
+    return -1 as isize
+}
+
+export function nqPureHostGetEnvHome(outPtr: *u8, cap: usize): isize {
+    let kHome: [u8; 5] = [72 as u8, 79 as u8, 77 as u8, 69 as u8, 0 as u8]
+    return nqPureHostGetEnv(&kHome[0], outPtr, cap)
+}
+
+function nqPureHostResolveExe(name: *u8, outPath: *u8, cap: usize): bool {
+    if name == null || outPath == null || cap < 4 as usize { return false }
+    let hasSlash: bool = false
+    let nlen: usize = 0 as usize
+    unsafe {
+        while name[nlen] != 0 as u8 {
+            if name[nlen] == 47 as u8 { hasSlash = true }
+            nlen = nlen + 1 as usize
+        }
+    }
+    if hasSlash {
+        nqPureHostCopyStr(outPath, 0 as usize, cap, name)
+        let ok: isize = -1 as isize
+        unsafe { ok = nq_sys_access(outPath, 1 as i64) }
+        return ok == 0 as isize
+    }
+    let pathEnv: [u8; 4096]
+    let kPath: [u8; 5] = [80 as u8, 65 as u8, 84 as u8, 72 as u8, 0 as u8]
+    let plen: isize = nqPureHostGetEnv(&kPath[0], &pathEnv[0], 4096 as usize)
+    if plen <= 0 as isize { return false }
+    let i: usize = 0 as usize
+    let pn: usize = plen as usize
+    while i < pn {
+        let s: usize = i
+        while i < pn && pathEnv[i] != 58 as u8 { i = i + 1 as usize }
+        let dlen: usize = i - s
+        if dlen > 0 as usize && dlen + 2 as usize + nlen < cap {
+            let k: usize = 0 as usize
+            unsafe {
+                while k < dlen { outPath[k] = pathEnv[s + k] k = k + 1 as usize }
+                if outPath[dlen - 1 as usize] != 47 as u8 { outPath[dlen] = 47 as u8 dlen = dlen + 1 as usize }
+                let m: usize = 0 as usize
+                while m < nlen { outPath[dlen + m] = name[m] m = m + 1 as usize }
+                outPath[dlen + nlen] = 0 as u8
+                if nq_sys_access(outPath, 1 as i64) == 0 as isize { return true }
+            }
+        }
+        i = i + 1 as usize
+    }
+    return false
+}
+
+export function nqPureHostHasTool(name: *u8): int {
+    let buf: [u8; 512]
+    if nqPureHostResolveExe(name, &buf[0], 512 as usize) { return 1 }
+    return 0
+}
+
+function nqPureHostFindSiblingNoqeri(outPath: *u8, cap: usize): bool {
+    let selfExe: [u8; 512]
+    let kProc: [u8; 15] = [47 as u8, 112 as u8, 114 as u8, 111 as u8, 99 as u8, 47 as u8, 115 as u8, 101 as u8, 108 as u8, 102 as u8, 47 as u8, 101 as u8, 120 as u8, 101 as u8, 0 as u8]
+    let rlen: isize = -1 as isize
+    unsafe { rlen = nq_sys_readlink(&kProc[0], &selfExe[0], 511 as usize) }
+    let basePtr: *u8 = nqPureHostArgv0()
+    if rlen > 0 as isize {
+        selfExe[rlen as usize] = 0 as u8
+        basePtr = &selfExe[0]
+    }
+    if basePtr != null {
+        let blen: usize = nqPureHostCstrLen(basePtr)
+        let slash: isize = -1 as isize
+        let si: usize = 0 as usize
+        unsafe {
+            while si < blen {
+                if basePtr[si] == 47 as u8 { slash = si as isize }
+                si = si + 1 as usize
+            }
+        }
+        if slash >= 0 as isize && (slash as usize) + 10 as usize < cap {
+            let k: usize = 0 as usize
+            unsafe {
+                while k <= (slash as usize) { outPath[k] = basePtr[k] k = k + 1 as usize }
+            }
+            let pos: usize = (slash as usize) + 1 as usize
+            let kNq: [u8; 7] = [110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 0 as u8]
+            nqPureHostCopyStr(outPath, pos, cap, &kNq[0])
+            if nqPureHostFileExists(outPath) != 0 { return true }
+        }
+    }
+    let kNq2: [u8; 7] = [110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 0 as u8]
+    return nqPureHostResolveExe(&kNq2[0], outPath, cap)
+}
+
+function nqPureHostSpawnArgv(exePath: *u8, argvExec: **u8): int {
+    let envBase: *u8 = nqPureHostEnvp()
+    let pid: isize = -1 as isize
+    unsafe { pid = nq_sys_fork(0 as i64) }
+    if pid < 0 as isize { return -1 }
+    if pid == 0 as isize {
+        unsafe {
+            nq_sys_execve(exePath, argvExec as *u8, envBase)
+            nq_sys_exit(127 as i64)
+        }
+        return 127
+    }
+    let st: i32 = 0 as i32
+    unsafe { nq_sys_wait4(pid, &st, 0 as i64, null) }
+    let w: int = st as int
+    if w % 128 == 0 { return (w / 256) % 256 }
+    return 128 + (w % 128)
+}
+
+export function nqPureHostExec1(cmd: *u8, a1: *u8): int {
+    let exe: [u8; 512]
+    if !nqPureHostResolveExe(cmd, &exe[0], 512 as usize) { return 127 }
+    let av: [*u8; 4] = [&exe[0], a1, null, null]
+    return nqPureHostSpawnArgv(&exe[0], &av[0])
+}
+
+export function nqPureHostExec2(cmd: *u8, a1: *u8, a2: *u8): int {
+    let exe: [u8; 512]
+    if !nqPureHostResolveExe(cmd, &exe[0], 512 as usize) { return 127 }
+    let av: [*u8; 4] = [&exe[0], a1, a2, null]
+    return nqPureHostSpawnArgv(&exe[0], &av[0])
+}
+
+export function nqPureHostRunShell(cmdPtr: *u8): int {
+    let sh: [u8; 8] = [47 as u8, 98 as u8, 105 as u8, 110 as u8, 47 as u8, 115 as u8, 104 as u8, 0 as u8]
+    let dc: [u8; 3] = [45 as u8, 99 as u8, 0 as u8]
+    let av: [*u8; 4] = [&sh[0], &dc[0], cmdPtr, null]
+    return nqPureHostSpawnArgv(&sh[0], &av[0])
+}
+
+export function nqPureHostExec3(cmd: *u8, a1: *u8, a2: *u8, a3: *u8): int {
+    let exe: [u8; 512]
+    if !nqPureHostResolveExe(cmd, &exe[0], 512 as usize) { return 127 }
+    let av: [*u8; 5] = [&exe[0], a1, a2, a3, null]
+    return nqPureHostSpawnArgv(&exe[0], &av[0])
+}
+
+function nqPureHostReadU16LE(b: *u8, off: usize): usize {
+    unsafe { return (b[off] as usize) + (b[off + 1 as usize] as usize) * 256 as usize }
+}
+
+function nqPureHostReadU32LE(b: *u8, off: usize): usize {
+    unsafe {
+        return (b[off] as usize) + (b[off + 1 as usize] as usize) * 256 as usize +
+               (b[off + 2 as usize] as usize) * 65536 as usize + (b[off + 3 as usize] as usize) * 16777216 as usize
+    }
+}
+
+function nqPureHostReadU64LE(b: *u8, off: usize): usize {
+    return nqPureHostReadU32LE(b, off) + nqPureHostReadU32LE(b, off + 4 as usize) * (4294967296 as usize)
+}
+
+export function nqPureHostCompilerIdentity(outPtr: *u8, cap: usize): isize {
+    if outPtr == null || cap < 64 as usize { return -1 as isize }
+    let nqBin: [u8; 512]
+    if !nqPureHostFindSiblingNoqeri(&nqBin[0], 512 as usize) { return -1 as isize }
+    let stBuf: [u8; 160]
+    let stRc: isize = -1 as isize
+    unsafe { stRc = nq_sys_stat(&nqBin[0], &stBuf[0]) }
+    let cidPath: [u8; 160]
+    let hasStat: bool = stRc == 0 as isize
+    if hasStat {
+        let fSize: usize = nqPureHostReadU64LE(&stBuf[0], 48 as usize)
+        let fMtime: usize = nqPureHostReadU64LE(&stBuf[0], 88 as usize)
+        let kPref: [u8; 16] = [47 as u8, 116 as u8, 109 as u8, 112 as u8, 47 as u8, 46 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 95 as u8, 99 as u8, 105 as u8, 100 as u8, 95 as u8, 0 as u8]
+        let cp: usize = 0 as usize
+        while cp < 15 as usize { cidPath[cp] = kPref[cp] cp = cp + 1 as usize }
+        cp = nqPureHostAppendU64(&cidPath[0], cp, 150 as usize, fSize as u64)
+        cidPath[cp] = 95 as u8 cp = cp + 1 as usize
+        cp = nqPureHostAppendU64(&cidPath[0], cp, 150 as usize, fMtime as u64)
+        let kExt: [u8; 8] = [46 as u8, 115 as u8, 104 as u8, 97 as u8, 50 as u8, 53 as u8, 54 as u8, 0 as u8]
+        nqPureHostCopyStr(&cidPath[0], cp, 160 as usize, &kExt[0])
+        if nqPureHostFileExists(&cidPath[0]) != 0 {
+            let rd: isize = nqPureHostReadFile(&cidPath[0], outPtr, 64 as usize)
+            if rd == 64 as isize {
+                if cap > 64 as usize { unsafe { outPtr[64] = 0 as u8 } }
+                return 64 as isize
+            }
+        }
+    }
+    let sz: isize = nqPureHostFileSize(&nqBin[0])
+    if sz <= 0 as isize { return -1 as isize }
+    let buf: *u8 = nqPureHostAlloc((sz as usize) + 16 as usize) as *u8
+    let got: isize = nqPureHostReadFile(&nqBin[0], buf, sz as usize)
+    if got != sz { return -1 as isize }
+    let h: isize = nqSiraSha256Hex(slice(buf, got as usize), slice(outPtr, cap))
+    if h == 64 as isize {
+        if hasStat { nqPureHostAtomicWriteFile(&cidPath[0], outPtr, 64 as usize) }
+        if cap > 64 as usize { unsafe { outPtr[64] = 0 as u8 } }
+    }
+    return h
+}
+
+export function nqPureHostBufferHasMainElf64(bufPtr: *u8, bufLen: usize): int {
+    if bufPtr == null || bufLen < 64 as usize { return 0 }
+    unsafe {
+        if bufPtr[0] != 0x7f as u8 || bufPtr[1] != 69 as u8 || bufPtr[2] != 76 as u8 || bufPtr[3] != 70 as u8 { return 0 }
+    }
+    let shoff: usize = nqPureHostReadU64LE(bufPtr, 40 as usize)
+    let shent: usize = nqPureHostReadU16LE(bufPtr, 58 as usize)
+    let shnum: usize = nqPureHostReadU16LE(bufPtr, 60 as usize)
+    if shoff == 0 as usize || shent < 64 as usize || shoff + shnum * shent > bufLen { return 0 }
+    let kMain: [u8; 4] = [109 as u8, 97 as u8, 105 as u8, 110 as u8]
+    let kEntry: [u8; 12] = [110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 95 as u8, 101 as u8, 110 as u8, 116 as u8, 114 as u8, 121 as u8]
+    let si: usize = 0 as usize
+    while si < shnum {
+        let sh: usize = shoff + si * shent
+        let stype: usize = nqPureHostReadU32LE(bufPtr, sh + 4 as usize)
+        if stype == 2 as usize {
+            let strIdx: usize = nqPureHostReadU32LE(bufPtr, sh + 40 as usize)
+            if strIdx >= shnum { si = si + 1 as usize continue }
+            let strSh: usize = shoff + strIdx * shent
+            let symOff: usize = nqPureHostReadU64LE(bufPtr, sh + 24 as usize)
+            let symSz: usize = nqPureHostReadU64LE(bufPtr, sh + 32 as usize)
+            let strOff: usize = nqPureHostReadU64LE(bufPtr, strSh + 24 as usize)
+            let strSz: usize = nqPureHostReadU64LE(bufPtr, strSh + 32 as usize)
+            if symOff + symSz <= bufLen && strOff + strSz <= bufLen {
+                let nsyms: usize = symSz / 24 as usize
+                let k: usize = 0 as usize
+                while k < nsyms {
+                    let sy: usize = symOff + k * 24 as usize
+                    let stName: usize = nqPureHostReadU32LE(bufPtr, sy)
+                    let stShndx: usize = nqPureHostReadU16LE(bufPtr, sy + 6 as usize)
+                    if stShndx != 0 as usize && stName < strSz {
+                        unsafe {
+                            let nm: *u8 = &bufPtr[strOff + stName]
+                            if nqPureHostStrEqLit(nm, slice(kMain)) { return 1 }
+                        }
+                    }
+                    k = k + 1 as usize
+                }
+            }
+        }
+        si = si + 1 as usize
+    }
+    return 0
+}
+
+function nqPureHostMakeTmpPath(prefix: []u8, ext: []u8, out: *u8, cap: usize): void {
+    let p: usize = 0 as usize
+    while p < len(prefix) && p + 1 as usize < cap {
+        unsafe { out[p] = prefix[p] }
+        p = p + 1 as usize
+    }
+    let pid: isize = 0 as isize
+    unsafe { pid = nq_sys_getpid(0 as i64) }
+    p = nqPureHostAppendU64(out, p, cap, pid as u64)
+    if p + 1 as usize < cap { unsafe { out[p] = 95 as u8 } p = p + 1 as usize }
+    p = nqPureHostAppendU64(out, p, cap, nqPureHostNextSeq())
+    let ei: usize = 0 as usize
+    while ei < len(ext) && p + 1 as usize < cap {
+        unsafe { out[p] = ext[ei] }
+        p = p + 1 as usize
+        ei = ei + 1 as usize
+    }
+    unsafe { out[p] = 0 as u8 }
+}
+
+export function nqPureHostCompileFile(mode: int, srcPath: *u8, outPtr: *u8, outCap: usize): isize {
+    if srcPath == null { return -1 as isize }
+    let nqBin: [u8; 512]
+    if !nqPureHostFindSiblingNoqeri(&nqBin[0], 512 as usize) { return -1 as isize }
+    let tmpPref: [u8; 15] = [47 as u8, 116 as u8, 109 as u8, 112 as u8, 47 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 95 as u8, 111 as u8, 117 as u8, 116 as u8, 95 as u8, 0 as u8]
+    let extO: [u8; 3] = [46 as u8, 111 as u8, 0 as u8]
+    let outPath: [u8; 128]
+    nqPureHostMakeTmpPath(slice(tmpPref, 14 as usize), slice(extO, 2 as usize), &outPath[0], 128 as usize)
+
+    let base: int = mode % 16
+    let allowUnsafe: bool = ((mode / 256) % 2) == 1
+    let kLseLock: [u8; 9] = [108 as u8, 115 as u8, 101 as u8, 46 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8, 0 as u8]
+    let hasLseLock: bool = nqPureHostFileExists(&kLseLock[0]) != 0
+
+    let kCheck: [u8; 6] = [99 as u8, 104 as u8, 101 as u8, 99 as u8, 107 as u8, 0 as u8]
+    let kShlite: [u8; 7] = [115 as u8, 104 as u8, 108 as u8, 105 as u8, 116 as u8, 101 as u8, 0 as u8]
+    let kCompile: [u8; 8] = [99 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 0 as u8]
+    let kCompArm: [u8; 14] = [99 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 45 as u8, 97 as u8, 114 as u8, 109 as u8, 54 as u8, 52 as u8, 0 as u8]
+    let kUnsafe: [u8; 9] = [45 as u8, 45 as u8, 117 as u8, 110 as u8, 115 as u8, 97 as u8, 102 as u8, 101 as u8, 0 as u8]
+    let kSchLock: [u8; 14] = [45 as u8, 45 as u8, 115 as u8, 99 as u8, 104 as u8, 101 as u8, 109 as u8, 97 as u8, 45 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8, 0 as u8]
+
+    let av: [*u8; 12]
+    let ai: usize = 0 as usize
+    av[ai] = &nqBin[0] ai = ai + 1 as usize
+    if base == 1 {
+        av[ai] = &kCheck[0] ai = ai + 1 as usize
+        if allowUnsafe { av[ai] = &kUnsafe[0] ai = ai + 1 as usize }
+        if hasLseLock { av[ai] = &kSchLock[0] ai = ai + 1 as usize av[ai] = &kLseLock[0] ai = ai + 1 as usize }
+        av[ai] = srcPath ai = ai + 1 as usize
+        av[ai] = null
+        let rc: int = nqPureHostSpawnArgv(&nqBin[0], &av[0])
+        if rc == 0 { return 0 as isize }
+        return -1 as isize
+    } else if base == 9 {
+        av[ai] = &kShlite[0] ai = ai + 1 as usize
+        av[ai] = &kCompile[0] ai = ai + 1 as usize
+        if allowUnsafe { av[ai] = &kUnsafe[0] ai = ai + 1 as usize }
+        av[ai] = srcPath ai = ai + 1 as usize
+        av[ai] = &outPath[0] ai = ai + 1 as usize
+        av[ai] = null
+    } else {
+        if base == 7 { av[ai] = &kCompArm[0] } else { av[ai] = &kCompile[0] }
+        ai = ai + 1 as usize
+        if allowUnsafe { av[ai] = &kUnsafe[0] ai = ai + 1 as usize }
+        if hasLseLock { av[ai] = &kSchLock[0] ai = ai + 1 as usize av[ai] = &kLseLock[0] ai = ai + 1 as usize }
+        av[ai] = srcPath ai = ai + 1 as usize
+        av[ai] = &outPath[0] ai = ai + 1 as usize
+        av[ai] = null
+    }
+    let rc2: int = nqPureHostSpawnArgv(&nqBin[0], &av[0])
+    let rd: isize = -1 as isize
+    if rc2 == 0 && outPtr != null && outCap > 0 as usize {
+        rd = nqPureHostReadFile(&outPath[0], outPtr, outCap)
+    }
+    unsafe { nq_sys_unlink(&outPath[0]) }
+    return rd
+}
+
+export function nqPureHostCompileFileToPath(mode: int, srcPath: *u8, outPath: *u8): int {
+    if srcPath == null || outPath == null { return -1 }
+    let nqBin: [u8; 512]
+    if !nqPureHostFindSiblingNoqeri(&nqBin[0], 512 as usize) { return -1 }
+    let base: int = mode % 16
+    let allowUnsafe: bool = ((mode / 256) % 2) == 1
+    let kLseLock: [u8; 9] = [108 as u8, 115 as u8, 101 as u8, 46 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8, 0 as u8]
+    let hasLseLock: bool = nqPureHostFileExists(&kLseLock[0]) != 0
+    let kShlite: [u8; 7] = [115 as u8, 104 as u8, 108 as u8, 105 as u8, 116 as u8, 101 as u8, 0 as u8]
+    let kCompile: [u8; 8] = [99 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 0 as u8]
+    let kCompArm: [u8; 14] = [99 as u8, 111 as u8, 109 as u8, 112 as u8, 105 as u8, 108 as u8, 101 as u8, 45 as u8, 97 as u8, 114 as u8, 109 as u8, 54 as u8, 52 as u8, 0 as u8]
+    let kUnsafe: [u8; 9] = [45 as u8, 45 as u8, 117 as u8, 110 as u8, 115 as u8, 97 as u8, 102 as u8, 101 as u8, 0 as u8]
+    let kSchLock: [u8; 14] = [45 as u8, 45 as u8, 115 as u8, 99 as u8, 104 as u8, 101 as u8, 109 as u8, 97 as u8, 45 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8, 0 as u8]
+
+    let av: [*u8; 12]
+    let ai: usize = 0 as usize
+    av[ai] = &nqBin[0] ai = ai + 1 as usize
+    if base == 9 {
+        av[ai] = &kShlite[0] ai = ai + 1 as usize
+        av[ai] = &kCompile[0] ai = ai + 1 as usize
+        if allowUnsafe { av[ai] = &kUnsafe[0] ai = ai + 1 as usize }
+    } else {
+        if base == 7 { av[ai] = &kCompArm[0] } else { av[ai] = &kCompile[0] }
+        ai = ai + 1 as usize
+        if allowUnsafe { av[ai] = &kUnsafe[0] ai = ai + 1 as usize }
+        if hasLseLock { av[ai] = &kSchLock[0] ai = ai + 1 as usize av[ai] = &kLseLock[0] ai = ai + 1 as usize }
+    }
+    av[ai] = srcPath ai = ai + 1 as usize
+    av[ai] = outPath ai = ai + 1 as usize
+    av[ai] = null
+    return nqPureHostSpawnArgv(&nqBin[0], &av[0])
+}
+
+export function nqPureHostCompileSource(mode: int, srcPtr: *u8, srcLen: usize, outPtr: *u8, outCap: usize): isize {
+    if srcPtr == null || srcLen == 0 as usize { return -1 as isize }
+    let tmpPref: [u8; 14] = [47 as u8, 116 as u8, 109 as u8, 112 as u8, 47 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 95 as u8, 115 as u8, 114 as u8, 99 as u8, 95 as u8]
+    let extNq: [u8; 8] = [46 as u8, 110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 0 as u8]
+    let srcTmp: [u8; 128]
+    let outTmp: [u8; 128]
+    nqPureHostMakeTmpPath(slice(tmpPref), slice(extNq, 7 as usize), &srcTmp[0], 128 as usize)
+    nqPureHostMakeTmpPath(slice(tmpPref), slice(extNq, 7 as usize), &outTmp[0], 128 as usize)
+    if nqPureHostWriteFile(&srcTmp[0], srcPtr, srcLen) != 0 { return -1 as isize }
+    let nqBin: [u8; 512]
+    if !nqPureHostFindSiblingNoqeri(&nqBin[0], 512 as usize) {
+        unsafe { nq_sys_unlink(&srcTmp[0]) }
+        return -1 as isize
+    }
+    let kFmt: [u8; 4] = [102 as u8, 109 as u8, 116 as u8, 0 as u8]
+    let av: [*u8; 5] = [&nqBin[0], &kFmt[0], &srcTmp[0], &outTmp[0], null]
+    let rc: int = nqPureHostSpawnArgv(&nqBin[0], &av[0])
+    let rd: isize = -1 as isize
+    if rc == 0 && outPtr != null && outCap > 0 as usize {
+        rd = nqPureHostReadFile(&outTmp[0], outPtr, outCap)
+    }
+    unsafe {
+        nq_sys_unlink(&srcTmp[0])
+        nq_sys_unlink(&outTmp[0])
+    }
+    return rd
+}
+
+function nqPureHostFindAppRt(outPath: *u8, cap: usize): bool {
+    let c1: [u8; 32] = [82 as u8, 117 as u8, 110 as u8, 116 as u8, 105 as u8, 109 as u8, 101 as u8, 47 as u8, 110 as u8, 97 as u8, 116 as u8, 105 as u8, 118 as u8, 101 as u8, 47 as u8, 115 as u8, 101 as u8, 108 as u8, 102 as u8, 104 as u8, 111 as u8, 115 as u8, 116 as u8, 95 as u8, 97 as u8, 112 as u8, 112 as u8, 95 as u8, 114 as u8, 116 as u8, 46 as u8, 99 as u8]
+    let b1: [u8; 33]
+    let i: usize = 0 as usize
+    while i < 32 as usize { b1[i] = c1[i] i = i + 1 as usize }
+    b1[32] = 0 as u8
+    if nqPureHostFileExists(&b1[0]) != 0 {
+        nqPureHostCopyStr(outPath, 0 as usize, cap, &b1[0])
+        return true
+    }
+    // Also check relative to sibling noqeri binary: <dir>/../Runtime/native/selfhost_app_rt.c
+    let nqBin: [u8; 512]
+    if nqPureHostFindSiblingNoqeri(&nqBin[0], 512 as usize) {
+        let blen: usize = nqPureHostCstrLen(&nqBin[0])
+        let slash: isize = -1 as isize
+        let si: usize = 0 as usize
+        while si < blen { if nqBin[si] == 47 as u8 { slash = si as isize } si = si + 1 as usize }
+        if slash >= 0 as isize {
+            let pos: usize = 0 as usize
+            let k: usize = 0 as usize
+            while k <= (slash as usize) && pos + 40 as usize < cap {
+                unsafe { outPath[pos] = nqBin[k] }
+                pos = pos + 1 as usize
+                k = k + 1 as usize
+            }
+            let kUp: [u8; 4] = [46 as u8, 46 as u8, 47 as u8, 0 as u8]
+            pos = nqPureHostCopyStr(outPath, pos, cap, &kUp[0])
+            pos = nqPureHostCopyStr(outPath, pos, cap, &b1[0])
+            if nqPureHostFileExists(outPath) != 0 { return true }
+        }
+    }
+    return false
+}
+
+export function nqPureHostLinkObjects(objPaths: **u8, objCount: usize, outPath: *u8, targetId: int, hasMain: int): int {
+    if objPaths == null || objCount == 0 as usize || outPath == null { return -1 }
+    let ccName: [u8; 32]
+    if targetId == 1 {
+        let kArmCc: [u8; 22] = [97 as u8, 97 as u8, 114 as u8, 99 as u8, 104 as u8, 54 as u8, 52 as u8, 45 as u8, 108 as u8, 105 as u8, 110 as u8, 117 as u8, 120 as u8, 45 as u8, 103 as u8, 110 as u8, 117 as u8, 45 as u8, 103 as u8, 99 as u8, 99 as u8, 0 as u8]
+        nqPureHostCopyStr(&ccName[0], 0 as usize, 32 as usize, &kArmCc[0])
+    } else {
+        let kGcc: [u8; 4] = [103 as u8, 99 as u8, 99 as u8, 0 as u8]
+        nqPureHostCopyStr(&ccName[0], 0 as usize, 32 as usize, &kGcc[0])
+    }
+    let ccExe: [u8; 512]
+    if !nqPureHostResolveExe(&ccName[0], &ccExe[0], 512 as usize) {
+        let kCc: [u8; 3] = [99 as u8, 99 as u8, 0 as u8]
+        if targetId == 0 && nqPureHostResolveExe(&kCc[0], &ccExe[0], 512 as usize) { }
+        else { return -1 }
+    }
+    let rtPath: [u8; 512]
+    let hasRt: bool = nqPureHostFindAppRt(&rtPath[0], 512 as usize)
+
+    let kO2: [u8; 4] = [45 as u8, 79 as u8, 50 as u8, 0 as u8]
+    let kNoPie: [u8; 8] = [45 as u8, 110 as u8, 111 as u8, 45 as u8, 112 as u8, 105 as u8, 101 as u8, 0 as u8]
+    let kNoExec: [u8; 13] = [45 as u8, 122 as u8, 32 as u8, 110 as u8, 111 as u8, 101 as u8, 120 as u8, 101 as u8, 99 as u8, 115 as u8, 116 as u8, 97 as u8, 99 as u8]
+    let kZ: [u8; 3] = [45 as u8, 122 as u8, 0 as u8]
+    let kNoExecVal: [u8; 12] = [110 as u8, 111 as u8, 101 as u8, 120 as u8, 101 as u8, 99 as u8, 115 as u8, 116 as u8, 97 as u8, 99 as u8, 107 as u8, 0 as u8]
+    let kNoMain: [u8; 17] = [45 as u8, 68 as u8, 78 as u8, 81 as u8, 95 as u8, 65 as u8, 80 as u8, 80 as u8, 95 as u8, 78 as u8, 79 as u8, 95 as u8, 77 as u8, 65 as u8, 73 as u8, 78 as u8, 0 as u8]
+    let kDashO: [u8; 3] = [45 as u8, 111 as u8, 0 as u8]
+    let kPthread: [u8; 10] = [45 as u8, 108 as u8, 112 as u8, 116 as u8, 104 as u8, 114 as u8, 101 as u8, 97 as u8, 100 as u8, 0 as u8]
+    let kLm: [u8; 4] = [45 as u8, 108 as u8, 109 as u8, 0 as u8]
+
+    let maxArgv: usize = objCount + 16 as usize
+    let avPtr: *u8 = nqPureHostAlloc(maxArgv * 8 as usize) as *u8
+    let av: **u8 = avPtr as **u8
+    let ai: usize = 0 as usize
+    unsafe {
+        av[ai] = &ccExe[0] ai = ai + 1 as usize
+        av[ai] = &kO2[0] ai = ai + 1 as usize
+        av[ai] = &kNoPie[0] ai = ai + 1 as usize
+        av[ai] = &kZ[0] ai = ai + 1 as usize
+        av[ai] = &kNoExecVal[0] ai = ai + 1 as usize
+        if hasRt {
+            if hasMain != 0 { av[ai] = &kNoMain[0] ai = ai + 1 as usize }
+            av[ai] = &rtPath[0] ai = ai + 1 as usize
+        }
+        let oi: usize = 0 as usize
+        while oi < objCount {
+            av[ai] = objPaths[oi]
+            ai = ai + 1 as usize
+            oi = oi + 1 as usize
+        }
+        av[ai] = &kDashO[0] ai = ai + 1 as usize
+        av[ai] = outPath ai = ai + 1 as usize
+        av[ai] = &kPthread[0] ai = ai + 1 as usize
+        av[ai] = &kLm[0] ai = ai + 1 as usize
+        av[ai] = null
+    }
+    let _unused: u8 = kNoExec[0]
+    let rc: int = nqPureHostSpawnArgv(&ccExe[0], av)
+    if rc == 0 {
+        unsafe { nq_sys_chmod(outPath, 493 as i64) }
+    }
+    return rc
+}
+
+export function nqPureHostLinkElf(objPtr: *u8, objLen: usize, outPath: *u8, targetId: int, hasMain: int): int {
+    if objPtr == null || objLen == 0 as usize || outPath == null { return -1 }
+    let tmpPref: [u8; 15] = [47 as u8, 116 as u8, 109 as u8, 112 as u8, 47 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 95 as u8, 108 as u8, 105 as u8, 110 as u8, 107 as u8, 95 as u8]
+    let extO: [u8; 3] = [46 as u8, 111 as u8, 0 as u8]
+    let objTmp: [u8; 128]
+    nqPureHostMakeTmpPath(slice(tmpPref), slice(extO, 2 as usize), &objTmp[0], 128 as usize)
+    if nqPureHostWriteFile(&objTmp[0], objPtr, objLen) != 0 { return -1 }
+    let objs: [*u8; 1] = [&objTmp[0]]
+    let rc: int = nqPureHostLinkObjects(&objs[0], 1 as usize, outPath, targetId, hasMain)
+    unsafe { nq_sys_unlink(&objTmp[0]) }
+    return rc
+}
+
+function nqPureHostEndsWith(name: *u8, suffix: []u8): bool {
+    let n: usize = nqPureHostCstrLen(name)
+    let slen: usize = len(suffix)
+    if n < slen { return false }
+    let i: usize = 0 as usize
+    unsafe {
+        while i < slen {
+            if name[n - slen + i] != suffix[i] { return false }
+            i = i + 1 as usize
+        }
+    }
+    return true
+}
+
+export function nqPureHostRunTests(useShlite: int, allowUnsafe: int): int {
+    let kTests: [u8; 6] = [116 as u8, 101 as u8, 115 as u8, 116 as u8, 115 as u8, 0 as u8]
+    let fd: isize = -1 as isize
+    unsafe { fd = nq_sys_open(&kTests[0], 0 as i64, 0 as i64) }
+    if fd < 0 as isize { return 1 }
+    let dbuf: [u8; 8192]
+    let passed: int = 0
+    let failed: int = 0
+    let kSuf: [u8; 12] = [95 as u8, 116 as u8, 101 as u8, 115 as u8, 116 as u8, 46 as u8, 110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8]
+    let mode: int = 6
+    if useShlite != 0 { mode = 9 }
+    if allowUnsafe != 0 { mode = mode + 256 }
+
+    while true {
+        let nread: isize = -1 as isize
+        unsafe { nread = nq_sys_getdents64(fd as i64, &dbuf[0], 8192 as usize) }
+        if nread <= 0 as isize { break }
+        let bpos: usize = 0 as usize
+        while bpos < (nread as usize) {
+            let reclen: usize = nqPureHostReadU16LE(&dbuf[0], bpos + 16 as usize)
+            if reclen == 0 as usize { break }
+            let dname: *u8 = null
+            unsafe { dname = &dbuf[bpos + 19 as usize] }
+            if nqPureHostEndsWith(dname, slice(kSuf)) {
+                let testPath: [u8; 512]
+                let p: usize = 0 as usize
+                while p < 5 as usize { testPath[p] = kTests[p] p = p + 1 as usize }
+                testPath[p] = 47 as u8 p = p + 1 as usize
+                nqPureHostCopyStr(&testPath[0], p, 512 as usize, dname)
+
+                let objCap: usize = 4194304 as usize
+                let objBuf: *u8 = nqPureHostAlloc(objCap) as *u8
+                let objLen: isize = nqPureHostCompileFile(mode, &testPath[0], objBuf, objCap)
+                let ok: bool = false
+                if objLen > 0 as isize {
+                    let binPref: [u8; 15] = [47 as u8, 116 as u8, 109 as u8, 112 as u8, 47 as u8, 115 as u8, 105 as u8, 114 as u8, 97 as u8, 95 as u8, 116 as u8, 115 as u8, 116 as u8, 95 as u8, 0 as u8]
+                    let extEmpty: [u8; 1] = [0 as u8]
+                    let binPath: [u8; 128]
+                    nqPureHostMakeTmpPath(slice(binPref, 14 as usize), slice(extEmpty, 0 as usize), &binPath[0], 128 as usize)
+                    let hm: int = nqPureHostBufferHasMainElf64(objBuf, objLen as usize)
+                    if nqPureHostLinkElf(objBuf, objLen as usize, &binPath[0], 0, hm) == 0 {
+                        if nqPureHostExec1(&binPath[0], null) == 0 { ok = true }
+                    }
+                    unsafe { nq_sys_unlink(&binPath[0]) }
+                }
+                if ok {
+                    passed = passed + 1
+                    let kPass: [u8; 7] = [32 as u8, 32 as u8, 80 as u8, 65 as u8, 83 as u8, 83 as u8, 32 as u8]
+                    nqPureHostWriteStdout(&kPass[0], 7 as usize)
+                    nqPureHostWriteStdout(&testPath[0], nqPureHostCstrLen(&testPath[0]))
+                    let nl: [u8; 1] = [10 as u8]
+                    nqPureHostWriteStdout(&nl[0], 1 as usize)
+                } else {
+                    failed = failed + 1
+                    let kFail: [u8; 7] = [32 as u8, 32 as u8, 70 as u8, 65 as u8, 73 as u8, 76 as u8, 32 as u8]
+                    nqPureHostWriteStdout(&kFail[0], 7 as usize)
+                    nqPureHostWriteStdout(&testPath[0], nqPureHostCstrLen(&testPath[0]))
+                    let nl: [u8; 1] = [10 as u8]
+                    nqPureHostWriteStdout(&nl[0], 1 as usize)
+                }
+            }
+            bpos = bpos + reclen
+        }
+    }
+    unsafe { nq_sys_close(fd as i64) }
+    let summary: [u8; 64]
+    let kSum: [u8; 11] = [115 as u8, 105 as u8, 114 as u8, 97 as u8, 32 as u8, 116 as u8, 101 as u8, 115 as u8, 116 as u8, 58 as u8, 32 as u8]
+    let sp: usize = 0 as usize
+    while sp < 11 as usize { summary[sp] = kSum[sp] sp = sp + 1 as usize }
+    sp = nqPureHostAppendU64(&summary[0], sp, 64 as usize, passed as u64)
+    summary[sp] = 47 as u8 sp = sp + 1 as usize
+    sp = nqPureHostAppendU64(&summary[0], sp, 64 as usize, (passed + failed) as u64)
+    let kEnd: [u8; 8] = [32 as u8, 112 as u8, 97 as u8, 115 as u8, 115 as u8, 101 as u8, 100 as u8, 10 as u8]
+    let ei: usize = 0 as usize
+    while ei < 8 as usize { summary[sp] = kEnd[ei] sp = sp + 1 as usize ei = ei + 1 as usize }
+    nqPureHostWriteStdout(&summary[0], sp)
+    if failed > 0 || passed == 0 { return 1 }
+    return 0
+}
+
+export function nqPureHostFileStatStamp(path: *u8, out24: *u8): bool {
+    let stBuf: [u8; 160]
+    let rc: isize = -1 as isize
+    unsafe { rc = nq_sys_stat(path, &stBuf[0]) }
+    if rc != 0 as isize { return false }
+    let i: usize = 0 as usize
+    unsafe {
+        while i < 8 as usize {
+            out24[i] = stBuf[48 as usize + i]
+            out24[8 as usize + i] = stBuf[88 as usize + i]
+            out24[16 as usize + i] = stBuf[96 as usize + i]
+            i = i + 1 as usize
+        }
+    }
+    return true
+}
+
+export function nqPureHostPackageArchive(fmt: int, artPath: *u8, namePtr: *u8, verPtr: *u8, tnamePtr: *u8, debCtrlPtr: *u8, debCtrlLen: usize): int {
+    if artPath == null || namePtr == null || verPtr == null || tnamePtr == null { return 1 }
+    let kDist: [u8; 5] = [100 as u8, 105 as u8, 115 as u8, 116 as u8, 0 as u8]
+    nqPureHostMkdirP(&kDist[0])
+    if fmt == 0 {
+        let tarBinDir: [u8; 256]
+        let kTarBin: [u8; 18] = [100 as u8, 105 as u8, 115 as u8, 116 as u8, 47 as u8, 116 as u8, 97 as u8, 114 as u8, 95 as u8, 115 as u8, 116 as u8, 97 as u8, 103 as u8, 47 as u8, 98 as u8, 105 as u8, 110 as u8, 0 as u8]
+        nqPureHostCopyStr(&tarBinDir[0], 0 as usize, 256 as usize, &kTarBin[0])
+        nqPureHostMkdirP(&tarBinDir[0])
+        let tarDst: [u8; 512]
+        let tdp: usize = nqPureHostCopyStr(&tarDst[0], 0 as usize, 512 as usize, &tarBinDir[0])
+        tarDst[tdp] = 47 as u8 tdp = tdp + 1 as usize
+        nqPureHostCopyStr(&tarDst[0], tdp, 512 as usize, namePtr)
+        if nqPureHostCopyFile(artPath, &tarDst[0]) != 0 { return 1 }
+
+        let outTar: [u8; 512]
+        let p: usize = nqPureHostCopyStr(&outTar[0], 0 as usize, 512 as usize, &kDist[0])
+        outTar[p] = 47 as u8 p = p + 1 as usize
+        p = nqPureHostCopyStr(&outTar[0], p, 512 as usize, namePtr)
+        outTar[p] = 45 as u8 p = p + 1 as usize
+        p = nqPureHostCopyStr(&outTar[0], p, 512 as usize, verPtr)
+        outTar[p] = 45 as u8 p = p + 1 as usize
+        p = nqPureHostCopyStr(&outTar[0], p, 512 as usize, tnamePtr)
+        let kTgz: [u8; 8] = [46 as u8, 116 as u8, 97 as u8, 114 as u8, 46 as u8, 103 as u8, 122 as u8, 0 as u8]
+        p = nqPureHostCopyStr(&outTar[0], p, 512 as usize, &kTgz[0])
+
+        let kTar: [u8; 4] = [116 as u8, 97 as u8, 114 as u8, 0 as u8]
+        let tarExe: [u8; 512]
+        if !nqPureHostResolveExe(&kTar[0], &tarExe[0], 512 as usize) { return 1 }
+        let kCzf: [u8; 5] = [45 as u8, 99 as u8, 122 as u8, 102 as u8, 0 as u8]
+        let kDashC: [u8; 3] = [45 as u8, 67 as u8, 0 as u8]
+        let kTarStage: [u8; 14] = [100 as u8, 105 as u8, 115 as u8, 116 as u8, 47 as u8, 116 as u8, 97 as u8, 114 as u8, 95 as u8, 115 as u8, 116 as u8, 97 as u8, 103 as u8, 0 as u8]
+        let kBinArg: [u8; 4] = [98 as u8, 105 as u8, 110 as u8, 0 as u8]
+        let av: [*u8; 7] = [&tarExe[0], &kCzf[0], &outTar[0], &kDashC[0], &kTarStage[0], &kBinArg[0], null]
+        if nqPureHostSpawnArgv(&tarExe[0], &av[0]) != 0 { return 1 }
+        let kPkg: [u8; 10] = [80 as u8, 97 as u8, 99 as u8, 107 as u8, 97 as u8, 103 as u8, 101 as u8, 100 as u8, 32 as u8, 0 as u8]
+        nqPureHostWriteStdout(&kPkg[0], 9 as usize)
+        nqPureHostWriteStdout(&outTar[0], p)
+        let nl: [u8; 1] = [10 as u8]
+        nqPureHostWriteStdout(&nl[0], 1 as usize)
+        return 0
+    }
+    if debCtrlPtr == null || debCtrlLen == 0 as usize { return 1 }
+    let debName: [u8; 128]
+    let di: usize = 0 as usize
+    unsafe {
+        while namePtr[di] != 0 as u8 && di < 127 as usize {
+            let c: u8 = namePtr[di]
+            if c == 95 as u8 { c = 45 as u8 }
+            debName[di] = c
+            di = di + 1 as usize
+        }
+    }
+    debName[di] = 0 as u8
+
+    let stageDir: [u8; 512]
+    let kStage: [u8; 14] = [100 as u8, 105 as u8, 115 as u8, 116 as u8, 47 as u8, 100 as u8, 101 as u8, 98 as u8, 95 as u8, 115 as u8, 116 as u8, 97 as u8, 103 as u8, 0 as u8]
+    let sp: usize = nqPureHostCopyStr(&stageDir[0], 0 as usize, 512 as usize, &kStage[0])
+    let debMetaDir: [u8; 512]
+    let kDebMeta: [u8; 8] = [47 as u8, 68 as u8, 69 as u8, 66 as u8, 73 as u8, 65 as u8, 78 as u8, 0 as u8]
+    let mp: usize = nqPureHostCopyStr(&debMetaDir[0], 0 as usize, 512 as usize, &stageDir[0])
+    nqPureHostCopyStr(&debMetaDir[0], mp, 512 as usize, &kDebMeta[0])
+    nqPureHostMkdirP(&debMetaDir[0])
+
+    let debBinDir: [u8; 512]
+    let kUsrBin: [u8; 15] = [47 as u8, 117 as u8, 115 as u8, 114 as u8, 47 as u8, 108 as u8, 111 as u8, 99 as u8, 97 as u8, 108 as u8, 47 as u8, 98 as u8, 105 as u8, 110 as u8, 0 as u8]
+    let bp: usize = nqPureHostCopyStr(&debBinDir[0], 0 as usize, 512 as usize, &stageDir[0])
+    nqPureHostCopyStr(&debBinDir[0], bp, 512 as usize, &kUsrBin[0])
+    nqPureHostMkdirP(&debBinDir[0])
+
+    let ctrlPath: [u8; 512]
+    let cp: usize = nqPureHostCopyStr(&ctrlPath[0], 0 as usize, 512 as usize, &debMetaDir[0])
+    let kCtrl: [u8; 9] = [47 as u8, 99 as u8, 111 as u8, 110 as u8, 116 as u8, 114 as u8, 111 as u8, 108 as u8, 0 as u8]
+    nqPureHostCopyStr(&ctrlPath[0], cp, 512 as usize, &kCtrl[0])
+    if nqPureHostWriteFile(&ctrlPath[0], debCtrlPtr, debCtrlLen) != 0 { return 1 }
+
+    let binDst: [u8; 512]
+    let dp: usize = nqPureHostCopyStr(&binDst[0], 0 as usize, 512 as usize, &debBinDir[0])
+    binDst[dp] = 47 as u8 dp = dp + 1 as usize
+    nqPureHostCopyStr(&binDst[0], dp, 512 as usize, namePtr)
+    if nqPureHostCopyFile(artPath, &binDst[0]) != 0 { return 1 }
+
+    let outDeb: [u8; 512]
+    let op: usize = nqPureHostCopyStr(&outDeb[0], 0 as usize, 512 as usize, &kDist[0])
+    outDeb[op] = 47 as u8 op = op + 1 as usize
+    op = nqPureHostCopyStr(&outDeb[0], op, 512 as usize, namePtr)
+    outDeb[op] = 95 as u8 op = op + 1 as usize
+    op = nqPureHostCopyStr(&outDeb[0], op, 512 as usize, verPtr)
+    let kAmd64: [u8; 11] = [95 as u8, 97 as u8, 109 as u8, 100 as u8, 54 as u8, 52 as u8, 46 as u8, 100 as u8, 101 as u8, 98 as u8, 0 as u8]
+    op = nqPureHostCopyStr(&outDeb[0], op, 512 as usize, &kAmd64[0])
+
+    let kDpkgDeb: [u8; 9] = [100 as u8, 112 as u8, 107 as u8, 103 as u8, 45 as u8, 100 as u8, 101 as u8, 98 as u8, 0 as u8]
+    let kBuildFlag: [u8; 8] = [45 as u8, 45 as u8, 98 as u8, 117 as u8, 105 as u8, 108 as u8, 100 as u8, 0 as u8]
+    if nqPureHostExec3(&kDpkgDeb[0], &kBuildFlag[0], &stageDir[0], &outDeb[0]) != 0 { return 1 }
+    let kPkg2: [u8; 10] = [80 as u8, 97 as u8, 99 as u8, 107 as u8, 97 as u8, 103 as u8, 101 as u8, 100 as u8, 32 as u8, 0 as u8]
+    nqPureHostWriteStdout(&kPkg2[0], 9 as usize)
+    nqPureHostWriteStdout(&outDeb[0], op)
+    let nl2: [u8; 1] = [10 as u8]
+    nqPureHostWriteStdout(&nl2[0], 1 as usize)
+    let _spUnused: usize = sp
+    return 0
 }
