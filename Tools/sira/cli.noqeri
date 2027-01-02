@@ -259,30 +259,89 @@ function nqSiraCmdTargets(): int {
     return 0
 }
 
+function nqSiraNormalizePath(buf: []u8, inLen: usize): isize {
+    if inLen == 0 as usize || inLen >= 511 as usize { return -1 as isize }
+    let segS: [usize; 64]
+    let segL: [usize; 64]
+    let segN: usize = 0 as usize
+    let abs: bool = buf[0] == 47 as u8
+    let i: usize = 0 as usize
+    while i < inLen {
+        while i < inLen && buf[i] == 47 as u8 { i = i + 1 as usize }
+        let s: usize = i
+        while i < inLen && buf[i] != 47 as u8 { i = i + 1 as usize }
+        let l: usize = i - s
+        if l == 0 as usize {
+        } else if l == 1 as usize && buf[s] == 46 as u8 {
+        } else if l == 2 as usize && buf[s] == 46 as u8 && buf[s + 1 as usize] == 46 as u8 {
+            if segN > 0 as usize && !(segL[segN - 1 as usize] == 2 as usize && buf[segS[segN - 1 as usize]] == 46 as u8 && buf[segS[segN - 1 as usize] + 1 as usize] == 46 as u8) {
+                segN = segN - 1 as usize
+            } else if !abs {
+                if segN >= 64 as usize { return -1 as isize }
+                segS[segN] = s
+                segL[segN] = l
+                segN = segN + 1 as usize
+            }
+        } else {
+            if segN >= 64 as usize { return -1 as isize }
+            segS[segN] = s
+            segL[segN] = l
+            segN = segN + 1 as usize
+        }
+    }
+    let tmp: [u8; 512]
+    let wp: usize = 0 as usize
+    if abs { tmp[wp] = 47 as u8 wp = wp + 1 as usize }
+    let si: usize = 0 as usize
+    while si < segN {
+        if si > 0 as usize {
+            if wp >= 511 as usize { return -1 as isize }
+            tmp[wp] = 47 as u8
+            wp = wp + 1 as usize
+        }
+        let k: usize = 0 as usize
+        while k < segL[si] {
+            if wp >= 511 as usize { return -1 as isize }
+            tmp[wp] = buf[segS[si] + k]
+            wp = wp + 1 as usize
+            k = k + 1 as usize
+        }
+        si = si + 1 as usize
+    }
+    let wi: usize = 0 as usize
+    while wi < wp { buf[wi] = tmp[wi] wi = wi + 1 as usize }
+    buf[wp] = 0 as u8
+    return wp as isize
+}
+
 function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64, loPtr: *u64): isize {
-    let maxMods: usize = 1024 as usize
-    let qPaths: *u8 = nqHostAlloc(maxMods * 128 as usize) as *u8
-    let qLens: *usize = nqHostAlloc(maxMods * 8 as usize) as *usize
-    let visHash: *u64 = nqHostAlloc(maxMods * 8 as usize) as *u64
+    let pathStride: usize = 512 as usize
+    let capMods: usize = 256 as usize
+    let qPaths: *u8 = nqHostAlloc(capMods * pathStride) as *u8
+    let qLens: *usize = nqHostAlloc(capMods * 8 as usize) as *usize
+    let visHash: *u64 = nqHostAlloc(capMods * 8 as usize) as *u64
     if qPaths == null || qLens == null || visHash == null { return -1 as isize }
     let qHead: usize = 0 as usize
     let qTail: usize = 0 as usize
     let vCount: usize = 0 as usize
 
-    // Seed with entryPath
+    // Seed with entryPath (fail closed on path overflow)
+    if len(entryPath) == 0 as usize || len(entryPath) >= 511 as usize { return -1 as isize }
     let ei: usize = 0 as usize
-    while ei < len(entryPath) && ei < 127 as usize {
+    while ei < len(entryPath) {
         qPaths[ei] = entryPath[ei]
         ei = ei + 1 as usize
     }
     qPaths[ei] = 0 as u8
-    qLens[0] = ei
-    visHash[0] = nqSiraHashFeed(2166136261 as u64, entryPath, 16777619 as u64)
+    let normE: isize = nqSiraNormalizePath(slice(qPaths, pathStride), ei)
+    if normE <= 0 as isize { return -1 as isize }
+    qLens[0] = normE as usize
+    visHash[0] = nqSiraHashFeed(2166136261 as u64, slice(qPaths, normE as usize), 16777619 as u64)
     qTail = 1 as usize
     vCount = 1 as usize
 
     while qHead < qTail {
-        let baseOff: usize = qHead * 128 as usize
+        let baseOff: usize = qHead * pathStride
         let curLen: usize = qLens[qHead]
         let curSrc: []u8 = entrySrc
         let curN: usize = len(entrySrc)
@@ -293,6 +352,7 @@ function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64
             if rPtr == null || rLen == 0 as usize { return -1 as isize }
             curSrc = slice(rPtr, rLen)
             curN = rLen
+            hiPtr[0] = nqSiraHashFeed(hiPtr[0], slice(&qPaths[baseOff], curLen), 16777619 as u64)
             hiPtr[0] = nqSiraHashFeed(hiPtr[0], curSrc, 16777619 as u64)
             loPtr[0] = nqSiraHashFeed(loPtr[0], curSrc, 33 as u64)
         }
@@ -305,35 +365,47 @@ function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64
             di = di + 1 as usize
         }
 
-        // Scan curSrc for: import "..."
+        // Scan curSrc line-by-line for non-comment `import "..."`
         let pos: usize = 0 as usize
-        while pos + 8 as usize < curN {
-            if curSrc[pos] == 105 as u8 && curSrc[pos + 1 as usize] == 109 as u8 &&
-               curSrc[pos + 2 as usize] == 112 as u8 && curSrc[pos + 3 as usize] == 111 as u8 &&
-               curSrc[pos + 4 as usize] == 114 as u8 && curSrc[pos + 5 as usize] == 116 as u8 &&
-               (curSrc[pos + 6 as usize] == 32 as u8 || curSrc[pos + 6 as usize] == 9 as u8) {
-                let j: usize = pos + 7 as usize
-                while j < curN && (curSrc[j] == 32 as u8 || curSrc[j] == 9 as u8) { j = j + 1 as usize }
-                if j < curN && curSrc[j] == 34 as u8 {
+        while pos < curN {
+            let lineEnd: usize = pos
+            while lineEnd < curN && curSrc[lineEnd] != 10 as u8 { lineEnd = lineEnd + 1 as usize }
+            let ls: usize = pos
+            while ls < lineEnd && (curSrc[ls] == 32 as u8 || curSrc[ls] == 9 as u8) { ls = ls + 1 as usize }
+            if ls + 8 as usize < lineEnd &&
+               curSrc[ls] == 105 as u8 && curSrc[ls + 1 as usize] == 109 as u8 &&
+               curSrc[ls + 2 as usize] == 112 as u8 && curSrc[ls + 3 as usize] == 111 as u8 &&
+               curSrc[ls + 4 as usize] == 114 as u8 && curSrc[ls + 5 as usize] == 116 as u8 &&
+               (curSrc[ls + 6 as usize] == 32 as u8 || curSrc[ls + 6 as usize] == 9 as u8) {
+                let j: usize = ls + 7 as usize
+                while j < lineEnd && (curSrc[j] == 32 as u8 || curSrc[j] == 9 as u8) { j = j + 1 as usize }
+                if j < lineEnd && curSrc[j] == 34 as u8 {
                     j = j + 1 as usize
                     let sStart: usize = j
-                    while j < curN && curSrc[j] != 34 as u8 && curSrc[j] != 10 as u8 { j = j + 1 as usize }
-                    if j < curN && curSrc[j] == 34 as u8 && j > sStart {
-                        if qTail >= maxMods { return -1 as isize }
-                        let nOff: usize = qTail * 128 as usize
+                    while j < lineEnd && curSrc[j] != 34 as u8 { j = j + 1 as usize }
+                    if j < lineEnd && curSrc[j] == 34 as u8 && j > sStart {
+                        let rawPath: [u8; 512]
                         let k: usize = 0 as usize
-                        while k < dirLen && k < 127 as usize {
-                            qPaths[nOff + k] = qPaths[baseOff + k]
-                            k = k + 1 as usize
-                        }
                         let m: usize = sStart
-                        while m < j && k < 127 as usize {
-                            qPaths[nOff + k] = curSrc[m]
+                        let isAbsImp: bool = curSrc[sStart] == 47 as u8
+                        if !isAbsImp {
+                            if dirLen >= 511 as usize { return -1 as isize }
+                            while k < dirLen {
+                                rawPath[k] = qPaths[baseOff + k]
+                                k = k + 1 as usize
+                            }
+                        }
+                        if k + (j - sStart) >= 511 as usize { return -1 as isize }
+                        while m < j {
+                            rawPath[k] = curSrc[m]
                             k = k + 1 as usize
                             m = m + 1 as usize
                         }
-                        qPaths[nOff + k] = 0 as u8
-                        let nh: u64 = nqSiraHashFeed(2166136261 as u64, slice(&qPaths[nOff], k), 16777619 as u64)
+                        rawPath[k] = 0 as u8
+                        let normLen: isize = nqSiraNormalizePath(slice(rawPath), k)
+                        if normLen <= 0 as isize { return -1 as isize }
+                        let nLenU: usize = normLen as usize
+                        let nh: u64 = nqSiraHashFeed(2166136261 as u64, slice(rawPath, nLenU), 16777619 as u64)
                         let seen: bool = false
                         let vi: usize = 0 as usize
                         while vi < vCount {
@@ -341,17 +413,36 @@ function nqSiraMixTransitiveImports(entryPath: []u8, entrySrc: []u8, hiPtr: *u64
                             vi = vi + 1 as usize
                         }
                         if !seen {
-                            if vCount >= maxMods { return -1 as isize }
+                            // Dynamically grow queue & visited tables (no fixed module ceiling)
+                            if qTail >= capMods || vCount >= capMods {
+                                let newCap: usize = capMods * 2 as usize
+                                let nqPaths: *u8 = nqHostAlloc(newCap * pathStride) as *u8
+                                let nqLens: *usize = nqHostAlloc(newCap * 8 as usize) as *usize
+                                let nVis: *u64 = nqHostAlloc(newCap * 8 as usize) as *u64
+                                if nqPaths == null || nqLens == null || nVis == null { return -1 as isize }
+                                let gi: usize = 0 as usize
+                                while gi < qTail * pathStride { nqPaths[gi] = qPaths[gi] gi = gi + 1 as usize }
+                                gi = 0 as usize
+                                while gi < qTail { nqLens[gi] = qLens[gi] gi = gi + 1 as usize }
+                                gi = 0 as usize
+                                while gi < vCount { nVis[gi] = visHash[gi] gi = gi + 1 as usize }
+                                qPaths = nqPaths
+                                qLens = nqLens
+                                visHash = nVis
+                                capMods = newCap
+                            }
+                            let nOff: usize = qTail * pathStride
+                            let ci: usize = 0 as usize
+                            while ci <= nLenU { qPaths[nOff + ci] = rawPath[ci] ci = ci + 1 as usize }
                             visHash[vCount] = nh
                             vCount = vCount + 1 as usize
-                            qLens[qTail] = k
+                            qLens[qTail] = nLenU
                             qTail = qTail + 1 as usize
                         }
                     }
-                    pos = j
                 }
             }
-            pos = pos + 1 as usize
+            pos = lineEnd + 1 as usize
         }
         qHead = qHead + 1 as usize
     }
@@ -433,9 +524,17 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
     lo = nqSiraHashFeed(lo, slice(verTag, vtLen), 33 as u64)
     let compId: [u8; 32]
     let compLen: isize = nqHostCompilerIdentity(&compId[0], 32 as usize)
-    if compLen > 0 as isize {
-        hi = nqSiraHashFeed(hi, slice(compId, compLen as usize), 16777619 as u64)
-        lo = nqSiraHashFeed(lo, slice(compId, compLen as usize), 33 as u64)
+    if compLen <= 0 as isize { return 1 }
+    hi = nqSiraHashFeed(hi, slice(compId, compLen as usize), 16777619 as u64)
+    lo = nqSiraHashFeed(lo, slice(compId, compLen as usize), 33 as u64)
+    let pLseLock: [u8; 16]
+    let llp: usize = nqCliPack(slice(pLseLock), 0 as usize, 0x6b636f6c2e65736c as u64, 8 as usize) // "lse.lock"
+    if llp == 8 as usize && nqHostFileExists(&pLseLock[0]) != 0 {
+        let llLen: usize = 0 as usize
+        let llBuf: *u8 = nqCliReadDynamic(&pLseLock[0], &llLen)
+        if llBuf == null || llLen == 0 as usize { return 1 }
+        hi = nqSiraHashFeed(hi, slice(llBuf, llLen), 16777619 as u64)
+        lo = nqSiraHashFeed(lo, slice(llBuf, llLen), 33 as u64)
     }
     if nqSiraMixTransitiveImports(entrySlice, slice(srcBuf, srcLen), &hi, &lo) < 0 as isize { return 1 }
     let key: u64 = nqSiraPackKey62(hi, lo)
@@ -494,26 +593,58 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
     akp = nqCliPack(slice(activePath), akp, 0x79656b2e as u64, 4 as usize) // ".key"
 
     let activeMatch: bool = false
-    if nqHostFileExists(&outArt[0]) != 0 && nqHostFileExists(&activePath[0]) != 0 {
-        let actBuf: [u8; 32]
-        let actLen: isize = nqHostReadFile(&activePath[0], &actBuf[0], 32 as usize)
-        if actLen == 16 as isize {
+    if nqHostFileExists(&outArt[0]) != 0 && nqHostFileExists(&activePath[0]) != 0 && nqHostFileExists(&cachedArt[0]) != 0 {
+        let actBuf: [u8; 40]
+        let actLen: isize = nqHostReadFile(&activePath[0], &actBuf[0], 40 as usize)
+        let outSz: isize = nqHostFileSize(&outArt[0])
+        let casSz: isize = nqHostFileSize(&cachedArt[0])
+        if actLen == 32 as isize && outSz > 0 as isize && outSz == casSz {
             let eq: bool = true
             let ki: usize = 0 as usize
             while ki < 16 as usize {
                 if actBuf[ki] != hexBuf[ki] { eq = false break }
                 ki = ki + 1 as usize
             }
-            activeMatch = eq
+            if eq {
+                let aLen: usize = 0 as usize
+                let aPtr: *u8 = nqCliReadDynamic(&outArt[0], &aLen)
+                if aPtr != null && aLen > 0 as usize {
+                    let ah: u64 = nqSiraHashFeed(2166136261 as u64, slice(aPtr, aLen), 16777619 as u64)
+                    let al: u64 = nqSiraHashFeed(5381 as u64, slice(aPtr, aLen), 33 as u64)
+                    let ak: u64 = nqSiraPackKey62(ah, al)
+                    let aHex: [u8; 16]
+                    if nqSiraFormatHex64(ak, slice(aHex)) == 16 as isize {
+                        let ai2: usize = 0 as usize
+                        while ai2 < 16 as usize {
+                            if actBuf[16 as usize + ai2] != aHex[ai2] { eq = false break }
+                            ai2 = ai2 + 1 as usize
+                        }
+                        activeMatch = eq
+                    }
+                }
+            }
         }
     }
 
     let cached: bool = activeMatch
-    if !cached && nqHostFileExists(&cachedArt[0]) != 0 {
+    if !cached && nqHostFileExists(&cachedArt[0]) != 0 && nqHostFileSize(&cachedArt[0]) > 0 as isize {
         nqHostMkdirP(&outDir[0])
         if nqHostCopyFile(&cachedArt[0], &outArt[0]) == 0 {
-            nqHostWriteFile(&activePath[0], &hexBuf[0], 16 as usize)
-            cached = true
+            let rLen: usize = 0 as usize
+            let rPtr: *u8 = nqCliReadDynamic(&outArt[0], &rLen)
+            if rPtr != null && rLen > 0 as usize {
+                let ah: u64 = nqSiraHashFeed(2166136261 as u64, slice(rPtr, rLen), 16777619 as u64)
+                let al: u64 = nqSiraHashFeed(5381 as u64, slice(rPtr, rLen), 33 as u64)
+                let ak: u64 = nqSiraPackKey62(ah, al)
+                let aHex: [u8; 16]
+                if nqSiraFormatHex64(ak, slice(aHex)) == 16 as isize {
+                    let rec32: [u8; 32]
+                    let ri: usize = 0 as usize
+                    while ri < 16 as usize { rec32[ri] = hexBuf[ri] rec32[16 as usize + ri] = aHex[ri] ri = ri + 1 as usize }
+                    nqHostWriteFile(&activePath[0], &rec32[0], 32 as usize)
+                    cached = true
+                }
+            }
         }
     }
     if !cached {
@@ -539,8 +670,19 @@ function nqSiraBuild(targetSpec: []u8, useShlite: bool, isRelease: bool, forceLi
             let hasMain: int = nqHostBufferHasMainElf64(objBuf, objLen as usize)
             if nqHostLinkElf(objBuf, objLen as usize, &outArt[0], tid, hasMain) != 0 { return 1 }
         }
-        nqHostCopyFile(&outArt[0], &cachedArt[0])
-        nqHostWriteFile(&activePath[0], &hexBuf[0], 16 as usize)
+        if nqHostCopyFile(&outArt[0], &cachedArt[0]) != 0 { return 1 }
+        let bLen: usize = 0 as usize
+        let bPtr: *u8 = nqCliReadDynamic(&outArt[0], &bLen)
+        if bPtr == null || bLen == 0 as usize { return 1 }
+        let ah: u64 = nqSiraHashFeed(2166136261 as u64, slice(bPtr, bLen), 16777619 as u64)
+        let al: u64 = nqSiraHashFeed(5381 as u64, slice(bPtr, bLen), 33 as u64)
+        let ak: u64 = nqSiraPackKey62(ah, al)
+        let aHex: [u8; 16]
+        if nqSiraFormatHex64(ak, slice(aHex)) != 16 as isize { return 1 }
+        let rec32: [u8; 32]
+        let wi: usize = 0 as usize
+        while wi < 16 as usize { rec32[wi] = hexBuf[wi] rec32[16 as usize + wi] = aHex[wi] wi = wi + 1 as usize }
+        nqHostWriteFile(&activePath[0], &rec32[0], 32 as usize)
     }
 
     let t1: u64 = nqHostNowMs()

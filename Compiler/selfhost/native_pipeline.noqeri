@@ -21,7 +21,7 @@ import "shlite.noqeri"
 import "formatter.noqeri"
 import "../../Tools/sira/sira_core.noqeri"
 
-function nqVerifyAndOptimizeAll(src: []u8, fnSlice: []NqNirFunction, inSlice: []NqNirInstruction, contRep: *NqContinuityReport): isize {
+function nqVerifyPipeline(src: []u8, fnSlice: []NqNirFunction, inSlice: []NqNirInstruction, stopMode: int, contRep: *NqContinuityReport): isize {
     let leashSummary: NqLeashSummary
     let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
     if ls < 0 as isize { return ls }
@@ -33,15 +33,21 @@ function nqVerifyAndOptimizeAll(src: []u8, fnSlice: []NqNirFunction, inSlice: []
     let revRep: NqRevReport
     let rv: isize = nqRevAnalyzeProgram(src, fnSlice, inSlice, &revRep)
     if rv < 0 as isize { return rv }
+    if stopMode == 4 { return rv }
 
     let cv: isize = nqContinuityVerifyProgram(src, fnSlice, inSlice, contRep)
     if cv < 0 as isize { return cv }
+    if stopMode == 13 { return contRep.observedCaps as isize }
 
     let etchStats: NqEtchStats
     nqEtchOptimizeProgram(fnSlice, inSlice, &etchStats)
     let verifyErr: isize = -1 as isize
     if !nqNirVerifyProgram(fnSlice, inSlice, &verifyErr) { return -905 as isize }
     return 0 as isize
+}
+
+function nqVerifyAndOptimizeAll(src: []u8, fnSlice: []NqNirFunction, inSlice: []NqNirInstruction, contRep: *NqContinuityReport): isize {
+    return nqVerifyPipeline(src, fnSlice, inSlice, 0, contRep)
 }
 
 // Noqeri-owned source -> native ELF64 object pipeline.
@@ -147,29 +153,10 @@ export function nqNativeMainCompileArm64(sourcePtr: *u8, sourceLen: usize, outPt
 
 function nqNativeFinishPipeline(baseMode: int, emitExec: bool, matrixTid: int, src: []u8, out: []u8,
     fnSlice: []NqNirFunction, inSlice: []NqNirInstruction): isize {
-    let leashSummary: NqLeashSummary
-    let ls: isize = nqLeashVerifyProgram(fnSlice, inSlice, &leashSummary)
-    if ls < 0 as isize { return ls }
-
-    let loomRep: NqLoomReport
-    let lr: isize = nqLoomVerifyProgram(src, fnSlice, inSlice, &loomRep)
-    if lr < 0 as isize { return lr }
-
-    let revRep: NqRevReport
-    let rv: isize = nqRevAnalyzeProgram(src, fnSlice, inSlice, &revRep)
-    if rv < 0 as isize { return rv }
-
-    if baseMode == 4 { return rv }
-
     let contRep: NqContinuityReport
-    let cv: isize = nqContinuityVerifyProgram(src, fnSlice, inSlice, &contRep)
-    if cv < 0 as isize { return cv }
-    if baseMode == 13 { return contRep.observedCaps as isize }
-
-    let etchStats: NqEtchStats
-    nqEtchOptimizeProgram(fnSlice, inSlice, &etchStats)
-    let verifyErr: isize = -1 as isize
-    if !nqNirVerifyProgram(fnSlice, inSlice, &verifyErr) { return -905 as isize }
+    let vst: isize = nqVerifyPipeline(src, fnSlice, inSlice, baseMode, &contRep)
+    if vst < 0 as isize { return vst }
+    if baseMode == 4 || baseMode == 13 { return vst }
 
     let swarmPlan: NqSwarmPlan
     let sp: isize = nqSwarmPlanProgram(fnSlice, inSlice, 4 as usize, &swarmPlan)

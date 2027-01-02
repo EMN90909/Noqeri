@@ -547,18 +547,35 @@ int64_t nqHostCompileFile(int32_t mode, const char* src_path, uint8_t* out, size
     sira_find_sibling(g_sira_self_argv0, "noqeri", nq_bin, sizeof(nq_bin));
     int base = mode % 16;
     int allow_unsafe = ((mode / 256) % 2) == 1;
+    int has_lse_lock = (access("lse.lock", R_OK) == 0);
     int rc = 1;
+    const char* la[12];
+    int n = 0;
+    la[n++] = nq_bin;
     if (base == 1) {
-        const char* la[] = {nq_bin, "check", allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : NULL, NULL};
+        la[n++] = "check";
+        if (allow_unsafe) la[n++] = "--unsafe";
+        if (has_lse_lock) { la[n++] = "--schema-lock"; la[n++] = "lse.lock"; }
+        la[n++] = src_path;
+        la[n] = NULL;
         rc = run_argv(la);
         remove(out_path);
         return rc == 0 ? 0 : -1;
     } else if (base == 9) {
-        const char* la[] = {nq_bin, "shlite", "compile", allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : out_path, allow_unsafe ? out_path : NULL, NULL};
+        la[n++] = "shlite";
+        la[n++] = "compile";
+        if (allow_unsafe) la[n++] = "--unsafe";
+        la[n++] = src_path;
+        la[n++] = out_path;
+        la[n] = NULL;
         rc = run_argv(la);
     } else {
-        const char* sub = (base == 7) ? "compile-arm64" : "compile";
-        const char* la[] = {nq_bin, sub, allow_unsafe ? "--unsafe" : src_path, allow_unsafe ? src_path : out_path, allow_unsafe ? out_path : NULL, NULL};
+        la[n++] = (base == 7) ? "compile-arm64" : "compile";
+        if (allow_unsafe) la[n++] = "--unsafe";
+        if (has_lse_lock) { la[n++] = "--schema-lock"; la[n++] = "lse.lock"; }
+        la[n++] = src_path;
+        la[n++] = out_path;
+        la[n] = NULL;
         rc = run_argv(la);
     }
     int64_t rd = (rc == 0 && out && outCap > 0) ? nqHostReadFile(out_path, out, outCap) : -1;

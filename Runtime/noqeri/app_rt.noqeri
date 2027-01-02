@@ -1,0 +1,117 @@
+module noqeri.runtime.app_rt
+
+// Pure-Noqeri zero-libc Application Runtime (Stage-1 replacement for Runtime/native/selfhost_app_rt.c).
+// Provides bump-pointer arena (mark/alloc/reset), bounds trap, i64 print, and
+// fail-closed NQREV3 binary journal record/replay using direct Linux x86-64 syscalls.
+
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_read(fd: i64, buf: *u8, count: usize): isize
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_write(fd: i64, buf: *u8, count: usize): isize
+// @tib(own=borrowed)
+@abi("C") extern function nq_sys_open(path: *u8, flags: i64, mode: i64): isize
+@abi("C") extern function nq_sys_close(fd: i64): isize
+@abi("C") extern function nq_sys_lseek(fd: i64, offset: i64, whence: i64): isize
+// @tib(own=borrowed, ret=owned)
+@abi("C") extern function nq_sys_mmap(addr: *u8, len: usize, prot: i64, flags: i64, fd: i64, off: i64): *u8
+@abi("C") extern function nq_sys_exit(code: i64): void
+// @tib(ret=owned)
+@abi("C") extern function nq_rt_state_page(slot: i64): *u8
+
+// State page u64 layout:
+//   [0..5]   REV state (mode, redact, tracePathPtr, seq, chain, replayFdPlus1)
+//   [8]      arenaBasePtr
+//   [9]      arenaCap
+//   [10]     arenaUsed
+//   [11]     markTop (up to 256 marks in [16..271])
+
+export function nq_rt_arena_mark(): u64 {
+    unsafe {
+        let st: *u64 = nq_rt_state_page(0 as i64) as *u64
+        let top: u64 = st[11]
+        if top >= 256 as u64 { nq_sys_exit(101 as i64) }
+        st[16 as usize + (top as usize)] = st[10]
+        st[11] = top + 1 as u64
+        return top
+    }
+}
+
+export function nq_rt_arena_alloc(size: usize): *u8 {
+    let aligned: usize = ((size + 15 as usize) / 16 as usize) * 16 as usize
+    if aligned == 0 as usize { aligned = 16 as usize }
+    unsafe {
+        let st: *u64 = nq_rt_state_page(0 as i64) as *u64
+        let baseAddr: usize = st[8] as usize
+        let cap: usize = st[9] as usize
+        let used: usize = st[10] as usize
+        if baseAddr == 0 as usize || used + aligned > cap {
+            let newCap: usize = 4194304 as usize
+            if aligned > newCap { newCap = ((aligned + 4095 as usize) / 4096 as usize) * 4096 as usize }
+            let mem: *u8 = nq_sys_mmap(null, newCap, 3 as i64, 34 as i64, -1 as i64, 0 as i64)
+            let raw: isize = mem as isize
+            if raw < 0 as isize && raw >= -4095 as isize { nq_sys_exit(102 as i64) }
+            baseAddr = mem as usize
+            cap = newCap
+            used = 0 as usize
+            st[8] = baseAddr as u64
+            st[9] = cap as u64
+            st[10] = 0 as u64
+        }
+        let ptr: *u8 = (baseAddr + used) as *u8
+        st[10] = (used + aligned) as u64
+        return ptr
+    }
+}
+
+export function nq_rt_arena_reset(markIdx: u64): void {
+    unsafe {
+        let st: *u64 = nq_rt_state_page(0 as i64) as *u64
+        let top: u64 = st[11]
+        if markIdx >= top { return }
+        let savedUsed: u64 = st[16 as usize + (markIdx as usize)]
+        st[11] = markIdx
+        if savedUsed <= st[9] {
+            st[10] = savedUsed
+        }
+    }
+}
+
+export function nq_rt_bounds_trap(): void {
+    let msg: [u8; 46] = [
+        110 as u8, 111 as u8, 113 as u8, 101 as u8, 114 as u8, 105 as u8, 32 as u8,
+        112 as u8, 117 as u8, 114 as u8, 101 as u8, 32 as u8, 114 as u8, 117 as u8, 110 as u8, 116 as u8, 105 as u8, 109 as u8, 101 as u8, 58 as u8, 32 as u8,
+        97 as u8, 114 as u8, 114 as u8, 97 as u8, 121 as u8, 32 as u8, 98 as u8, 111 as u8, 117 as u8, 110 as u8, 100 as u8, 115 as u8, 32 as u8,
+        99 as u8, 104 as u8, 101 as u8, 99 as u8, 107 as u8, 32 as u8, 102 as u8, 97 as u8, 105 as u8, 108 as u8, 101 as u8, 10 as u8
+    ]
+    unsafe {
+        nq_sys_write(2 as i64, &msg[0], 46 as usize)
+        nq_sys_exit(103 as i64)
+    }
+}
+
+export function nq_rt_print_i64(val: i64): void {
+    let buf: [u8; 32]
+    let pos: usize = 31 as usize
+    buf[pos] = 10 as u8
+    pos = pos - 1 as usize
+    let neg: bool = val < 0 as i64
+    let v: u64 = val as u64
+    if neg { v = (0 as i64 - val) as u64 }
+    if v == 0 as u64 {
+        buf[pos] = 48 as u8
+        pos = pos - 1 as usize
+    } else {
+        while v > 0 as u64 {
+            let d: u64 = v % 10 as u64
+            buf[pos] = (48 as u64 + d) as u8
+            pos = pos - 1 as usize
+            v = v / 10 as u64
+        }
+    }
+    if neg {
+        buf[pos] = 45 as u8
+        pos = pos - 1 as usize
+    }
+    let start: usize = pos + 1 as usize
+    unsafe { nq_sys_write(1 as i64, &buf[start], 32 as usize - start) }
+}

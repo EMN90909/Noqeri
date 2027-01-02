@@ -114,6 +114,8 @@ function nqShliteCompileWithWorkspace(source: []u8, output: []u8, emitElf: bool,
     let cont: NqContinuityReport
     let contStatus: isize = nqContinuityVerifyProgram(source, fnSlice, inSlice, &cont)
     if contStatus < 0 as isize { return contStatus }
+    let verifyErr: isize = -1 as isize
+    if !nqNirVerifyProgram(fnSlice, inSlice, &verifyErr) { return -905 as isize }
 
     if !emitElf { return 0 as isize }
     if emitExec {

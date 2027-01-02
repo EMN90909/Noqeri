@@ -2,12 +2,13 @@ module noqeri.compiler.selfhost.lse
 import "ast.noqeri"
 import "continuity.noqeri"
 import "lexer.noqeri"
+import "rt_pure.noqeri"
 
-// LSE — Live State Evolution Schema Fingerprinter & Compatibility Verifier.
-// Discovers versioned records (`record FooV1 { ... }`, `record FooV2 { ... }`)
-// and `// @lse(...)` migration annotations from source, computes deterministic
-// schema fingerprints, and rejects unsafe narrowing, incompatible type changes,
-// or missing defaults without explicit migration (NQR-LSE1003 = -976).
+// LSE — Live State Evolution Schema Fingerprinter, Cross-Release Comparator & Migration Verifier.
+// Dynamically scales beyond 64 schemas / 32 fields via mmap, supports scalar, nullable,
+// pointer, slice, fixed-array, and named/nested record types, verifies executable migration
+// functions declared via `@lse(from=X, to=Y, fn=name)`, and emits/compares persistent
+// cross-release schema snapshots (`LSE1`).
 
 export function nqLseComputeFingerprint(schema: *NqLseSchema, fields: []NqLseField): u64 {
     if schema == null { return 0 as u64 }
@@ -53,13 +54,13 @@ export function nqLseComputeFingerprint(schema: *NqLseSchema, fields: []NqLseFie
 export function nqLseTypesCompatible(oldType: int, oldSize: usize, newType: int, newSize: usize): bool {
     if oldType == newType && newSize >= oldSize { return true }
     // Safe signed/unsigned widening within integer family
-    if (oldType == nqAstTypeI8() || oldType == nqAstTypeI16() || oldType == nqAstTypeI32() || oldType == nqAstTypeInt()) &&
-       (newType == nqAstTypeI16() || newType == nqAstTypeI32() || newType == nqAstTypeInt()) &&
+    if (oldType == nqAstTypeI8() || oldType == nqAstTypeI16() || oldType == nqAstTypeI32() || oldType == nqAstTypeInt() || oldType == nqAstTypeI64() || oldType == nqAstTypeIsize()) &&
+       (newType == nqAstTypeI16() || newType == nqAstTypeI32() || newType == nqAstTypeInt() || newType == nqAstTypeI64() || newType == nqAstTypeIsize()) &&
        newSize >= oldSize {
         return true
     }
-    if (oldType == nqAstTypeU8() || oldType == nqAstTypeU16() || oldType == nqAstTypeU32() || oldType == nqAstTypeU64()) &&
-       (newType == nqAstTypeU16() || newType == nqAstTypeU32() || newType == nqAstTypeU64()) &&
+    if (oldType == nqAstTypeU8() || oldType == nqAstTypeU16() || oldType == nqAstTypeU32() || oldType == nqAstTypeU64() || oldType == nqAstTypeUsize()) &&
+       (newType == nqAstTypeU16() || newType == nqAstTypeU32() || newType == nqAstTypeU64() || newType == nqAstTypeUsize()) &&
        newSize >= oldSize {
         return true
     }
@@ -68,6 +69,27 @@ export function nqLseTypesCompatible(oldType: int, oldSize: usize, newType: int,
         return true
     }
     return false
+}
+
+function nqLseFieldCompatible(of: *NqLseField, nf: *NqLseField): bool {
+    // Narrowing nullability (?T -> T) is unsafe without migration
+    if of.isNullable && !nf.isNullable { return false }
+    if of.typeCode == nqAstTypeRecord() || nf.typeCode == nqAstTypeRecord() {
+        return of.typeCode == nqAstTypeRecord() && nf.typeCode == nqAstTypeRecord() && of.typeSym == nf.typeSym
+    }
+    if of.typeCode == nqAstTypePointer() || nf.typeCode == nqAstTypePointer() {
+        return of.typeCode == nqAstTypePointer() && nf.typeCode == nqAstTypePointer() &&
+            of.elementTypeCode == nf.elementTypeCode && of.typeSym == nf.typeSym
+    }
+    if of.typeCode == nqAstTypeSlice() || nf.typeCode == nqAstTypeSlice() {
+        return of.typeCode == nqAstTypeSlice() && nf.typeCode == nqAstTypeSlice() &&
+            of.elementTypeCode == nf.elementTypeCode && of.typeSym == nf.typeSym
+    }
+    if of.typeCode == nqAstTypeArray() || nf.typeCode == nqAstTypeArray() {
+        return of.typeCode == nqAstTypeArray() && nf.typeCode == nqAstTypeArray() &&
+            of.elementTypeCode == nf.elementTypeCode && of.typeSym == nf.typeSym && nf.byteSize >= of.byteSize
+    }
+    return nqLseTypesCompatible(of.typeCode, of.byteSize, nf.typeCode, nf.byteSize)
 }
 
 export function nqLseVerifyEvolution(oldSchema: *NqLseSchema, oldFields: []NqLseField,
@@ -86,12 +108,7 @@ export function nqLseVerifyEvolution(oldSchema: *NqLseSchema, oldFields: []NqLse
             let of: *NqLseField = &oldFields[oi]
             if of.nameSym == nf.nameSym {
                 found = true
-                // Narrowing nullability (?T -> T) is unsafe without migration
-                if of.isNullable && !nf.isNullable {
-                    compatible = false
-                } else if nqLseTypesCompatible(of.typeCode, of.byteSize, nf.typeCode, nf.byteSize) {
-                    compatible = true
-                }
+                compatible = nqLseFieldCompatible(of, nf)
                 break
             }
             oi = oi + 1 as usize
@@ -136,27 +153,14 @@ function nqLseHashIdent(src: []u8, start: usize, end: usize): u64 {
     return h
 }
 
-function nqLseEqLit(src: []u8, start: usize, end: usize, lit: []u8): bool {
-    if end - start != len(lit) || end > len(src) { return false }
-    let i: usize = 0 as usize
-    while i < len(lit) {
-        if src[start + i] != lit[i] { return false }
-        i = i + 1 as usize
-    }
-    return true
-}
-
-function nqLseParseType(src: []u8, start: usize, end: usize, outSize: *usize, outNullable: *bool): int {
+function nqLseParseScalarType(src: []u8, start: usize, end: usize, outSize: *usize, outTypeSym: *u64): int {
     let s: usize = start
-    if outNullable != null { outNullable[0] = false }
-    if s < end && src[s] == 63 as u8 {
-        if outNullable != null { outNullable[0] = true }
-        s = s + 1 as usize
-    }
-    let n: usize = end - s
-    if end > len(src) || n == 0 as usize { outSize[0] = 8 as usize return nqAstTypeUnknown() }
-    if src[s] == 42 as u8 { outSize[0] = 8 as usize return nqAstTypePointer() }
-    if n >= 2 as usize && src[s] == 91 as u8 && src[s + 1 as usize] == 93 as u8 { outSize[0] = 16 as usize return nqAstTypeSlice() }
+    let e: usize = end
+    while s < e && (src[s] == 32 as u8 || src[s] == 9 as u8) { s = s + 1 as usize }
+    while e > s && (src[e - 1 as usize] == 32 as u8 || src[e - 1 as usize] == 9 as u8) { e = e - 1 as usize }
+    let n: usize = e - s
+    if outTypeSym != null { outTypeSym[0] = 0 as u64 }
+    if e > len(src) || n == 0 as usize { outSize[0] = 8 as usize return nqAstTypeUnknown() }
     if n == 2 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 56 as u8 { outSize[0] = 1 as usize return nqAstTypeI8() }
     if n == 3 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 49 as u8 && src[s + 2 as usize] == 54 as u8 { outSize[0] = 2 as usize return nqAstTypeI16() }
     if n == 3 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 51 as u8 && src[s + 2 as usize] == 50 as u8 { outSize[0] = 4 as usize return nqAstTypeI32() }
@@ -164,6 +168,10 @@ function nqLseParseType(src: []u8, start: usize, end: usize, outSize: *usize, ou
        (n == 3 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 110 as u8 && src[s + 2 as usize] == 116 as u8) {
         outSize[0] = 8 as usize
         return nqAstTypeInt()
+    }
+    if n == 5 as usize && src[s] == 105 as u8 && src[s + 1 as usize] == 115 as u8 && src[s + 2 as usize] == 105 as u8 && src[s + 3 as usize] == 122 as u8 && src[s + 4 as usize] == 101 as u8 {
+        outSize[0] = 8 as usize
+        return nqAstTypeIsize()
     }
     if n == 2 as usize && src[s] == 117 as u8 && src[s + 1 as usize] == 56 as u8 { outSize[0] = 1 as usize return nqAstTypeU8() }
     if n == 3 as usize && src[s] == 117 as u8 && src[s + 1 as usize] == 49 as u8 && src[s + 2 as usize] == 54 as u8 { outSize[0] = 2 as usize return nqAstTypeU16() }
@@ -190,8 +198,64 @@ function nqLseParseType(src: []u8, start: usize, end: usize, outSize: *usize, ou
         outSize[0] = 16 as usize
         return nqAstTypeString()
     }
+    // Named / nested record type: preserve exact type name hash in outTypeSym
+    if outTypeSym != null { outTypeSym[0] = nqLseHashIdent(src, s, e) }
     outSize[0] = 8 as usize
-    return nqAstTypeUnknown()
+    return nqAstTypeRecord()
+}
+
+function nqLseParseTypeFull(src: []u8, start: usize, end: usize, outSize: *usize, outNullable: *bool, outElemCode: *int, outTypeSym: *u64): int {
+    let s: usize = start
+    if outNullable != null { outNullable[0] = false }
+    if outElemCode != null { outElemCode[0] = 0 }
+    if outTypeSym != null { outTypeSym[0] = 0 as u64 }
+    if s < end && src[s] == 63 as u8 {
+        if outNullable != null { outNullable[0] = true }
+        s = s + 1 as usize
+    }
+    let n: usize = end - s
+    if end > len(src) || n == 0 as usize { outSize[0] = 8 as usize return nqAstTypeUnknown() }
+    if src[s] == 42 as u8 {
+        let eSz: usize = 8 as usize
+        let eSym: u64 = 0 as u64
+        let etc: int = nqLseParseScalarType(src, s + 1 as usize, end, &eSz, &eSym)
+        if outElemCode != null { outElemCode[0] = etc }
+        if outTypeSym != null { outTypeSym[0] = eSym }
+        outSize[0] = 8 as usize
+        return nqAstTypePointer()
+    }
+    if n >= 2 as usize && src[s] == 91 as u8 && src[s + 1 as usize] == 93 as u8 {
+        let eSz: usize = 8 as usize
+        let eSym: u64 = 0 as u64
+        let etc: int = nqLseParseScalarType(src, s + 2 as usize, end, &eSz, &eSym)
+        if outElemCode != null { outElemCode[0] = etc }
+        if outTypeSym != null { outTypeSym[0] = eSym }
+        outSize[0] = 16 as usize
+        return nqAstTypeSlice()
+    }
+    // Fixed array: [T; N]
+    if n >= 4 as usize && src[s] == 91 as u8 && src[end - 1 as usize] == 93 as u8 {
+        let semi: usize = s + 1 as usize
+        while semi < end - 1 as usize && src[semi] != 59 as u8 { semi = semi + 1 as usize }
+        if semi < end - 1 as usize {
+            let eSz: usize = 8 as usize
+            let eSym: u64 = 0 as u64
+            let etc: int = nqLseParseScalarType(src, s + 1 as usize, semi, &eSz, &eSym)
+            let p: usize = semi + 1 as usize
+            while p < end - 1 as usize && (src[p] == 32 as u8 || src[p] == 9 as u8) { p = p + 1 as usize }
+            let count: usize = 0 as usize
+            while p < end - 1 as usize && src[p] >= 48 as u8 && src[p] <= 57 as u8 {
+                count = count * 10 as usize + (src[p] - 48 as u8) as usize
+                p = p + 1 as usize
+            }
+            if count == 0 as usize { count = 1 as usize }
+            if outElemCode != null { outElemCode[0] = etc }
+            if outTypeSym != null { outTypeSym[0] = eSym }
+            outSize[0] = eSz * count
+            return nqAstTypeArray()
+        }
+    }
+    return nqLseParseScalarType(src, s, end, outSize, outTypeSym)
 }
 
 function nqLseHasMigrationMarker(src: []u8): bool {
@@ -199,9 +263,38 @@ function nqLseHasMigrationMarker(src: []u8): bool {
     return nqContinuityFindDirective(src, 0 as usize, slice(pat)) < len(src)
 }
 
+function nqLseHasFunctionDefined(src: []u8, fnStart: usize, fnEnd: usize): bool {
+    if fnEnd <= fnStart || fnEnd > len(src) { return false }
+    let fnNameLen: usize = fnEnd - fnStart
+    let fnKw: [u8; 8] = [102 as u8, 117 as u8, 110 as u8, 99 as u8, 116 as u8, 105 as u8, 111 as u8, 110 as u8]
+    let fnShort: [u8; 2] = [102 as u8, 110 as u8]
+    let i: usize = 0 as usize
+    let n: usize = len(src)
+    while i < n {
+        let tok: NqToken
+        let next: usize = nqCompilerNextToken(src, i, &tok)
+        if next <= i || tok.kind == nqTokenEof() { break }
+        i = next
+        if tok.kind == nqTokenIdentifier() && (nqTokenTextEqual(src, &tok, slice(fnKw)) || nqTokenTextEqual(src, &tok, slice(fnShort))) {
+            let nt: NqToken
+            let n2: usize = nqCompilerNextToken(src, next, &nt)
+            if n2 > next && nt.kind == nqTokenIdentifier() && (nt.end - nt.start) == fnNameLen {
+                let eq: bool = true
+                let k: usize = 0 as usize
+                while k < fnNameLen {
+                    if src[nt.start + k] != src[fnStart + k] { eq = false break }
+                    k = k + 1 as usize
+                }
+                if eq { return true }
+            }
+        }
+    }
+    return false
+}
+
 function nqLseHasTransitionMarker(src: []u8, fromVer: u32, toVer: u32): bool {
     if nqLseHasMigrationMarker(src) { return true }
-    // Also match per-transition @lse(from=X,to=Y) or @lse(from=X, to=Y)
+    // Match @lse(from=X, to=Y) or @lse(from=X, to=Y, fn=migrate_name)
     let pat: [u8; 10] = [64 as u8, 108 as u8, 115 as u8, 101 as u8, 40 as u8, 102 as u8, 114 as u8, 111 as u8, 109 as u8, 61 as u8]
     let pos: usize = nqContinuityFindDirective(src, 0 as usize, slice(pat))
     while pos < len(src) {
@@ -219,23 +312,323 @@ function nqLseHasTransitionMarker(src: []u8, fromVer: u32, toVer: u32): bool {
                 tVal = tVal * (10 as u32) + ((src[j] - 48 as u8) as u32)
                 j = j + 1 as usize
             }
-            if fVal == fromVer && tVal == toVer { return true }
+            if fVal == fromVer && tVal == toVer {
+                while j < len(src) && (src[j] == 44 as u8 || src[j] == 32 as u8) { j = j + 1 as usize }
+                if j + 3 as usize <= len(src) && src[j] == 102 as u8 && src[j + 1 as usize] == 110 as u8 && src[j + 2 as usize] == 61 as u8 {
+                    let fnStart: usize = j + 3 as usize
+                    let fnEnd: usize = fnStart
+                    while fnEnd < len(src) && src[fnEnd] != 41 as u8 && src[fnEnd] != 44 as u8 && src[fnEnd] != 32 as u8 && src[fnEnd] != 10 as u8 && src[fnEnd] != 13 as u8 {
+                        fnEnd = fnEnd + 1 as usize
+                    }
+                    if nqLseHasFunctionDefined(src, fnStart, fnEnd) { return true }
+                } else {
+                    return true
+                }
+            }
         }
         pos = nqContinuityFindDirective(src, j, slice(pat))
     }
     return false
 }
 
+function nqLseAllocBytes(bytes: usize): *u8 {
+    let p: *u8 = null
+    unsafe { p = nq_sys_mmap(null, bytes, 3 as i64, 34 as i64, -1 as i64, 0 as i64) }
+    return p
+}
+
+function nqLseFreeBytes(p: *u8, bytes: usize): void {
+    if p != null && bytes > 0 as usize {
+        unsafe { nq_sys_munmap(p, bytes) }
+    }
+}
+
 export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport): isize {
-    // Store up to 64 versioned schemas (each up to 32 fields -> flat 2048 NqLseField array)
-    let schemas: [NqLseSchema; 64]
-    let fields: [NqLseField; 2048]
+    // Dynamically allocated schema and field tables (no 64-schema or 32-field ceilings)
+    let schemaCap: usize = 256 as usize
+    let fieldCap: usize = 4096 as usize
+    let tmpS: [NqLseSchema; 2]
+    let tmpF: [NqLseField; 2]
+    let schemaElemSize: usize = 64 as usize
+    let fieldElemSize: usize = 80 as usize
+    unsafe {
+        let s0: *NqLseSchema = &tmpS[0]
+        let s1: *NqLseSchema = &tmpS[1]
+        schemaElemSize = (s1 as usize) - (s0 as usize)
+        let f0: *NqLseField = &tmpF[0]
+        let f1: *NqLseField = &tmpF[1]
+        fieldElemSize = (f1 as usize) - (f0 as usize)
+    }
+    let schemaBytes: usize = schemaCap * schemaElemSize
+    let offBytes: usize = schemaCap * 8 as usize
+    let sideBytes: usize = schemaCap * 8 as usize
+    let fieldBytes: usize = fieldCap * fieldElemSize
+
+    let sMem: *u8 = nqLseAllocBytes(schemaBytes)
+    let oMem: *u8 = nqLseAllocBytes(offBytes)
+    let sdMem: *u8 = nqLseAllocBytes(sideBytes)
+    let fMem: *u8 = nqLseAllocBytes(fieldBytes)
+    if sMem == null || oMem == null || sdMem == null || fMem == null {
+        nqLseFreeBytes(sMem, schemaBytes)
+        nqLseFreeBytes(oMem, offBytes)
+        nqLseFreeBytes(sdMem, sideBytes)
+        nqLseFreeBytes(fMem, fieldBytes)
+        return nqContErrLse()
+    }
+    let schemas: []NqLseSchema = slice(sMem as *NqLseSchema, schemaCap)
+    let schemaOffs: []usize = slice(oMem as *usize, schemaCap)
+    let schemaSides: []usize = slice(sdMem as *usize, schemaCap)
+    let fields: []NqLseField = slice(fMem as *NqLseField, fieldCap)
     let schemaCount: usize = 0 as usize
+    let totalFields: usize = 0 as usize
     let hasMigration: bool = nqLseHasMigrationMarker(source)
+
+    // Optional lock boundary directive (`// @lse-lock-boundary`) separates previous-release locked schemas from current-release schemas
+    let lockMarker: [u8; 18] = [64 as u8, 108 as u8, 115 as u8, 101 as u8, 45 as u8, 108 as u8, 111 as u8, 99 as u8, 107 as u8, 45 as u8, 98 as u8, 111 as u8, 117 as u8, 110 as u8, 100 as u8, 97 as u8, 114 as u8, 121 as u8]
+    let lockBoundaryPos: usize = nqContinuityFindDirective(source, 0 as usize, slice(lockMarker))
 
     let i: usize = 0 as usize
     let n: usize = len(source)
     let recKw: [u8; 6] = [114 as u8, 101 as u8, 99 as u8, 111 as u8, 114 as u8, 100 as u8]
+    let status: isize = 0 as isize
+    while i < n && status == 0 as isize {
+        let tok: NqToken
+        let next: usize = nqCompilerNextToken(source, i, &tok)
+        if next <= i || tok.kind == nqTokenEof() { break }
+        i = next
+        if tok.kind == nqTokenIdentifier() && nqTokenTextEqual(source, &tok, slice(recKw)) {
+            let name: NqToken
+            let nameNext: usize = nqCompilerNextToken(source, next, &name)
+            if nameNext <= next || name.kind != nqTokenIdentifier() { continue }
+            let brace: NqToken
+            nqCompilerNextToken(source, nameNext, &brace)
+            if brace.first != 123 as u8 { continue }
+            let nameStart: usize = name.start
+            let nameEnd: usize = name.end
+            let vPos: usize = nameEnd
+            while vPos > nameStart && source[vPos - 1 as usize] >= 48 as u8 && source[vPos - 1 as usize] <= 57 as u8 {
+                vPos = vPos - 1 as usize
+            }
+            if vPos < nameEnd && vPos > nameStart + 1 as usize && source[vPos - 1 as usize] == 86 as u8 {
+                let ver: u32 = 0 as u32
+                let vp: usize = vPos
+                while vp < nameEnd {
+                    let digit: u32 = (source[vp] - 48 as u8) as u32
+                    if ver > 429496729 as u32 || (ver == 429496729 as u32 && digit > 5 as u32) { status = nqContErrLse() break }
+                    ver = ver * (10 as u32) + digit
+                    vp = vp + 1 as usize
+                }
+                if status < 0 as isize { break }
+                let baseSym: u64 = nqLseHashIdent(source, nameStart, vPos - 1 as usize)
+                let bracePos: usize = brace.start
+                if bracePos < n {
+                    // Grow schema tables dynamically if needed
+                    if schemaCount >= schemaCap {
+                        let newCap: usize = schemaCap * 2 as usize
+                        let nsBytes: usize = newCap * schemaElemSize
+                        let noBytes: usize = newCap * 8 as usize
+                        let nsdBytes: usize = newCap * 8 as usize
+                        let nsMem: *u8 = nqLseAllocBytes(nsBytes)
+                        let noMem: *u8 = nqLseAllocBytes(noBytes)
+                        let nsdMem: *u8 = nqLseAllocBytes(nsdBytes)
+                        if nsMem == null || noMem == null || nsdMem == null {
+                            nqLseFreeBytes(nsMem, nsBytes)
+                            nqLseFreeBytes(noMem, noBytes)
+                            nqLseFreeBytes(nsdMem, nsdBytes)
+                            status = nqContErrLse()
+                            break
+                        }
+                        let newSchemas: []NqLseSchema = slice(nsMem as *NqLseSchema, newCap)
+                        let newOffs: []usize = slice(noMem as *usize, newCap)
+                        let newSides: []usize = slice(nsdMem as *usize, newCap)
+                        let ci: usize = 0 as usize
+                        while ci < schemaCount {
+                            newSchemas[ci].schemaSym = schemas[ci].schemaSym
+                            newSchemas[ci].version = schemas[ci].version
+                            newSchemas[ci].fieldCount = schemas[ci].fieldCount
+                            newSchemas[ci].totalBytes = schemas[ci].totalBytes
+                            newSchemas[ci].structAlign = schemas[ci].structAlign
+                            newSchemas[ci].fingerprint = schemas[ci].fingerprint
+                            newSchemas[ci].fingerprintHi = schemas[ci].fingerprintHi
+                            newOffs[ci] = schemaOffs[ci]
+                            newSides[ci] = schemaSides[ci]
+                            ci = ci + 1 as usize
+                        }
+                        nqLseFreeBytes(sMem, schemaBytes)
+                        nqLseFreeBytes(oMem, offBytes)
+                        nqLseFreeBytes(sdMem, sideBytes)
+                        sMem = nsMem
+                        oMem = noMem
+                        sdMem = nsdMem
+                        schemaBytes = nsBytes
+                        offBytes = noBytes
+                        sideBytes = nsdBytes
+                        schemaCap = newCap
+                        schemas = newSchemas
+                        schemaOffs = newOffs
+                        schemaSides = newSides
+                    }
+
+                    let sIdx: usize = schemaCount
+                    let fBase: usize = totalFields
+                    schemas[sIdx].schemaSym = baseSym
+                    schemas[sIdx].version = ver
+                    schemas[sIdx].fieldCount = 0 as usize
+                    schemaOffs[sIdx] = fBase
+                    let curSide: usize = 0 as usize
+                    if lockBoundaryPos < n && nameStart > lockBoundaryPos { curSide = 1 as usize }
+                    schemaSides[sIdx] = curSide
+
+                    let j: usize = bracePos + 1 as usize
+                    while j < n && source[j] != 125 as u8 && status == 0 as isize {
+                        while j < n && (source[j] == 32 as u8 || source[j] == 9 as u8 || source[j] == 10 as u8 || source[j] == 13 as u8 || source[j] == 59 as u8) {
+                            j = j + 1 as usize
+                        }
+                        if j >= n || source[j] == 125 as u8 { break }
+                        let fStart: usize = j
+                        while j < n && source[j] != 58 as u8 && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
+                        if j < n && source[j] == 58 as u8 {
+                            let fEnd: usize = j
+                            while fEnd > fStart && (source[fEnd - 1 as usize] == 32 as u8 || source[fEnd - 1 as usize] == 9 as u8) { fEnd = fEnd - 1 as usize }
+                            j = j + 1 as usize
+                            while j < n && (source[j] == 32 as u8 || source[j] == 9 as u8) { j = j + 1 as usize }
+                            let tStart: usize = j
+                            let inBracket: bool = false
+                            while j < n && source[j] != 10 as u8 && source[j] != 13 as u8 && source[j] != 125 as u8 && source[j] != 61 as u8 && source[j] != 47 as u8 {
+                                if source[j] == 91 as u8 { inBracket = true }
+                                else if source[j] == 93 as u8 { inBracket = false }
+                                else if !inBracket && (source[j] == 32 as u8 || source[j] == 9 as u8 || source[j] == 59 as u8) { break }
+                                j = j + 1 as usize
+                            }
+                            let tEnd: usize = j
+                            let hasDef: bool = false
+                            while j < n && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 {
+                                if source[j] == 61 as u8 { hasDef = true }
+                                j = j + 1 as usize
+                            }
+                            if fEnd > fStart && tEnd > tStart {
+                                // Grow field table dynamically if needed
+                                if totalFields >= fieldCap {
+                                    let newFCap: usize = fieldCap * 2 as usize
+                                    let nfBytes: usize = newFCap * fieldElemSize
+                                    let nfMem: *u8 = nqLseAllocBytes(nfBytes)
+                                    if nfMem == null { status = nqContErrLse() break }
+                                    let newFields: []NqLseField = slice(nfMem as *NqLseField, newFCap)
+                                    let fi: usize = 0 as usize
+                                    while fi < totalFields {
+                                        newFields[fi].nameSym = fields[fi].nameSym
+                                        newFields[fi].typeCode = fields[fi].typeCode
+                                        newFields[fi].typeSym = fields[fi].typeSym
+                                        newFields[fi].elementTypeCode = fields[fi].elementTypeCode
+                                        newFields[fi].byteSize = fields[fi].byteSize
+                                        newFields[fi].byteAlign = fields[fi].byteAlign
+                                        newFields[fi].byteOffset = fields[fi].byteOffset
+                                        newFields[fi].hasDefault = fields[fi].hasDefault
+                                        newFields[fi].isNullable = fields[fi].isNullable
+                                        fi = fi + 1 as usize
+                                    }
+                                    nqLseFreeBytes(fMem, fieldBytes)
+                                    fMem = nfMem
+                                    fieldBytes = nfBytes
+                                    fieldCap = newFCap
+                                    fields = newFields
+                                }
+                                let fSlot: usize = totalFields
+                                let sz: usize = 8 as usize
+                                let isNull: bool = false
+                                let elemCode: int = 0
+                                let tSym: u64 = 0 as u64
+                                let tc: int = nqLseParseTypeFull(source, tStart, tEnd, &sz, &isNull, &elemCode, &tSym)
+                                fields[fSlot].nameSym = nqLseHashIdent(source, fStart, fEnd)
+                                fields[fSlot].typeCode = tc
+                                fields[fSlot].typeSym = tSym
+                                fields[fSlot].elementTypeCode = elemCode
+                                fields[fSlot].byteSize = sz
+                                let al: usize = sz
+                                if al > 8 as usize { al = 8 as usize }
+                                fields[fSlot].byteAlign = al
+                                fields[fSlot].byteOffset = 0 as usize
+                                fields[fSlot].hasDefault = hasDef
+                                fields[fSlot].isNullable = isNull
+                                totalFields = totalFields + 1 as usize
+                                schemas[sIdx].fieldCount = schemas[sIdx].fieldCount + 1 as usize
+                            }
+                        } else {
+                            while j < n && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
+                        }
+                    }
+                    if status < 0 as isize { break }
+
+                    let curSlice: []NqLseField = slice(&fields[fBase], schemas[sIdx].fieldCount)
+                    nqLseComputeFingerprint(&schemas[sIdx], curSlice)
+                    if rep != null { rep.schemasVerified = rep.schemasVerified + 1 as usize }
+
+                    // Compare against any prior version of the same baseSym
+                    let pi: usize = 0 as usize
+                    while pi < sIdx {
+                        if schemas[pi].schemaSym == baseSym {
+                            if schemas[pi].version == ver {
+                                // Identical schema across a persisted release lock boundary is valid; same-file duplicate or mutated released version fails closed
+                                if schemaSides[pi] == curSide ||
+                                   schemas[pi].fingerprint != schemas[sIdx].fingerprint ||
+                                   schemas[pi].fingerprintHi != schemas[sIdx].fingerprintHi {
+                                    status = nqContErrLse()
+                                    break
+                                }
+                            } else {
+                                let prevSlice: []NqLseField = slice(&fields[schemaOffs[pi]], schemas[pi].fieldCount)
+                                let ev: isize = 0 as isize
+                                if schemas[pi].version < ver {
+                                    let canMig: bool = hasMigration || nqLseHasTransitionMarker(source, schemas[pi].version, ver)
+                                    ev = nqLseVerifyEvolution(&schemas[pi], prevSlice, &schemas[sIdx], curSlice, canMig)
+                                } else {
+                                    let canMig: bool = hasMigration || nqLseHasTransitionMarker(source, ver, schemas[pi].version)
+                                    ev = nqLseVerifyEvolution(&schemas[sIdx], curSlice, &schemas[pi], prevSlice, canMig)
+                                }
+                                if ev < 0 as isize { status = ev break }
+                            }
+                        }
+                        pi = pi + 1 as usize
+                    }
+                    if status < 0 as isize { break }
+                    schemaCount = schemaCount + 1 as usize
+                    i = j + 1 as usize
+                }
+            }
+        }
+    }
+    nqLseFreeBytes(sMem, schemaBytes)
+    nqLseFreeBytes(oMem, offBytes)
+    nqLseFreeBytes(sdMem, sideBytes)
+    nqLseFreeBytes(fMem, fieldBytes)
+    return status
+}
+
+function nqLsePutBytes(dst: []u8, pos: *usize, src: []u8, s: usize, e: usize): bool {
+    let i: usize = s
+    while i < e {
+        if pos[0] >= len(dst) { return false }
+        dst[pos[0]] = src[i]
+        pos[0] = pos[0] + 1 as usize
+        i = i + 1 as usize
+    }
+    return true
+}
+
+// Emit a persistent cross-release schema snapshot containing all versioned records
+// discovered in `source`. Later releases pass this lock file with `--schema-lock`
+// to verify cross-release evolution and detect in-place mutation of shipped versions.
+export function nqLseEmitSnapshot(source: []u8, out: []u8): isize {
+    let pos: usize = 0 as usize
+    let hdr: [u8; 27] = [
+        47 as u8, 47 as u8, 32 as u8, 78 as u8, 81 as u8, 76 as u8, 83 as u8, 69 as u8, 49 as u8, 32 as u8,
+        115 as u8, 99 as u8, 104 as u8, 101 as u8, 109 as u8, 97 as u8, 32 as u8, 115 as u8, 110 as u8, 97 as u8,
+        112 as u8, 115 as u8, 104 as u8, 111 as u8, 116 as u8, 10 as u8, 0 as u8
+    ]
+    if !nqLsePutBytes(out, &pos, slice(hdr), 0 as usize, 26 as usize) { return -2 as isize }
+    let recKw: [u8; 6] = [114 as u8, 101 as u8, 99 as u8, 111 as u8, 114 as u8, 100 as u8]
+    let i: usize = 0 as usize
+    let n: usize = len(source)
     while i < n {
         let tok: NqToken
         let next: usize = nqCompilerNextToken(source, i, &tok)
@@ -250,132 +643,22 @@ export function nqLseVerifySourceSchemas(source: []u8, rep: *NqContinuityReport)
             if brace.first != 123 as u8 { continue }
             let nameStart: usize = name.start
             let nameEnd: usize = name.end
-            // Check for V<digits> suffix (e.g. StateV1, StateV2, StateV12)
             let vPos: usize = nameEnd
             while vPos > nameStart && source[vPos - 1 as usize] >= 48 as u8 && source[vPos - 1 as usize] <= 57 as u8 {
                 vPos = vPos - 1 as usize
             }
             if vPos < nameEnd && vPos > nameStart + 1 as usize && source[vPos - 1 as usize] == 86 as u8 {
-                let ver: u32 = 0 as u32
-                let vp: usize = vPos
-                while vp < nameEnd {
-                    let digit: u32 = (source[vp] - 48 as u8) as u32
-                    if ver > 429496729 as u32 || (ver == 429496729 as u32 && digit > 5 as u32) { return nqContErrLse() }
-                    ver = ver * (10 as u32) + digit
-                    vp = vp + 1 as usize
-                }
-                let baseSym: u64 = nqLseHashIdent(source, nameStart, vPos - 1 as usize)
-                let bracePos: usize = brace.start
-                if bracePos < n {
-                    if schemaCount >= 64 as usize { return nqContErrLse() }
-                    let sIdx: usize = schemaCount
-                    schemas[sIdx].schemaSym = baseSym
-                    schemas[sIdx].version = ver
-                    schemas[sIdx].fieldCount = 0 as usize
-                    let j: usize = bracePos + 1 as usize
-                    while j < n && source[j] != 125 as u8 {
-                        while j < n && (source[j] == 32 as u8 || source[j] == 9 as u8 || source[j] == 10 as u8 || source[j] == 13 as u8 || source[j] == 59 as u8) {
-                            j = j + 1 as usize
-                        }
-                        if j >= n || source[j] == 125 as u8 { break }
-                        let fStart: usize = j
-                        while j < n && source[j] != 58 as u8 && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
-                        if j < n && source[j] == 58 as u8 {
-                            let fEnd: usize = j
-                            while fEnd > fStart && (source[fEnd - 1 as usize] == 32 as u8 || source[fEnd - 1 as usize] == 9 as u8) { fEnd = fEnd - 1 as usize }
-                            j = j + 1 as usize
-                            while j < n && (source[j] == 32 as u8 || source[j] == 9 as u8) { j = j + 1 as usize }
-                            let tStart: usize = j
-                            while j < n && source[j] != 32 as u8 && source[j] != 9 as u8 && source[j] != 59 as u8 && source[j] != 61 as u8 && source[j] != 10 as u8 && source[j] != 13 as u8 && source[j] != 125 as u8 && source[j] != 47 as u8 {
-                                j = j + 1 as usize
-                            }
-                            let tEnd: usize = j
-                            let hasDef: bool = false
-                            while j < n && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 {
-                                if source[j] == 61 as u8 { hasDef = true }
-                                j = j + 1 as usize
-                            }
-                            let fc: usize = schemas[sIdx].fieldCount
-                            if fc >= 32 as usize { return nqContErrLse() }
-                            if fEnd > fStart && tEnd > tStart {
-                                let fSlot: usize = sIdx * 32 as usize + fc
-                                let sz: usize = 8 as usize
-                                let isNull: bool = false
-                                let tc: int = nqLseParseType(source, tStart, tEnd, &sz, &isNull)
-                                fields[fSlot].nameSym = nqLseHashIdent(source, fStart, fEnd)
-                                fields[fSlot].typeCode = tc
-                                fields[fSlot].typeSym = 0 as u64
-                                fields[fSlot].elementTypeCode = 0
-                                fields[fSlot].byteSize = sz
-                                let al: usize = sz
-                                if al > 8 as usize { al = 8 as usize }
-                                fields[fSlot].byteAlign = al
-                                fields[fSlot].byteOffset = 0 as usize
-                                fields[fSlot].hasDefault = hasDef
-                                fields[fSlot].isNullable = isNull
-                                schemas[sIdx].fieldCount = fc + 1 as usize
-                            }
-                        } else {
-                            while j < n && source[j] != 59 as u8 && source[j] != 10 as u8 && source[j] != 125 as u8 { j = j + 1 as usize }
-                        }
-                    }
-                    let curFields: [NqLseField; 32]
-                    let cf: usize = 0 as usize
-                    while cf < schemas[sIdx].fieldCount {
-                        let cSlot: usize = sIdx * 32 as usize + cf
-                        curFields[cf].nameSym = fields[cSlot].nameSym
-                        curFields[cf].typeCode = fields[cSlot].typeCode
-                        curFields[cf].typeSym = fields[cSlot].typeSym
-                        curFields[cf].elementTypeCode = fields[cSlot].elementTypeCode
-                        curFields[cf].byteSize = fields[cSlot].byteSize
-                        curFields[cf].byteAlign = fields[cSlot].byteAlign
-                        curFields[cf].byteOffset = fields[cSlot].byteOffset
-                        curFields[cf].hasDefault = fields[cSlot].hasDefault
-                        curFields[cf].isNullable = fields[cSlot].isNullable
-                        cf = cf + 1 as usize
-                    }
-                    let curSlice: []NqLseField = slice(curFields, schemas[sIdx].fieldCount)
-                    nqLseComputeFingerprint(&schemas[sIdx], curSlice)
-                    if rep != null { rep.schemasVerified = rep.schemasVerified + 1 as usize }
-
-                    // Compare against any prior version of the same baseSym
-                    let pi: usize = 0 as usize
-                    while pi < sIdx {
-                        if schemas[pi].schemaSym == baseSym {
-                            if schemas[pi].version == ver { return nqContErrLse() }
-                            let prevFields: [NqLseField; 32]
-                            let pf: usize = 0 as usize
-                            while pf < schemas[pi].fieldCount {
-                                let pSlot: usize = pi * 32 as usize + pf
-                                prevFields[pf].nameSym = fields[pSlot].nameSym
-                                prevFields[pf].typeCode = fields[pSlot].typeCode
-                                prevFields[pf].typeSym = fields[pSlot].typeSym
-                                prevFields[pf].elementTypeCode = fields[pSlot].elementTypeCode
-                                prevFields[pf].byteSize = fields[pSlot].byteSize
-                                prevFields[pf].byteAlign = fields[pSlot].byteAlign
-                                prevFields[pf].byteOffset = fields[pSlot].byteOffset
-                                prevFields[pf].hasDefault = fields[pSlot].hasDefault
-                                prevFields[pf].isNullable = fields[pSlot].isNullable
-                                pf = pf + 1 as usize
-                            }
-                            let prevSlice: []NqLseField = slice(prevFields, schemas[pi].fieldCount)
-                            let ev: isize = 0 as isize
-                            if schemas[pi].version < ver {
-                                let canMig: bool = hasMigration || nqLseHasTransitionMarker(source, schemas[pi].version, ver)
-                                ev = nqLseVerifyEvolution(&schemas[pi], prevSlice, &schemas[sIdx], curSlice, canMig)
-                            } else {
-                                let canMig: bool = hasMigration || nqLseHasTransitionMarker(source, ver, schemas[pi].version)
-                                ev = nqLseVerifyEvolution(&schemas[sIdx], curSlice, &schemas[pi], prevSlice, canMig)
-                            }
-                            if ev < 0 as isize { return ev }
-                        }
-                        pi = pi + 1 as usize
-                    }
-                    schemaCount = schemaCount + 1 as usize
-                    i = j + 1 as usize
+                let endB: usize = brace.start
+                while endB < n && source[endB] != 125 as u8 { endB = endB + 1 as usize }
+                if endB < n {
+                    if !nqLsePutBytes(out, &pos, source, tok.start, endB + 1 as usize) { return -2 as isize }
+                    if pos >= len(out) { return -2 as isize }
+                    out[pos] = 10 as u8
+                    pos = pos + 1 as usize
+                    i = endB + 1 as usize
                 }
             }
         }
     }
-    return 0 as isize
+    return pos as isize
 }

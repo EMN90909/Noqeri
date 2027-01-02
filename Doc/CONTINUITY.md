@@ -12,31 +12,34 @@ REV (`rev.noqeri`) and ROC (`roc.noqeri`) share a single canonical effect-catego
 ## Subsystems
 
 1. **ROC — Resource & Operational Contracts (`roc.noqeri`)**
-   - Parses `// @roc(caps=...)` source contracts and computes interprocedural call-graph capability closure (including recursive functions and SCCs).
+   - Parses `// @roc(caps=..., mem=..., tasks=..., replay=true)` source contracts and computes interprocedural call-graph capability closure (including recursive functions and SCCs) using dynamically sized `mmap` hash tables.
    - Contract is one standalone line-comment directive; duplicate contracts and unknown capability names are rejected. Strings and block comments cannot grant capabilities.
-   - Rejects unauthorized or unknown capabilities with `NQR-ROC1002` (`-975`).
+   - Enforces static compile-time capability contracts, `mem=` stack-allocation byte budgets, `tasks=` static spawn-site budgets, `file_open`/`file_close` release balance, and `replay=true` FFI restrictions; rejects violations with `NQR-ROC1002` (`-975`).
 
 2. **LSE — Live State Evolution (`lse.noqeri`)**
-   - Discovers versioned records (`record StateV1 { ... }`, `record StateV2 { ... }`) and `// @lse(migrate=true)` annotations from `.noqeri` source.
-   - Compares versions independent of declaration order, including semicolon-separated fields. Computes deterministic 64-bit schema fingerprints and checks widening, defaulted new fields, or an explicit migration declaration (`NQR-LSE1003` / `-976`).
+   - Discovers versioned records (`record StateV1 { ... }`, `record StateV2 { ... }`) using dynamically growable `mmap` tables (no 64-schema or 32-field limits).
+   - Supports scalars (`i8..i64`, `u8..u64`, `int`, `isize`, `usize`, `f32`, `f64`/`float`, `bool`, `string`), nullables (`?T`), pointers (`*T`), slices (`[]T`), fixed arrays (`[T; N]`), and named/nested record types (checked by `typeSym`).
+   - Supports cross-release schema persistence (`continuity snapshot <src> <lock>` and `--schema-lock <lock>`, integrated automatically when `lse.lock` is present in Sira projects), rejecting in-place mutation of shipped versions and incompatible evolutions without migration (`NQR-LSE1003` / `-976`).
+   - Verifies executable migration function presence when declared via `// @lse(from=X, to=Y, fn=migrate_fn)`.
 
 3. **TIB — Typed Interoperability Boundaries (`tib.noqeri`)**
-   - Validates `extern` C ABI declarations against `// @tib(own=borrowed|owned|transferred, caps=...)`.
+   - Validates `extern` C, Rust (`@abi("Rust")`), and Zig (`@abi("Zig")`) declarations against `// @tib(own=borrowed|owned|transferred, ret=..., caps=...)` using dynamically growable ownership tables (no 16- or 64-parameter ceiling).
    - Ownership annotations must immediately precede their own declaration; exact ownership tokens are counted and their directions retained. Multiline signatures are inspected.
-   - Rejects variadic foreign signatures and unannotated pointer/slice parameters (`NQR-TIB1004` / `-977`), and propagates foreign capabilities into ROC.
+   - Rejects variadic foreign signatures and unannotated pointer/slice parameters or pointer returns (`NQR-TIB1004` / `-977`), and propagates foreign capabilities into ROC.
 
 ## CLI Commands
 
 ```bash
 noqeri-stage4-native continuity selftest [--json]
-noqeri-stage4-native continuity check [--json] <source.noqeri>
+noqeri-stage4-native continuity check [--json] [--schema-lock lse.lock] <source.noqeri>
 noqeri-stage4-native continuity inspect [--json] <source.noqeri>
 noqeri-stage4-native continuity verify [--json] <source.noqeri>
+noqeri-stage4-native continuity snapshot <source.noqeri> <lse.lock>
 noqeri-stage4-native continuity explain <NQR-ROC1002|NQR-LSE1003|NQR-TIB1004>
 ```
 
 ## Boundaries of qualification
 
-- ROC verifies recognized compiler-observed capabilities; RAM and concurrency fields are metadata placeholders, not runtime quotas. It is not a sandbox or security boundary for arbitrary raw FFI.
-- LSE checks the supported scalar versioned-record schema subset; the migration marker is a declaration, not proof that a migration executes or preserves state. No automatic rollback or live database migration is supplied by this check.
-- TIB checks the tested C declaration subset and ownership annotation syntax/count; it does not prove foreign code respects ownership or qualify arbitrary aggregate ABI or Rust/Zig source ABI.
+- ROC enforces compiler-observed capabilities and static compile-time budgets (`mem=` stack allocations, `tasks=` static spawn sites, `file_open`/`file_close` balance) across all native compile entry points. It is a static verifier, not an OS runtime sandbox or cgroup memory/process quota for arbitrary native/FFI code.
+- LSE verifies versioned-record compatibility both within a codebase and across releases via persisted schema locks, and verifies declared migration function definitions (`fn=...`). Transactional state migration and rollback remain application/runtime responsibilities (qualified by executable migration/rollback tests).
+- TIB checks foreign signature ownership annotations, return-pointer ownership, ABI tags, and propagated capabilities, and is qualified against real compiled C, Rust, and Zig aggregate/pointer boundaries. A static annotation cannot formally prove that arbitrary external foreign machine code obeys ownership invariants internally.

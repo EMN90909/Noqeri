@@ -1,18 +1,19 @@
 module noqeri.compiler.selfhost.tib
 import "continuity.noqeri"
 import "lexer.noqeri"
+import "rt_pure.noqeri"
 
 // TIB — Typed Interoperability Boundaries Verifier.
-// Validates foreign C ABI signatures, parameter ownership directions
-// (rejecting unspecified ownership NQR-TIB1004 = -977), rejects variadic
-// foreign signatures, and propagates declared foreign effects into ROC
-// capability masks.
+// Validates foreign C, Rust, and Zig ABI signatures, dynamically-sized parameter
+// ownership directions (no fixed parameter ceiling; rejecting unspecified ownership
+// NQR-TIB1004 = -977), rejects variadic foreign signatures, and propagates declared
+// foreign effects into ROC capability masks.
 
 export function nqTibValidateBoundary(boundary: *NqTibBoundary, paramOwnership: []u8, rocContract: *NqRocContract): isize {
     if boundary == null { return nqContErrTib() }
     if !boundary.isCAbi && boundary.abiKind != nqTibAbiRust() && boundary.abiKind != nqTibAbiZig() { return nqContErrTib() }
     if boundary.isVariadic { return nqContErrTib() }
-    if boundary.paramCount > len(paramOwnership) || boundary.paramCount > 64 as usize {
+    if boundary.paramCount > len(paramOwnership) {
         return nqContErrTib()
     }
 
@@ -86,7 +87,14 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
     let pOwned: [u8; 5] = [111 as u8, 119 as u8, 110 as u8, 101 as u8, 100 as u8]
     let pTrans: [u8; 11] = [116 as u8, 114 as u8, 97 as u8, 110 as u8, 115 as u8, 102 as u8, 101 as u8, 114 as u8, 114 as u8, 101 as u8, 100 as u8]
 
-    while i < n {
+    let dirsCap: usize = 256 as usize
+    let dirsMem: *u8 = null
+    unsafe { dirsMem = nq_sys_mmap(null, dirsCap, 3 as i64, 34 as i64, -1 as i64, 0 as i64) }
+    if dirsMem == null { return nqContErrTib() }
+    let dirs: []u8 = slice(dirsMem, dirsCap)
+    let status: isize = 0 as isize
+
+    while i < n && status == 0 as isize {
         let tok: NqToken
         let next: usize = nqCompilerNextToken(source, i, &tok)
         if next <= i || tok.kind == nqTokenEof() { break }
@@ -125,7 +133,6 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                 while lookStart < lookEnd && (source[lookStart] == 32 as u8 || source[lookStart] == 9 as u8) { lookStart = lookStart + 1 as usize }
             } else { lookStart = lookEnd }
             let ownCount: usize = 0 as usize
-            let dirs: [u8; 64]
             let retOwn: u8 = nqContOwnUnspecified()
             let ownEq: [u8; 4] = [111 as u8, 119 as u8, 110 as u8, 61 as u8]
             let retEq: [u8; 4] = [114 as u8, 101 as u8, 116 as u8, 61 as u8]
@@ -141,7 +148,7 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                 if nqTibEqLit(source, k, slice(tibTag, 5 as usize)) {
                     let tEnd: usize = k + 5 as usize
                     while tEnd < lookEnd && source[tEnd] != 41 as u8 && source[tEnd] != 10 as u8 { tEnd = tEnd + 1 as usize }
-                    if tEnd >= lookEnd { return nqContErrTib() }
+                    if tEnd >= lookEnd { status = nqContErrTib() break }
                     let m: usize = k + 5 as usize
                     while m < tEnd {
                         while m < tEnd && (source[m] == 32 as u8 || source[m] == 9 as u8 || source[m] == 44 as u8 || source[m] == 59 as u8) { m = m + 1 as usize }
@@ -154,7 +161,20 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                             if end - m == 8 as usize && nqTibEqLit(source, m, slice(pBorr)) { direction = nqContOwnBorrowed() }
                             if end - m == 5 as usize && nqTibEqLit(source, m, slice(pOwned)) { direction = nqContOwnOwned() }
                             if end - m == 11 as usize && nqTibEqLit(source, m, slice(pTrans)) { direction = nqContOwnTransferred() }
-                            if direction == nqContOwnUnspecified() || ownCount >= 64 as usize { return nqContErrTib() }
+                            if direction == nqContOwnUnspecified() { status = nqContErrTib() break }
+                            if ownCount >= dirsCap {
+                                let newCap: usize = dirsCap * 2 as usize
+                                let newMem: *u8 = null
+                                unsafe { newMem = nq_sys_mmap(null, newCap, 3 as i64, 34 as i64, -1 as i64, 0 as i64) }
+                                if newMem == null { status = nqContErrTib() break }
+                                let newDirs: []u8 = slice(newMem, newCap)
+                                let di: usize = 0 as usize
+                                while di < ownCount { newDirs[di] = dirs[di] di = di + 1 as usize }
+                                unsafe { nq_sys_munmap(dirsMem, dirsCap) }
+                                dirsMem = newMem
+                                dirsCap = newCap
+                                dirs = newDirs
+                            }
                             dirs[ownCount] = direction
                             ownCount = ownCount + 1 as usize
                             m = end
@@ -165,12 +185,13 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                             if end - m == 8 as usize && nqTibEqLit(source, m, slice(pBorr)) { retOwn = nqContOwnBorrowed() }
                             else if end - m == 5 as usize && nqTibEqLit(source, m, slice(pOwned)) { retOwn = nqContOwnOwned() }
                             else if end - m == 11 as usize && nqTibEqLit(source, m, slice(pTrans)) { retOwn = nqContOwnTransferred() }
-                            else { return nqContErrTib() }
+                            else { status = nqContErrTib() break }
                             m = end
                         } else {
                             while m < tEnd && source[m] != 32 as u8 && source[m] != 9 as u8 && source[m] != 44 as u8 && source[m] != 59 as u8 { m = m + 1 as usize }
                         }
                     }
+                    if status < 0 as isize { break }
                     tibCaps = nqTibParseCaps(source, k + 5 as usize, tEnd)
                 }
             }
@@ -180,7 +201,7 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
             while pOpen < n && source[pOpen] != 40 as u8 { pOpen = pOpen + 1 as usize }
             let pClose: usize = pOpen
             while pClose < n && source[pClose] != 41 as u8 { pClose = pClose + 1 as usize }
-            if pOpen >= n || pClose >= n { return nqContErrTib() }
+            if pOpen >= n || pClose >= n { status = nqContErrTib() break }
             if pOpen < pClose {
                 lineEnd = pClose
                 while lineEnd < n && source[lineEnd] != 10 as u8 { lineEnd = lineEnd + 1 as usize }
@@ -196,8 +217,8 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                     }
                     p = p + 1 as usize
                 }
-                if isVar { return nqContErrTib() }
-                if ptrParamCount != ownCount { return nqContErrTib() }
+                if isVar { status = nqContErrTib() break }
+                if ptrParamCount != ownCount { status = nqContErrTib() break }
                 let hasRetPtr: bool = false
                 let rp: usize = pClose + 1 as usize
                 while rp < lineEnd {
@@ -217,12 +238,13 @@ export function nqTibVerifySourceBoundaries(source: []u8, rocContract: *NqRocCon
                 b.isCAbi = (abiKind == nqTibAbiC())
                 b.isThreadSafe = false
                 b.hasReturnPtr = hasRetPtr
-                let tv: isize = nqTibValidateBoundary(&b, slice(dirs), rocContract)
-                if tv < 0 as isize { return tv }
+                let tv: isize = nqTibValidateBoundary(&b, slice(dirsMem, ownCount), rocContract)
+                if tv < 0 as isize { status = tv break }
                 if rep != null { rep.boundariesVerified = rep.boundariesVerified + 1 as usize }
             }
             i = pClose + 1 as usize
         } else { i = next }
     }
-    return 0 as isize
+    unsafe { nq_sys_munmap(dirsMem, dirsCap) }
+    return status
 }
