@@ -143,7 +143,14 @@ export function nqRecordBuild(source: []u8, nodes: []NqAstNode, first: isize, re
                 if typeEnd <= fieldAst.extra as usize || !nqTypeRefValid(&typeRef) { return nqRecordLayoutIncomplete() }
                 let alignment: usize = 1 as usize
                 let size: usize = nqRecordTypeStorage(&typeRef, records, recordCount[0], pointerBytes, &alignment)
-                if size == 0 as usize { return nqRecordLayoutIncomplete() }
+                if size == 0 as usize {
+                    if (node.flags / nqAstFlagGeneric()) % 2 as u32 == 1 as u32 {
+                        size = pointerBytes
+                        alignment = pointerBytes
+                    } else {
+                        return nqRecordLayoutIncomplete()
+                    }
+                }
                 offset = nqRecordAlignUp(offset, alignment)
                 let fieldIndex: usize = fieldCount[0]
                 fields[fieldIndex].recordSymbol = recordSymbol

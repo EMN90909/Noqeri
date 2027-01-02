@@ -16,10 +16,11 @@ echo "=== 1. Noqeri program: record & lock ==="
   --lock "${TMP_DIR}/chain.nqrev.lock"
 
 echo "=== 2. Spool workflow: journal, checkpoint, crash recovery, replay ==="
-"$NOQERI_BIN" run "${ROOT_DIR}/Spool/tests/spool_rev_test.noqeri"
+"$NOQERI_BIN" run "${ROOT_DIR}/Spool/tests/spool_rev_test.noqeri" --unsafe
 
 echo "=== 3. NoeQLx journal: trace store, causal query, snapshot, retention, redaction ==="
-"$NOQERI_BIN" run "${ROOT_DIR}/NoeQLx/tests/noqlx_rev_test.noqeri"
+node "${ROOT_DIR}/Noqeri/scripts/native-build.mjs" "${ROOT_DIR}/NoeQLx/tests/noqlx_rev_test.noqeri" "${TMP_DIR}/noqlx_rev_test" --compiler="$NOQERI_BIN"
+"${TMP_DIR}/noqlx_rev_test"
 
 echo "=== 4. Waslor MCP effect: schema hash, quota, redaction, replay ==="
 if [ -f "${ROOT_DIR}/Waslor/go.mod" ]; then

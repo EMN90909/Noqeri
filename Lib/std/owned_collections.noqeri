@@ -22,24 +22,30 @@ record OwnedIntSet { handle: isize }
 // reserve size. A negative status reports allocation/runtime failure.
 export function owned_list_open(out: *OwnedIntList): isize {
     if out == null { return -1 as isize }
-    unsafe { out.handle = 0 as isize }
-    let id: isize = nq_collection_new(1)
-    if id >= 0 as isize { unsafe { out.handle = id } }
-    return id
+    unsafe {
+        out.handle = 0 as isize
+        let id: isize = nq_collection_new(1)
+        if id >= 0 as isize { out.handle = id }
+        return id
+    }
 }
 export function owned_map_open(out: *OwnedIntMap): isize {
     if out == null { return -1 as isize }
-    unsafe { out.handle = 0 as isize }
-    let id: isize = nq_collection_new(2)
-    if id >= 0 as isize { unsafe { out.handle = id } }
-    return id
+    unsafe {
+        out.handle = 0 as isize
+        let id: isize = nq_collection_new(2)
+        if id >= 0 as isize { out.handle = id }
+        return id
+    }
 }
 export function owned_set_open(out: *OwnedIntSet): isize {
     if out == null { return -1 as isize }
-    unsafe { out.handle = 0 as isize }
-    let id: isize = nq_collection_new(3)
-    if id >= 0 as isize { unsafe { out.handle = id } }
-    return id
+    unsafe {
+        out.handle = 0 as isize
+        let id: isize = nq_collection_new(3)
+        if id >= 0 as isize { out.handle = id }
+        return id
+    }
 }
 export function owned_list_append(list: *OwnedIntList, value: int): isize {
     if list == null { return -1 as isize }
