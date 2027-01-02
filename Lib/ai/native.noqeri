@@ -21,7 +21,7 @@ extern function nq_ai_gemm(request: *AiGemmRequest): isize
 // A caller-owned request describes fixed or allocated row-major tensors.
 // The native SDK validates dimensions, backend and tensor values.
 export function ai_native_gemm(request: *AiGemmRequest): isize {
-    return nq_ai_gemm(request)
+    unsafe { return nq_ai_gemm(request) }
 }
 
 record AiSoftmaxRequest {
@@ -33,7 +33,7 @@ record AiSoftmaxRequest {
     causal: u32
 }
 extern function nq_ai_softmax(request: *AiSoftmaxRequest): isize
-export function ai_native_softmax(request: *AiSoftmaxRequest): isize { return nq_ai_softmax(request) }
+export function ai_native_softmax(request: *AiSoftmaxRequest): isize { unsafe { return nq_ai_softmax(request) } }
 
 record AiSgdRequest {
     parameters: *float
@@ -45,7 +45,7 @@ record AiSgdRequest {
     output_capacity: usize
 }
 extern function nq_ai_sgd(request: *AiSgdRequest): isize
-export function ai_native_sgd(request: *AiSgdRequest): isize { return nq_ai_sgd(request) }
+export function ai_native_sgd(request: *AiSgdRequest): isize { unsafe { return nq_ai_sgd(request) } }
 
 // Stateless AdamW step. The application persists moments and increments
 // step for each update. Output arrays must be distinct from one another;
@@ -71,7 +71,7 @@ record AiAdamWRequest {
 }
 extern function nq_ai_adamw_step(request: *AiAdamWRequest): isize
 export function ai_native_adamw(request: *AiAdamWRequest): isize {
-    return nq_ai_adamw_step(request)
+    unsafe { return nq_ai_adamw_step(request) }
 }
 
 record AiTapeStep {
@@ -105,7 +105,7 @@ extern function nq_ai_tape_execute(request: *AiTapeRequest): isize
 // Pure, bounded computation: callers own every tensor and result buffer.
 // C++ Tape objects are destroyed before return; no pointer escapes or leaks.
 export function ai_native_tape(request: *AiTapeRequest): isize {
-    return nq_ai_tape_execute(request)
+    unsafe { return nq_ai_tape_execute(request) }
 }
 
 record AiBpeRequest {
@@ -120,7 +120,7 @@ record AiBpeRequest {
 }
 extern function nq_ai_bpe_encode(request: *AiBpeRequest): isize
 export function ai_native_bpe_encode(request: *AiBpeRequest): isize {
-    return nq_ai_bpe_encode(request)
+    unsafe { return nq_ai_bpe_encode(request) }
 }
 record AiTransformerRequest {
     corpus: *u8
@@ -142,7 +142,7 @@ record AiTransformerRequest {
 }
 extern function nq_ai_transformer_train_generate(request: *AiTransformerRequest): isize
 export function ai_native_transformer_train_generate(request: *AiTransformerRequest): isize {
-    return nq_ai_transformer_train_generate(request)
+    unsafe { return nq_ai_transformer_train_generate(request) }
 }
 
 // Nonnegative native host status indicates success.
@@ -180,11 +180,11 @@ extern function nq_ai_model_release(handle: u64): isize
 // Session tokens are opaque unsigned identifiers, not raw pointers.
 // Explicitly release every successful train() handle.
 export function ai_native_model_train(request: *AiModelTrainRequest): isize {
-    return nq_ai_model_train(request)
+    unsafe { return nq_ai_model_train(request) }
 }
 export function ai_native_model_generate(request: *AiModelGenerateRequest): isize {
-    return nq_ai_model_generate(request)
+    unsafe { return nq_ai_model_generate(request) }
 }
 export function ai_native_model_release(handle: u64): isize {
-    return nq_ai_model_release(handle)
+    unsafe { return nq_ai_model_release(handle) }
 }

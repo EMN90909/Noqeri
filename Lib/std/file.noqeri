@@ -22,35 +22,36 @@ export function file_seek_start(): int { return 0 }
 export function file_seek_current(): int { return 1 }
 export function file_seek_end(): int { return 2 }
 
-export function file_open_read(path: string): isize { return fileOpen(path, file_flag_read()) }
-export function file_open_write(path: string): isize { return fileOpen(path, file_flag_write()) }
-export function file_open_create(path: string): isize { return fileOpen(path, file_flag_write() + file_flag_create()) }
-export function file_open_replace(path: string): isize { return fileOpen(path, file_flag_write() + file_flag_create() + file_flag_truncate()) }
-export function file_open_append(path: string): isize { return fileOpen(path, file_flag_write() + file_flag_create() + file_flag_append()) }
-export function file_close(handle: usize): isize { return fileClose(handle) }
-export function file_flush(handle: usize): isize { return fileFlush(handle) }
-export function file_sync(handle: usize): isize { return fileSync(handle) }
-export function file_truncate(handle: usize, length: u64): isize { return fileTruncate(handle, length) }
-export function file_lock(handle: usize, exclusive: bool): isize { return fileLock(handle, exclusive) }
-export function file_unlock(handle: usize): isize { return fileUnlock(handle) }
-export function file_inode(handle: usize): i64 { return fileInode(handle) }
-export function file_dev(handle: usize): i64 { return fileDev(handle) }
+export function file_open_read(path: string): isize { unsafe { return fileOpen(path, file_flag_read()) } }
+export function file_open_write(path: string): isize { unsafe { return fileOpen(path, file_flag_write()) } }
+export function file_open_create(path: string): isize { unsafe { return fileOpen(path, file_flag_write() + file_flag_create()) } }
+export function file_open_replace(path: string): isize { unsafe { return fileOpen(path, file_flag_write() + file_flag_create() + file_flag_truncate()) } }
+export function file_open_append(path: string): isize { unsafe { return fileOpen(path, file_flag_write() + file_flag_create() + file_flag_append()) } }
+export function file_close(handle: usize): isize { unsafe { return fileClose(handle) } }
+export function file_flush(handle: usize): isize { unsafe { return fileFlush(handle) } }
+export function file_sync(handle: usize): isize { unsafe { return fileSync(handle) } }
+export function file_truncate(handle: usize, length: u64): isize { unsafe { return fileTruncate(handle, length) } }
+export function file_lock(handle: usize, exclusive: bool): isize { unsafe { return fileLock(handle, exclusive) } }
+export function file_unlock(handle: usize): isize { unsafe { return fileUnlock(handle) } }
+export function file_inode(handle: usize): i64 { unsafe { return fileInode(handle) } }
+export function file_dev(handle: usize): i64 { unsafe { return fileDev(handle) } }
 export function file_handle_valid(handle: isize): bool { return handle >= 0 as isize }
 
 export function file_read_into(handle: usize, buffer: []u8): isize {
     if len(buffer) == 0 as usize { return 0 as isize }
-    return fileRead(handle, &buffer[0 as usize], len(buffer))
+    unsafe { return fileRead(handle, &buffer[0 as usize], len(buffer)) }
 }
 
 export function file_write_from(handle: usize, buffer: []u8): isize {
     if len(buffer) == 0 as usize { return 0 as isize }
-    return fileWrite(handle, &buffer[0 as usize], len(buffer))
+    unsafe { return fileWrite(handle, &buffer[0 as usize], len(buffer)) }
 }
 
 export function file_read_exact(handle: usize, buffer: []u8): isize {
     let offset: usize = 0 as usize
     while offset < len(buffer) {
-        let status: isize = fileRead(handle, &buffer[offset], len(buffer) - offset)
+        let status: isize = 0 as isize
+        unsafe { status = fileRead(handle, &buffer[offset], len(buffer) - offset) }
         if status < 0 as isize { return status }
         if status == 0 as isize { return -2 as isize }
         offset = offset + status as usize
@@ -61,7 +62,8 @@ export function file_read_exact(handle: usize, buffer: []u8): isize {
 export function file_write_all(handle: usize, buffer: []u8): isize {
     let offset: usize = 0 as usize
     while offset < len(buffer) {
-        let status: isize = fileWrite(handle, &buffer[offset], len(buffer) - offset)
+        let status: isize = 0 as isize
+        unsafe { status = fileWrite(handle, &buffer[offset], len(buffer) - offset) }
         if status < 0 as isize { return status }
         if status == 0 as isize { return -3 as isize }
         offset = offset + status as usize
@@ -71,17 +73,19 @@ export function file_write_all(handle: usize, buffer: []u8): isize {
 
 export function file_seek(handle: usize, offset: i64, origin: int): isize {
     if origin < file_seek_start() || origin > file_seek_end() { return -4 as isize }
-    return fileSeek(handle, offset, origin)
+    unsafe { return fileSeek(handle, offset, origin) }
 }
 
-export function file_rewind(handle: usize): isize { return fileSeek(handle, 0 as i64, file_seek_start()) }
-export function file_position(handle: usize): isize { return fileSeek(handle, 0 as i64, file_seek_current()) }
+export function file_rewind(handle: usize): isize { unsafe { return fileSeek(handle, 0 as i64, file_seek_start()) } }
+export function file_position(handle: usize): isize { unsafe { return fileSeek(handle, 0 as i64, file_seek_current()) } }
 export function file_size(handle: usize): isize {
     let current: isize = file_position(handle)
     if current < 0 as isize { return current }
-    let end: isize = fileSeek(handle, 0 as i64, file_seek_end())
+    let end: isize = 0 as isize
+    unsafe { end = fileSeek(handle, 0 as i64, file_seek_end()) }
     if end < 0 as isize { return end }
-    let restored: isize = fileSeek(handle, current as i64, file_seek_start())
+    let restored: isize = 0 as isize
+    unsafe { restored = fileSeek(handle, current as i64, file_seek_start()) }
     if restored < 0 as isize { return restored }
     return end
 }
@@ -101,7 +105,8 @@ export function readText(path: string, destination: []u8): isize {
     let used: usize = 0 as usize
     let failure: isize = 0 as isize
     while used < len(destination) && failure == 0 as isize {
-        let step: isize = fileRead(opened as usize, &destination[used], len(destination) - used)
+        let step: isize = 0 as isize
+        unsafe { step = fileRead(opened as usize, &destination[used], len(destination) - used) }
         if step < 0 as isize { failure = step }
         else if step == 0 as isize { break }
         else { used = used + step as usize }
@@ -109,7 +114,8 @@ export function readText(path: string, destination: []u8): isize {
     // On an exactly-full buffer, distinguish EOF from truncated input.
     if failure == 0 as isize && used == len(destination) {
         let extra: [u8; 1]
-        let step: isize = fileRead(opened as usize, &extra[0], 1 as usize)
+        let step: isize = 0 as isize
+        unsafe { step = fileRead(opened as usize, &extra[0], 1 as usize) }
         if step > 0 as isize { failure = -5 as isize }
         else if step < 0 as isize { failure = step }
     }

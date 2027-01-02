@@ -224,6 +224,31 @@ function nqStmtParseRecord(source: []u8, start: usize, nodes: []NqAstNode, count
     let name: isize = nqStmtNameNode(source, cursor, nodes, count, &nameEnd)
     if name < 0 as isize { return nqAstNoNode() }
     cursor = nameEnd
+    let isGeneric: bool = false
+    let maybeGeneric: NqToken
+    nqCompilerNextToken(source, cursor, &maybeGeneric)
+    if maybeGeneric.kind == nqTokenOperator() && maybeGeneric.first == 60 as u8 {
+        isGeneric = true
+        cursor = maybeGeneric.end
+        while true {
+            let generic: NqToken
+            nqCompilerNextToken(source, cursor, &generic)
+            if generic.kind != nqTokenIdentifier() { return nqAstNoNode() }
+            cursor = generic.end
+            let separator: NqToken
+            nqCompilerNextToken(source, cursor, &separator)
+            if separator.kind == nqTokenPunctuation() && separator.first == 58 as u8 {
+                let constraint: NqToken
+                nqCompilerNextToken(source, separator.end, &constraint)
+                if constraint.kind != nqTokenIdentifier() { return nqAstNoNode() }
+                cursor = constraint.end
+                nqCompilerNextToken(source, cursor, &separator)
+            }
+            if separator.kind == nqTokenOperator() && separator.first == 62 as u8 { cursor = separator.end break }
+            if separator.kind != nqTokenPunctuation() || separator.first != 44 as u8 { return nqAstNoNode() }
+            cursor = separator.end
+        }
+    }
     let open: NqToken
     nqCompilerNextToken(source, cursor, &open)
     if open.kind != nqTokenPunctuation() || open.first != 123 as u8 { return nqAstNoNode() }
@@ -240,6 +265,7 @@ function nqStmtParseRecord(source: []u8, start: usize, nodes: []NqAstNode, count
             nodes[record as usize].left = name
             nodes[record as usize].right = first
             nodes[record as usize].extra = nqAstChainCount(nodes, first) as isize
+            if isGeneric { nodes[record as usize].flags = nqAstFlagGeneric() }
             outEnd[0] = end
             return record
         }
@@ -540,7 +566,7 @@ function nqStmtParseDeclaration(source: []u8, start: usize, nodes: []NqAstNode, 
                 nqCompilerNextToken(source, token.end, &declarationNameR)
                 let declarationTailR: NqToken
                 nqCompilerNextToken(source, declarationNameR.end, &declarationTailR)
-                let recordShape: bool = declarationNameR.kind == nqTokenIdentifier() && declarationTailR.kind == nqTokenPunctuation() && declarationTailR.first == 123 as u8
+                let recordShape: bool = declarationNameR.kind == nqTokenIdentifier() && ((declarationTailR.kind == nqTokenPunctuation() && declarationTailR.first == 123 as u8) || (declarationTailR.kind == nqTokenOperator() && declarationTailR.first == 60 as u8))
                 if recordShape { return nqStmtParseRecord(source, token.start, nodes, count, outEnd) }
             }
             if nqTokenTextEqual(source, &token, slice([114 as u8,101 as u8,112 as u8,101 as u8,97 as u8,116 as u8])) { return nqStmtParseRepeat(source, token.start, nodes, count, outEnd) }

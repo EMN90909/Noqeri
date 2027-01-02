@@ -40,8 +40,10 @@ public:
             }
         }
         if(!program.entry.params.empty())return fail(error,"entry must not take scalar arguments");
-        for(const auto& fn:program.functions)
+        for(const auto& fn:program.functions){
+            if(fn.isExtern){externs_.emplace(fn.name,fn.params.size());continue;}
             if(!function(fn,symbols_.at(fn.name).name,error,false))return false;
+        }
         if(!function(program.entry,"@nq_entry",error,true))return false;
         out_<<"declare void @llvm.trap()\n"
             <<"%struct.nq_abi = type { i32, i32, ptr, ptr }\n"
@@ -54,6 +56,9 @@ public:
             <<"@.nq_str_false = private unnamed_addr constant [7 x i8] c\"false\\0A\\00\"\n"
             <<"declare i32 @printf(ptr, ...)\n"
             <<"declare i32 @snprintf(ptr, i64, ptr, ...)\n"
+            <<"declare i64 @strlen(ptr)\n"
+            <<"declare i32 @strcmp(ptr, ptr)\n"
+            <<"define internal i64 @nq_str_eq(i64 %a, i64 %b) {\nentry:\n  %same = icmp eq i64 %a, %b\n  br i1 %same, label %ret_true, label %check_null\ncheck_null:\n  %an = icmp eq i64 %a, 0\n  %bn = icmp eq i64 %b, 0\n  %any_null = or i1 %an, %bn\n  br i1 %any_null, label %ret_false, label %do_cmp\ndo_cmp:\n  %pa = inttoptr i64 %a to ptr\n  %pb = inttoptr i64 %b to ptr\n  %c = call i32 @strcmp(ptr %pa, ptr %pb)\n  %eq = icmp eq i32 %c, 0\n  %r = zext i1 %eq to i64\n  ret i64 %r\nret_true:\n  ret i64 1\nret_false:\n  ret i64 0\n}\n"
             <<"define internal void @nq_write_buf(ptr %buf, i64 %len) {\nentry:\n"
             <<"  %abi = load ptr, ptr @nq_active_abi\n  %has_abi = icmp ne ptr %abi, null\n  br i1 %has_abi, label %check_write, label %fallback\n"
             <<"check_write:\n  %wptr = getelementptr inbounds %struct.nq_abi, ptr %abi, i32 0, i32 3\n  %wfn = load ptr, ptr %wptr\n  %has_w = icmp ne ptr %wfn, null\n  br i1 %has_w, label %do_write, label %fallback\n"
@@ -63,6 +68,7 @@ public:
             <<"define internal void @nq_print_u64(i64 %v) {\nentry:\n  %buf = alloca [64 x i8]\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.nq_fmt_u64, i64 %v)\n  %n64 = sext i32 %n to i64\n  call void @nq_write_buf(ptr %buf, i64 %n64)\n  ret void\n}\n"
             <<"define internal void @nq_print_f64(i64 %v) {\nentry:\n  %buf = alloca [64 x i8]\n  %d = bitcast i64 %v to double\n  %n = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %buf, i64 64, ptr @.nq_fmt_f64, double %d)\n  %n64 = sext i32 %n to i64\n  call void @nq_write_buf(ptr %buf, i64 %n64)\n  ret void\n}\n"
             <<"define internal void @nq_print_bool(i64 %v) {\nentry:\n  %b = icmp ne i64 %v, 0\n  %p = select i1 %b, ptr @.nq_str_true, ptr @.nq_str_false\n  %len = select i1 %b, i64 5, i64 6\n  call void @nq_write_buf(ptr %p, i64 %len)\n  ret void\n}\n"
+            <<"define internal void @nq_print_str(i64 %v) {\nentry:\n  %p = inttoptr i64 %v to ptr\n  %is_null = icmp eq ptr %p, null\n  br i1 %is_null, label %done, label %ok\nok:\n  %len = call i64 @strlen(ptr %p)\n  call void @nq_write_buf(ptr %p, i64 %len)\n  %nl = alloca i8\n  store i8 10, ptr %nl\n  call void @nq_write_buf(ptr %nl, i64 1)\n  br label %done\ndone:\n  ret void\n}\n"
             <<"define i64 @noqeri_entry(ptr %abi) {\nentry:\n  store ptr %abi, ptr @nq_active_abi\n  %r = call i64 @nq_entry()\n  ret i64 %r\n}\n";
         if(!std::getenv("NOQERI_EXTERNAL_MAIN"))
             out_<<"define i32 @main() {\nentry:\n  %r = call i64 @noqeri_entry(ptr null)\n  %x = trunc i64 %r to i32\n  ret i32 %x\n}\n";
@@ -87,6 +93,16 @@ public:
                 }
             }
         }
+        for(std::size_t si=0;si<strings_.size();++si){
+            const auto& s=strings_[si];
+            out_<<"@.nq_lit_"<<si<<" = private unnamed_addr constant ["<<(s.size()+1)<<" x i8] c\"";
+            for(unsigned char ch:s){
+                if(ch=='\\'||ch=='"'||ch<32||ch>=127){
+                    char buf[8];std::snprintf(buf,sizeof(buf),"\\%02X",ch);out_<<buf;
+                }else out_<<static_cast<char>(ch);
+            }
+            out_<<"\\00\"\n";
+        }
         for(const auto& ext:externs_){
             out_<<"declare i64 @"<<ext.first<<"(";
             for(std::size_t n=0;n<ext.second;++n)out_<<(n?", ":"")<<"i64";
@@ -101,9 +117,10 @@ private:
         return k==TypeKind::Int||k==TypeKind::I8||k==TypeKind::I16||k==TypeKind::I32||k==TypeKind::I64||
                k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32||k==TypeKind::U64||
                k==TypeKind::Isize||k==TypeKind::Usize||k==TypeKind::Bool||
-               k==TypeKind::Pointer||k==TypeKind::Null||isFloat(k);
+               k==TypeKind::Pointer||k==TypeKind::Null||k==TypeKind::Slice||
+               k==TypeKind::String||k==TypeKind::Record||k==TypeKind::Array||isFloat(k);
     }
-    static bool metadataScalar(TypeKind k){return scalar(k)&&k!=TypeKind::Pointer&&k!=TypeKind::Null;}
+    static bool metadataScalar(TypeKind k){return scalar(k)&&k!=TypeKind::Pointer&&k!=TypeKind::Null&&k!=TypeKind::Slice&&k!=TypeKind::String&&k!=TypeKind::Record&&k!=TypeKind::Array;}
     static bool unsignedType(TypeKind k){return k==TypeKind::U8||k==TypeKind::U16||k==TypeKind::U32||k==TypeKind::U64||k==TypeKind::Usize;}
     static bool signedType(TypeKind k){return k==TypeKind::Int||k==TypeKind::I8||k==TypeKind::I16||k==TypeKind::I32||k==TypeKind::I64||k==TypeKind::Isize;}
     static bool fail(std::string& e,const std::string& reason){e=reason;return false;}
@@ -181,8 +198,14 @@ private:
                     else if(auto v=std::get_if<double>(&i.literal);v&&isFloat(kind)){
                         std::uint64_t bits=0;std::memcpy(&bits,v,sizeof(bits));
                         store(*i.dest,std::to_string(static_cast<std::int64_t>(bits)));
-                    }
-                    else return bad("non-scalar constant");
+                    }else if(auto v=std::get_if<std::string>(&i.literal)){
+                        const std::size_t si=strings_.size();
+                        strings_.push_back(*v);
+                        auto addr=temp();out_<<"  "<<addr<<" = ptrtoint ptr @.nq_lit_"<<si<<" to i64\n";
+                        store(*i.dest,addr);
+                    }else if(kind==TypeKind::Null){
+                        store(*i.dest,"0");
+                    }else return bad("non-scalar constant");
                     break;
                 }
                 case NirOp::Load:{
@@ -274,6 +297,12 @@ private:
                         }else return bad("unsupported float binary operator "+op);
                         store(*i.dest,t);break;
                     }
+                    if((lhsKind==TypeKind::String||rhsKind==TypeKind::String)&&(op=="=="||op=="!=")){
+                        auto eq=temp();out_<<"  "<<eq<<" = call i64 @nq_str_eq(i64 "<<a<<", i64 "<<b<<")\n";
+                        if(op=="!="){out_<<"  "<<t<<" = xor i64 "<<eq<<", 1\n";}
+                        else{t=eq;}
+                        store(*i.dest,t);break;
+                    }
                     const bool isUns=unsignedType(lhsKind)||unsignedType(rhsKind);
                     if(isUns&&op!="=="&&op!="!="&&op!="<"&&op!="<="&&op!=">"&&op!=">="&&!unsignedType(regKinds[*i.dest]))regKinds[*i.dest]=TypeKind::U64;
                     if(op=="+"||op=="-"||op=="*"){out_<<"  "<<t<<" = "<<(op=="+"?"add":op=="-"?"sub":"mul")<<" i64 "<<a<<", "<<b<<"\n";t=normalizeScalar(kind,t);}
@@ -299,13 +328,13 @@ private:
                         if(i.args.size()!=1)return bad("unsupported print arity");
                         const auto argKind=fn.registerTypes[i.args[0]].kind;
                         const auto a=read(i.args[0]);
-                        const char* pfn=argKind==TypeKind::Bool?"@nq_print_bool":isFloat(argKind)?"@nq_print_f64":unsignedType(argKind)?"@nq_print_u64":"@nq_print_i64";
+                        const char* pfn=argKind==TypeKind::String?"@nq_print_str":argKind==TypeKind::Bool?"@nq_print_bool":isFloat(argKind)?"@nq_print_f64":unsignedType(argKind)?"@nq_print_u64":"@nq_print_i64";
                         out_<<"  call void "<<pfn<<"(i64 "<<a<<")\n";
                         if(i.dest)store(*i.dest,"0");
                         break;
                     }
                     const auto it=symbols_.find(i.text);
-                    if(it!=symbols_.end()){
+                    if(it!=symbols_.end()&&!it->second.fn->isExtern){
                         if(!i.dest||i.args.size()!=it->second.fn->params.size()||(!scalar(kind)&&kind!=TypeKind::Void))return bad("unsupported call "+i.text);
                         std::vector<std::string> args;for(auto r:i.args)args.push_back(read(r));
                         if(i.op==NirOp::EffectCall)out_<<"  call void asm sideeffect \"\", \"~{memory}\"()\n";
@@ -323,7 +352,7 @@ private:
                     for(std::size_t n=0;n<args.size();++n)out_<<(n?", ":"")<<"i64 "<<args[n];
                     out_<<")\n";
                     if(i.op==NirOp::EffectCall)out_<<"  call void asm sideeffect \"\", \"~{memory}\"()\n";
-                    if(i.dest)store(*i.dest,t);break;
+                    if(i.dest){t=normalizeScalar(kind,t);store(*i.dest,t);}break;
                 }
                 case NirOp::StackAlloc:{
                     if(!i.dest||!i.args.empty()||i.width==0||kind!=TypeKind::Pointer)
@@ -368,9 +397,36 @@ private:
                     if(bits<64){auto narrowed=temp();out_<<"  "<<narrowed<<" = trunc i64 "<<value<<" to i"<<bits<<"\n";value=narrowed;}
                     out_<<"  store "<<(i.isVolatile?"volatile ":"")<<"i"<<bits<<" "<<value<<", ptr "<<pointer<<"\n";break;
                 }
+                case NirOp::MakeSlice:{
+                    if(!i.dest||i.args.size()!=2)return bad("make_slice shape");
+                    const auto ptrVal=read(i.args[0]),lenVal=read(i.args[1]);
+                    auto mem=temp();out_<<"  "<<mem<<" = alloca [2 x i64]\n";
+                    auto p0=temp();out_<<"  "<<p0<<" = getelementptr [2 x i64], ptr "<<mem<<", i64 0, i64 0\n";
+                    out_<<"  store i64 "<<ptrVal<<", ptr "<<p0<<"\n";
+                    auto p1=temp();out_<<"  "<<p1<<" = getelementptr [2 x i64], ptr "<<mem<<", i64 0, i64 1\n";
+                    out_<<"  store i64 "<<lenVal<<", ptr "<<p1<<"\n";
+                    auto addr=temp();out_<<"  "<<addr<<" = ptrtoint ptr "<<mem<<" to i64\n";
+                    store(*i.dest,addr);break;
+                }
+                case NirOp::SliceData:{
+                    if(!i.dest||i.args.size()!=1)return bad("slice_data shape");
+                    const auto s=read(i.args[0]);
+                    auto p=temp();out_<<"  "<<p<<" = inttoptr i64 "<<s<<" to ptr\n";
+                    auto v=temp();out_<<"  "<<v<<" = load i64, ptr "<<p<<"\n";
+                    store(*i.dest,v);break;
+                }
+                case NirOp::SliceLen:{
+                    if(!i.dest||i.args.size()!=1)return bad("slice_len shape");
+                    const auto s=read(i.args[0]);
+                    auto p=temp();out_<<"  "<<p<<" = inttoptr i64 "<<s<<" to ptr\n";
+                    auto p1=temp();out_<<"  "<<p1<<" = getelementptr i64, ptr "<<p<<", i64 1\n";
+                    auto v=temp();out_<<"  "<<v<<" = load i64, ptr "<<p1<<"\n";
+                    store(*i.dest,v);break;
+                }
                 case NirOp::CheckNonNull:{
                     if(!shape(1,false))return bad("null check shape");
-                    auto valid=temp();out_<<"  "<<valid<<" = icmp ne i64 "<<read(i.args[0])<<", 0\n";guard(valid);break;
+                    const auto ptrVal=read(i.args[0]);
+                    auto valid=temp();out_<<"  "<<valid<<" = icmp ne i64 "<<ptrVal<<", 0\n";guard(valid);break;
                 }
                 case NirOp::CheckBounds:{
                     if(!shape(2,false))return bad("bounds check shape");
@@ -433,6 +489,6 @@ private:
         }
         out_<<"p"<<fn.code.size()<<":\n  ret i64 0\n}\n";return true;
     }
-    std::map<std::string,Symbol> symbols_;std::map<std::string,std::size_t> externs_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;std::vector<bool> metadataEligible_;std::vector<std::string> metadataCache_;
+    std::map<std::string,Symbol> symbols_;std::map<std::string,std::size_t> externs_;std::vector<std::string> strings_;std::ostringstream out_;std::size_t next_=0;std::size_t metadataRegs_=0;std::vector<bool> metadataEligible_;std::vector<std::string> metadataCache_;
 };
 } // namespace noe::detail

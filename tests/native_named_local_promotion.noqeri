@@ -9,5 +9,5 @@ print(n)
 print(a)
 let referenced: int = 41
 let ptr: *int = &referenced
-atomic.store(ptr, 43)
+unsafe { atomic.store(ptr, 43) }
 print(referenced)

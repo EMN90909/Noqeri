@@ -36,7 +36,7 @@ record DatabaseStatement {
 
 export function database(path: string): Database {
     let result: Database
-    result.handle = noesqlHostOpen(path)
+    unsafe { result.handle = noesqlHostOpen(path) }
     result.active = result.handle != 0 as usize
     return result
 }

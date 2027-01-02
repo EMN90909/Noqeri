@@ -198,39 +198,53 @@ function nqCliExplain(argc: i64, argv: **u8): i64 {
     }
 
     if fmt == 1 {
-        let j1: [u8; 29] = [123 as u8, 34 as u8, 115 as u8, 99 as u8, 104 as u8, 101 as u8, 109 as u8, 97 as u8, 95 as u8, 118 as u8, 101 as u8, 114 as u8, 115 as u8, 105 as u8, 111 as u8, 110 as u8, 34 as u8, 58 as u8, 49 as u8, 44 as u8, 34 as u8, 99 as u8, 111 as u8, 100 as u8, 101 as u8, 34 as u8, 58 as u8, 34 as u8, 0 as u8]
-        let j2: [u8; 11] = [34 as u8, 44 as u8, 34 as u8, 116 as u8, 105 as u8, 116 as u8, 108 as u8, 101 as u8, 34 as u8, 58 as u8, 34 as u8]
-        let j3: [u8; 11] = [34 as u8, 44 as u8, 34 as u8, 99 as u8, 97 as u8, 117 as u8, 115 as u8, 101 as u8, 34 as u8, 58 as u8, 34 as u8]
-        let j4: [u8; 12] = [34 as u8, 44 as u8, 34 as u8, 114 as u8, 101 as u8, 112 as u8, 97 as u8, 105 as u8, 114 as u8, 34 as u8, 58 as u8, 34 as u8]
-        let j5: [u8; 3] = [34 as u8, 125 as u8, 10 as u8]
-        nqPureWriteFd(1 as i64, slice(j1, 28 as usize))
-        nqPureWriteFd(1 as i64, codeSlc)
-        nqPureWriteFd(1 as i64, slice(j2))
-        nqPureWriteFd(1 as i64, titleSlc)
-        nqPureWriteFd(1 as i64, slice(j3))
-        nqPureWriteFd(1 as i64, msgSlc)
-        if !found { nqPureWriteFd(1 as i64, slice(fbDot)) }
-        nqPureWriteFd(1 as i64, slice(j4))
-        nqPureWriteFd(1 as i64, helpSlc)
-        if !found { nqPureWriteFd(1 as i64, slice(fbHelpTail, 15 as usize)) }
-        nqPureWriteFd(1 as i64, slice(j5))
+        let j1: string = "{\"schema_version\":1,\"code\":\""
+        let j2: string = "\",\"title\":\""
+        let j3: string = "\",\"cause\":\""
+        let j4: string = "\",\"repair\":\""
+        let j5: string = "\"}\n"
+        unsafe {
+            let p1: **u8 = (&j1[0]) as **u8
+            let p2: **u8 = (&j2[0]) as **u8
+            let p3: **u8 = (&j3[0]) as **u8
+            let p4: **u8 = (&j4[0]) as **u8
+            let p5: **u8 = (&j5[0]) as **u8
+            nqPureWriteFd(1 as i64, slice(p1[0], 28 as usize))
+            nqPureWriteFd(1 as i64, codeSlc)
+            nqPureWriteFd(1 as i64, slice(p2[0], 11 as usize))
+            nqPureWriteFd(1 as i64, titleSlc)
+            nqPureWriteFd(1 as i64, slice(p3[0], 11 as usize))
+            nqPureWriteFd(1 as i64, msgSlc)
+            if !found { nqPureWriteFd(1 as i64, slice(fbDot)) }
+            nqPureWriteFd(1 as i64, slice(p4[0], 12 as usize))
+            nqPureWriteFd(1 as i64, helpSlc)
+            if !found { nqPureWriteFd(1 as i64, slice(fbHelpTail, 15 as usize)) }
+            nqPureWriteFd(1 as i64, slice(p5[0], 3 as usize))
+        }
     } else if fmt == 2 {
-        let n1: [u8; 27] = [115 as u8, 99 as u8, 104 as u8, 101 as u8, 109 as u8, 97 as u8, 95 as u8, 118 as u8, 101 as u8, 114 as u8, 115 as u8, 105 as u8, 111 as u8, 110 as u8, 32 as u8, 61 as u8, 32 as u8, 49 as u8, 10 as u8, 99 as u8, 111 as u8, 100 as u8, 101 as u8, 32 as u8, 61 as u8, 32 as u8, 34 as u8]
-        let n2: [u8; 10] = [34 as u8, 10 as u8, 116 as u8, 105 as u8, 116 as u8, 108 as u8, 101 as u8, 32 as u8, 61 as u8, 32 as u8]
-        let n3: [u8; 10] = [10 as u8, 99 as u8, 97 as u8, 117 as u8, 115 as u8, 101 as u8, 32 as u8, 61 as u8, 32 as u8, 34 as u8]
-        let n4: [u8; 12] = [34 as u8, 10 as u8, 114 as u8, 101 as u8, 112 as u8, 97 as u8, 105 as u8, 114 as u8, 32 as u8, 61 as u8, 32 as u8, 34 as u8]
-        let n5: [u8; 2] = [34 as u8, 10 as u8]
-        nqPureWriteFd(1 as i64, slice(n1))
-        nqPureWriteFd(1 as i64, codeSlc)
-        nqPureWriteFd(1 as i64, slice(n2))
-        nqPureWriteFd(1 as i64, titleSlc)
-        nqPureWriteFd(1 as i64, slice(n3))
-        nqPureWriteFd(1 as i64, msgSlc)
-        if !found { nqPureWriteFd(1 as i64, slice(fbDot)) }
-        nqPureWriteFd(1 as i64, slice(n4))
-        nqPureWriteFd(1 as i64, helpSlc)
-        if !found { nqPureWriteFd(1 as i64, slice(fbHelpTail, 15 as usize)) }
-        nqPureWriteFd(1 as i64, slice(n5))
+        let n1: string = "schema_version = 1\ncode = \""
+        let n2: string = "\"\ntitle = "
+        let n3: string = "\ncause = \""
+        let n4: string = "\"\nrepair = \""
+        let n5: string = "\"\n"
+        unsafe {
+            let p1: **u8 = (&n1[0]) as **u8
+            let p2: **u8 = (&n2[0]) as **u8
+            let p3: **u8 = (&n3[0]) as **u8
+            let p4: **u8 = (&n4[0]) as **u8
+            let p5: **u8 = (&n5[0]) as **u8
+            nqPureWriteFd(1 as i64, slice(p1[0], 27 as usize))
+            nqPureWriteFd(1 as i64, codeSlc)
+            nqPureWriteFd(1 as i64, slice(p2[0], 10 as usize))
+            nqPureWriteFd(1 as i64, titleSlc)
+            nqPureWriteFd(1 as i64, slice(p3[0], 10 as usize))
+            nqPureWriteFd(1 as i64, msgSlc)
+            if !found { nqPureWriteFd(1 as i64, slice(fbDot)) }
+            nqPureWriteFd(1 as i64, slice(p4[0], 12 as usize))
+            nqPureWriteFd(1 as i64, helpSlc)
+            if !found { nqPureWriteFd(1 as i64, slice(fbHelpTail, 15 as usize)) }
+            nqPureWriteFd(1 as i64, slice(p5[0], 2 as usize))
+        }
     } else {
         let t1: [u8; 2] = [32 as u8, 40 as u8]
         let t2: [u8; 12] = [41 as u8, 10 as u8, 32 as u8, 32 as u8, 99 as u8, 97 as u8, 117 as u8, 115 as u8, 101 as u8, 58 as u8, 32 as u8, 32 as u8]
